@@ -1,0 +1,3 @@
+# No code under a non-commercial license
+
+OpenBot and Vox are licensed under PolyForm Noncommercial 1.0.0. Any reworking of their code is still their code under their license, so none of it is copied or adapted here, even though both are close references. Where their approach is worth having, such as OpenBot's VoiceFocus filter that ignores other voices, one agent writes a plain-language description of how it works, and a different agent implements ours from that description alone. Code with no license file at all, such as jev-cua, is reference only. The point is to keep Cockpit Radio free of restrictions, in case Cockpit ever serves Burooj Inc.

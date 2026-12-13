@@ -1,0 +1,71 @@
+# Cockpit Radio
+
+Cockpit's presence on Burooj's S23+: a native Android app for talking to his bots by voice and in chat, and later the phone's senses and hands for Cockpit.
+
+## Language
+
+### The app
+
+**Cockpit Radio**:
+The Android app that is how Cockpit operates on the phone. Short form: CP Radio. "Cockpit" alone still means the whole system: the CLI, handbook and tracker.
+_Avoid_: Cockpit app, familiar, earshot, phone app, companion app
+
+### Who you talk to
+
+**Bot**:
+A persistent assistant with its own memory, tools and approvals, such as Otto, Rose, Klaw, Cook, Coach or the accountant. The bot is the brain; the app never is.
+_Avoid_: agent, assistant, profile
+
+**Hermes**:
+The messenger bot and Cockpit's custodian. On Cockpit Radio, Hermes is the voice between Burooj and his other bots: he speaks every cue, and in live mode he also chats and relays.
+_Avoid_: the middle thing, operator, front desk
+
+**Default bot**:
+The bot that gets an ask when Burooj names no one. Otto.
+_Avoid_: chief of staff, front door, orchestrator
+
+**Backend**:
+The system that hosts the bots and their conversations. Hermes Agent is the main one; Threebot is the other the app must stay able to use.
+_Avoid_: server, host, gateway
+
+**Hermes Agent**:
+The agent software on bjslab that runs Burooj's bots. Not to be confused with Hermes, one of the bots it runs.
+_Avoid_: Hermes (for the software)
+
+### Voice
+
+**Call**:
+A spoken conversation with a bot that stays open until Burooj ends it or it goes idle.
+_Avoid_: session, voice chat
+
+**Voice message**:
+A recorded message to a bot, sent whole, whose reply comes back as a voice message. Unlike a call, it has no live voice and no gate, and it can be sent while the bot is busy.
+_Avoid_: voice note, dictation
+
+**Gate**:
+The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
+_Avoid_: filter, wake check
+
+**Cue**:
+A short pre-recorded sound or phrase in Hermes's voice, such as "asking Otto" or the sound while a tool runs.
+_Avoid_: filler, earcon, clip
+
+**Live voice**:
+The fast speech-to-speech model Burooj hears in live mode, such as GPT-Live or Gemini Live. It speaks as Hermes and is never a bot itself.
+_Avoid_: front model, voice agent, realtime bot
+
+**Live mode**:
+A call in which the live voice, speaking as Hermes, chats with Burooj and the app hands work to the bot.
+_Avoid_: duplex mode, realtime mode
+
+**Direct mode**:
+A call without a live voice: the phone turns speech into text, the bot answers, and the phone speaks the answer in that bot's own voice. Hermes only gives cues.
+_Avoid_: fallback mode, turn-by-turn mode, cascade
+
+**Hand-off**:
+The app passing a job to the bot during a call, when the judge hears an ask or a change, and waiting for the result. The live voice never starts one itself.
+_Avoid_: delegation, escalation
+
+**Judge**:
+The small, fast calls that run a conversation, made on the phone where possible and by a chain of decision models otherwise: whether Burooj has finished talking, whom he is addressing, whether he is asking for a change, and how long a reply should be.
+_Avoid_: router, classifier, decide
