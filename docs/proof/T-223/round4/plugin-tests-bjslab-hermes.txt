@@ -1,0 +1,9 @@
+c18e8ae T-223: no lock around a part-header wait; a stalled upload is dropped with a 408; a long _charset_ is a 400
+cockpit resources: queued as rj-20261213-224901-c641ed (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-224901-c641ed.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-224901-c641ed
+........................................................................ [ 29%]
+........................................................................ [ 59%]
+........................................................................ [ 88%]
+............................                                             [100%]
+244 passed in 54.26s
+cockpit resources: rj-20261213-224901-c641ed: completed (exit 0)

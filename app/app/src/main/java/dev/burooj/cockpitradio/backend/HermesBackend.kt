@@ -15,6 +15,9 @@ import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -50,6 +53,43 @@ class HermesBackend(
 
     override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, text, clientMessageId, ContractCodec.TEXT)
+
+    override suspend fun sendMessage(
+        botId: String, text: String, clientMessageId: String, attachments: List<OutgoingAttachment>,
+    ): SendReceipt {
+        if (attachments.isEmpty()) return sendText(botId, text, clientMessageId)
+        return withContext(Dispatchers.IO) {
+            // The same fields as the JSON body, as form parts, and each file as an `attachment` part
+            // (contract: POST /bots/{bot}/messages with multipart/form-data). The file's own name is
+            // only a label the backend shows back; it never becomes a path there.
+            val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("client_message_id", clientMessageId)
+                .apply { if (text.isNotEmpty()) addFormDataPart("text", text) }
+                .apply {
+                    attachments.forEach { a ->
+                        addFormDataPart("attachment", a.name, a.file.asRequestBody(a.type.toMediaTypeOrNull()))
+                    }
+                }
+                .build()
+            exchange(request("bots", botId, "messages").post(form).build(), botId) { ContractCodec.decodeReceipt(it) }
+        }
+    }
+
+    override suspend fun attachment(botId: String, attachmentId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val response = try {
+            checked(http.newCall(request("bots", botId, "attachments", attachmentId).get().build()), botId)
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) return@withContext null // no longer kept
+            throw e
+        }
+        response.use {
+            try {
+                it.body.bytes()
+            } catch (e: IOException) {
+                throw BackendException.Unreachable(e)
+            }
+        }
+    }
 
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)

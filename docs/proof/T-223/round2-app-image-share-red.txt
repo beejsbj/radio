@@ -1,0 +1,15 @@
+AndroidAttachmentStagerTest > a picture that can't be rewritten is refused, never sent as it was, and leaves nothing behind FAILED
+AndroidAttachmentStagerTest > a real picture is staged rewritten, with the name matching what it now is FAILED
+AttachmentPolicyTest > every still image is rewritten on the phone, and nothing else FAILED
+ImageScrubberTest > an opaque png loses its text and exif chunks and goes as a jpeg FAILED
+ImageScrubberTest > a png with see-through pixels stays a png, still see-through, and loses its metadata FAILED
+ImageScrubberTest > bytes that are not a picture are not rewritten, and the caller is told so FAILED
+ImageScrubberTest > an animated gif becomes its first frame, one still picture, without its comment FAILED
+ImageScrubberTest > a webp loses its exif FAILED
+ImageScrubberTest > a jpeg loses its location and is turned upright FAILED
+ImageScrubberTest > a big picture is cut to 2048 pixels on its long side FAILED
+ShareIntentsTest > a file address or one of radio's own providers is not shared, whoever sent it FAILED
+ShareIntentsTest > a share of only refused addresses is not a draft, and one with words keeps the words FAILED
+29 tests completed, 12 failed
+BUILD FAILED in 27s
+(skeleton: ImageScrubber.rewrite did nothing, reencodes() as in 2788157, share filter off; same tests pass on the real code, see PR comment)

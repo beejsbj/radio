@@ -21,6 +21,8 @@ import ast
 import asyncio
 import json
 import logging
+import re
+import secrets
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +35,7 @@ from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, Send
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 from . import contract, judge, voices
+from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -218,6 +221,11 @@ class CockpitAdapter(BasePlatformAdapter):
         history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
         self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
+        # What Burooj attaches to a message (T-223), beside the device keys, deleted after its retention period.
+        self.attachments = AttachmentStore(
+            Path(extra["upload_store"]) if extra.get("upload_store") else self.keys.path.parent / "uploads",
+            retention_days=int(extra.get("attachment_days") or RETENTION_DAYS))
+        self._purge_task: Optional[asyncio.Task] = None
         # Radio builds the updater offers (plugin/publish-app.sh fills it), beside the device keys.
         self.app_dir = Path(extra["app_dir"]) if extra.get("app_dir") else self.keys.path.parent / "app"
         # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
@@ -255,7 +263,8 @@ class CockpitAdapter(BasePlatformAdapter):
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
-                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, judge=self.judge)
+                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, attachments=self.attachments,
+                         judge=self.judge)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:
@@ -267,10 +276,27 @@ class CockpitAdapter(BasePlatformAdapter):
             self._web_runner = None
             return False
         logger.info("cockpit: contract %s listening on %s:%s", contract.CONTRACT_VERSION, self._host, self._port)
+        self._purge_task = asyncio.create_task(self._purge_uploads_forever())
         self._mark_connected()
         return True
 
+    PURGE_EVERY_SECONDS = 6 * 3600
+
+    async def _purge_uploads_forever(self) -> None:
+        """Deletes uploads past their retention period: once now, then every few hours."""
+        while True:
+            try:
+                await asyncio.to_thread(self.attachments.purge)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("cockpit: could not purge expired uploads", exc_info=True)
+            await asyncio.sleep(self.PURGE_EVERY_SECONDS)
+
     async def disconnect(self) -> None:
+        if self._purge_task is not None:
+            self._purge_task.cancel()
+            self._purge_task = None
         # Stop serving first, so no request is mid-way when the log closes (it finishes its queued writes).
         if self._web_runner is not None:
             await self._web_runner.cleanup()
@@ -349,7 +375,8 @@ class CockpitAdapter(BasePlatformAdapter):
         return await asyncio.to_thread(self._served_profiles)
 
     async def send_text(self, bot_id: str, text: str, client_message_id: str,
-                        kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:
+                        kind: str = contract.DEFAULT_MESSAGE_KIND,
+                        attachments: Optional[list[Stored]] = None) -> dict[str, Any]:
         bots = {b["id"]: b for b in await self.list_bots()}
         if bot_id not in bots:
             raise UnknownBot(bot_id)
@@ -377,6 +404,8 @@ class CockpitAdapter(BasePlatformAdapter):
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
         )
+        if attachments:
+            await self._attach(event, attachments)
         await self.handle_message(event)
         # handle_message returns once the gateway has taken the message (and started its turn in
         # the background), or having dropped it. Only a message it took is echoed and logged: a
@@ -384,13 +413,70 @@ class CockpitAdapter(BasePlatformAdapter):
         if getattr(event, "_gateway_accepted", False) is not True:
             logger.warning("cockpit: the gateway did not take a message for bot %s", bot_id)
             raise NotAccepted(bot_id)
-        self.hub.publish(bot_id, contract.MESSAGE_USER, {
+        echo: dict[str, Any] = {
             "message_id": client_message_id,
             "client_message_id": client_message_id,
             "text": text,
             "kind": kind,
-        })
-        return {"client_message_id": client_message_id, "message_id": client_message_id}
+        }
+        receipt = {"client_message_id": client_message_id, "message_id": client_message_id}
+        if attachments:
+            echo["attachments"] = receipt["attachments"] = [a.public() for a in attachments]
+        self.hub.publish(bot_id, contract.MESSAGE_USER, echo)
+        return receipt
+
+    # Attachments go to the bot the way Hermes Agent's other platforms hand it media (Telegram's
+    # photo and document handlers): each file is cached by the gateway's own media cache, and the event
+    # carries the cached paths, their types and the message type, so an image reaches the bot as an
+    # image its vision tools see, and a document as a file with a note saying where it is.
+    INLINE_TEXT_LIMIT = 100 * 1024
+
+    async def _attach(self, event: MessageEvent, attachments: list[Stored]) -> None:
+        from gateway.platforms.base import cache_media_bytes_async
+        urls: list[str] = []
+        types: list[str] = []
+        names: list[str] = []
+        inlined: list[Optional[bool]] = []
+        inlined_text: list[str] = []
+        any_image = False
+        for item in attachments:
+            data = await asyncio.to_thread(item.path.read_bytes)
+            try:
+                cached = await cache_media_bytes_async(data, filename=item.name, mime_type=item.type)
+            except Exception:
+                # No file name or content in the log: only that a file could not be cached.
+                logger.warning("cockpit: Hermes Agent could not cache an attachment", exc_info=False)
+                cached = None
+            if cached is None:
+                raise UnsupportedType("Hermes Agent could not read that file.")
+            text_like = item.type.startswith("text/") or item.type in ("application/json", "application/xml",
+                                                                      "application/yaml", "application/toml")
+            urls.append(cached.path)
+            # Hermes Agent's note to the bot ("its content is included below", "not inlined here, read
+            # it yourself") is written for text/* types, and it calls any other document a binary format.
+            # A JSON or YAML file is text, so the gateway is told so, and the note matches what the bot gets.
+            types.append("text/plain" if text_like and not cached.media_type.startswith("text/") else cached.media_type)
+            names.append(item.name)
+            any_image = any_image or cached.kind == "image"
+            # A small text file is also put into the message, as Telegram does, so the bot reads it
+            # without a tool call. It goes after Burooj's own words, so a leading /command still leads.
+            if text_like and item.size <= self.INLINE_TEXT_LIMIT:
+                display = re.sub(r"[^\w.\- ]", "_", item.name)
+                # The text is a file's, not Burooj's, so it is fenced. The closing line is random for each
+                # upload and named in the opening line, so a file can't end itself early and go on in his voice.
+                closing = f"[End of {display} #{secrets.token_hex(4)}]"
+                inlined_text.append(f'[Content of {display} (ends at the line "{closing}")]:\n'
+                                    f"{data.decode('utf-8', errors='replace').rstrip()}\n{closing}")
+                inlined.append(True)
+            else:
+                inlined.append(False)
+        event.media_urls = urls
+        event.media_types = types
+        event.media_filenames = names
+        event.media_text_inlined = inlined
+        event.message_type = MessageType.PHOTO if any_image else MessageType.DOCUMENT
+        if inlined_text:
+            event.text = "\n\n".join(part for part in [event.text, *inlined_text] if part)
 
     # Gateway -> contract events ----------------------------------------------------------------
 

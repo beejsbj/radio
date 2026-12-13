@@ -1,0 +1,8 @@
+b9b020f Merge origin/main into t-223-attachments
+cockpit resources: queued as rj-20261213-222020-7ef5b6 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-222020-7ef5b6.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-222020-7ef5b6
+........................................................................ [ 34%]
+........................................................................ [ 69%]
+..............................................................           [100%]
+206 passed in 16.57s
+cockpit resources: rj-20261213-222020-7ef5b6: completed (exit 0)

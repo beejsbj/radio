@@ -1,0 +1,25 @@
+
+    def test_a_form_padded_with_unknown_parts_is_refused_not_read_to_the_end(tmp_path):
+        parts = [_field("text", "hi")] + [_field(f"junk{i}", "x") for i in range(200)]
+        status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+>       assert status == 400 and body["error"]["code"] == "bad_request"
+E       assert (202 == 400)
+
+cockpit/tests/test_attachments.py:426: AssertionError
+_____ test_parts_that_are_ignored_still_count_against_the_size_of_the_body _____
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-289/test_parts_that_are_ignored_st0')
+
+    def test_parts_that_are_ignored_still_count_against_the_size_of_the_body(tmp_path):
+        parts = [_field("text", "hi")] + [_field(f"junk{i}", "x" * 500) for i in range(4)]
+        status, body, bridge = raw_post(tmp_path, raw_form(*parts), max_total_bytes=1200)
+>       assert status == 413 and body["error"]["code"] == "attachment_too_large"
+E       assert (202 == 413)
+
+cockpit/tests/test_attachments.py:433: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_attachments.py::test_a_malformed_part_header_is_a_plain_400_and_the_file_name_is_not_logged
+FAILED cockpit/tests/test_attachments.py::test_a_part_header_line_that_is_far_too_long_is_a_plain_400_too
+FAILED cockpit/tests/test_attachments.py::test_a_form_padded_with_unknown_parts_is_refused_not_read_to_the_end
+FAILED cockpit/tests/test_attachments.py::test_parts_that_are_ignored_still_count_against_the_size_of_the_body
+4 failed, 1 passed, 30 deselected in 0.29s

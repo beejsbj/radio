@@ -31,6 +31,8 @@ import androidx.lifecycle.withStateAtLeast
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.burooj.cockpitradio.attachments.ShareIntents
+import dev.burooj.cockpitradio.attachments.SharedContent
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.voice.VoiceEngine
@@ -53,6 +55,7 @@ import dev.burooj.cockpitradio.update.InstallConfirmations
 import dev.burooj.cockpitradio.update.UpdateState
 import dev.burooj.cockpitradio.update.Updates
 import dev.burooj.cockpitradio.ui.SetupScreen
+import dev.burooj.cockpitradio.ui.SharePickerScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,10 +65,14 @@ class MainActivity : ComponentActivity() {
     /** The bot a notification asked to open; read once by [Radio]. */
     private val requestedBot = mutableStateOf<String?>(null)
 
+    /** What Android's share menu handed Radio (T-223); read once by [Radio], which asks which bot it is for. */
+    private val sharedContent = mutableStateOf<SharedContent?>(null)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedBot.value = intent.getStringExtra(EXTRA_BOT)
+        ShareIntents.fromIntent(intent, packageName)?.let { sharedContent.value = it }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,6 +82,9 @@ class MainActivity : ComponentActivity() {
         // Ask the push service for Radio's address again and tell the backend afresh (disk and binder work).
         lifecycleScope.launch(Dispatchers.IO) { PushSetup.onAppStart(applicationContext) }
         requestedBot.value = intent?.getStringExtra(EXTRA_BOT)
+        // Only a fresh start takes the share: a rotation or recreation redelivers the same intent, and the
+        // share it carried was already handed on (or dismissed).
+        if (savedInstanceState == null) intent?.let { ShareIntents.fromIntent(it, packageName) }?.let { sharedContent.value = it }
         setContent {
             RadioTheme {
                 // The key drop and the keystore are disk and binder work, so they run off the main
@@ -88,7 +98,10 @@ class MainActivity : ComponentActivity() {
                 }
                 when (val keyed = hasKey) {
                     null -> Surface(Modifier.fillMaxSize()) {}
-                    else -> Radio(vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null })
+                    else -> Radio(
+                        vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null },
+                        sharedContent.value, onSharedContentHandled = { sharedContent.value = null },
+                    )
                 }
             }
         }
@@ -111,13 +124,28 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Radio(vault: DeviceKeyVault, hasKey: Boolean, requestedBot: String?, onRequestedBotHandled: () -> Unit) {
+private fun Radio(
+    vault: DeviceKeyVault,
+    hasKey: Boolean,
+    requestedBot: String?,
+    onRequestedBotHandled: () -> Unit,
+    sharedContent: SharedContent?,
+    onSharedContentHandled: () -> Unit,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     // The same store, backend and outbox the background worker uses (RadioGraph), so the two share one lease.
     val model: RadioViewModel = viewModel {
         val graph = RadioGraph.get(context)
-        RadioViewModel(graph.backend, graph.store, graph.outbox, graph.scheduler)
+        RadioViewModel(graph.backend, graph.store, graph.outbox, graph.scheduler, graph.stager, graph.images)
     }
+    // A share goes to the view model, which outlives a rotation, and the activity forgets it.
+    LaunchedEffect(sharedContent) {
+        if (sharedContent != null) {
+            model.offerShare(sharedContent)
+            onSharedContentHandled()
+        }
+    }
+    val pendingShare by model.pendingShare.collectAsStateWithLifecycle()
     DisposableEffect(model) {
         // When signal returns, deliver what was queued without waiting for the next retry.
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -187,6 +215,20 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean, requestedBot: String?,
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
             ?: Bot(callState.botId, callState.botName, null, null, null, false)
         CallScreen(running, bot)
+    } else if (pendingShare != null) {
+        // Something was shared to Radio: which bot is it for? (T-223)
+        val share = pendingShare!!
+        BackHandler { model.cancelShare() }
+        val bots by model.bots.collectAsStateWithLifecycle()
+        SharePickerScreen(
+            share, bots,
+            onPick = { bot ->
+                model.shareTo(bot.id)
+                showSetup = false
+                openBot = bot.id
+            },
+            onCancel = model::cancelShare,
+        )
     } else if (showSetup) {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()

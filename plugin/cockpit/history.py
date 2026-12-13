@@ -30,6 +30,7 @@ while the conversation continues, and it is what a client hands back as ``before
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sqlite3
 import uuid
@@ -56,11 +57,23 @@ CREATE TABLE IF NOT EXISTS messages (
     complete   INTEGER NOT NULL,
     created_at TEXT    NOT NULL,
     kind       TEXT    NOT NULL DEFAULT 'text',
+    attachments TEXT   NOT NULL DEFAULT '[]',
     UNIQUE (bot, message_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_position ON messages (bot, position);
 CREATE TABLE IF NOT EXISTS log_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+
+def _add_column(db: sqlite3.Connection, name: str, definition: str) -> None:
+    try:
+        db.execute(f"ALTER TABLE messages ADD COLUMN {name} {definition}")
+    except sqlite3.OperationalError as error:
+        # The check before it and the ALTER are two steps: another plugin process starting at the same
+        # moment can add the column between them (T-234). That outcome is the one we wanted; any
+        # other failure is a real one and still raises.
+        if "duplicate column name" not in str(error):
+            raise
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -69,14 +82,11 @@ def _migrate(db: sqlite3.Connection) -> None:
     two processes at once. Existing rows take the default, 'text': plain messages. Nothing is copied or dropped."""
     columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
     if "kind" not in columns:
-        try:
-            db.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
-        except sqlite3.OperationalError as error:
-            # The check above and the ALTER are two steps: another plugin process starting at the same
-            # moment can add the column between them (T-234). That outcome is the one we wanted; any
-            # other failure is a real one and still raises.
-            if "duplicate column name" not in str(error):
-                raise
+        _add_column(db, "kind", "TEXT NOT NULL DEFAULT 'text'")
+    # T-223: the attachments a user message carried, as the JSON the contract shows (id, name, type, size,
+    # sha256). Existing rows have none.
+    if "attachments" not in columns:
+        _add_column(db, "attachments", "TEXT NOT NULL DEFAULT '[]'")
 
 
 def _log_id(db: sqlite3.Connection, proposed: Optional[str]) -> str:
@@ -140,10 +150,11 @@ class MessageLog:
         if kind == contract.MESSAGE_USER:
             # The first echo wins: a duplicate echo changes nothing.
             self._db.execute(
-                "INSERT OR IGNORE INTO messages (bot, message_id, role, text, complete, created_at, kind) "
-                "VALUES (?, ?, 'user', ?, 1, ?, ?)",
+                "INSERT OR IGNORE INTO messages (bot, message_id, role, text, complete, created_at, kind, attachments) "
+                "VALUES (?, ?, 'user', ?, 1, ?, ?, ?)",
                 (bot, message_id, str(data.get("text", "")), event["at"],
-                 str(data.get("kind") or contract.DEFAULT_MESSAGE_KIND)))
+                 str(data.get("kind") or contract.DEFAULT_MESSAGE_KIND),
+                 json.dumps(data.get("attachments") or [], separators=(",", ":"))))
         elif kind in (contract.MESSAGE_DELTA, contract.MESSAGE_COMPLETED):
             complete = 1 if kind == contract.MESSAGE_COMPLETED else 0
             text = str(data.get("text", ""))
@@ -168,8 +179,8 @@ class MessageLog:
         ``before`` that fetches the page after them, or None when nothing older remains."""
         return await self._read(self._page, bot, before, limit)
 
-    async def user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, str]]:
-        """What Burooj sent under this id, as ``{"text", "kind"}``, or None if the bot never got one."""
+    async def user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, Any]]:
+        """What Burooj sent under this id, as ``{"text", "kind", "attachments"}``, or None if the bot never got one."""
         return await self._read(self._user_message, bot, client_message_id)
 
     async def _read(self, fn, *args):
@@ -178,7 +189,7 @@ class MessageLog:
     def _page(self, bot: str, before: Optional[int], limit: int) -> dict[str, Any]:
         limit = max(1, min(int(limit), MAX_PAGE))
         rows = self._db.execute(
-            "SELECT position, message_id, role, text, complete, created_at, kind FROM messages "
+            "SELECT position, message_id, role, text, complete, created_at, kind, attachments FROM messages "
             "WHERE bot = ? AND (? IS NULL OR position < ?) ORDER BY position DESC LIMIT ?",
             (bot, before, before, limit + 1)).fetchall()
         more = len(rows) > limit
@@ -194,15 +205,18 @@ class MessageLog:
             "created_at": created_at,
             # As the stream sends it: a text or voice_turn. A bot's message is always text.
             "kind": kind,
-        } for position, message_id, role, text, complete, created_at, kind in rows]
+            # T-223: what Burooj attached (a bot's message has none). Names only; the bytes are fetched
+            # from the attachments route while they are kept.
+            "attachments": json.loads(attachments),
+        } for position, message_id, role, text, complete, created_at, kind, attachments in rows]
         return {"log_id": self.log_id, "messages": messages,
                 "next_before": messages[0]["position"] if more and messages else None}
 
-    def _user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, str]]:
+    def _user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, Any]]:
         row = self._db.execute(
-            "SELECT text, kind FROM messages WHERE bot = ? AND message_id = ? AND role = 'user'",
+            "SELECT text, kind, attachments FROM messages WHERE bot = ? AND message_id = ? AND role = 'user'",
             (bot, client_message_id)).fetchone()
-        return {"text": row[0], "kind": row[1]} if row else None
+        return {"text": row[0], "kind": row[1], "attachments": json.loads(row[2])} if row else None
 
 
 def _report_failure(future: "Future[None]") -> None:

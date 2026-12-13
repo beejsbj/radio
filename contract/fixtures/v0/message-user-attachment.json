@@ -1,0 +1,22 @@
+{
+  "at": "2026-12-13T00:00:00.000Z",
+  "bot": "otto",
+  "data": {
+    "attachments": [
+      {
+        "id": "a_000000000001",
+        "name": "IMG_0042.jpg",
+        "sha256": "557c396d0ad4c75ccb2e710e63088e94ded8ed16c0f10fbf2a3a47c85b59a176",
+        "size": 51,
+        "type": "image/jpeg"
+      }
+    ],
+    "client_message_id": "c1",
+    "kind": "text",
+    "message_id": "c1",
+    "text": "what is this?"
+  },
+  "seq": 1,
+  "type": "message.user",
+  "v": 0
+}

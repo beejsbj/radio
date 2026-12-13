@@ -832,6 +832,43 @@ def test_two_starts_racing_to_migrate_an_old_database_neither_crashes(tmp_path):
     assert "kind" in columns and _row_count(path) == 1
 
 
+def test_two_starts_racing_to_add_the_attachments_column_neither_crashes(tmp_path):
+    """T-223 carries T-234's guard to its new column: a second process adds ``attachments`` between the first
+    start's column check and its ALTER, and the first start carries on."""
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")  # a T-232 database
+        old.execute("INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+                    "('otto', 'c1', 'user', 'hello', 1, '2026-12-13T08:00:00.000Z')")
+
+    real_connect = sqlite3.connect
+    rival_ran = []
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith("PRAGMA table_info") and not rival_ran:
+                rival_ran.append(True)
+                cursor = list(cursor.fetchall())  # the first start has now read "no attachments column"
+                with real_connect(str(path)) as rival:  # ... and the other process migrates first
+                    rival.execute("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
+                return iter(cursor)
+            return cursor
+
+    def connect(*args, **kwargs):
+        return real_connect(*args, factory=RacingConnection, **kwargs)
+
+    with mock.patch("cockpit.history.sqlite3.connect", connect):
+        log = MessageLog(path)  # must not raise sqlite3.OperationalError
+    log.close()
+
+    assert rival_ran, "the simulated rival never ran: the test is not exercising the race"
+    with sqlite3.connect(str(path)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    assert "attachments" in columns and _row_count(path) == 1
+
+
 def test_a_different_migration_error_is_not_swallowed(tmp_path):
     """Only "duplicate column name" is ignored; any other failure of the ALTER still surfaces."""
     from cockpit import history

@@ -1,0 +1,13 @@
+T-223 app-side switch-off checks (one behaviour disabled in the working tree, one test class run, then restored with git checkout).
+
+1. ConversationScreen composer: `enabled = text.isNotBlank() || draft.attachments.isNotEmpty()` -> `enabled = text.isNotBlank()`
+   AttachmentsScreenTest: 8 tests, 2 FAILED
+     - send is off for nothing, and on for a file alone or for words
+     - sending with only a file passes empty words on
+
+2. RadioViewModel.send: `store.queueSend(botId, trimmed, clientMessageId, attached)` -> `..., emptyList())`
+   RadioViewModelAttachmentTest: 11 tests, 2 FAILED
+     - a message may be only a file
+     - sending takes the draft's files with the message and empties the draft
+
+Both restored; the same classes pass on the committed tree (AttachmentsScreenTest 8/8, RadioViewModelAttachmentTest 11/11).

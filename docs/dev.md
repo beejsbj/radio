@@ -74,6 +74,21 @@ $lock plugin/restart-gateway.sh T-207 "load cockpit plugin"
 
 **A new bot needs a route.** Hermes Agent runs a message in a bot's profile only when `gateway.profile_routes` says so. `sync-routes.sh` writes one route per served profile (`cockpit-<bot>`). After adding a profile, run it again and restart the gateway. Until then, Radio gets `503 bot_not_routed` for that bot.
 
+## Attachments and the share menu (T-223)
+
+What it is and how it travels: `docs/contract/v0.md`, "Attachments". The pieces:
+
+- **Plugin:** `plugin/cockpit/attachments.py` (types, limits, the store), the multipart branch in `server.py`'s `post_message`, and `adapter.py`'s `_attach`, which hands the files to Hermes Agent's own media cache and sets the message event's `media_*` fields. Uploads are in `~/.hermes/plugin-data/cockpit/uploads/` (`extra.upload_store`, `extra.attachment_days`). A new install needs no setup: the folder is made on first use, and the purge starts with the gateway. The plugin's Hermes-backed tests (`test_attachments_hermes.py`) run only where Hermes Agent is importable, so run them on bjslab, as under "Plugin tests".
+- **App:** `attachments/` (the policy, the stager that copies the file and has `ImageScrubber` rewrite every still image, the share-intent parser), `store/ConversationStore.kt`'s `attachment` table, and the outbox, which sends the files with the message and deletes the phone's copy once the backend has the message. `RadioGraph` sweeps `files/outgoing` at startup for any file no queued message holds (older than an hour).
+- **Share target:** a share of text, a link, images or a PDF to Radio opens a bot picker (`SharePickerScreen`); `file://` addresses and addresses of Radio's own providers in a share are dropped (`ShareIntents`), because another app could use them to make Radio read its own files; the chosen bot's composer gets the text and files, and nothing is sent until Burooj taps send.
+- **Camera:** the "Camera" item uses `ACTION_IMAGE_CAPTURE` through a `FileProvider` into `cache/camera/`, so Radio asks for no camera permission.
+
+To try it by hand on the phone (only with Burooj's yes to drive it):
+
+1. Attach: in a conversation tap the paperclip, pick **Photo**, choose a picture; its preview shows above the composer with an × to remove it. Send. The photo shows in the conversation, and the bot's reply describes it.
+2. Share: in Chrome, **Share** a page, choose **Radio**, then a bot. The link is in that bot's composer; send it.
+3. Bad signal: turn on airplane mode, send a photo (the bubble says "Waiting for signal"), turn it off, and watch the message deliver once.
+
 ## Publishing the app build (T-235)
 
 After a merge to main is deployed, publish main's debug APK, so Radio's "Check for updates" finds it. On bjslab, in a checkout at the merge commit:

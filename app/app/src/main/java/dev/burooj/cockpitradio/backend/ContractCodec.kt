@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.backend
 import dev.burooj.cockpitradio.update.AppBuild
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -89,6 +90,7 @@ object ContractCodec {
                 createdAt = m.string("created_at") ?: "",
                 // T-232 adds it; a page from before then has none, and its messages are plain text.
                 kind = m.string("kind") ?: TEXT,
+                attachments = decodeAttachments(m["attachments"]),
             )
         }
         return HistoryPage(
@@ -99,6 +101,22 @@ object ContractCodec {
             logId = root.string("log_id"),
         )
     }
+
+    /** The `attachments` of a message (T-223): empty when the field is missing or a part of it is unreadable. */
+    fun decodeAttachments(element: JsonElement?): List<AttachmentInfo> =
+        (element as? JsonArray).orEmpty().mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            AttachmentInfo(
+                id = o.string("id") ?: return@mapNotNull null,
+                name = o.string("name") ?: "attachment",
+                type = o.string("type") ?: "application/octet-stream",
+                size = (o["size"] as? JsonPrimitive)?.longOrNull ?: 0L,
+            )
+        }
+
+    /** The receipt of a send, with the attachments the backend kept (T-223). */
+    fun decodeReceiptAttachments(body: String): List<AttachmentInfo> =
+        decodeAttachments(json.parseToJsonElement(body).jsonObject["attachments"])
 
     /** `GET /app/latest` (T-235). */
     fun decodeBuild(body: String): AppBuild {
@@ -157,6 +175,7 @@ object ContractCodec {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
                 kind = d.string("kind") ?: TEXT,
+                attachments = decodeAttachments(d["attachments"]),
             )
             "turn.started" -> ConversationEvent.TurnStarted(
                 seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"), at,

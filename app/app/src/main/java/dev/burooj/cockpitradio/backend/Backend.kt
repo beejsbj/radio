@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.Flow
  * spec's later needs arrive as further contract versions and land here as new members, in roughly
  * this order:
  *  - voice messages (transcript only);
- *  - attachment upload;
  *  - memory summaries; appending a call transcript without running a turn;
  *  - the live-voice credential, read tools, and feedback intake.
  * The judge's addressing question arrived with T-215 ([judgeAddressed]).
@@ -30,6 +29,20 @@ interface Backend {
      * saw the answer may retry safely. The same id with other text fails with [BackendException.Http] 409.
      */
     suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt
+
+    /**
+     * Hand [text] and [attachments] to [botId]'s conversation as one message (T-223), with the same
+     * [clientMessageId] rules as [sendText]: a repeat of the same id, text and files is answered as the
+     * first was and reaches the bot once. [text] may be empty when there is an attachment. A file the
+     * backend refuses for good (too large, a type it doesn't take) fails with [BackendException.Http]
+     * 413 or 415, which retrying won't fix.
+     */
+    suspend fun sendMessage(botId: String, text: String, clientMessageId: String, attachments: List<OutgoingAttachment>): SendReceipt =
+        if (attachments.isEmpty()) sendText(botId, text, clientMessageId)
+        else throw BackendException.Http(501, "This backend can't take attachments.")
+
+    /** The bytes of attachment [attachmentId] of [botId]'s conversation, or null when the backend no longer keeps it. */
+    suspend fun attachment(botId: String, attachmentId: String): ByteArray? = null
 
     /**
      * Hand one of Burooj's call turns to [botId] as a voice turn: the [transcript] recognised on
@@ -122,6 +135,8 @@ data class HistoryMessage(
     val createdAt: String,
     /** `text`, or `voice_turn` for one of Burooj's call turns. */
     val kind: String = ContractCodec.TEXT,
+    /** What Burooj attached (T-223); empty for a bot's message and for a message without any. */
+    val attachments: List<AttachmentInfo> = emptyList(),
 )
 
 /**

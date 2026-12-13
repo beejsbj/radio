@@ -1,0 +1,7 @@
+160af70 Merge origin/main into t-223-attachments
+cockpit resources: admitted locally as cockpit-job-rj-20261213-212005-63b7e8.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-212005-63b7e8
+........................................................................ [ 39%]
+........................................................................ [ 78%]
+........................................                                 [100%]
+184 passed in 17.18s
+cockpit resources: rj-20261213-212005-63b7e8: completed (exit 0)

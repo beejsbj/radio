@@ -1,0 +1,7 @@
+24e5347 T-223: docs and proof for the review round: what is stripped, the fence, singleTask device check
+cockpit resources: admitted locally as cockpit-job-rj-20261213-214834-d9d60f.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-214834-d9d60f
+........................................................................ [ 36%]
+........................................................................ [ 73%]
+...................................................                      [100%]
+195 passed in 17.42s
+cockpit resources: rj-20261213-214834-d9d60f: completed (exit 0)

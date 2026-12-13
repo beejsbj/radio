@@ -1,0 +1,17 @@
+{
+  "accepted": true,
+  "attachments": [
+    {
+      "id": "a_000000000001",
+      "name": "a.png",
+      "sha256": "3ddaeb268eab8d332bdf073e4b0223269c3a50fb9f78eb72824f6a0cab630862",
+      "size": 56,
+      "type": "image/png"
+    }
+  ],
+  "bot": "otto",
+  "client_message_id": "c1",
+  "duplicate": true,
+  "kind": "text",
+  "message_id": "c1"
+}

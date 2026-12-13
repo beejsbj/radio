@@ -5,6 +5,7 @@
   "log_id": "testlog00000",
   "messages": [
     {
+      "attachments": [],
       "client_message_id": "c1",
       "complete": true,
       "created_at": "2026-12-13T00:00:00.000Z",

@@ -1,0 +1,29 @@
+Note: switching to '6bf1dce7434808dd421021ed7963cb133613e677'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+cockpit resources: queued as rj-20261213-230547-bd5546 (local-small); nothing has started
+cockpit resources: waiting (position 1, 1 s): local slot held by rj-20261213-230522-a81130 (review-pr25-haiku-ba0c93e2, started 2026-12-13T23:05:24Z)
+cockpit resources: waiting (position 1, 16 s): local slot held by rj-20261213-230522-a81130 (review-pr25-haiku-ba0c93e2, started 2026-12-13T23:05:24Z)
+cockpit resources: waiting (position 1, 31 s): local slot held by rj-20261213-230522-a81130 (review-pr25-haiku-ba0c93e2, started 2026-12-13T23:05:24Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-230547-bd5546.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-230547-bd5546
+........................................................................ [ 28%]
+........................................................................ [ 56%]
+........................................................................ [ 84%]
+........................................                                 [100%]
+256 passed in 52.91s
+cockpit resources: rj-20261213-230547-bd5546: completed (exit 0)
+bjslab exit 0

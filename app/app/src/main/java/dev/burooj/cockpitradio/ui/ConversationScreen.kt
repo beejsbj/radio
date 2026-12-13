@@ -45,6 +45,15 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.UUID
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -69,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.R
+import dev.burooj.cockpitradio.attachments.AttachmentPolicy
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.CardChoice
 import dev.burooj.cockpitradio.conversation.Author
@@ -77,6 +87,7 @@ import dev.burooj.cockpitradio.conversation.Card
 import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.Delivery
+import dev.burooj.cockpitradio.conversation.Draft
 import dev.burooj.cockpitradio.conversation.MessageKind
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.store.Conversation
@@ -106,20 +117,55 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
         onStopOrDispose { model.close(botId) }
     }
 
-    ConversationContent(
-        bot = bot,
-        messages = conversation.messages,
-        stream = stream,
-        onSend = { model.send(botId, it) },
-        onAnswer = { cardId, choice -> model.answer(botId, cardId, choice) },
-        onRetry = { model.retry(botId, it) },
-        onCall = { onCall(bot) },
-        onBack = onBack,
-        onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
-        hasOlder = conversation.hasOlder,
-        loadingOlder = loadingOlder,
-        onLoadOlder = { model.loadOlder(botId) },
-    )
+    // What Burooj is attaching (T-223): the photo picker, the camera and the file picker hand back URIs, which
+    // the view model copies into Radio's storage at once.
+    val draft by remember(botId) { model.draft(botId) }.collectAsStateWithLifecycle(initialValue = Draft())
+    val context = LocalContext.current
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(AttachmentPolicy.MAX_COUNT),
+    ) { uris -> if (uris.isNotEmpty()) model.attach(botId, uris.map { it.toString() }) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) model.attach(botId, uris.map { it.toString() })
+    }
+    // The camera writes into Radio's cache through a FileProvider; the shot is copied into storage like any
+    // other file and the cache copy removed at once.
+    var shot by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val path = shot
+        shot = null
+        if (path != null) {
+            if (taken) model.attach(botId, listOf(Uri.fromFile(File(path)).toString()), deleteAfter = path)
+            else File(path).delete()
+        }
+    }
+
+    CompositionLocalProvider(LocalAttachmentImages provides { attachment -> model.images.load(botId, attachment) }) {
+        ConversationContent(
+            bot = bot,
+            messages = conversation.messages,
+            stream = stream,
+            onSend = { model.send(botId, it) },
+            onAnswer = { cardId, choice -> model.answer(botId, cardId, choice) },
+            onRetry = { model.retry(botId, it) },
+            onCall = { onCall(bot) },
+            onBack = onBack,
+            onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
+            hasOlder = conversation.hasOlder,
+            loadingOlder = loadingOlder,
+            onLoadOlder = { model.loadOlder(botId) },
+            draft = draft,
+            onPickPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onTakePhoto = {
+                val file = File(File(context.cacheDir, "camera").also { it.mkdirs() }, "${UUID.randomUUID()}.jpg")
+                shot = file.path
+                camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", file))
+            },
+            onPickFile = { filePicker.launch(arrayOf("application/pdf", "text/*", "image/*", "application/json", "application/xml")) },
+            onRemoveAttachment = { model.removeAttachment(botId, it) },
+            onDismissNotice = { model.dismissNotice(botId) },
+            onDraftTextTaken = { model.consumeDraftText(botId) },
+        )
+    }
 }
 
 /** The screen without its view model, so it can be drawn from fixtures (the screenshot proof). */
@@ -140,6 +186,13 @@ fun ConversationContent(
     hasOlder: Boolean = false,
     loadingOlder: Boolean = false,
     onLoadOlder: () -> Unit = {},
+    draft: Draft = Draft(),
+    onPickPhoto: () -> Unit = {},
+    onTakePhoto: () -> Unit = {},
+    onPickFile: () -> Unit = {},
+    onRemoveAttachment: (path: String) -> Unit = {},
+    onDismissNotice: () -> Unit = {},
+    onDraftTextTaken: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier,
@@ -190,7 +243,10 @@ fun ConversationContent(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Composer(bot, onSend = onSend)
+            Composer(
+                bot, draft, onSend = onSend, onPickPhoto = onPickPhoto, onTakePhoto = onTakePhoto, onPickFile = onPickFile,
+                onRemoveAttachment = onRemoveAttachment, onDismissNotice = onDismissNotice, onDraftTextTaken = onDraftTextTaken,
+            )
         }
     }
 }
@@ -333,7 +389,7 @@ private fun Item(
 @Composable
 private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(
+        if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 8.dp),
             color = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -341,6 +397,8 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
         ) {
             Text(message.text, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
         }
+        // What Burooj attached (T-223) goes with the message; a message of only a file has no bubble of words.
+        if (message.attachments.isNotEmpty()) AttachmentTiles(message.attachments, Modifier.padding(top = 6.dp))
         val note = when (message.delivery) {
             Delivery.Sending -> if (waitingForSignal) "Waiting for signal" else "Sending"
             Delivery.Failed -> message.problem?.let { "Not sent: $it · tap to try again" } ?: "Not sent · tap to try again"
@@ -604,36 +662,57 @@ private fun VoiceTurnBubble(message: ChatMessage) {
 }
 
 @Composable
-private fun Composer(bot: Bot, onSend: (String) -> Unit) {
+private fun Composer(
+    bot: Bot,
+    draft: Draft,
+    onSend: (String) -> Unit,
+    onPickPhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickFile: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onDismissNotice: () -> Unit,
+    onDraftTextTaken: () -> Unit,
+) {
     var text by rememberSaveable { mutableStateOf("") }
-    Surface(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(Modifier.padding(start = 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Message ${bot.name}…") },
-                maxLines = 5,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            IconButton(
-                onClick = {
-                    onSend(text)
-                    text = ""
-                },
-                enabled = text.isNotBlank(),
-            ) {
-                Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
+    // Words a share put in the composer (T-223): taken once, in front of anything Burooj had started typing.
+    LaunchedEffect(draft.prefill) {
+        draft.prefill?.let {
+            text = if (text.isBlank()) it else "$it\n$text"
+            onDraftTextTaken()
+        }
+    }
+    Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        DraftPreviews(draft.attachments, draft.notice, onRemove = onRemoveAttachment, onDismissNotice = onDismissNotice)
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(Modifier.padding(start = 2.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                AttachButton(onPickPhoto, onTakePhoto, onPickFile)
+                TextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Message ${bot.name}…") },
+                    maxLines = 5,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+                IconButton(
+                    onClick = {
+                        onSend(text)
+                        text = ""
+                    },
+                    enabled = text.isNotBlank() || draft.attachments.isNotEmpty(),
+                ) {
+                    Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
+                }
             }
         }
     }

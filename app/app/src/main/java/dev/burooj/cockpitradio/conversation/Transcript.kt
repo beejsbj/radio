@@ -62,6 +62,23 @@ data class Card(
     val answers: List<String> = emptyList(),
 )
 
+/**
+ * A file attached to a message (T-223). While the message is queued the phone holds it at [localPath];
+ * once the backend has the message that copy is deleted, and the conversation shows it from the backend
+ * by [remoteId] for as long as the backend keeps it.
+ */
+data class MessageAttachment(
+    val name: String,
+    val type: String,
+    val size: Long,
+    val remoteId: String? = null,
+    val localPath: String? = null,
+    /** Stable for this attachment of this message for as long as the app lives, whether it is a local file or the backend's. */
+    val key: String = "",
+) {
+    val isImage: Boolean get() = type.startsWith("image/")
+}
+
 data class ChatMessage(
     val id: String,
     val author: Author,
@@ -74,6 +91,8 @@ data class ChatMessage(
     val card: Card? = null,
     /** Why a message was not sent, in plain words, when the backend refused it for good. */
     val problem: String? = null,
+    /** What Burooj attached to this message (T-223). */
+    val attachments: List<MessageAttachment> = emptyList(),
 )
 
 /**

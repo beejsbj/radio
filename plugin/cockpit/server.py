@@ -9,13 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import warnings
 from typing import Any, Optional, Protocol
+from urllib.parse import quote
 
 from aiohttp import web
+from aiohttp.http_exceptions import HttpProcessingError
+from aiohttp.multipart import BadContentDispositionHeader, BadContentDispositionParam, BodyPartReader
 
 from pathlib import Path
 
 from . import appbuild, contract, judge as judging
+from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -70,9 +75,11 @@ class Bridge(Protocol):
     async def list_bots(self) -> list[dict[str, Any]]: ...
 
     async def send_text(self, bot_id: str, text: str, client_message_id: str,
-                        kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:
+                        kind: str = contract.DEFAULT_MESSAGE_KIND, **extra: Any) -> dict[str, Any]:
         """Hand ``text`` to the bot's conversation as a message of ``kind`` (one of
-        ``contract.MESSAGE_KINDS``). Raises UnknownBot. Returns the accepted message's ids;
+        ``contract.MESSAGE_KINDS``). A message with attachments (T-223) also passes
+        ``attachments=[Stored, ...]``, already kept on disk; the bridge hands them to the bot, echoes
+        their ``public()`` form in ``message.user`` and returns it as ``attachments``. Raises UnknownBot. Returns the accepted message's ids;
         everything the bot does next arrives on the event stream. Raises BotNotRouted or
         NotAccepted when the gateway did not take it. The message is recorded (and echoed on the
         stream) only once the gateway has taken it, so a failure here leaves nothing behind."""
@@ -115,11 +122,147 @@ _HTTP_ERROR_CODES = {
 }
 
 
+_FORM_FIELDS = ("text", "client_message_id", "kind")
+# A text field of a form is a few kilobytes at most (text is capped at 32,000 characters).
+_MAX_FIELD_BYTES = 4 * MAX_TEXT_LENGTH + 1024
+_SPARE_PARTS = 4
+
+
+# aiohttp warns about a bad Content-Disposition (an invalid RFC 2231 ``filename*``, a repeated parameter) and the
+# warning carries the raw header, file name included, to stderr: the gateway's journal. These two RuntimeWarnings
+# come from aiohttp's multipart parser and nothing else, so they are switched off for the process by filters as narrow
+# as that. (A request-scoped ``catch_warnings`` can't do it: it swaps process-wide state, and one held across an
+# ``await`` makes other requests wait, or restores that state in the wrong order.) A bad header is still refused:
+# ``_part_identity`` sees it, with a ``catch_warnings`` that has no ``await`` in it.
+_HEADER_WARNINGS = (BadContentDispositionParam, BadContentDispositionHeader)
+
+
+def silence_header_warnings() -> None:
+    """Installs the two filters. Safe to repeat (an identical filter is moved to the front, not added again), and
+    run again when an app is built, because anything that wraps code in ``catch_warnings`` (a test run, a library
+    importing us inside one) throws away a filter added meanwhile."""
+    for category in _HEADER_WARNINGS:
+        warnings.filterwarnings("ignore", category=category)
+
+
+silence_header_warnings()
+
+# How long one read of the form (a part's header, or up to 16 KB of a file) may take before the upload is dropped: a
+# phone that has left the network otherwise holds its request open until TCP gives up, hours later. 60 s tolerates a
+# link of a few hundred bytes a second.
+READ_IDLE_SECONDS = 60.0
+
+
+class RequestTimeout(UploadError):
+    status = 408
+    code = "request_timeout"
+
+
+def _warned(caught) -> bool:
+    return any(issubclass(w.category, _HEADER_WARNINGS) for w in caught)
+
+
+def _part_identity(part) -> tuple[Optional[str], Optional[str]]:
+    """The name and file name of a form part. Both reads are synchronous, so the ``catch_warnings`` that sees
+    aiohttp's warning here can't be interleaved with another request's; a part that warned is a malformed form."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        name, filename = getattr(part, "name", None), getattr(part, "filename", None)
+    if _warned(caught):
+        raise BadUpload("The attachment form is malformed.")
+    return name, filename
+
+
+async def _within(awaitable, idle: float):
+    """``awaitable``, unless the client says nothing for ``idle`` seconds."""
+    try:
+        return await asyncio.wait_for(awaitable, idle)
+    except asyncio.TimeoutError:
+        raise RequestTimeout("The upload stalled and was dropped; send it again.") from None
+
+
+async def _read_form(request: web.Request, store: AttachmentStore, idle: float = READ_IDLE_SECONDS) -> tuple[dict[str, Any], list[Upload]]:
+    """A message sent as ``multipart/form-data``: its text fields, and each ``attachment`` part. The
+    limits are enforced as the bytes arrive, so an oversized file is refused without being buffered.
+    Every byte of the body counts against the total, including the parts that are ignored, and so does
+    every part, so a form can't be padded out with unknown fields. No single read (a part header, or at most 16 KB of
+    a file) may take more than ``idle`` seconds: a client that stalls is dropped (408), one that is merely slow is not.
+
+    A form aiohttp can't parse (a malformed part header, such as a NUL in a file name) is answered 400
+    here, with nothing of the header in the answer or the log: the error handler would log its text."""
+    if request.content_length is not None and request.content_length > store.max_total_bytes + 1024 * 1024:
+        raise store.too_large()
+    try:
+        reader = await request.multipart()
+    except (ValueError, KeyError) as exc:
+        raise BadUpload("Body must be multipart/form-data.") from exc
+    fields: dict[str, Any] = {}
+    uploads: list[Upload] = []
+    total = 0
+    parts = 0
+    # Room for the files, the form's own fields, and a few the client may add; no more.
+    max_parts = store.max_count + len(_FORM_FIELDS) + _SPARE_PARTS
+    try:
+        part = await _within(reader.next(), idle)
+        while part is not None:
+            parts += 1
+            if parts > max_parts:
+                raise BadUpload("The form has too many parts.")
+            if not isinstance(part, BodyPartReader):
+                # A part that is itself multipart (nested forms): aiohttp hands back a reader for it, not a part.
+                raise BadUpload("The attachment form is malformed.")
+            name, filename = _part_identity(part)
+            if name == "attachment" and filename is not None:
+                if len(uploads) >= store.max_count:
+                    raise store.too_many()
+                data = bytearray()
+                while chunk := await _within(part.read_chunk(16384), idle):
+                    data += chunk
+                    total += len(chunk)
+                    if len(data) > store.max_bytes or total > store.max_total_bytes:
+                        raise store.too_large()
+                uploads.append(Upload(clean_name(filename), part.headers.get("Content-Type", ""), bytes(data)))
+            elif name in _FORM_FIELDS:
+                raw = bytearray()
+                while chunk := await _within(part.read_chunk(8192), idle):
+                    raw += chunk
+                    total += len(chunk)
+                    if total > store.max_total_bytes:
+                        raise store.too_large()
+                    if len(raw) > _MAX_FIELD_BYTES:
+                        raise BadUpload("A field of the form is too long.")
+                fields[name] = raw.decode("utf-8")
+            else:
+                # Not one of ours: read it only to count it, and throw it away.
+                while chunk := await _within(part.read_chunk(16384), idle):
+                    total += len(chunk)
+                    if total > store.max_total_bytes:
+                        raise store.too_large()
+            part = await _within(reader.next(), idle)
+    except UnicodeDecodeError as exc:
+        raise BadUpload("Text must be UTF-8.") from exc
+    except (HttpProcessingError, ValueError, LookupError):
+        # aiohttp's own parse errors. A part header it can't parse (an invalid or over-long one, too many headers) is an
+        # HttpProcessingError or a ValueError; an extended file name in an encoding Python doesn't know is a LookupError,
+        # and an empty one an IndexError (a LookupError too). Their text can hold the header, file name included, so it is
+        # dropped here rather than reaching a log.
+        raise BadUpload("The attachment form is malformed.") from None
+    except RuntimeError as exc:
+        # Only the one aiohttp raises for a first part named ``_charset_`` with a value too long to be an encoding name.
+        # Any other RuntimeError is not a bad form but a bug, and surfaces as one.
+        if "Invalid default charset" not in str(exc):
+            raise
+        raise BadUpload("The attachment form is malformed.") from None
+    return fields, uploads
+
+
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
-               heartbeat_seconds: float = HEARTBEAT_SECONDS, push: Optional[PushRegistry] = None,
+               heartbeat_seconds: float = HEARTBEAT_SECONDS, read_idle_seconds: float = READ_IDLE_SECONDS,
+               push: Optional[PushRegistry] = None,
                ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None,
-               judge: Optional[judging.JudgeChain] = None) -> web.Application:
+               attachments=None, judge: Optional[judging.JudgeChain] = None) -> web.Application:
     """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none.
+    ``attachments`` keeps what Burooj attaches to a message (attachments.py); None takes none.
     ``judge`` is the judge chain (T-215); None, or a chain that is off, answers ``no_judge``."""
     @web.middleware
     async def errors(request: web.Request, handler):
@@ -148,6 +291,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         request[DEVICE_KEY] = device
         return await handler(request)
 
+    silence_header_warnings()
     app = web.Application(middlewares=[errors, auth])
     base = contract.BASE_PATH
     # (bot, client_message_id) -> (text, done), for sends being handled right now: from the moment a
@@ -156,7 +300,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     # message. A second copy that arrives meanwhile waits for the first to finish, then claims the
     # key itself and looks at the log: the row is there if the first was accepted, and if it wasn't,
     # the second tries for itself.
-    in_flight: dict[tuple[str, str], tuple[str, "asyncio.Future[None]"]] = {}
+    in_flight: dict[tuple[str, str], tuple[tuple[str, tuple[str, ...]], "asyncio.Future[None]"]] = {}
 
     def _conflict() -> web.Response:
         return _json(contract.error_body(
@@ -185,14 +329,28 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
 
     async def post_message(request: web.Request) -> web.Response:
         bot_id = request.match_info["bot"]
-        try:
-            body = await request.json()
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
-        if not isinstance(body, dict):
-            return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
-        text = body.get("text")
-        if not isinstance(text, str) or not text.strip():
+        uploads: list[Upload] = []
+        types: list[str] = []
+        if request.content_type == "multipart/form-data":
+            # A message with attachments (T-223): the same fields as the JSON body, as form parts, and
+            # each file as an ``attachment`` part.
+            if attachments is None:
+                return _json(contract.error_body("not_found", "This backend does not take attachments."), 404)
+            try:
+                body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                types = await asyncio.to_thread(attachments.check, uploads)
+            except UploadError as exc:
+                return _json(contract.error_body(exc.code, exc.message), exc.status)
+            body = {k: v for k, v in body.items() if v != ""}
+        else:
+            try:
+                body = await request.json()
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
+            if not isinstance(body, dict):
+                return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
+        text = body.get("text", "" if uploads else None)
+        if not isinstance(text, str) or not (text.strip() or uploads):
             return _json(contract.error_body("bad_request", "text must be a non-empty string."), 400)
         if len(text) > MAX_TEXT_LENGTH:
             return _json(contract.error_body("too_long", f"text is over {MAX_TEXT_LENGTH} characters."), 413)
@@ -208,7 +366,11 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         if kind not in contract.MESSAGE_KINDS:
             return _json(contract.error_body(
                 "bad_request", f"kind must be one of {', '.join(contract.MESSAGE_KINDS)}."), 400)
+        if uploads and kind != contract.DEFAULT_MESSAGE_KIND:
+            return _json(contract.error_body("bad_request", "Only a text message can carry attachments."), 400)
         key = (bot_id, client_message_id)
+        # What makes two copies "the same message": the text and the bytes of each file, in order.
+        signature = (text, tuple(u.sha256 for u in uploads))
         # client_message_id is the idempotency key: a retry of a message the bot already has is
         # answered like the original and not sent again (Hermes Agent's runs API does the same with
         # Idempotency-Key). The same key with other text is a mistake worth saying.
@@ -218,22 +380,29 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         # read or the bridge is working. A copy that finds the slot taken waits for its holder, then
         # looks again, so of several waiters woken by a failed first attempt exactly one claims the slot.
         while (entry := in_flight.get(key)) is not None:
-            first_text, finished = entry
-            if first_text != text:
+            first_signature, finished = entry
+            if first_signature != signature:
                 return _conflict()
             await asyncio.wait({finished})
         done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        in_flight[key] = (text, done)
+        in_flight[key] = (signature, done)
+        stored: list[Stored] = []
+        accepted: Optional[dict[str, Any]] = None
         try:
             if supplied_key:
                 earlier = await hub.log.user_message(bot_id, client_message_id)
                 if earlier is not None:
-                    if earlier["text"] != text:
+                    if earlier["text"] != text or tuple(a.get("sha256") for a in earlier["attachments"]) != signature[1]:
                         return _conflict()
                     # The duplicate answers as the original was accepted, kind included: the retry's kind is not used.
                     return _json({"accepted": True, "bot": bot_id, "kind": earlier["kind"], "duplicate": True,
-                                  "client_message_id": client_message_id, "message_id": client_message_id}, 202)
-            accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
+                                  "client_message_id": client_message_id, "message_id": client_message_id,
+                                  **({"attachments": earlier["attachments"]} if earlier["attachments"] else {})}, 202)
+            if uploads:
+                stored = await asyncio.to_thread(attachments.save, bot_id, uploads, types)
+                accepted = await bridge.send_text(bot_id, text, client_message_id, kind, attachments=stored)
+            else:
+                accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
         except UnknownBot:
             return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
         except BotNotRouted:
@@ -242,7 +411,13 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         except NotAccepted:
             return _json(contract.error_body(
                 "not_accepted", "The gateway did not take the message; send it again."), 503)
+        except UploadError as exc:
+            # The backend took the files but the bot's side refused one (the adapter's check).
+            return _json(contract.error_body(exc.code, exc.message), exc.status)
         finally:
+            if stored and accepted is None:
+                # Never delivered, so nothing may be kept of it.
+                await asyncio.shield(asyncio.to_thread(attachments.discard, stored))
             in_flight.pop(key, None)
             done.set_result(None)
         return _json({"accepted": True, "bot": bot_id, "kind": kind, **accepted}, 202)
@@ -278,6 +453,22 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             return _no_build()
         return web.FileResponse(found[1], headers={"Content-Type": APK_MIME,
                                                    "X-Cockpit-Apk-Sha256": found[0]["sha256"]})
+
+    async def attachment(request: web.Request) -> web.StreamResponse:
+        """The bytes of an attachment, to the device that may read this bot's conversation."""
+        found = None
+        if attachments is not None:
+            found = await asyncio.to_thread(attachments.find, request.match_info["bot"], request.match_info["attachment"])
+        if found is None:
+            return _json(contract.error_body("not_found", "That attachment isn't kept here (any more)."), 404)
+        path, note = found
+        name = str(note.get("name") or "attachment")
+        return web.FileResponse(path, headers={
+            "Content-Type": str(note.get("type") or "application/octet-stream"),
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
 
     async def events(request: web.Request) -> web.StreamResponse:
         bot_id = request.match_info["bot"]
@@ -440,6 +631,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_post(f"{base}/bots/{{bot}}/approvals/{{card}}", answer_approval)
     app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
     app.router.add_get(f"{base}/bots/{{bot}}/face", face)
+    app.router.add_get(f"{base}/bots/{{bot}}/attachments/{{attachment}}", attachment)
     app.router.add_get(f"{base}/app/latest", app_latest)
     app.router.add_get(f"{base}/app/apk", app_apk)
     return app

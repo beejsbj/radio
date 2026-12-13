@@ -1,0 +1,443 @@
+......FFFFFFFFF                                                          [100%]
+=================================== FAILURES ===================================
+_ test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an extended file name in an unknown encoding-first] _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_bad_content_disposition6')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c73d150>
+capfd = <_pytest.capture.CaptureFixture object at 0x10c73f610>
+what = 'an extended file name in an unknown encoding', where = 'first'
+
+    @pytest.mark.parametrize("where", ["first", "later"])
+    @pytest.mark.parametrize("what", list(BAD_DISPOSITIONS))
+    def test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out(tmp_path, caplog, capfd, what, where):
+        """aiohttp warns, with the raw header, about a bad Content-Disposition. A warning goes to stderr, which is
+        the gateway's journal, so none may escape; the form is refused like any malformed one."""
+        import warnings
+        caplog.set_level(logging.DEBUG)
+        bad = BAD_DISPOSITIONS[what] + b"\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker"
+        parts = [bad, _field("text", "hi")] if where == "first" else [_field("text", "hi"), bad]
+        with warnings.catch_warnings(record=True) as escaped:
+            status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+        assert not [str(w.message) for w in escaped if "SECRET" in str(w.message)], "a warning carried the file name out"
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:450: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 206, in _read_form
+    part = await _within(reader.next(), idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 179, in _within
+    return await asyncio.wait_for(awaitable, idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/asyncio/tasks.py", line 489, in wait_for
+    return fut.result()
+           ^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 744, in next
+    _, params = parse_content_disposition(part.headers.get(CONTENT_DISPOSITION))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 148, in parse_content_disposition
+    value = unquote(value, encoding, "strict")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/urllib/parse.py", line 698, in unquote
+    append(unquote_to_bytes(bits[i]).decode(encoding, errors))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LookupError: unknown encoding: bogus-SECRET
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+_ test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an extended file name in an unknown encoding-later] _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_bad_content_disposition7')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c74e710>
+capfd = <_pytest.capture.CaptureFixture object at 0x10c74f590>
+what = 'an extended file name in an unknown encoding', where = 'later'
+
+    @pytest.mark.parametrize("where", ["first", "later"])
+    @pytest.mark.parametrize("what", list(BAD_DISPOSITIONS))
+    def test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out(tmp_path, caplog, capfd, what, where):
+        """aiohttp warns, with the raw header, about a bad Content-Disposition. A warning goes to stderr, which is
+        the gateway's journal, so none may escape; the form is refused like any malformed one."""
+        import warnings
+        caplog.set_level(logging.DEBUG)
+        bad = BAD_DISPOSITIONS[what] + b"\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker"
+        parts = [bad, _field("text", "hi")] if where == "first" else [_field("text", "hi"), bad]
+        with warnings.catch_warnings(record=True) as escaped:
+            status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+        assert not [str(w.message) for w in escaped if "SECRET" in str(w.message)], "a warning carried the file name out"
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:450: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 238, in _read_form
+    part = await _within(reader.next(), idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 179, in _within
+    return await asyncio.wait_for(awaitable, idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/asyncio/tasks.py", line 489, in wait_for
+    return fut.result()
+           ^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 744, in next
+    _, params = parse_content_disposition(part.headers.get(CONTENT_DISPOSITION))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 148, in parse_content_disposition
+    value = unquote(value, encoding, "strict")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/urllib/parse.py", line 698, in unquote
+    append(unquote_to_bytes(bits[i]).decode(encoding, errors))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LookupError: unknown encoding: bogus-SECRET
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+_ test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty file name-first] _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_bad_content_disposition8')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c797590>
+capfd = <_pytest.capture.CaptureFixture object at 0x10c797fd0>
+what = 'an empty file name', where = 'first'
+
+    @pytest.mark.parametrize("where", ["first", "later"])
+    @pytest.mark.parametrize("what", list(BAD_DISPOSITIONS))
+    def test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out(tmp_path, caplog, capfd, what, where):
+        """aiohttp warns, with the raw header, about a bad Content-Disposition. A warning goes to stderr, which is
+        the gateway's journal, so none may escape; the form is refused like any malformed one."""
+        import warnings
+        caplog.set_level(logging.DEBUG)
+        bad = BAD_DISPOSITIONS[what] + b"\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker"
+        parts = [bad, _field("text", "hi")] if where == "first" else [_field("text", "hi"), bad]
+        with warnings.catch_warnings(record=True) as escaped:
+            status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+        assert not [str(w.message) for w in escaped if "SECRET" in str(w.message)], "a warning carried the file name out"
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:450: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 206, in _read_form
+    part = await _within(reader.next(), idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 179, in _within
+    return await asyncio.wait_for(awaitable, idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/asyncio/tasks.py", line 489, in wait_for
+    return fut.result()
+           ^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 744, in next
+    _, params = parse_content_disposition(part.headers.get(CONTENT_DISPOSITION))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 155, in parse_content_disposition
+    if is_quoted(value):
+       ^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 82, in is_quoted
+    return string[0] == string[-1] == '"'
+           ~~~~~~^^^
+IndexError: string index out of range
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+_ test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty file name-later] _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_bad_content_disposition9')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c858c50>
+capfd = <_pytest.capture.CaptureFixture object at 0x10c858950>
+what = 'an empty file name', where = 'later'
+
+    @pytest.mark.parametrize("where", ["first", "later"])
+    @pytest.mark.parametrize("what", list(BAD_DISPOSITIONS))
+    def test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out(tmp_path, caplog, capfd, what, where):
+        """aiohttp warns, with the raw header, about a bad Content-Disposition. A warning goes to stderr, which is
+        the gateway's journal, so none may escape; the form is refused like any malformed one."""
+        import warnings
+        caplog.set_level(logging.DEBUG)
+        bad = BAD_DISPOSITIONS[what] + b"\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker"
+        parts = [bad, _field("text", "hi")] if where == "first" else [_field("text", "hi"), bad]
+        with warnings.catch_warnings(record=True) as escaped:
+            status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+        assert not [str(w.message) for w in escaped if "SECRET" in str(w.message)], "a warning carried the file name out"
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:450: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 238, in _read_form
+    part = await _within(reader.next(), idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 179, in _within
+    return await asyncio.wait_for(awaitable, idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/asyncio/tasks.py", line 489, in wait_for
+    return fut.result()
+           ^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 744, in next
+    _, params = parse_content_disposition(part.headers.get(CONTENT_DISPOSITION))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 155, in parse_content_disposition
+    if is_quoted(value):
+       ^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 82, in is_quoted
+    return string[0] == string[-1] == '"'
+           ~~~~~~^^^
+IndexError: string index out of range
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+_ test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty continuation file name-first] _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_bad_content_disposition10')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c804410>
+capfd = <_pytest.capture.CaptureFixture object at 0x10c804090>
+what = 'an empty continuation file name', where = 'first'
+
+    @pytest.mark.parametrize("where", ["first", "later"])
+    @pytest.mark.parametrize("what", list(BAD_DISPOSITIONS))
+    def test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out(tmp_path, caplog, capfd, what, where):
+        """aiohttp warns, with the raw header, about a bad Content-Disposition. A warning goes to stderr, which is
+        the gateway's journal, so none may escape; the form is refused like any malformed one."""
+        import warnings
+        caplog.set_level(logging.DEBUG)
+        bad = BAD_DISPOSITIONS[what] + b"\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker"
+        parts = [bad, _field("text", "hi")] if where == "first" else [_field("text", "hi"), bad]
+        with warnings.catch_warnings(record=True) as escaped:
+            status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+        assert not [str(w.message) for w in escaped if "SECRET" in str(w.message)], "a warning carried the file name out"
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:450: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 206, in _read_form
+    part = await _within(reader.next(), idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 179, in _within
+    return await asyncio.wait_for(awaitable, idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/asyncio/tasks.py", line 489, in wait_for
+    return fut.result()
+           ^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 744, in next
+    _, params = parse_content_disposition(part.headers.get(CONTENT_DISPOSITION))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 133, in parse_content_disposition
+    if is_quoted(value):
+       ^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 82, in is_quoted
+    return string[0] == string[-1] == '"'
+           ~~~~~~^^^
+IndexError: string index out of range
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+_ test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty continuation file name-later] _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_bad_content_disposition11')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c90c650>
+capfd = <_pytest.capture.CaptureFixture object at 0x10c90c550>
+what = 'an empty continuation file name', where = 'later'
+
+    @pytest.mark.parametrize("where", ["first", "later"])
+    @pytest.mark.parametrize("what", list(BAD_DISPOSITIONS))
+    def test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out(tmp_path, caplog, capfd, what, where):
+        """aiohttp warns, with the raw header, about a bad Content-Disposition. A warning goes to stderr, which is
+        the gateway's journal, so none may escape; the form is refused like any malformed one."""
+        import warnings
+        caplog.set_level(logging.DEBUG)
+        bad = BAD_DISPOSITIONS[what] + b"\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker"
+        parts = [bad, _field("text", "hi")] if where == "first" else [_field("text", "hi"), bad]
+        with warnings.catch_warnings(record=True) as escaped:
+            status, body, bridge = raw_post(tmp_path, raw_form(*parts))
+        assert not [str(w.message) for w in escaped if "SECRET" in str(w.message)], "a warning carried the file name out"
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:450: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 238, in _read_form
+    part = await _within(reader.next(), idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 179, in _within
+    return await asyncio.wait_for(awaitable, idle)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.local/share/uv/python/cpython-3.11-macos-aarch64-none/lib/python3.11/asyncio/tasks.py", line 489, in wait_for
+    return fut.result()
+           ^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 744, in next
+    _, params = parse_content_disposition(part.headers.get(CONTENT_DISPOSITION))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 133, in parse_content_disposition
+    if is_quoted(value):
+       ^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.hermes/hermes-agent/venv/lib/python3.11/site-packages/aiohttp/multipart.py", line 82, in is_quoted
+    return string[0] == string[-1] == '"'
+           ~~~~~~^^^
+IndexError: string index out of range
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+___________ test_a_nested_multipart_part_is_a_plain_400_not_a_crash ____________
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_a_nested_multipart_part_i0')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c9b0610>
+
+    def test_a_nested_multipart_part_is_a_plain_400_not_a_crash(tmp_path, caplog):
+        caplog.set_level(logging.DEBUG)
+        nested = (b'Content-Type: multipart/mixed; boundary=inner\r\nContent-Disposition: form-data; name="attachment"\r\n\r\n'
+                  b"--inner\r\nContent-Type: text/plain\r\n\r\nprivate-body-marker\r\n--inner--")
+        status, body, bridge = raw_post(tmp_path, raw_form(_field("text", "hi"), nested))
+>       assert status == 400 and body["error"] == {"code": "bad_request", "message": "The attachment form is malformed."}
+E       assert (500 == 400)
+
+cockpit/tests/test_attachments.py:461: AssertionError
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:54 Using selector: KqueueSelector
+ERROR    cockpit.server:server.py:270 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 261, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 281, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 329, in post_message
+    body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-f379dc53-86ae6924134661ab/plugin/cockpit/server.py", line 234, in _read_form
+    while chunk := await _within(part.read_chunk(16384), idle):
+                                 ^^^^^^^^^^^^^^^
+AttributeError: 'MultipartReader' object has no attribute 'read_chunk'
+INFO     aiohttp.access:web_log.py:229 127.0.0.1 [13/Dec/2026:18:04:34 -0500] "POST /cockpit/v0/bots/otto/messages HTTP/1.1" 500 262 "-" "Python/3.11 aiohttp/3.14.1"
+____ test_an_unexpected_runtime_error_is_not_dressed_up_as_a_malformed_form ____
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_an_unexpected_runtime_err0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10c8f2fd0>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x10c8f1cd0>
+
+    def test_an_unexpected_runtime_error_is_not_dressed_up_as_a_malformed_form(tmp_path, monkeypatch, caplog):
+        """Only aiohttp's "Invalid default charset" is a bad form; any other RuntimeError is a bug and answers as one."""
+        from cockpit import server
+    
+        def boom(_part):
+            raise RuntimeError("something-else-entirely")
+    
+        monkeypatch.setattr(server, "_part_identity", boom)
+        status, body, _bridge = raw_post(tmp_path, raw_form(_field("text", "hi")))
+>       assert status == 500 and body["error"]["code"] == "internal_error"
+E       assert (400 == 500)
+
+cockpit/tests/test_attachments.py:475: AssertionError
+_ test_no_aiohttp_warning_about_a_header_reaches_stderr_even_with_every_warning_switched_on _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-429/test_no_aiohttp_warning_about_0')
+
+    def test_no_aiohttp_warning_about_a_header_reaches_stderr_even_with_every_warning_switched_on(tmp_path):
+        """The real guard for the file name in aiohttp's warnings: a whole process run with ``-W always``, which
+        prints every warning that no filter of the plugin's own turns off, answering the bad forms. stderr is the
+        gateway's journal."""
+        import subprocess
+        import sys
+        script = (
+            "import pathlib, sys, tempfile\n"
+            "from cockpit.tests import test_attachments as t\n"
+            "for what, bad in t.BAD_DISPOSITIONS.items():\n"
+            "    raw = bad + b'\\r\\nContent-Type: text/plain\\r\\n\\r\\nprivate-body-marker'\n"
+            "    for parts in ([raw, t._field('text', 'hi')], [t._field('text', 'hi'), raw]):\n"
+            "        status, body, _ = t.raw_post(pathlib.Path(tempfile.mkdtemp()), t.raw_form(*parts))\n"
+            "        print(status, body['error']['message'])\n"
+        )
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        done = subprocess.run([sys.executable, "-W", "always", "-c", script], capture_output=True, text=True, env=env,
+                              cwd=str(Path(__file__).resolve().parents[2]), timeout=60)
+        assert done.returncode == 0, done.stderr
+>       assert done.stdout.count("400 The attachment form is malformed.") == 2 * len(BAD_DISPOSITIONS), done.stdout
+E       AssertionError: 400 The attachment form is malformed.
+E         400 The attachment form is malformed.
+E         400 The attachment form is malformed.
+E         400 The attachment form is malformed.
+E         400 The attachment form is malformed.
+E         400 The attachment form is malformed.
+E         500 The backend failed; see its log.
+E         500 The backend failed; see its log.
+E         500 The backend failed; see its log.
+E         500 The backend failed; see its log.
+E         500 The backend failed; see its log.
+E         500 The backend failed; see its log.
+E         
+E       assert 6 == (2 * 6)
+E        +  where 6 = <built-in method count of str object at 0x10c6a2c30>('400 The attachment form is malformed.')
+E        +    where <built-in method count of str object at 0x10c6a2c30> = '400 The attachment form is malformed.\n400 The attachment form is malformed.\n400 The attachment form is malformed.\n...g.\n500 The backend failed; see its log.\n500 The backend failed; see its log.\n500 The backend failed; see its log.\n'.count
+E        +      where '400 The attachment form is malformed.\n400 The attachment form is malformed.\n400 The attachment form is malformed.\n...g.\n500 The backend failed; see its log.\n500 The backend failed; see its log.\n500 The backend failed; see its log.\n' = CompletedProcess(args=['/Users/burooj/.hermes/hermes-agent/venv/bin/python', '-W', 'always', '-c', "import pathlib, sy...is_quoted\n    return string[0] == string[-1] == \'"\'\n           ~~~~~~^^^\nIndexError: string index out of range\n').stdout
+E        +  and   6 = len({'a parameter that is not a token': b'Content-Disposition: form-data; name="attachment"; fi lename="SECRET.txt"', 'a r..."attachment"; filename*0=', 'an empty file name': b'Content-Disposition: form-data; name="attachment"; filename=', ...})
+
+cockpit/tests/test_attachments.py:498: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an extended file name in an unknown encoding-first]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an extended file name in an unknown encoding-later]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty file name-first]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty file name-later]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty continuation file name-first]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an empty continuation file name-later]
+FAILED cockpit/tests/test_attachments.py::test_a_nested_multipart_part_is_a_plain_400_not_a_crash
+FAILED cockpit/tests/test_attachments.py::test_an_unexpected_runtime_error_is_not_dressed_up_as_a_malformed_form
+FAILED cockpit/tests/test_attachments.py::test_no_aiohttp_warning_about_a_header_reaches_stderr_even_with_every_warning_switched_on

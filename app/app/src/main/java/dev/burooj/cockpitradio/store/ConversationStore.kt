@@ -1,6 +1,9 @@
 package dev.burooj.cockpitradio.store
 
+import dev.burooj.cockpitradio.attachments.StagedAttachment
+import dev.burooj.cockpitradio.backend.AttachmentInfo
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.backend.OutgoingAttachment
 import dev.burooj.cockpitradio.backend.CardChoice
 import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
@@ -12,6 +15,7 @@ import dev.burooj.cockpitradio.conversation.Card
 import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.Delivery
+import dev.burooj.cockpitradio.conversation.MessageAttachment
 import dev.burooj.cockpitradio.conversation.MessageKind
 import dev.burooj.cockpitradio.conversation.Transcript
 import kotlinx.coroutines.channels.BufferOverflow
@@ -34,6 +38,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -42,7 +47,14 @@ import java.time.format.DateTimeFormatter
 data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false)
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
-data class PendingSend(val botId: String, val id: String, val text: String)
+data class PendingSend(
+    val botId: String,
+    val id: String,
+    val text: String,
+    val attachments: List<OutgoingAttachment> = emptyList(),
+    /** True when a file this message was queued with is no longer on the phone, so it can never be delivered whole. */
+    val missingAttachment: Boolean = false,
+)
 
 /**
  * A tap on a card that the backend hasn't taken yet: [answer] to the approval (or question) [id], or
@@ -129,6 +141,21 @@ class ConversationStore private constructor(
                 answer     TEXT,                       -- the choice Burooj (or another client) gave a card
                 answer_state TEXT,                     -- a card: null while open, then 'sending', 'sent', 'closed' or 'refused'
                 PRIMARY KEY (bot, id)
+            )""",
+        )
+        // What Burooj attached to a message (T-223). `path` is the phone's copy, kept only while the backend
+        // hasn't the message; `remote_id` is the backend's name for it, once its echo or a history page says.
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS attachment (
+                bot        TEXT    NOT NULL,
+                message_id TEXT    NOT NULL,
+                idx        INTEGER NOT NULL,           -- the order they were attached in
+                name       TEXT    NOT NULL,
+                type       TEXT    NOT NULL,
+                size       INTEGER NOT NULL,
+                path       TEXT,
+                remote_id  TEXT,
+                PRIMARY KEY (bot, message_id, idx)
             )""",
         )
         db.execute(
@@ -225,6 +252,7 @@ class ConversationStore private constructor(
                         COALESCE(position, 9223372036854775807), rowid""",
             botId,
         )
+        val attachments = loadAttachments(botId)
         val messages = rows.map { row ->
             ChatMessage(
                 id = row["id"] as String,
@@ -249,30 +277,74 @@ class ConversationStore private constructor(
                 },
                 card = (row["card"] as String?)?.let { decodeCard(it, row["answer"] as String?, row["answer_state"] as String?) },
                 problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
+                attachments = attachments[row["id"] as String].orEmpty(),
             )
         }
         val state = readState(botId)
         Conversation(messages, hasOlder = state.watermark != null && !state.atStart)
     }
 
+    private fun loadAttachments(botId: String): Map<String, List<MessageAttachment>> =
+        db.query("SELECT message_id, idx, name, type, size, path, remote_id FROM attachment WHERE bot = ? ORDER BY message_id, idx", botId)
+            .groupBy({ it["message_id"] as String }) {
+                MessageAttachment(
+                    name = it["name"] as String, type = it["type"] as String, size = it["size"] as Long,
+                    remoteId = it["remote_id"] as String?, localPath = it["path"] as String?,
+                    key = "$botId/${it["message_id"]}/${it["idx"]}",
+                )
+            }
+
     private suspend fun <T> write(body: () -> T): T {
         // The lock is taken on the worker, inside the hop: the unlock must not wait for a hop back to a busy caller (the main thread).
-        val result = withContext(io) { lock.withLock { db.transaction(body) } }
+        val (result, released) = withContext(io) {
+            val outcome = lock.withLock { db.transaction { body() to releaseDelivered() } }
+            // The files go after the transaction that forgot them, and outside the lock: a crash in between leaves a
+            // file with no row, which the next start sweeps (AttachmentFiles.sweep), never a row with no file.
+            outcome.second.forEach { File(it).delete() }
+            outcome
+        }
         changed.tryEmit(Unit)
         return result
+    }
+
+    /**
+     * Forgets the phone's copy of every attachment whose message the backend now has: the outbox needs the
+     * file only until then (T-223). Returns the paths to delete. Runs inside [write]'s transaction.
+     */
+    private fun releaseDelivered(): List<String> {
+        val paths = db.query(
+            """SELECT a.path AS path FROM attachment a JOIN message m ON m.bot = a.bot AND m.id = a.message_id
+               WHERE a.path IS NOT NULL AND m.delivery = 'sent'""",
+        ).map { it["path"] as String }
+        paths.forEach { db.execute("UPDATE attachment SET path = NULL WHERE path = ?", it) }
+        return paths
     }
 
     /** Reads under the same lock as writes, and so never alongside another caller in the database. */
     private suspend fun <T> read(body: () -> T): T = withContext(io) { lock.withLock { body() } }
 
+    /**
+     * Every file the phone still holds for a message that hasn't been delivered; what a start-up sweep must keep.
+     * Goes through [read], like every other read: on the worker, under the lock, and so it is what opens the database
+     * the first time (T-229), never the caller's thread.
+     */
+    suspend fun heldAttachmentPaths(): Set<String> =
+        read { db.query("SELECT path FROM attachment WHERE path IS NOT NULL").map { it["path"] as String }.toSet() }
+
     // Sending -------------------------------------------------------------------------------------
 
     /** Shows Burooj's message at once, as pending, and keeps it until the backend accepts it. */
-    suspend fun queueSend(botId: String, text: String, clientMessageId: String) = write {
+    suspend fun queueSend(botId: String, text: String, clientMessageId: String, attachments: List<StagedAttachment> = emptyList()) = write {
         db.execute(
             "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at) VALUES (?, ?, 'burooj', ?, 1, 'sending', ?)",
             botId, clientMessageId, text, clock(),
         )
+        attachments.forEachIndexed { i, a ->
+            db.execute(
+                "INSERT OR IGNORE INTO attachment (bot, message_id, idx, name, type, size, path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                botId, clientMessageId, i, a.name, a.type, a.size, a.path,
+            )
+        }
     }
 
     /** The oldest message of [botId] still waiting to be accepted, or null. */
@@ -280,7 +352,17 @@ class ConversationStore private constructor(
         db.query(
             "SELECT id, text FROM message WHERE bot = ? AND author = 'burooj' AND delivery = 'sending' ORDER BY rowid LIMIT 1",
             botId,
-        ).firstOrNull()?.let { PendingSend(botId, it["id"] as String, it["text"] as String) }
+        ).firstOrNull()?.let { row ->
+            val id = row["id"] as String
+            val held = db.query(
+                "SELECT name, type, path FROM attachment WHERE bot = ? AND message_id = ? ORDER BY idx", botId, id,
+            )
+            val files = held.map { OutgoingAttachment(it["name"] as String, it["type"] as String, File((it["path"] as String?) ?: "")) }
+            PendingSend(
+                botId, id, row["text"] as String, files,
+                missingAttachment = held.any { (it["path"] as String?).isNullOrEmpty() || !File(it["path"] as String).isFile },
+            )
+        }
     }
 
     /** Bots with something waiting to be delivered: a message, or a tap on a card. */
@@ -394,6 +476,7 @@ class ConversationStore private constructor(
                 val id = event.clientMessageId ?: event.messageId
                 val at = event.at.ifEmpty { clock() }
                 val kind = userKind(event.kind)
+                mergeAttachments(event.botId, id, event.attachments)
                 if (exists(event.botId, id)) {
                     // The backend has it: adopt its time, and stop treating it as pending.
                     db.execute(
@@ -535,6 +618,7 @@ class ConversationStore private constructor(
 
     private fun merge(botId: String, m: HistoryMessage) {
         val kind = if (m.fromBurooj) userKind(m.kind) else null
+        if (m.fromBurooj) mergeAttachments(botId, m.messageId, m.attachments)
         if (!exists(botId, m.messageId)) {
             insert(botId, m.messageId, if (m.fromBurooj) "burooj" else "bot", if (m.fromBurooj) m.text else cleaned(m.text), m.complete, m.createdAt, m.position,
                 kind = kind)
@@ -557,6 +641,28 @@ class ConversationStore private constructor(
                 "UPDATE message SET text = ?, complete = 1 WHERE bot = ? AND id = ? AND author = 'bot'",
                 cleaned(m.text), botId, m.messageId,
             )
+        }
+    }
+
+    /**
+     * The backend says what a message of Burooj's carried. Each one, in order, takes the backend's id (and its
+     * name, type and size, which are what it actually kept); a message sent from somewhere else has no row yet,
+     * so it gets one, with no local file.
+     */
+    private fun mergeAttachments(botId: String, messageId: String, told: List<AttachmentInfo>) {
+        told.forEachIndexed { i, a ->
+            val known = db.query("SELECT 1 AS one FROM attachment WHERE bot = ? AND message_id = ? AND idx = ?", botId, messageId, i)
+            if (known.isEmpty()) {
+                db.execute(
+                    "INSERT INTO attachment (bot, message_id, idx, name, type, size, path, remote_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+                    botId, messageId, i, a.name, a.type, a.size, a.id,
+                )
+            } else {
+                db.execute(
+                    "UPDATE attachment SET remote_id = ?, name = ?, type = ?, size = ? WHERE bot = ? AND message_id = ? AND idx = ?",
+                    a.id, a.name, a.type, a.size, botId, messageId, i,
+                )
+            }
         }
     }
 

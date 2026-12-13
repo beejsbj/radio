@@ -17,6 +17,8 @@ sealed interface ConversationEvent {
         val text: String,
         override val at: String = "",
         val kind: String = ContractCodec.TEXT,
+        /** What Burooj attached (T-223). */
+        val attachments: List<AttachmentInfo> = emptyList(),
     ) : ConversationEvent
 
     data class TurnStarted(

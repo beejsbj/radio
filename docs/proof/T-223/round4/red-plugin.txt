@@ -1,0 +1,11 @@
+                # In case task cancellation failed with some
+                # In case task cancellation failed with some
+ERROR    cockpit.server:server.py:250 cockpit: POST /cockpit/v0/bots/otto/messages failed
+FAILED cockpit/tests/test_attachments.py::test_the_two_header_warnings_are_switched_off_by_exactly_two_narrow_filters
+FAILED cockpit/tests/test_attachments.py::test_a_client_that_stalls_in_a_part_header_does_not_hold_up_another_upload
+FAILED cockpit/tests/test_attachments.py::test_a_stalled_upload_is_dropped_after_the_idle_limit_with_a_plain_408_and_keeps_nothing
+FAILED cockpit/tests/test_attachments.py::test_a_slow_upload_that_keeps_sending_is_not_dropped_for_being_slow
+FAILED cockpit/tests/test_attachments.py::test_a_first_part_named_charset_that_is_too_long_is_a_400_not_a_crash
+5 failed, 43 passed in 6.64s
+Round 4 red run against the round-3 server (lock + catch_warnings around next()), then the unrelated-warning test:
+test_an_unrelated_warning_raised_while_a_form_is_being_read_still_reaches_stderr: assert 'unrelated-warning-marker' in '' (stderr empty: swallowed by the lock's catch_warnings)
