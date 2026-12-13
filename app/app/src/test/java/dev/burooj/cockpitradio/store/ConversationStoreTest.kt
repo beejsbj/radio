@@ -518,8 +518,8 @@ class ConversationStoreTest {
     @Test fun `the database carries a schema version for the first migration to start from`() = runTest {
         val phone = phone(backend())
 
-        // T-222's columns were that first migration: 1 became 2.
-        assertEquals(2L, phone.db.query("PRAGMA user_version").single().values.single())
+        // T-222's columns were that first migration (1 became 2); T-229's gap and log id made it 3.
+        assertEquals(3L, phone.db.query("PRAGMA user_version").single().values.single())
     }
 
     @Test fun `a version 1 database gains T-222's columns and keeps every message`() = runTest {
@@ -533,7 +533,7 @@ class ConversationStoreTest {
 
         val upgraded = phone(backend)
 
-        assertEquals(2L, upgraded.db.query("PRAGMA user_version").single().values.single())
+        assertEquals(3L, upgraded.db.query("PRAGMA user_version").single().values.single())
         assertEquals(past, upgraded.messages().map { it.text })
         assertTrue(upgraded.messages().all { it.kind == MessageKind.Text && it.card == null })
     }
@@ -550,12 +550,32 @@ class ConversationStoreTest {
         val rows = upgraded.db.query("SELECT * FROM message ORDER BY rowid")
         upgraded.close()
 
-        // The second start finds version 2 and must not try to add the columns again.
+        // The second start finds version 3 and must not try to add the columns again.
         val again = phone(backend)
 
-        assertEquals(2L, again.db.query("PRAGMA user_version").single().values.single())
+        assertEquals(3L, again.db.query("PRAGMA user_version").single().values.single())
         assertEquals(columns, again.db.query("PRAGMA table_info(message)").map { it["name"] })
         assertEquals(rows, again.db.query("SELECT * FROM message ORDER BY rowid"))
         assertEquals(past, again.messages().map { it.text })
+    }
+
+    @Test fun `a version 2 database gains T-229's gap and log id columns and keeps its sync progress`() = runTest {
+        val backend = backend()
+        val first = phone(backend, pageSize = 3)
+        first.sync.catchUp("otto")
+        val progress = first.store.syncState("otto")
+        // Make it the database T-222 shipped: version 2, no gap or log id.
+        listOf("gap_floor", "gap_cursor", "log_id").forEach { first.db.execute("ALTER TABLE sync_state DROP COLUMN $it") }
+        first.db.execute("PRAGMA user_version = 2")
+        first.close()
+
+        val upgraded = phone(backend, pageSize = 3)
+
+        assertEquals(3L, upgraded.db.query("PRAGMA user_version").single().values.single())
+        // What was synced is kept (the log's id is not known until the next page names it), and no gap is invented.
+        assertEquals(progress.copy(logId = null), upgraded.store.syncState("otto"))
+        assertEquals(past.drop(1), upgraded.messages().map { it.text })
+        assertTrue(upgraded.sync.loadOlder("otto"))
+        assertEquals(past, upgraded.messages().map { it.text })
     }
 }

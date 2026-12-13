@@ -42,7 +42,9 @@ class RadioGraph(
         private fun build(context: Context): RadioGraph {
             val vault = DeviceKeyVault(context)
             val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key, log = { Log.w("CockpitRadio", it) })
-            val store = ConversationStore(AndroidSqlDatabase.open(context))
+            // get() may run on the main thread (an activity, a receiver). Opening radio.db is disk work, so the
+            // store opens it on its own worker thread when it is first used, not here (T-229).
+            val store = ConversationStore.opening({ AndroidSqlDatabase.open(context) })
             return RadioGraph(store, backend, Outbox(store, backend), WorkManagerOutboxScheduler(context))
         }
     }

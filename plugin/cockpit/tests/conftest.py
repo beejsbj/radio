@@ -28,6 +28,7 @@ import pytest  # noqa: E402
 
 FIXED_AT = "2026-12-13T00:00:00.000Z"
 FIXED_EPOCH = "testepoch000"
+FIXED_LOG_ID = "testlog00000"
 
 
 def fixed_clock() -> str:

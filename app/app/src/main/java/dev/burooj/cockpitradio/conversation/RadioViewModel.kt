@@ -43,7 +43,11 @@ class RadioViewModel(
     outbox: Outbox,
     private val scheduler: OutboxScheduler = OutboxScheduler.None,
 ) : ViewModel() {
-    private val sync = ConversationSync(backend, store)
+    private val sync = ConversationSync(
+        backend, store,
+        // positions and counts only; unit tests on a plain JVM have no android.util.Log
+        log = { line -> runCatching { Log.d("CockpitRadioSync", line) } },
+    )
     private val runner = OutboxRunner(outbox)
 
     private val _bots = MutableStateFlow<BotsState>(BotsState.Loading)
@@ -158,7 +162,18 @@ class RadioViewModel(
         }
     }
 
+    private val _loadingOlder = MutableStateFlow(false)
+
+    /** Whether an older page is being fetched right now. */
+    val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+
+    /**
+     * Fetches the next older page of [botId]'s conversation (the screen asks when Burooj scrolls back to
+     * the top). Asking again while one is on its way does nothing, so a restless scroll never fetches
+     * several pages at once.
+     */
     fun loadOlder(botId: String) {
+        if (!_loadingOlder.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
                 sync.loadOlder(botId)
@@ -166,6 +181,8 @@ class RadioViewModel(
                 throw e
             } catch (_: Exception) {
                 // Offline: the older page is still there to fetch later.
+            } finally {
+                _loadingOlder.value = false
             }
         }
     }

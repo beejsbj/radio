@@ -18,6 +18,11 @@ read-only import through the session modules Hermes Agent publishes to plugins
 (``persistence.conversation.*``) would add them; it needs Hermes Agent's profile-scoped repositories and a
 live gateway to try it against, so it is a follow-up (T-227) rather than code written blind.
 
+``log_id`` names this log: it is made when the file is created, kept in the file, and sent with every
+page (and ``/info``). Positions only mean something inside one log, so a client that sees the id change
+(the file was deleted or restored from elsewhere, and numbering started over) must drop what it knows
+about positions and sync again (T-229).
+
 ``position`` is the row's number in arrival order. It only grows, so a page boundary is stable
 while the conversation continues, and it is what a client hands back as ``before``.
 """
@@ -27,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -53,6 +59,7 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE (bot, message_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_position ON messages (bot, position);
+CREATE TABLE IF NOT EXISTS log_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -72,10 +79,24 @@ def _migrate(db: sqlite3.Connection) -> None:
                 raise
 
 
+def _log_id(db: sqlite3.Connection, proposed: Optional[str]) -> str:
+    """The id stored in this file, made on first use. A database from before T-229 gets one at its next start."""
+    row = db.execute("SELECT value FROM log_meta WHERE key = 'log_id'").fetchone()
+    if row:
+        return row[0]
+    # The read above and the insert are two steps: another plugin process starting at the same moment can store
+    # an id between them (the first start after T-229 finds none in every existing file). The first insert
+    # wins, the other is ignored, and both then serve the stored one (T-234's rule for concurrent starts).
+    db.execute("INSERT OR IGNORE INTO log_meta (key, value) VALUES ('log_id', ?)", (proposed or uuid.uuid4().hex[:12],))
+    db.commit()
+    return db.execute("SELECT value FROM log_meta WHERE key = 'log_id'").fetchone()[0]
+
+
 class MessageLog:
     """One bot's messages are every row with that ``bot``; Radio has one conversation per bot."""
 
-    def __init__(self, path: Union[str, Path] = ":memory:"):
+    def __init__(self, path: Union[str, Path] = ":memory:", *, log_id: Optional[str] = None):
+        """``log_id`` is for tests that need a recorded value: a file that already has an id keeps it."""
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
@@ -83,6 +104,7 @@ class MessageLog:
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(_SCHEMA)
         _migrate(self._db)
+        self.log_id = _log_id(self._db, log_id)
         # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
         # or history would show it as still streaming for ever.
         self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0")
@@ -173,7 +195,8 @@ class MessageLog:
             # As the stream sends it: a text or voice_turn. A bot's message is always text.
             "kind": kind,
         } for position, message_id, role, text, complete, created_at, kind in rows]
-        return {"messages": messages, "next_before": messages[0]["position"] if more and messages else None}
+        return {"log_id": self.log_id, "messages": messages,
+                "next_before": messages[0]["position"] if more and messages else None}
 
     def _user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, str]]:
         row = self._db.execute(

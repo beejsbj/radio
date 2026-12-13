@@ -87,8 +87,12 @@ interface Backend {
     suspend fun face(botId: String): ByteArray? = null
 }
 
-/** One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start. */
-data class HistoryPage(val botId: String, val messages: List<HistoryMessage>, val nextBefore: Long?)
+/**
+ * One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start.
+ * [logId] names the backend's log the positions belong to (T-229): positions only mean something inside one
+ * log, so a different id than last time means numbering started over. Null from a backend that names none.
+ */
+data class HistoryPage(val botId: String, val messages: List<HistoryMessage>, val nextBefore: Long?, val logId: String? = null)
 
 data class HistoryMessage(
     /** The message's place in the backend's log; only grows, so it can order and page. */

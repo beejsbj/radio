@@ -57,7 +57,16 @@ data class PendingAnswer(val botId: String, val id: String, val approval: Boolea
  * where to stop. [olderCursor] is the `before` that fetches the next older page, and [atStart]
  * says the oldest message is already stored.
  */
-data class SyncState(val watermark: Long? = null, val olderCursor: Long? = null, val atStart: Boolean = false)
+data class SyncState(
+    val watermark: Long? = null,
+    val olderCursor: Long? = null,
+    val atStart: Boolean = false,
+    val gap: Gap? = null,
+    val logId: String? = null,
+)
+
+/** Positions between [floor] and [cursor], both exclusive, that no page has covered yet. */
+data class Gap(val floor: Long, val cursor: Long)
 
 /**
  * The phone's copy of every conversation: one continuous conversation per bot, kept in a local
@@ -71,15 +80,38 @@ data class SyncState(val watermark: Long? = null, val olderCursor: Long? = null,
  * Order is: what the backend has confirmed, by its timestamp and then its history position, then
  * Burooj's unsent messages in the order he sent them.
  */
-class ConversationStore(
-    private val db: SqlDatabase,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val clock: () -> String = ::nowIso,
+class ConversationStore private constructor(
+    private val openDatabase: () -> SqlDatabase,
+    private val io: CoroutineDispatcher,
+    private val clock: () -> String,
 ) {
-    private val writeLock = Mutex()
+    /**
+     * Around a database that is already open, with its tables made now. For tests, and for callers that
+     * must hold an open database. The app builds the store with [opening] instead, so the database is
+     * opened off the main thread.
+     */
+    constructor(
+        db: SqlDatabase,
+        io: CoroutineDispatcher = Dispatchers.IO,
+        clock: () -> String = ::nowIso,
+    ) : this({ db }, io, clock) {
+        db.let { this.db } // make the tables now
+    }
+
+    /**
+     * One lock for everything the store does with the database. [SqlDatabase] is a single connection and
+     * leaves serialising to its callers, so reads wait for each other and for writes, not only writes for
+     * writes. It also means a read sees a whole write or none of it (T-229).
+     */
+    private val lock = Mutex()
     private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    init {
+    /** Opened, with its tables made and migrated, on first use: always inside [read] or [write], on [io]. */
+    private val db: SqlDatabase by lazy {
+        openDatabase().also { createTables(it); migrate(it) }
+    }
+
+    private fun createTables(db: SqlDatabase) {
         db.execute(
             """CREATE TABLE IF NOT EXISTS message (
                 bot        TEXT    NOT NULL,
@@ -116,31 +148,38 @@ class ConversationStore(
                 working      INTEGER                   -- whether a turn was running when the stream last said
             )""",
         )
-        migrate()
     }
 
     /**
-     * The schema is version 2. A database a development build of T-210 created (before the turn and
+     * The schema is version 3. A database a development build of T-210 created (before the turn and
      * stream-cursor columns existed) has no version; it is brought up to 1 in place. Version 2 (T-222)
      * adds what a row is (`kind`) and a card's choices and answer; existing rows read as plain
-     * messages. The next schema change adds a step here keyed on the version, rather than dropping
+     * messages. Version 3 (T-229) adds the gap cursor and the history log's id to the sync progress; a
+     * database without them has no gap and no known log, which is what it was. The next schema change adds a step here keyed on the version, rather than dropping
      * what is stored.
      */
-    private fun migrate() {
+    private fun migrate(db: SqlDatabase) {
         val version = db.query("PRAGMA user_version").single().values.single() as Long
         if (version >= SCHEMA_VERSION) return
-        addColumnIfMissing("message", "turn", "TEXT")
-        addColumnIfMissing("sync_state", "stream_epoch", "TEXT")
-        addColumnIfMissing("sync_state", "stream_seq", "INTEGER")
-        addColumnIfMissing("sync_state", "working", "INTEGER")
-        addColumnIfMissing("message", "kind", "TEXT")
-        addColumnIfMissing("message", "card", "TEXT")
-        addColumnIfMissing("message", "answer", "TEXT")
-        addColumnIfMissing("message", "answer_state", "TEXT")
-        db.execute("PRAGMA user_version = $SCHEMA_VERSION")
+        // One transaction: a migration cut short leaves the version unchanged and is redone whole.
+        db.transaction {
+            addColumnIfMissing(db, "message", "turn", "TEXT")
+            addColumnIfMissing(db, "sync_state", "stream_epoch", "TEXT")
+            addColumnIfMissing(db, "sync_state", "stream_seq", "INTEGER")
+            addColumnIfMissing(db, "sync_state", "working", "INTEGER")
+            addColumnIfMissing(db, "message", "kind", "TEXT")
+            addColumnIfMissing(db, "message", "card", "TEXT")
+            addColumnIfMissing(db, "message", "answer", "TEXT")
+            addColumnIfMissing(db, "message", "answer_state", "TEXT")
+            // Version 3 (T-229): where an interrupted catch-up left off, and which history log the positions belong to.
+            addColumnIfMissing(db, "sync_state", "gap_floor", "INTEGER")
+            addColumnIfMissing(db, "sync_state", "gap_cursor", "INTEGER")
+            addColumnIfMissing(db, "sync_state", "log_id", "TEXT")
+            db.execute("PRAGMA user_version = $SCHEMA_VERSION")
+        }
     }
 
-    private fun addColumnIfMissing(table: String, column: String, type: String) {
+    private fun addColumnIfMissing(db: SqlDatabase, table: String, column: String, type: String) {
         if (db.query("PRAGMA table_info($table)").none { it["name"] == column }) {
             db.execute("ALTER TABLE $table ADD COLUMN $column $type")
         }
@@ -149,7 +188,7 @@ class ConversationStore(
     // The bot list, so the first screen opens offline too ------------------------------------------
 
     /** The bots as the backend last listed them, in its order; empty before the first successful list. */
-    suspend fun bots(): List<Bot> = withContext(io) {
+    suspend fun bots(): List<Bot> = read {
         db.query("SELECT id, name, description, color, face_url, is_default FROM bot ORDER BY sort").map {
             Bot(
                 id = it["id"] as String,
@@ -178,7 +217,7 @@ class ConversationStore(
             .map { load(botId) }
             .distinctUntilChanged()
 
-    private suspend fun load(botId: String): Conversation = withContext(io) {
+    private suspend fun load(botId: String): Conversation = read {
         val rows = db.query(
             """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
@@ -217,10 +256,14 @@ class ConversationStore(
     }
 
     private suspend fun <T> write(body: () -> T): T {
-        val result = writeLock.withLock { withContext(io) { db.transaction(body) } }
+        // The lock is taken on the worker, inside the hop: the unlock must not wait for a hop back to a busy caller (the main thread).
+        val result = withContext(io) { lock.withLock { db.transaction(body) } }
         changed.tryEmit(Unit)
         return result
     }
+
+    /** Reads under the same lock as writes, and so never alongside another caller in the database. */
+    private suspend fun <T> read(body: () -> T): T = withContext(io) { lock.withLock { body() } }
 
     // Sending -------------------------------------------------------------------------------------
 
@@ -233,7 +276,7 @@ class ConversationStore(
     }
 
     /** The oldest message of [botId] still waiting to be accepted, or null. */
-    suspend fun nextPending(botId: String): PendingSend? = withContext(io) {
+    suspend fun nextPending(botId: String): PendingSend? = read {
         db.query(
             "SELECT id, text FROM message WHERE bot = ? AND author = 'burooj' AND delivery = 'sending' ORDER BY rowid LIMIT 1",
             botId,
@@ -241,7 +284,7 @@ class ConversationStore(
     }
 
     /** Bots with something waiting to be delivered: a message, or a tap on a card. */
-    suspend fun botsWithPending(): List<String> = withContext(io) {
+    suspend fun botsWithPending(): List<String> = read {
         db.query(
             "SELECT DISTINCT bot FROM message WHERE (author = 'burooj' AND delivery = 'sending') OR answer_state = 'sending'",
         ).map { it["bot"] as String }
@@ -298,7 +341,7 @@ class ConversationStore(
     }
 
     /** The oldest tap on [botId]'s cards still waiting to reach the backend, or null. */
-    suspend fun nextPendingAnswer(botId: String): PendingAnswer? = withContext(io) {
+    suspend fun nextPendingAnswer(botId: String): PendingAnswer? = read {
         db.query(
             "SELECT id, kind, card, answer FROM message WHERE bot = ? AND answer_state = 'sending' ORDER BY rowid LIMIT 1",
             botId,
@@ -533,7 +576,7 @@ class ConversationStore(
     // Sync progress -------------------------------------------------------------------------------
 
     /** Where [botId]'s stream resumes, or null before it has ever connected. */
-    suspend fun streamCursor(botId: String): StreamCursor? = withContext(io) { readCursor(botId) }
+    suspend fun streamCursor(botId: String): StreamCursor? = read { readCursor(botId) }
 
     private fun readCursor(botId: String): StreamCursor? =
         db.query("SELECT stream_epoch, stream_seq FROM sync_state WHERE bot = ?", botId).firstOrNull()?.let {
@@ -556,23 +599,61 @@ class ConversationStore(
     private fun ensureStateRow(botId: String) =
         db.execute("INSERT OR IGNORE INTO sync_state (bot, at_start) VALUES (?, 0)", botId)
 
-    suspend fun syncState(botId: String): SyncState = withContext(io) { readState(botId) }
+    suspend fun syncState(botId: String): SyncState = read { readState(botId) }
 
     private fun readState(botId: String): SyncState =
-        db.query("SELECT watermark, older_cursor, at_start FROM sync_state WHERE bot = ?", botId).firstOrNull()?.let {
-            SyncState(it["watermark"] as Long?, it["older_cursor"] as Long?, it["at_start"] == 1L)
+        db.query("SELECT watermark, older_cursor, at_start, gap_floor, gap_cursor, log_id FROM sync_state WHERE bot = ?", botId).firstOrNull()?.let {
+            val floor = it["gap_floor"] as Long?
+            val cursor = it["gap_cursor"] as Long?
+            SyncState(
+                watermark = it["watermark"] as Long?,
+                olderCursor = it["older_cursor"] as Long?,
+                atStart = it["at_start"] == 1L,
+                gap = if (floor != null && cursor != null) Gap(floor, cursor) else null,
+                logId = it["log_id"] as String?,
+            )
         } ?: SyncState()
 
-    /** Saves how far history has been synced. Leaves the stream cursor alone: the two advance separately. */
-    suspend fun saveSyncState(botId: String, state: SyncState) = write {
+    private fun writeState(botId: String, state: SyncState) {
         ensureStateRow(botId)
         db.execute(
-            "UPDATE sync_state SET watermark = ?, older_cursor = ?, at_start = ? WHERE bot = ?",
-            state.watermark, state.olderCursor, if (state.atStart) 1 else 0, botId,
+            "UPDATE sync_state SET watermark = ?, older_cursor = ?, at_start = ?, gap_floor = ?, gap_cursor = ?, log_id = ? WHERE bot = ?",
+            state.watermark, state.olderCursor, if (state.atStart) 1 else 0, state.gap?.floor, state.gap?.cursor, state.logId, botId,
         )
     }
 
+    /** Saves how far history has been synced. Leaves the stream cursor alone: the two advance separately. */
+    suspend fun saveSyncState(botId: String, state: SyncState) = write { writeState(botId, state) }
+
+    /**
+     * Merges [page] and saves the sync progress that goes with it in one step, so a walk that is cut off
+     * at any moment has either stored the page and its progress or neither: a page is never stored whose
+     * progress would be forgotten, nor progress claimed for a page that was not stored.
+     */
+    suspend fun apply(page: HistoryPage, progress: SyncState) = write {
+        for (m in page.messages) merge(page.botId, m)
+        writeState(page.botId, progress)
+    }
+
+    /**
+     * The backend's history log is not the one this phone synced from (it was made afresh: see
+     * `HistoryPage.logId`), so the positions held mean nothing. They are forgotten, and so is the progress
+     * made through them, and the log's id is kept. The messages themselves stay: they are the phone's
+     * copy, and merge by id with whatever the new log holds.
+     */
+    suspend fun forgetHistoryPositions(botId: String, logId: String?) = write {
+        db.execute("UPDATE message SET position = NULL WHERE bot = ?", botId)
+        writeState(botId, SyncState(logId = logId))
+    }
+
     companion object {
+        /**
+         * A store whose database is opened by [open] the first time anything needs it, on [io]: building
+         * the store, which the app does on the main thread, touches no disk (T-229).
+         */
+        fun opening(open: () -> SqlDatabase, io: CoroutineDispatcher = Dispatchers.IO, clock: () -> String = ::nowIso) =
+            ConversationStore(open, io, clock)
+
         private const val KIND_VOICE_TURN = "voice_turn"
         private const val KIND_TOOL = "tool"
         private const val KIND_APPROVAL = "approval"
@@ -624,7 +705,7 @@ class ConversationStore(
             )
         }
 
-        private const val SCHEMA_VERSION = 2
+        private const val SCHEMA_VERSION = 3
         private val FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
         /** The contract's time format: ISO 8601, UTC, always milliseconds, so it sorts as text. */

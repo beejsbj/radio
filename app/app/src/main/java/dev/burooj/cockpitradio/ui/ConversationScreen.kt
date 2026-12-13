@@ -47,7 +47,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +95,7 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
     val conversation by remember(botId) { model.conversation(botId) }
         .collectAsStateWithLifecycle(initialValue = Conversation())
     val stream by model.status.collectAsStateWithLifecycle()
+    val loadingOlder by model.loadingOlder.collectAsStateWithLifecycle()
     val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == botId }
         ?: Bot(botId, botId, null, null, null, false)
 
@@ -112,6 +116,9 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
         onCall = { onCall(bot) },
         onBack = onBack,
         onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
+        hasOlder = conversation.hasOlder,
+        loadingOlder = loadingOlder,
+        onLoadOlder = { model.loadOlder(botId) },
     )
 }
 
@@ -129,6 +136,10 @@ fun ConversationContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onAnswerChoices: (cardId: String, choices: List<String>) -> Unit = { _, _ -> },
+    /** Older messages exist beyond the top of [messages] (T-229): reaching the top asks for them. */
+    hasOlder: Boolean = false,
+    loadingOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier,
@@ -164,15 +175,21 @@ fun ConversationContent(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            Messages(
-                bot,
-                messages,
-                waitingForSignal = !stream.connected,
-                onAnswer = onAnswer,
-                onAnswerChoices = onAnswerChoices,
-                onRetry = onRetry,
-                modifier = Modifier.weight(1f),
-            )
+            // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
+            key(bot.id) {
+                Messages(
+                    bot,
+                    messages,
+                    waitingForSignal = !stream.connected,
+                    onAnswer = onAnswer,
+                    onAnswerChoices = onAnswerChoices,
+                    onRetry = onRetry,
+                    hasOlder = hasOlder,
+                    loadingOlder = loadingOlder,
+                    onLoadOlder = onLoadOlder,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Composer(bot, onSend = onSend)
         }
     }
@@ -208,6 +225,9 @@ private fun Messages(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    hasOlder: Boolean,
+    loadingOlder: Boolean,
+    onLoadOlder: () -> Unit,
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -228,21 +248,48 @@ private fun Messages(
     // Burooj's own new message brings the list back to the end, even from far up (T-222 review):
     // they are looking at what they just sent, and the reply comes in under it.
     var lastId by remember { mutableStateOf(last?.id) }
-    LaunchedEffect(messages.size, last?.id, last?.text?.length) {
+    // Keyed on the count as well as the last message: a send that is not confirmed yet is listed after every
+    // confirmed message, so a reply arriving meanwhile is inserted ahead of it and only the count changes.
+    // That is safe for scroll-back because the effect only moves the list while it is following the end, and
+    // the list keeps the message being read in place as older ones are added above it (items are keyed by id).
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(last?.id, last?.text?.length, messages.size) {
         if (last?.id != lastId) {
             lastId = last?.id
             if (last?.author == Author.Burooj) following = true
         }
         if (following && messages.isNotEmpty()) listState.scrollToEnd(messages.lastIndex)
+        if (messages.isNotEmpty()) placed = true
     }
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        state = listState,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        items(messages, key = { it.id }, contentType = { it.kind }) { message ->
-            Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+    // Reaching the top asks for the next older page, once the list has been placed (a list that has only
+    // just opened is at its top for a moment before it is scrolled to the end). When a page lands the
+    // oldest message changes, so a screen still not full asks again; one that is full waits for the next scroll.
+    val atTop by remember { derivedStateOf { !listState.canScrollBackward } }
+    val oldest = messages.firstOrNull()?.id
+    LaunchedEffect(hasOlder, placed, atTop, oldest) {
+        if (hasOlder && placed && atTop) onLoadOlder()
+    }
+    Box(modifier) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("messages"),
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(messages, key = { it.id }, contentType = { it.kind }) { message ->
+                Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+            }
+        }
+        if (loadingOlder) {
+            // Over the list, not in it, so it can't take the place of the message being read.
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+            ) {
+                Text("Loading earlier messages…", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }

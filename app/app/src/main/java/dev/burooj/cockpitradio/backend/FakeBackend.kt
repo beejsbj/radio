@@ -37,6 +37,9 @@ class FakeBackend(
     /** The backend's run id; [restart] gives it a new one. */
     private var epoch: String = epoch
 
+    /** The id of the history log (T-229): the plugin's, from the fixtures, until [recreateLog] makes a new one. */
+    private var logId: String? = historyFixtures.firstNotNullOfOrNull { ContractCodec.decodeHistory(it).logId }
+
     /** Call turns handed over with [sendVoiceTurn]: (bot, transcript, client message id). */
     val voiceTurns = mutableListOf<Triple<String, String, String>>()
 
@@ -270,7 +273,17 @@ class FakeBackend(
         val older = mine.filter { before == null || it.position < before }
         val page = older.takeLast(limit.coerceIn(1, 100))
         val more = older.size > page.size
-        return HistoryPage(botId, page, if (more) page.first().position else null)
+        return HistoryPage(botId, page, if (more) page.first().position else null, logId)
+    }
+
+    /**
+     * The history file is made afresh (deleted, or restored from elsewhere): it is empty, numbering
+     * starts over, and it has a new id. The stream's epoch is a separate thing and does not change.
+     */
+    fun recreateLog(newLogId: String) {
+        log.clear()
+        positions = 0
+        logId = newLogId
     }
 
     // The bot side, for tests ---------------------------------------------------------------------

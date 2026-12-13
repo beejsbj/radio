@@ -21,7 +21,7 @@ from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
 from cockpit.server import BotNotRouted, UnknownBot, create_app
 
-from .conftest import FIXED_EPOCH, check_fixture, fixed_clock, run
+from .conftest import FIXED_EPOCH, FIXED_LOG_ID, check_fixture, fixed_clock, run
 
 BOTS = [contract.bot("otto", "Otto", is_default=True), contract.bot("rose", "Rose")]
 
@@ -72,7 +72,7 @@ class Rig:
         self.start()
 
     def start(self):
-        self.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(self.history_path))
+        self.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(self.history_path, log_id=FIXED_LOG_ID))
         self.bridge = ScriptedBridge(self.hub)
         self.app = create_app(self.bridge, self.keys, self.hub, heartbeat_seconds=0.2)
 
@@ -745,6 +745,56 @@ def test_a_duplicate_echoes_the_originals_kind_not_the_retrys(tmp_path):
     assert [(t, c) for _b, t, c in rig.bridge.sent] == [("what time is it", "v1"), ("thanks", "t1")]
 
 
+# The log's id (T-229) --------------------------------------------------------------------------
+
+def test_every_history_page_names_the_log_it_came_from(tmp_path):
+    rig = Rig(tmp_path)
+    _talk(rig)
+
+    async def go():
+        client = await rig.client()
+        try:
+            return await _get(client, rig, "otto/history?limit=3"), await _get(client, rig, "otto/history")
+        finally:
+            await client.close()
+
+    (status, small), (_, whole) = run(go())
+    assert status == 200
+    assert small["log_id"] == whole["log_id"] == FIXED_LOG_ID
+    assert rig.hub.log.log_id == FIXED_LOG_ID
+
+
+def test_the_log_keeps_its_id_across_restarts_and_a_new_file_gets_another(tmp_path):
+    path = tmp_path / "history.db"
+    first = MessageLog(path)
+    first_id = first.log_id
+    first.close()
+    again = MessageLog(path)
+    assert again.log_id == first_id, "a restart must not change the log's id: phones would start over"
+    again.close()
+
+    path.unlink()
+    recreated = MessageLog(path)
+    recreated.close()
+    assert recreated.log_id != first_id, "a recreated history.db is a different log: positions start over in it"
+    assert len(first_id) >= 12
+
+
+def test_a_t210_database_without_an_id_gets_one_and_keeps_it(tmp_path):
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute("INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+                    "('otto', 'c1', 'user', 'hi', 1, '2026-12-13T08:00:00.000Z')")
+    log = MessageLog(path)
+    first_id = log.log_id
+    log.close()
+    log = MessageLog(path)
+    assert log.log_id == first_id
+    assert run(log.page("otto"))["log_id"] == first_id
+    log.close()
+
+
 def test_two_starts_racing_to_migrate_an_old_database_neither_crashes(tmp_path):
     """T-234: the column check and the ALTER are two steps, so a second process can add ``kind`` between
     them. Simulated here: the first start's column check runs, then another connection adds the column
@@ -790,3 +840,42 @@ def test_a_different_migration_error_is_not_swallowed(tmp_path):
     db.execute("PRAGMA query_only = ON")  # the ALTER now fails with "attempt to write a readonly database"
     with pytest.raises(sqlite3.OperationalError):
         history._migrate(db)
+
+
+def test_two_starts_racing_to_name_a_log_neither_crashes_and_both_agree(tmp_path):
+    """T-229 with T-234: the first start after this deploys finds no id in any existing history.db. Two plugin
+    processes starting together must not crash one of them on the id's insert, and must serve the same id.
+    Simulated: the first start has read "no id yet", then a rival finishes its whole start, then the first inserts."""
+    path = tmp_path / "history.db"
+    MessageLog(path).close()
+    with sqlite3.connect(str(path)) as db:  # a pre-T-229 file: no id yet
+        db.execute("DELETE FROM log_meta")
+    real_connect = sqlite3.connect
+    rival = []
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith("SELECT value FROM log_meta") and not rival:
+                rows = cursor.fetchall()  # this start has now read "no id yet"
+                rival.append(None)
+                with mock.patch("cockpit.history.sqlite3.connect", real_connect):
+                    other = MessageLog(path)  # ... and another process finishes its start first
+                rival[0] = other.log_id
+                other.close()
+
+                class Rows:
+                    def fetchone(self):
+                        return rows[0] if rows else None
+
+                return Rows()
+            return cursor
+
+    def connect(*args, **kwargs):
+        return real_connect(*args, factory=RacingConnection, **kwargs)
+
+    with mock.patch("cockpit.history.sqlite3.connect", connect):
+        log = MessageLog(path)  # must not raise sqlite3.IntegrityError
+    assert rival and rival[0], "the simulated rival never ran: the test is not exercising the race"
+    assert log.log_id == rival[0], "the two processes serve different log ids for one file"
+    log.close()

@@ -236,6 +236,14 @@ class HermesBackendTest {
         assertEquals("2", server.takeRequest().url.queryParameter("before"))
     }
 
+    @Test fun `a history page names the log it came from, and a page from a backend that names none reads as no log`() = runTest {
+        respond(200, Fixtures.read("history-newest-page.json"))
+        respond(200, """{"bot":"otto","messages":[],"next_before":null}""")
+
+        assertEquals("testlog00000", backend.history("otto").logId)
+        assertEquals(null, backend.history("otto").logId)
+    }
+
     @Test fun `a repeated send is answered like the first, and a conflicting one is a permanent refusal`() = runTest {
         respond(202, Fixtures.read("message-accepted-duplicate.json"))
         assertEquals(SendReceipt("otto", "c1", "c1"), backend.sendText("otto", "say hi in five words", "c1"))

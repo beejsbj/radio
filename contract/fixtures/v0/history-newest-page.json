@@ -2,6 +2,7 @@
   "bot": "otto",
   "contract": "v0",
   "epoch": "testepoch000",
+  "log_id": "testlog00000",
   "messages": [
     {
       "client_message_id": null,

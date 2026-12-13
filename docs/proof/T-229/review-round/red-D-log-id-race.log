@@ -1,0 +1,4 @@
+>           log = MessageLog(path)  # must not raise sqlite3.IntegrityError
+E       sqlite3.IntegrityError: UNIQUE constraint failed: log_meta.key
+cockpit/tests/test_history.py:858: IntegrityError
+1 failed, 151 passed, 1 skipped in 11.32s

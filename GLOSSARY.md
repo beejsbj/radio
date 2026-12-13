@@ -36,6 +36,20 @@ _Avoid_: server, host, gateway
 The agent software on bjslab that runs Burooj's bots. Not to be confused with Hermes, one of the bots it runs.
 _Avoid_: Hermes (for the software)
 
+### Keeping the conversation
+
+**Watermark**:
+The newest history position the phone has stored for a bot's conversation. The next catch-up fetches what is newer than it.
+_Avoid_: cursor (a cursor is where a walk resumes, not how far the conversation reaches), high-water mark
+
+**Gap**:
+The range of history positions below the watermark that a catch-up cut short had not yet reached, kept until a later catch-up has fetched it. There is one per bot: a second cut-short walk widens it.
+_Avoid_: hole (a hole is a gap nobody remembers, which the phone never leaves), missing range
+
+**Log id**:
+The name of the backend's history log, made when its file is created and sent with every history page. Positions only mean something inside one log, so when it changes the phone forgets the positions it holds (the messages stay) and syncs again from the newest page.
+_Avoid_: epoch (the epoch names one run of the backend's event stream, and changes at every restart; the log id does not)
+
 ### Voice
 
 **Call**:

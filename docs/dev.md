@@ -229,3 +229,13 @@ Calls are hands-free by default: the microphone stays on for the whole call and 
   ```
 
   Kokoro's model files are `kokoro-v1.0.onnx` and `voices-v1.0.bin` from `thewh1teagle/kokoro-onnx`'s `model-files-v1.0` release.
+
+## Scrolling back and catching up (T-229)
+
+A conversation opens on the newest page of history; scrolling up to the top loads the next older page, until the conversation's start (`Conversation.hasOlder` goes false). The message being read stays where it is while older ones arrive above it (`ConversationScreen`: items are keyed by id, and only a change to the last message scrolls the list to the end).
+
+- **Catch-up saves per page.** `ConversationSync.catchUp` fetches whatever is newer than the **watermark** (the newest position stored), then resumes the **gap**: the range below the watermark that an interrupted walk had not yet reached, kept as `(floor, cursor)` beside the watermark. After every page the page and its progress are stored in one transaction (`ConversationStore.apply(page, progress)`), so a connection that dies at any point is resumed by the next, which costs one look at the newest page plus the pages not yet fetched. One gap is kept: a second walk cut short widens it over what is stored already (refetching that is harmless: pages merge by message id).
+- **A log id.** Every history page and `GET /cockpit/v0` carry `log_id`, made when the plugin's `history.db` is created. If a page's `log_id` differs from the one a bot was synced against, the file was made afresh and its positions start over: the phone forgets its stored positions and sync progress (the messages stay) and syncs again from the newest page. A page with no `log_id` never counts as a change.
+- **The store's access.** One lock covers reads and writes (`SqlDatabase` is one connection); `radio.db` is opened lazily on the store's worker thread (`ConversationStore.opening`), never on the main thread that builds `RadioGraph`. The schema is version 3 (`gap_floor`, `gap_cursor`, `log_id` on `sync_state`); an older database is upgraded in place.
+- **Logcat.** Each history page logs its positions and counts, never text, under `CockpitRadioSync`.
+- **Phone proofs:** `docs/proof/T-229/phone-recipe.md`. `plugin/proof/history-count.sh BOT` counts a bot's messages on the live plugin (run on bjslab).

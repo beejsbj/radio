@@ -95,6 +95,8 @@ object ContractCodec {
             botId = root.string("bot")!!,
             messages = messages,
             nextBefore = (root["next_before"] as? JsonPrimitive)?.longOrNull,
+            // T-229 adds it; a backend that names no log is taken to have one log.
+            logId = root.string("log_id"),
         )
     }
 
