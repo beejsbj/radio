@@ -47,6 +47,7 @@ class CuePlayer(
     @Volatile private var clips: Map<String, Clip> = emptyMap()
     @Volatile private var track: AudioTrack? = null
     @Volatile private var generation = 0
+    @Volatile private var lastCueEndNs = 0L
 
     init {
         scope.launch {
@@ -121,7 +122,9 @@ class CuePlayer(
                 "event_to_first_frame_ms=${ms(writtenNs - request.eventNs)} " +
                 "worker_wait_ms=${ms(startNs - request.eventNs)} focus_ms=${ms(focusNs - startNs)} " +
                 "track_build_ms=${ms(builtNs - focusNs)} play_ms=${ms(playNs - builtNs)} write_ms=${ms(writtenNs - playNs)} " +
-                "frames=$written clip_ms=${clip.durationMs} focus=${focus != null}",
+                "frames=$written clip_ms=${clip.durationMs} focus=${focus != null} " +
+                "since_last_cue_ms=${if (lastCueEndNs == 0L) -1 else ms(startNs - lastCueEndNs)} " +
+                "perf_mode=${t.performanceMode} buffer_frames=${t.bufferSizeInFrames} rate=${clip.sampleRate}",
         )
         try {
             presented(t, request, clip.sampleRate)
@@ -134,6 +137,7 @@ class CuePlayer(
             }
         } finally {
             if (track === t) track = null
+            lastCueEndNs = System.nanoTime()
             runCatching { t.pause(); t.flush() }
             t.release()
             focus?.let { audio.abandonAudioFocusRequest(it) }

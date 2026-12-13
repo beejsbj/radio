@@ -24,6 +24,11 @@ class RadioSettings private constructor(private val prefs: SharedPreferences) {
     private val _cueVoice = MutableStateFlow(prefs.getString(KEY_CUE_VOICE, DEFAULT_CUE_VOICE) ?: DEFAULT_CUE_VOICE)
     val cueVoice: StateFlow<String> = _cueVoice.asStateFlow()
 
+    private val _bots = MutableStateFlow(readBots())
+
+    /** The bots last seen on the backend's list, so their switching cues can be rendered without the network. */
+    val bots: StateFlow<List<CueCatalog.Named>> = _bots.asStateFlow()
+
     fun setCuesEnabled(on: Boolean) {
         prefs.edit().putBoolean(KEY_CUES, on).apply()
         _cuesEnabled.value = on
@@ -34,15 +39,17 @@ class RadioSettings private constructor(private val prefs: SharedPreferences) {
         _cueVoice.value = voice
     }
 
-    /** The bots last seen on the backend's list, so their switching cues can be rendered without the network. */
-    fun knownBots(): List<CueCatalog.Named> =
-        prefs.getStringSet(KEY_BOTS, emptySet()).orEmpty()
-            .mapNotNull { entry -> entry.split('\u0000', limit = 2).takeIf { it.size == 2 }?.let { CueCatalog.Named(it[0], it[1]) } }
-            .sortedBy { it.id }
+    fun knownBots(): List<CueCatalog.Named> = _bots.value
 
     fun rememberBots(bots: List<CueCatalog.Named>) {
         prefs.edit().putStringSet(KEY_BOTS, bots.map { "${it.id}\u0000${it.name}" }.toSet()).apply()
+        _bots.value = readBots()
     }
+
+    private fun readBots(): List<CueCatalog.Named> =
+        prefs.getStringSet(KEY_BOTS, emptySet()).orEmpty()
+            .mapNotNull { entry -> entry.split('\u0000', limit = 2).takeIf { it.size == 2 }?.let { CueCatalog.Named(it[0], it[1]) } }
+            .sortedBy { it.id }
 
     companion object {
         /** The engine's own default voice, until T-212 picks Hermes's. */

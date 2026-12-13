@@ -48,17 +48,26 @@ step "install the debug build"
 "${adb[@]}" install -r "$apk"
 "${adb[@]}" shell dumpsys package "$package" | grep -m1 versionName
 
+# Wait until a RadioCues "rendered N cues (voice=...)" line shows up, or the cache already has them.
+wait_rendered() { # SECONDS
+  for i in $(seq 1 $(( $1 / 2 ))); do
+    sleep 2
+    "${adb[@]}" logcat -d -s RadioCues:I | grep -q 'rendered' && return 0
+  done
+  return 1
+}
+
+step "settings: default voice, cues on, the bots to have switching cues for"
+setting --es cue_voice default --ez cues true --es bots otto:Otto,rose:Rose
+sleep 2
+
 step "start a call with Otto"
 "${adb[@]}" logcat -c
 svc START_CALL --es bot otto --es name Otto
-# Wait for the voice front and the cue render (the first run renders them; later runs find them).
-for i in $(seq 1 90); do
-  sleep 2
-  "${adb[@]}" logcat -d -s RadioCues:I RadioCallService:I RadioVoiceFront:I | tail -3 | grep -qE 'rendered|not rendered' && break
-  "${adb[@]}" shell run-as $package ls files/cues 2>/dev/null | grep -q 'heard-you' && [ "$i" -gt 15 ] && break
-done
-"${adb[@]}" logcat -d -s RadioCues:I | tail -5
-sleep 8
+sleep 20   # the voice front loads; cues are loaded from files, and any missing one is rendered
+wait_rendered 60 || echo "(nothing rendered: the cache already had every cue)"
+sleep 5
+"${adb[@]}" logcat -d -s RadioCues:I | tail -5 | cut -c1-220
 "${adb[@]}" shell run-as $package ls -l files/cues
 
 step "warm-up: one of each event, not counted"
@@ -93,13 +102,17 @@ echo "cue_played after switching back on: $(count cue_played)"
 step "a voice change re-renders (ff_siwis, then back to the default)"
 "${adb[@]}" logcat -c
 setting --es cue_voice ff_siwis
-sleep 45
+wait_rendered 180 || echo "NOT re-rendered within 180 s"
+sleep 3
 "${adb[@]}" logcat -d -v threadtime -s RadioCues:I RadioCallService:I > "$out/voice-change-logcat.txt"
-cat "$out/voice-change-logcat.txt" | cut -c1-220
+cut -c1-220 "$out/voice-change-logcat.txt"
 "${adb[@]}" shell run-as $package ls -l files/cues | tee "$out/cues-after-voice-change.txt"
-setting --es cue_voice ""
-sleep 20
-"${adb[@]}" logcat -d -v threadtime -s RadioCues:I | tail -3 | cut -c1-220
+"${adb[@]}" logcat -c
+setting --es cue_voice default
+wait_rendered 180 || echo "NOT re-rendered within 180 s"
+sleep 3
+"${adb[@]}" logcat -d -v threadtime -s RadioCues:I RadioCallService:I > "$out/voice-restored-logcat.txt"
+cut -c1-220 "$out/voice-restored-logcat.txt"
 
 step "copy the rendered cue files out"
 mkdir -p "$out/cues"

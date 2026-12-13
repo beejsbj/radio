@@ -143,7 +143,9 @@ class CallRuntime(
     fun start() {
         post { CallEvent.CallStarted(now(), bot, CallMode.Direct, CallSettings(cues = settings.cuesEnabled.value), roster = cueBots().map { CallBot(it.id, it.name) }) }
         scope.launch { voice.prepare() }
+        // Cues are prepared again when the voice changes, and when the backend's bot list does.
         scope.launch { settings.cueVoice.collectLatest { prepareCues(it) } }
+        scope.launch { settings.bots.drop(1).collectLatest { prepareCues(settings.cueVoice.value) } }
         scope.launch { settings.cuesEnabled.drop(1).collect { on -> post { CallEvent.SettingsChanged(now(), CallSettings(cues = on)) } } }
         scope.launch { followBot() }
         scope.launch {

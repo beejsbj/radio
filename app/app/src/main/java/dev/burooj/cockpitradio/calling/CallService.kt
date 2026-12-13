@@ -19,6 +19,7 @@ import dev.burooj.cockpitradio.MainActivity
 import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.settings.RadioSettings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +71,8 @@ class CallService : Service() {
      * the shell's DUMP permission):
      *  - `-a ...DEBUG_CUE --es event heard_you|working|done|switching|needs_yes_or_no|switched_to_direct|no_signal
      *    [--es to rose --es toname Rose]`: fire that event into the running call and play its cue;
-     *  - `-a ...DEBUG_SETTING [--ez cues false] [--es cue_voice af_bella]`: change the settings store.
+     *  - `-a ...DEBUG_SETTING [--ez cues false] [--es cue_voice af_bella|default]
+     *    [--es bots otto:Otto,rose:Rose]`: change the settings store.
      */
     private fun debug(intent: Intent, call: CallRuntime?) {
         if (!BuildConfig.DEBUG) return if (call == null) stopNow() else Unit
@@ -85,7 +87,12 @@ class CallService : Service() {
             else -> {
                 val settings = RadioSettings.of(applicationContext)
                 if (intent.hasExtra(EXTRA_CUES)) settings.setCuesEnabled(intent.getBooleanExtra(EXTRA_CUES, true))
-                intent.getStringExtra(EXTRA_CUE_VOICE)?.let(settings::setCueVoice)
+                // "default" is the engine's default voice: `am` can't pass an empty string.
+                intent.getStringExtra(EXTRA_CUE_VOICE)?.let { settings.setCueVoice(if (it == "default") "" else it) }
+                // "otto:Otto,rose:Rose": the bots whose switching cues to have.
+                intent.getStringExtra(EXTRA_BOTS)?.let { list ->
+                    settings.rememberBots(list.split(',').mapNotNull { e -> e.split(':', limit = 2).takeIf { it.size == 2 }?.let { CueCatalog.Named(it[0], it[1]) } })
+                }
                 Log.i(TAG, "debug_setting cues=${settings.cuesEnabled.value} cue_voice='${settings.cueVoice.value}'")
                 if (call == null) stopNow()
             }
@@ -191,6 +198,7 @@ class CallService : Service() {
         const val EXTRA_TO_NAME = "toname"
         const val EXTRA_CUES = "cues"
         const val EXTRA_CUE_VOICE = "cue_voice"
+        const val EXTRA_BOTS = "bots"
         private const val CHANNEL = "calls"
         private const val NOTIFICATION_ID = 21
         private const val TAG = "RadioCallService"
