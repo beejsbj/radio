@@ -1,0 +1,85 @@
+"""Contract v0 between Cockpit Radio and its backend: names and shapes only.
+
+The prose version is docs/contract/v0.md. This module has no Hermes Agent imports, so the
+contract tests can run without a Hermes Agent checkout.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+CONTRACT_VERSION = "v0"
+BASE_PATH = "/cockpit/v0"
+
+# Event types a v0 stream can carry. Clients ignore types they do not know.
+TURN_STARTED = "turn.started"
+MESSAGE_USER = "message.user"
+MESSAGE_DELTA = "message.delta"
+MESSAGE_COMPLETED = "message.completed"
+MESSAGE_DELETED = "message.deleted"
+STATUS = "status"
+TURN_COMPLETED = "turn.completed"
+
+EVENT_TYPES = (
+    TURN_STARTED,
+    MESSAGE_USER,
+    MESSAGE_DELTA,
+    MESSAGE_COMPLETED,
+    MESSAGE_DELETED,
+    STATUS,
+    TURN_COMPLETED,
+)
+
+TURN_OUTCOMES = ("success", "failure", "cancelled")
+
+# The id the default profile is listed under. Hermes Agent's own api_server uses the same handle.
+DEFAULT_PROFILE_BOT_ID = "hermes"
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def bot(
+    bot_id: str,
+    name: str,
+    *,
+    description: Optional[str] = None,
+    color: Optional[str] = None,
+    is_default: bool = False,
+) -> dict[str, Any]:
+    """One entry of ``GET /bots``. ``face_url`` and ``voice`` are reserved for later versions."""
+    return {
+        "id": bot_id,
+        "name": name,
+        "description": description,
+        "color": color,
+        "face_url": None,
+        "is_default": is_default,
+    }
+
+
+def envelope(seq: int, event_type: str, bot_id: str, data: dict[str, Any], at: Optional[str] = None) -> dict[str, Any]:
+    """The JSON object carried in each server-sent event's ``data:`` line."""
+    return {
+        "v": 0,
+        "seq": seq,
+        "type": event_type,
+        "bot": bot_id,
+        "at": at or now_iso(),
+        "data": data,
+    }
+
+
+def error_body(code: str, message: str) -> dict[str, Any]:
+    return {"error": {"code": code, "message": message}}
+
+
+def appended_suffix(previous: str, current: str) -> Optional[str]:
+    """The text appended to ``previous`` to make ``current``, or None when ``current`` is not an
+    extension of ``previous`` (an edit rewrote earlier text). Clients always trust ``text``;
+    ``delta`` is a convenience for clients that animate appends."""
+    if current.startswith(previous):
+        return current[len(previous):]
+    return None

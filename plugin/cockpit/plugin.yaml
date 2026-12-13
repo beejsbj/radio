@@ -1,0 +1,9 @@
+name: cockpit
+label: Cockpit Radio
+kind: platform
+version: 0.1.0
+description: >
+  Cockpit Radio's door into Hermes Agent: contract v0 (list bots, send text, stream events) over
+  HTTP and server-sent events, on the tailnet only, behind one revocable key per device. One
+  adapter serves every bot profile the gateway serves.
+author: Burooj (beejsbj/cockpit-radio)

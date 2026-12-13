@@ -1,0 +1,20 @@
+# Access checks against the live plugin on bjslab (criterion 4), after the review fixes
+# plugin/proof/access-check.sh under the plugin lock, then a bogus bearer key. The live plugin is still 8dcb0e1:
+# this branch's plugin changes (including closing a revoked key's open streams) are not deployed until the merge.
+# 2026-12-13T10:08:33Z live plugin INSTALLED_FROM 8dcb0e13e389e65a774d4838322604cacd07454d
+no key:              GET /bots -> 401
+malformed header:    GET /bots -> 401
+throwaway key:       GET /bots -> 200
+same key, revoked:   GET /bots -> 401
+revoked, events:     GET /bots/otto/events -> 401
+loopback address:    GET /bots -> 000
+listening sockets on :8643:
+State  Recv-Q Send-Q                          Local Address:Port  Peer Address:PortProcess                                   
+LISTEN 0      128                             <bjslab tailnet address>:8643       0.0.0.0:*    users:(("hermes",pid=3873990,fd=143))    
+core: git -C ~/.hermes/hermes-agent status --short -> []
+radio-s23	2026-12-13T07:00:44.024Z	active
+proof-revoked	2026-12-13T07:31:05.507Z	revoked 2026-12-13T07:31:05.684Z
+capture-t207	2026-12-13T09:01:17.459Z	revoked 2026-12-13T09:01:20.785Z
+proof-revoked	2026-12-13T10:08:33.995Z	revoked 2026-12-13T10:08:34.161Z
+bogus bearer key:   GET /bots -> 401
+bogus bearer key:   GET /bots/otto/events -> 401

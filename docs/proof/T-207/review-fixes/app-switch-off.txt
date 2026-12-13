@@ -1,0 +1,21 @@
+# App switch-off check (python3 app/proof/switch-off-check.py), bjslab 2026-12-13, job rj-20261213-095358-b83606, on the tree of the commit that adds it
+cockpit resources: queued as rj-20261213-095358-b83606 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-095358-b83606.scope: 2.0 GiB, no swap, 3 CPUs, 1500-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-095358-b83606
+baseline: exit 0: 27 tests, all passed
+break: the codec stops mapping message.delta (a growing reply): exit 1: 27 tests completed, 4 failed
+  failed: a captured reply grows in one bubble on screen, then completes; a reply captured from Hermes Agent grows in place across its partials; a streamed reply grows in place, in one message, then completes; reads the recorded stream into conversation events
+  expected red: yes
+break: the reducer adds a new bubble for every partial instead of updating it in place: exit 1: 27 tests completed, 4 failed
+  failed: a captured reply grows in one bubble on screen, then completes; a reply captured from Hermes Agent grows in place across its partials; a streamed reply grows in place, in one message, then completes; replaying the same stream after a reconnect changes nothing
+  expected red: yes
+restored: exit 0: 27 tests, all passed
+switch-off check: passed
+cockpit resources: rj-20261213-095358-b83606: completed (exit 0)
+    }
+  },
+  },
+  },
+  },
+  },
+  },
+  ],

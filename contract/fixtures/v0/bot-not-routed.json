@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "bot_not_routed",
+    "message": "'cook' is served but not routed for Radio yet."
+  }
+}

@@ -1,0 +1,50 @@
+: cockpit contract v0
+
+id: 61
+event: message.user
+data: {"v":0,"seq":61,"type":"message.user","bot":"otto","at":"2026-12-13T09:01:18.579Z","data":{"message_id":"proof-814a2985","client_message_id":"proof-814a2985","text":"count from one to twenty in words, one per line"}}
+
+id: 62
+event: turn.started
+data: {"v":0,"seq":62,"type":"turn.started","bot":"otto","at":"2026-12-13T09:01:18.589Z","data":{"turn_id":"t_68dcdaf0cb724a0f","client_message_id":"proof-814a2985"}}
+
+id: 63
+event: status
+data: {"v":0,"seq":63,"type":"status","bot":"otto","at":"2026-12-13T09:01:18.617Z","data":{"state":"working","turn_id":"t_68dcdaf0cb724a0f"}}
+
+id: 64
+event: message.delta
+data: {"v":0,"seq":64,"type":"message.delta","bot":"otto","at":"2026-12-13T09:01:19.959Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour \u2589","delta":"one\ntwo\nthree\nfour \u2589"}}
+
+id: 65
+event: message.delta
+data: {"v":0,"seq":65,"type":"message.delta","bot":"otto","at":"2026-12-13T09:01:20.121Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourte \u2589","delta":null}}
+
+id: 66
+event: message.delta
+data: {"v":0,"seq":66,"type":"message.delta","bot":"otto","at":"2026-12-13T09:01:20.229Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen \u2589","delta":null}}
+
+id: 67
+event: message.delta
+data: {"v":0,"seq":67,"type":"message.delta","bot":"otto","at":"2026-12-13T09:01:20.283Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnine \u2589","delta":null}}
+
+id: 68
+event: message.delta
+data: {"v":0,"seq":68,"type":"message.delta","bot":"otto","at":"2026-12-13T09:01:20.346Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnineteen\ntwenty \u2589","delta":null}}
+
+id: 69
+event: message.delta
+data: {"v":0,"seq":69,"type":"message.delta","bot":"otto","at":"2026-12-13T09:01:20.399Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnineteen\ntwenty","delta":null}}
+
+id: 70
+event: message.completed
+data: {"v":0,"seq":70,"type":"message.completed","bot":"otto","at":"2026-12-13T09:01:20.399Z","data":{"message_id":"m_d57c1b2306694d83","turn_id":"t_68dcdaf0cb724a0f","role":"assistant","text":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnineteen\ntwenty"}}
+
+id: 71
+event: status
+data: {"v":0,"seq":71,"type":"status","bot":"otto","at":"2026-12-13T09:01:20.408Z","data":{"state":"idle","turn_id":"t_68dcdaf0cb724a0f"}}
+
+id: 72
+event: turn.completed
+data: {"v":0,"seq":72,"type":"turn.completed","bot":"otto","at":"2026-12-13T09:01:20.476Z","data":{"turn_id":"t_68dcdaf0cb724a0f","client_message_id":"proof-814a2985","outcome":"success"}}
+

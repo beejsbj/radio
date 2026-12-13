@@ -1,0 +1,37 @@
+{
+  "bots": [
+    {
+      "color": null,
+      "description": null,
+      "face_url": null,
+      "id": "cook",
+      "is_default": false,
+      "name": "Cook"
+    },
+    {
+      "color": null,
+      "description": null,
+      "face_url": null,
+      "id": "hermes",
+      "is_default": false,
+      "name": "Hermes"
+    },
+    {
+      "color": "hsl(184 68% 58%)",
+      "description": "Otto: keeps the day.",
+      "face_url": null,
+      "id": "otto",
+      "is_default": true,
+      "name": "Otto"
+    },
+    {
+      "color": null,
+      "description": "Rose: writes.",
+      "face_url": null,
+      "id": "rose",
+      "is_default": false,
+      "name": "Rose"
+    }
+  ],
+  "contract": "v0"
+}

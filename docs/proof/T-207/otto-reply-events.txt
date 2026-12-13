@@ -1,0 +1,8 @@
+53 2026-12-13T08:28:51.730Z message.user "say hi in five words"
+54 2026-12-13T08:28:51.736Z turn.started ""
+55 2026-12-13T08:28:51.756Z status "working"
+56 2026-12-13T08:28:53.898Z message.delta "Hi Burooj, Otto here, ready. \u2589"
+57 2026-12-13T08:28:54.002Z message.delta "Hi Burooj, Otto here, ready."
+58 2026-12-13T08:28:54.003Z message.completed "Hi Burooj, Otto here, ready."
+59 2026-12-13T08:28:54.006Z status "idle"
+60 2026-12-13T08:28:54.051Z turn.completed "success"

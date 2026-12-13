@@ -1,0 +1,8 @@
+head 6512bc6
+cockpit resources: admitted locally as cockpit-job-rj-20261213-083434-74f2f3.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-083434-74f2f3
+19 passed in 1.50s
+BUILD SUCCESSFUL in 46s
+cockpit resources: rj-20261213-083434-74f2f3: completed (exit 0)
+dev.burooj.cockpitradio.backend.HermesBackendTest tests=5 failures=0 errors=0 at 2026-12-13T08:35:24.344Z
+dev.burooj.cockpitradio.conversation.TranscriptTest tests=5 failures=0 errors=0 at 2026-12-13T08:35:25.181Z
+c7a28907f02d0390

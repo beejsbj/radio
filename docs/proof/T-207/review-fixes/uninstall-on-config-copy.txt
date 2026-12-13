@@ -1,0 +1,5 @@
+# plugin/sync-routes.py --remove (what uninstall.sh writes) on a COPY of the live ~/.hermes/config.yaml, bjslab 2026-12-13.
+# Route names only; the copy was deleted. The test (test_scripts.py) covers keeping other platforms' routes.
+before: cockpit-accountant(cockpit) cockpit-burooj-inc(cockpit) cockpit-coach(cockpit) cockpit-cook(cockpit) cockpit-klaw(cockpit) cockpit-librarian(cockpit) cockpit-otto(cockpit) cockpit-rose(cockpit)
+after --remove: 0 routes: 
+live config untouched by this check (copy deleted)

@@ -1,0 +1,11 @@
+no key:              GET /bots -> 401
+malformed header:    GET /bots -> 401
+throwaway key:       GET /bots -> 200
+same key, revoked:   GET /bots -> 401
+revoked, events:     GET /bots/otto/events -> 401
+loopback address:    GET /bots -> 000
+listening sockets on :8643:
+State  Recv-Q Send-Q                          Local Address:Port  Peer Address:PortProcess                                   
+LISTEN 0      128                             <bjslab tailnet address>:8643       0.0.0.0:*    users:(("hermes",pid=3873990,fd=143))    
+0
+core status printed above (empty = clean)

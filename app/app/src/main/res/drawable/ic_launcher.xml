@@ -1,0 +1,10 @@
+<!-- Placeholder launcher icon until the design pass (T-209): a dot and two radio arcs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF1F3A5F" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54,54m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:fillColor="#00000000"
+        android:pathData="M38,38a22,22 0,0 0,0 32M70,38a22,22 0,0 1,0 32" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:fillColor="#00000000"
+        android:pathData="M28,28a36,36 0,0 0,0 52M80,28a36,36 0,0 1,0 52" />
+</vector>

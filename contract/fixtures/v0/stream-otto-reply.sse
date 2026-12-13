@@ -1,0 +1,36 @@
+id: 1
+event: message.user
+data: {"v":0,"seq":1,"type":"message.user","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"c1","client_message_id":"c1","text":"say hi in five words"}}
+
+id: 2
+event: turn.started
+data: {"v":0,"seq":2,"type":"turn.started","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"turn_id":"t_0000000000000001","client_message_id":"c1"}}
+
+id: 3
+event: status
+data: {"v":0,"seq":3,"type":"status","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"state":"working","turn_id":"t_0000000000000001"}}
+
+id: 4
+event: message.delta
+data: {"v":0,"seq":4,"type":"message.delta","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"m_0000000000000001","turn_id":"t_0000000000000001","role":"assistant","text":"Hi","delta":"Hi"}}
+
+id: 5
+event: message.delta
+data: {"v":0,"seq":5,"type":"message.delta","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"m_0000000000000001","turn_id":"t_0000000000000001","role":"assistant","text":"Hi there,","delta":" there,"}}
+
+id: 6
+event: message.delta
+data: {"v":0,"seq":6,"type":"message.delta","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"m_0000000000000001","turn_id":"t_0000000000000001","role":"assistant","text":"Hi there, Burooj!","delta":" Burooj!"}}
+
+id: 7
+event: status
+data: {"v":0,"seq":7,"type":"status","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"state":"idle","turn_id":"t_0000000000000001"}}
+
+id: 8
+event: message.completed
+data: {"v":0,"seq":8,"type":"message.completed","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"m_0000000000000001","turn_id":"t_0000000000000001","role":"assistant","text":"Hi there, Burooj!"}}
+
+id: 9
+event: turn.completed
+data: {"v":0,"seq":9,"type":"turn.completed","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"turn_id":"t_0000000000000001","client_message_id":"c1","outcome":"success"}}
+

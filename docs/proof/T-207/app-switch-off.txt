@@ -1,0 +1,7 @@
+HermesBackendTest > reads the recorded stream into conversation events FAILED
+    java.lang.AssertionError at HermesBackendTest.kt:56
+TranscriptTest > a streamed reply grows in place, in one message, then completes FAILED
+    java.lang.AssertionError at TranscriptTest.kt:19
+10 tests completed, 2 failed
+BUILD FAILED in 44s
+cockpit resources: rj-20261213-072836-4dca12: command-failed (exit 1): command exit 1

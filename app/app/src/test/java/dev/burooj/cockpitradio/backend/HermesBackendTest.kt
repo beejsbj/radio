@@ -1,0 +1,202 @@
+package dev.burooj.cockpitradio.backend
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
+
+/** The backend client against a server that answers with the plugin's recorded responses. */
+class HermesBackendTest {
+    // A stream test that waits on a socket must fail, not hang the build.
+    @get:Rule val timeout: Timeout = Timeout.seconds(30)
+
+    private val server = MockWebServer()
+    private lateinit var backend: HermesBackend
+
+    @Before fun setUp() {
+        server.start()
+        backend = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "cpr_test" })
+    }
+
+    @After fun tearDown() = server.close()
+
+    private fun respond(code: Int, body: String, contentType: String = "application/json") =
+        server.enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", contentType).body(body).build())
+
+    private fun stream(body: String, epoch: String = "e1") =
+        server.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "text/event-stream")
+                .addHeader("X-Cockpit-Epoch", epoch).body(body).build(),
+        )
+
+    private fun frame(seq: Long, type: String, data: String = "{}") =
+        "id: $seq\nevent: $type\ndata: {\"v\":0,\"seq\":$seq,\"type\":\"$type\",\"bot\":\"otto\",\"at\":\"x\",\"data\":$data}\n\n"
+
+    @Test fun `lists the bots the backend recorded, with the key as a bearer token`() = runTest {
+        respond(200, Fixtures.read("bots.json"))
+
+        val bots = backend.listBots()
+
+        assertEquals(listOf("cook", "hermes", "otto", "rose"), bots.map { it.id })
+        val otto = bots.single { it.id == "otto" }
+        assertEquals("Otto", otto.name)
+        assertTrue(otto.isDefault)
+        assertEquals("hsl(184 68% 58%)", otto.color)
+        val request = server.takeRequest()
+        assertEquals("/cockpit/v0/bots", request.url.encodedPath)
+        assertEquals("Bearer cpr_test", request.headers["Authorization"])
+    }
+
+    @Test fun `sends text as the contract's JSON and reads the receipt`() = runTest {
+        respond(202, Fixtures.read("message-accepted.json"))
+
+        val receipt = backend.sendText("otto", "say hi in five words", "c1")
+
+        assertEquals(SendReceipt("otto", "c1", "c1"), receipt)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/cockpit/v0/bots/otto/messages", request.url.encodedPath)
+        assertEquals("""{"text":"say hi in five words","client_message_id":"c1"}""", request.body!!.utf8())
+    }
+
+    @Test fun `reads the recorded stream into conversation events`() = runTest {
+        respond(200, Fixtures.read("stream-otto-reply.sse"), "text/event-stream")
+
+        val events = backend.events("otto", StreamCursor(null, 0)).toList()
+            .filterNot { it is ConversationEvent.StreamOpened }
+
+        assertEquals("/cockpit/v0/bots/otto/events?after=0", server.takeRequest().target)
+        assertEquals(
+            listOf("UserMessage", "TurnStarted", "Working", "BotText", "BotText", "BotText", "Working", "BotText", "TurnCompleted"),
+            events.map { it::class.simpleName },
+        )
+        val texts = events.filterIsInstance<ConversationEvent.BotText>()
+        assertEquals(listOf("Hi", "Hi there,", "Hi there, Burooj!", "Hi there, Burooj!"), texts.map { it.text })
+        assertEquals(listOf(false, false, false, true), texts.map { it.complete })
+        assertEquals(1, texts.map { it.messageId }.distinct().size)
+        assertEquals((1L..9L).toList(), events.map { it.seq })
+    }
+
+    @Test fun `a quiet stream shows as open before any event arrives`() = runTest {
+        stream(": cockpit contract v0\n\n: ping\n\n", epoch = "e1")
+
+        val events = backend.events("otto", StreamCursor(null, 0)).toList()
+
+        assertEquals(listOf(ConversationEvent.StreamOpened(0, "otto", "e1", restarted = false)), events)
+    }
+
+    @Test fun `each bot keeps its own epoch, so a restart can't make one skip events`() = runTest {
+        // Otto was last seen at seq 7 in epoch e1. The backend restarts (e2); Rose opens first.
+        stream(": cockpit contract v0\n\n", epoch = "e2") // rose
+        stream(": cockpit contract v0\n\n", epoch = "e2") // otto, asked after 7
+        stream(frame(1, "status", """{"state":"working"}""") + frame(2, "status", """{"state":"idle"}"""), epoch = "e2")
+
+        backend.events("rose", StreamCursor(null, 0)).toList()
+        val otto = backend.events("otto", StreamCursor("e1", 7)).toList()
+
+        assertEquals(
+            listOf("/cockpit/v0/bots/rose/events?after=0", "/cockpit/v0/bots/otto/events?after=7", "/cockpit/v0/bots/otto/events?after=0"),
+            List(3) { server.takeRequest(2, TimeUnit.SECONDS)?.target },
+        )
+        assertEquals(ConversationEvent.StreamOpened(0, "otto", "e2", restarted = true), otto.first())
+        assertEquals(listOf(1L, 2L), otto.drop(1).map { it.seq })
+    }
+
+    @Test fun `a malformed frame is skipped and its seq still counts`() = runTest {
+        stream("id: 5\nevent: message.delta\ndata: {not json\n\n" + frame(6, "status", """{"state":"idle"}"""))
+
+        val events = backend.events("otto", StreamCursor("e1", 4)).toList()
+
+        assertEquals(listOf(4L, 5L, 6L), events.map { it.seq })
+        assertTrue(events[1] is ConversationEvent.Unknown)
+        assertEquals(ConversationEvent.Working(6, "otto", working = false), events[2])
+    }
+
+    @Test fun `cancelling the collector closes a stream that is waiting for data`() = runBlocking {
+        // Headers arrive, then the body trickles one byte every 30 s: a reader blocks mid-line.
+        server.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "text/event-stream")
+                .addHeader("X-Cockpit-Epoch", "e1").body(": cockpit contract v0\n\n")
+                .throttleBody(1, 30, TimeUnit.SECONDS).build(),
+        )
+        val job = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+            backend.events("otto", StreamCursor(null, 0)).collect { }
+        }
+        server.takeRequest()
+        Thread.sleep(300)
+
+        withTimeout(3_000) { job.cancelAndJoin() }
+        assertTrue(job.isCancelled)
+    }
+
+    @Test fun `a connection dropped mid-stream is reported as unreachable`() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "text/event-stream")
+                .addHeader("X-Cockpit-Epoch", "e1").body(frame(1, "status", """{"state":"working"}""").repeat(50))
+                .onResponseBody(SocketEffect.ShutdownConnection).build(),
+        )
+
+        expect<BackendException.Unreachable> { backend.events("otto", StreamCursor(null, 0)).toList() }
+    }
+
+    @Test fun `the backend's own error message reaches the screen`() = runTest {
+        respond(500, """{"error":{"code":"internal_error","message":"The backend failed; see its log."}}""")
+
+        try {
+            backend.listBots()
+            fail("expected an error")
+        } catch (e: BackendException.Http) {
+            assertEquals(500, e.status)
+            assertEquals("The backend failed; see its log.", e.message)
+        }
+    }
+
+    @Test fun `a bot id is sent as one path segment`() = runTest {
+        respond(404, Fixtures.read("unknown-bot.json"))
+
+        expect<BackendException.UnknownBot> { backend.sendText("a/b?c", "hi", "c4") }
+        assertEquals("/cockpit/v0/bots/a%2Fb%3Fc/messages", server.takeRequest().url.encodedPath)
+    }
+
+    @Test fun `a refused key, an unknown bot and an unrouted bot are told apart`() = runTest {
+        respond(401, Fixtures.read("unauthorized.json"))
+        respond(404, Fixtures.read("unknown-bot.json"))
+        respond(503, Fixtures.read("bot-not-routed.json"))
+
+        expect<BackendException.Unauthorized> { backend.listBots() }
+        expect<BackendException.UnknownBot> { backend.sendText("nobody", "hi", "c2") }
+        expect<BackendException.NotRouted> { backend.sendText("cook", "hi", "c3") }
+    }
+
+    @Test fun `with no key nothing is sent`() = runTest {
+        val keyless = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { null })
+        expect<BackendException.NoKey> { keyless.listBots() }
+        assertEquals(0, server.requestCount)
+    }
+
+    private suspend inline fun <reified T : Throwable> expect(block: suspend () -> Unit) {
+        try {
+            block()
+            fail("expected ${T::class.simpleName}")
+        } catch (e: Throwable) {
+            if (e !is T) throw AssertionError("expected ${T::class.simpleName}, got $e", e)
+        }
+    }
+}

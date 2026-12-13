@@ -1,0 +1,15 @@
+# Plugin tests, red first (PR #3 review fixes)
+# The new tests on 2a079ec's plugin code, before the fixes. Run on bjslab 2026-12-13:
+#   cockpit resources run --profile local-small -- plugin/test.sh -rf --tb=line
+
+plugin/cockpit/tests/test_adapter_hermes.py:157: AssertionError: the event loop ran only 0 times while the bot list was read
+asyncio/tasks.py:502: TimeoutError
+plugin/cockpit/tests/test_contract.py:128: AssertionError: assert (200, {'contr...ermes-agent'}) == (200, {'backe...estepoch000'})
+plugin/cockpit/tests/test_contract.py:160: AssertionError: ('too_large', 413, 'Maximum request body size 1048576 exceeded.')
+plugin/cockpit/tests/test_scripts.py:92: AssertionError: assert [{'chat_id': ...ile': 'rose'}] == [{'chat_id': ...ile': 'rose'}]
+FAILED cockpit/tests/test_adapter_hermes.py::test_listing_bots_does_not_block_the_gateways_event_loop
+FAILED cockpit/tests/test_contract.py::test_revoking_a_key_closes_its_open_streams
+FAILED cockpit/tests/test_contract.py::test_the_info_route_names_the_contract_and_the_backend
+FAILED cockpit/tests/test_contract.py::test_errors_aiohttp_raises_itself_keep_the_contracts_shape
+FAILED cockpit/tests/test_scripts.py::test_uninstall_removes_the_cockpit_routes_and_keeps_every_other_route
+5 failed, 20 passed in 5.26s

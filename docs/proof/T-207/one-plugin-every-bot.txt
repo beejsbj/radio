@@ -1,0 +1,23 @@
+branch head: 19af7d4; installed plugin: 8dcb0e13e389e65a774d4838322604cacd07454d (files identical to the branch)
+=== otto
+POST http://<bjslab tailnet address>:8643/cockpit/v0/bots/otto/messages -> 202
+  37 2026-12-13T07:31:34.984Z message.user       "Proof test from Cockpit Radio (T-207): reply with just the word ready."
+  38 2026-12-13T07:31:34.990Z turn.started       ""
+  39 2026-12-13T07:31:35.029Z status             "working"
+  40 2026-12-13T07:31:36.109Z message.delta      "ready \u2589"
+  41 2026-12-13T07:31:36.162Z message.delta      "ready"
+  42 2026-12-13T07:31:36.162Z message.completed  "ready"
+  43 2026-12-13T07:31:36.171Z status             "idle"
+  44 2026-12-13T07:31:36.252Z turn.completed     "success"
+exit=0
+=== rose
+POST http://<bjslab tailnet address>:8643/cockpit/v0/bots/rose/messages -> 202
+  45 2026-12-13T07:31:38.140Z message.user       "Proof test from Cockpit Radio (T-207): reply with just the word ready."
+  46 2026-12-13T07:31:38.145Z turn.started       ""
+  47 2026-12-13T07:31:38.154Z status             "working"
+  48 2026-12-13T07:31:38.962Z message.delta      "ready \u2589"
+  49 2026-12-13T07:31:39.014Z message.delta      "ready"
+  50 2026-12-13T07:31:39.014Z message.completed  "ready"
+  51 2026-12-13T07:31:39.022Z status             "idle"
+  52 2026-12-13T07:31:39.069Z turn.completed     "success"
+exit=0

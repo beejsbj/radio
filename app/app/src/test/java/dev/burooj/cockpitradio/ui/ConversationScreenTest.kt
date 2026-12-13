@@ -1,0 +1,71 @@
+package dev.burooj.cockpitradio.ui
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertCountEquals
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.conversation.RadioViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The conversation screen, drawn by Compose under Robolectric, fed the reply captured from Hermes
+ * Agent one event at a time: the reply's bubble shows each partial in place before it completes.
+ */
+@RunWith(RobolectricTestRunner::class)
+// Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
+@Config(sdk = [34])
+class ConversationScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private class SteppedBackend(bots: List<Bot>) : Backend {
+        private val botList = bots
+        val events = Channel<ConversationEvent>(Channel.UNLIMITED)
+        override suspend fun listBots() = botList
+        override suspend fun sendText(botId: String, text: String, clientMessageId: String) =
+            SendReceipt(botId, clientMessageId, clientMessageId)
+        override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = events.consumeAsFlow()
+    }
+
+    @Test fun `a captured reply grows in one bubble on screen, then completes`() {
+        val captured = FakeBackend.fromFixtures("captured-otto-count-to-twenty.sse")
+        val recorded = runBlocking { captured.events("otto", StreamCursor(null, 0)).toList() }
+        val backend = SteppedBackend(runBlocking { captured.listBots() })
+        val model = RadioViewModel(backend)
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onBack = {}) } }
+
+        val seen = mutableListOf<String>()
+        for (event in recorded) {
+            backend.events.trySend(event)
+            compose.waitForIdle()
+            if (event is ConversationEvent.BotText && !event.complete) {
+                val partial = event.text.trimEnd().removeSuffix("▉").trimEnd()
+                // The partial, with the streaming dot, in exactly one bubble, which replaced the
+                // previous partial rather than adding a bubble beside it.
+                compose.onAllNodesWithText("$partial ●").assertCountEquals(1)
+                seen.lastOrNull()?.takeIf { it != partial }?.let { compose.onAllNodesWithText("$it ●").assertCountEquals(0) }
+                seen += partial
+            }
+        }
+        check(seen.distinct().size >= 3) { "expected several partials, saw ${seen.distinct().size}" }
+        val full = seen.last()
+        compose.onNodeWithText(full).assertExists()
+        compose.onAllNodesWithText("$full ●").assertCountEquals(0)
+        // One bubble holds the reply from its first partial to its end.
+        compose.onAllNodesWithText("one\ntwo\nthree", substring = true).assertCountEquals(1)
+    }
+}

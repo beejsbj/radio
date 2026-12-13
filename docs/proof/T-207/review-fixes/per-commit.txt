@@ -1,0 +1,29 @@
+# Each commit of the review-fix series built and tested on its own (fresh clone, bjslab slot, job rj-20261213-101453-dc55f8),
+# then the plugin mutation check on the head. Script: per-commit.sh (runs plugin/test.sh where plugin/ or contract/ changed,
+# and app/build.sh testDebugUnitTest, taken from the head, where app/ or contract/ changed).
+0caa954 Read the bot list off the gateway's event loop | plugin: 20 passed in 1.98s
+c67fa3e End a revoked key's open event streams | plugin: 21 passed in 1.94s
+7614c72 Make uninstall.sh remove the cockpit-* profile routes | plugin: 23 passed in 3.50s
+2676e2b Answer every plugin error in the contract's JSON shape; say "b | plugin: 25 passed in 3.32s
+718e7fa Stream client: per-bot epoch, open signal, unreadable frames,  | app: 18 tests passed
+443ef8c End a turn the backend lost, and show failed or cancelled turn | app: 20 tests passed
+f7e69fb Keep stream state per bot; close the stream when the screen go | app: 22 tests passed
+276ee49 Keep key-store work off the main thread; keep the key drop unt | app: 25 tests passed
+7990be8 Make the documented app build use the project's Gradle heap | app: 25 tests passed
+1469c89 Add a stream captured from Hermes Agent; test growth across it | plugin: 26 passed in 3.41s
+1469c89 Add a stream captured from Hermes Agent; test growth across it | app: 26 tests passed
+02c2e02 Test the conversation screen drawing a captured reply growing  | app: 27 tests passed
+--- plugin mutation check on 02c2e02
+baseline: exit 0: 26 passed in 3.33s
+mutation: the adapter stops checking that a bot is routed: exit 1: 1 failed, 25 passed in 3.37s
+  failed: test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway
+  expected red: test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway: yes
+mutation: the stream stops carrying the appended delta: exit 1: 1 failed, 25 passed in 3.41s
+  failed: test_a_streamed_reply_grows_in_place_on_the_bot_stream
+  expected red: test_a_streamed_reply_grows_in_place_on_the_bot_stream: yes
+mutation: the key store stops rereading its file after a revocation: exit 1: 4 failed, 22 passed in 6.94s
+  failed: test_a_revoked_key_is_refused, test_reissuing_a_device_revokes_its_earlier_key, test_revoked_key_is_refused_by_a_store_that_already_loaded_it, test_revoking_a_key_closes_its_open_streams
+  expected red: test_revoked_key_is_refused_by_a_store_that_already_loaded_it: yes
+restored: exit 0: 26 passed in 3.16s
+mutation check: passed
+per-commit check: passed

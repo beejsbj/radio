@@ -1,0 +1,48 @@
+package dev.burooj.cockpitradio.backend
+
+/**
+ * Server-sent events, line by line (WHATWG "event stream" format, the subset contract v0 uses):
+ * `id:`, `event:` and `data:` fields, comments starting with `:`, a blank line ending each event.
+ */
+class SseParser {
+    data class Frame(val id: String?, val event: String?, val data: String)
+
+    private var id: String? = null
+    private var event: String? = null
+    private val data = StringBuilder()
+    private var hasData = false
+
+    /** Feed one line (without its line ending); returns a frame when the line completes one. */
+    fun feed(line: String): Frame? {
+        if (line.isEmpty()) {
+            val frame = if (hasData) Frame(id, event, data.toString()) else null
+            event = null
+            data.clear()
+            hasData = false
+            return frame
+        }
+        if (line.startsWith(":")) return null
+        val colon = line.indexOf(':')
+        val field = if (colon < 0) line else line.substring(0, colon)
+        var value = if (colon < 0) "" else line.substring(colon + 1)
+        if (value.startsWith(" ")) value = value.substring(1)
+        when (field) {
+            "id" -> id = value
+            "event" -> event = value
+            "data" -> {
+                if (hasData) data.append('\n')
+                data.append(value)
+                hasData = true
+            }
+        }
+        return null
+    }
+
+    companion object {
+        /** Every complete frame in [text]. */
+        fun parseAll(text: String): List<Frame> {
+            val parser = SseParser()
+            return text.split("\n").mapNotNull { parser.feed(it.removeSuffix("\r")) }
+        }
+    }
+}

@@ -1,0 +1,114 @@
+[
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "client_message_id": "c1",
+      "message_id": "c1",
+      "text": "say hi in five words"
+    },
+    "seq": 1,
+    "type": "message.user",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "client_message_id": "c1",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 2,
+    "type": "turn.started",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "state": "working",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 3,
+    "type": "status",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "delta": "Hi",
+      "message_id": "m_0000000000000001",
+      "role": "assistant",
+      "text": "Hi",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 4,
+    "type": "message.delta",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "delta": " there,",
+      "message_id": "m_0000000000000001",
+      "role": "assistant",
+      "text": "Hi there,",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 5,
+    "type": "message.delta",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "delta": " Burooj!",
+      "message_id": "m_0000000000000001",
+      "role": "assistant",
+      "text": "Hi there, Burooj!",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 6,
+    "type": "message.delta",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "state": "idle",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 7,
+    "type": "status",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "message_id": "m_0000000000000001",
+      "role": "assistant",
+      "text": "Hi there, Burooj!",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 8,
+    "type": "message.completed",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "client_message_id": "c1",
+      "outcome": "success",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 9,
+    "type": "turn.completed",
+    "v": 0
+  }
+]

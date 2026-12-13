@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP is allowed only to bjslab's tailnet address: Tailscale (WireGuard) encrypts that
+     link end to end, and the plugin listens on nothing else. Everything else stays HTTPS-only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false"><bjslab tailnet address></domain>
+    </domain-config>
+</network-security-config>

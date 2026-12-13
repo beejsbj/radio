@@ -1,0 +1,21 @@
+# Cold build in bjslab's 2 GiB slot: fresh clone of t-207-walking-skeleton at 02c2e02, no build directory
+#   git clone --branch t-207-walking-skeleton https://github.com/beejsbj/cockpit-radio.git cold && cd cold
+#   cockpit resources run --profile local-small --json -- bash -c 'plugin/test.sh && app/build.sh testDebugUnitTest assembleDebug'
+cockpit resources: queued as rj-20261213-095855-7fcb41 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-095855-7fcb41.scope: 2.0 GiB, no swap, 3 CPUs, 1500-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-095855-7fcb41
+26 passed in 4.03s
+BUILD SUCCESSFUL in 4m 34s
+-rw-rw-r-- 1 admin admin 35464442 Dec 13 05:07 app/app/build/outputs/apk/debug/app-debug.apk
+cockpit resources: rj-20261213-095855-7fcb41: completed (exit 0)
+    "memory_bytes": 2147483648
+  "memory_peak_bytes": 1848655872,
+
+# App test suites (from build/test-results):
+testsuite name="dev.burooj.cockpitradio.backend.HermesBackendTest" tests="12" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.conversation.RadioViewModelTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.conversation.TranscriptTest" tests="9" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.security.ProvisionedKeyTest" tests="3" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScreenTest" tests="1" skipped="0" failures="0" errors="0"
+
+# The Gradle daemon this build started (~/.gradle/daemon/9.6.0/daemon-*.out.log, started 05:03:17 EST):
+#   jvm opts include -Xmx768m (the project's value), not bjslab's -Xmx2g from ~/.gradle/gradle.properties

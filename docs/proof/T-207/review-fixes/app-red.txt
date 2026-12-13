@@ -1,0 +1,38 @@
+# App unit tests, red first (PR #3 review fixes)
+# The new tests against 2a079ec's behaviour behind the new API shapes (StreamCursor, StreamOpened,
+# per-bot streams, ProvisionedKey), before the fixes. Run on bjslab 2026-12-13, job rj-20261213-093347-4d570e:
+#   cockpit resources run --profile local-small -- ./gradlew --no-daemon --max-workers=1 -Dorg.gradle.jvmargs=... testDebugUnitTest
+# The captured-stream growth test passed here: it adds evidence for criterion 3 rather than fixing a defect.
+
+HermesBackendTest > cancelling the collector closes a stream that is waiting for data FAILED
+    org.junit.runners.model.TestTimedOutException at HermesBackendTest.kt:132
+HermesBackendTest > a malformed frame is skipped and its seq still counts FAILED
+    kotlinx.serialization.json.JsonDecodingException at JsonExceptions.kt:117
+HermesBackendTest > the backend's own error message reaches the screen FAILED
+    org.junit.ComparisonFailure at HermesBackendTest.kt:159
+HermesBackendTest > each bot keeps its own epoch, so a restart can't make one skip events FAILED
+    java.lang.AssertionError at HermesBackendTest.kt:105
+HermesBackendTest > a connection dropped mid-stream is reported as unreachable FAILED
+    java.lang.AssertionError at HermesBackendTest.kt:149
+        Caused by: java.net.ProtocolException at Http1ExchangeCodec.kt:448
+            Caused by: java.net.ProtocolException at Http1ExchangeCodec.kt:448
+HermesBackendTest > a bot id is sent as one path segment FAILED
+    org.junit.ComparisonFailure at HermesBackendTest.kt:171
+HermesBackendTest > a quiet stream shows as open before any event arrives FAILED
+    java.lang.AssertionError at HermesBackendTest.kt:97
+RadioViewModelTest > a failed send shows on its own bot, not on the open one FAILED
+    java.lang.AssertionError at RadioViewModelTest.kt:66
+RadioViewModelTest > closing the open bot stops its stream, and closing another bot does not FAILED
+    java.lang.AssertionError at RadioViewModelTest.kt:75
+TranscriptTest > the bot is shown working from turn start until the turn completes FAILED
+    java.lang.AssertionError at TranscriptTest.kt:44
+TranscriptTest > a failed or cancelled turn is shown plainly, once FAILED
+    java.util.NoSuchElementException at TranscriptTest.kt:169
+TranscriptTest > the cursor keeps the epoch its seq counts in FAILED
+    java.lang.AssertionError at TranscriptTest.kt:82
+TranscriptTest > a backend restart mid-turn ends the turn and says the reply was cut off FAILED
+    java.lang.AssertionError at TranscriptTest.kt:93
+ProvisionedKeyTest > a key that fails to store stays in the drop file for the next start FAILED
+    java.security.KeyStoreException at ProvisionedKeyTest.kt:18
+26 tests completed, 14 failed
+BUILD FAILED in 1m 19s

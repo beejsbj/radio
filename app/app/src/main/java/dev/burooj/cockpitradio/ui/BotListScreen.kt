@@ -1,0 +1,97 @@
+package dev.burooj.cockpitradio.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.conversation.BotsState
+import dev.burooj.cockpitradio.conversation.RadioViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BotListScreen(model: RadioViewModel, hasKey: Boolean, onOpen: (String) -> Unit) {
+    val state by model.bots.collectAsStateWithLifecycle()
+    Scaffold(topBar = { TopAppBar(title = { Text("Radio") }) }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when (val s = state) {
+                BotsState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                is BotsState.Failed -> Problem(
+                    text = if (hasKey) s.reason else "Radio has no device key yet. Provision it from bjslab (app/install-on-phone.sh).",
+                    onRetry = model::refreshBots,
+                )
+                is BotsState.Loaded -> LazyColumn(Modifier.fillMaxSize()) {
+                    items(s.bots, key = { it.id }) { bot ->
+                        BotRow(bot, onClick = { onOpen(bot.id) })
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotRow(bot: Bot, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        leadingContent = { BotFace(bot) },
+        supportingContent = bot.description?.let { description ->
+            { Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        },
+        trailingContent = if (bot.isDefault) {
+            { Text("default", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+        } else {
+            null
+        },
+    ) {
+        Text(bot.name)
+    }
+}
+
+@Composable
+fun BotFace(bot: Bot, size: Int = 40) {
+    val color = parseBotColor(bot.color) ?: MaterialTheme.colorScheme.secondaryContainer
+    Box(
+        Modifier.size(size.dp).clip(CircleShape).background(color),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(bot.name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    }
+}
+
+@Composable
+private fun Problem(text: String, onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+        Button(onClick = onRetry) { Text("Try again") }
+    }
+}
