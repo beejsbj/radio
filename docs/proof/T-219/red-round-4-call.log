@@ -1,0 +1,5 @@
+# :call:test with Haiku's two cases added (round 4). 94 tests, 2 failed. Failure messages:
+CuesTimelineTest > a cue the player skipped does not move the window of the next one
+    org.junit.ComparisonFailure: expected:<...se the meeting moved[]> but was:<...se the meeting moved[, send now]>
+CuesTimelineTest > an echo that starts before his transcript arrives does not stall his turn
+    java.lang.AssertionError: expected:<[remind me to call the depot]> but was:<[]>

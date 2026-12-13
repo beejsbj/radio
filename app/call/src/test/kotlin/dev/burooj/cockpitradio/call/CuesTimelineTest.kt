@@ -567,4 +567,47 @@ class CuesTimelineTest {
 
         assertEquals(listOf("working on it"), call.backend.received.map { it.text })
     }
+
+    // -- an echo changes no state at all (Haiku on 6d67de7) --------------------------------------------
+
+    // His transcript is still on its way when the cue's echo starts: the echo must not undo what his
+    // transcript sets, and the turn goes out on time.
+    @Test
+    fun `an echo that starts before his transcript arrives does not stall his turn`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Added it.", afterMs = 20_000)
+            burooj.says("remind me to call the depot", fromMs = 1_000, toMs = 3_000, turnModel = TurnModelSays.Incomplete)
+            // "no signal" sounds from 3.2 s; its echo starts at 3.36 s, before his transcript (3.55 s).
+            at(3_200) { CallEvent.CueSounding(it, true, "No signal.") }
+            at(4_100) { CallEvent.CueSounding(it, false, "No signal.") }
+            burooj.says("no signal", fromMs = 3_360, toMs = 3_800, turnModel = TurnModelSays.Complete)
+            run(untilMs = 20_000)
+        }
+
+        val sent = call.backend.received
+        assertEquals(listOf("remind me to call the depot"), sent.map { it.text })
+        // The turn model said unfinished, so the turn goes at its limit: 3 s after the pause at 3.0 s.
+        assertEquals(6_000L, sent.single().at)
+    }
+
+    // A cue the player skipped (held, or not rendered) never reports, so its ask must not pair with the
+    // next report of the same words and start that cue's window early.
+    @Test
+    fun `a cue the player skipped does not move the window of the next one`() {
+        val call = handsFreeCall().apply {
+            skipCuesBeforeMs = 1_500
+            at(1_000) { CallEvent.Connectivity(it, online = false) } // "no signal", skipped
+            at(2_000) { CallEvent.Connectivity(it, online = true) }
+            // Said before the next "no signal" (3.0 s, sounding 3.04 s to 3.94 s), and the spotter's hit
+            // lands while it sounds: his command.
+            burooj.says("tell Rose the meeting moved, send now", fromMs = 2_500, toMs = 3_300, turnModel = TurnModelSays.Incomplete)
+            at(3_000) { CallEvent.Connectivity(it, online = false) }
+            at(3_400) { CallEvent.KeywordHit(it, Keyword.SendNow) }
+            run(untilMs = 20_000)
+        }
+
+        val sent = call.backend.received.single()
+        assertEquals("tell Rose the meeting moved", sent.text)
+        assertTrue("sent by send now, not at the turn model's limit (${sent.at})", sent.at < 4_500)
+    }
 }

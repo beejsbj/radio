@@ -25,6 +25,9 @@ class CallTimeline(val engine: CallEngine) {
     /** How long a cue sounds, from the cue player's first frame. */
     var cueMs = 900L
 
+    /** Cues asked for before this time are not played (the player skipped them: held, or not rendered). */
+    var skipCuesBeforeMs = 0L
+
     /** How late the runtime's report that a cue sounds is stamped (a busy queue). */
     var cueReportDelayMs = 0L
 
@@ -88,7 +91,7 @@ class CallTimeline(val engine: CallEngine) {
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
-            is CallAction.PlayCue -> {
+            is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
                 val phrase = action.cue.phrase(action.bot?.name)
                 // The runtime stamps the report when its queue gets to it: [cueReportDelayMs] late under load.
                 at(now + CUE_START_MS + cueReportDelayMs) { CallEvent.CueSounding(it, true, phrase) }
