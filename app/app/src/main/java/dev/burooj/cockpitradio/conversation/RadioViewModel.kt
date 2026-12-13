@@ -1,20 +1,22 @@
 package dev.burooj.cockpitradio.conversation
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.burooj.cockpitradio.backend.Backend
-import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.Bot
-import dev.burooj.cockpitradio.backend.ConversationEvent
-import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.store.Conversation
+import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.ConversationSync
+import dev.burooj.cockpitradio.store.Outbox
+import dev.burooj.cockpitradio.store.OutboxRunner
+import dev.burooj.cockpitradio.store.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -24,120 +26,111 @@ sealed interface BotsState {
     data class Failed(val reason: String) : BotsState
 }
 
-/** Whether a bot's stream is connected, and if not, or if a send to it failed, why. */
-data class StreamState(val connected: Boolean = false, val problem: String? = null)
+/**
+ * What the screens talk to. Everything they show comes from [ConversationStore], the phone's own
+ * copy, so a screen opens at once and never waits on the backend; [ConversationSync] and the
+ * outbox keep that copy current behind it.
+ */
+class RadioViewModel(private val backend: Backend, private val store: ConversationStore) : ViewModel() {
+    private val sync = ConversationSync(backend, store)
+    private val outbox = OutboxRunner(Outbox(store, backend), store)
 
-class RadioViewModel(private val backend: Backend) : ViewModel() {
     private val _bots = MutableStateFlow<BotsState>(BotsState.Loading)
     val bots: StateFlow<BotsState> = _bots.asStateFlow()
 
-    private val _transcripts = MutableStateFlow<Map<String, Transcript>>(emptyMap())
-    val transcripts: StateFlow<Map<String, Transcript>> = _transcripts.asStateFlow()
+    /** Whether the open conversation is following the backend, and what's wrong if it isn't. */
+    val status: StateFlow<SyncStatus> = sync.status
 
-    /** Each bot's stream state, so one bot's trouble never shows on another bot's screen. */
-    private val _streams = MutableStateFlow<Map<String, StreamState>>(emptyMap())
-    val streams: StateFlow<Map<String, StreamState>> = _streams.asStateFlow()
-
-    // One stream is followed at a time: the open conversation's.
-    private var streamJob: Job? = null
-    private var streamBot: String? = null
+    private var syncJob: Job? = null
+    private var syncBot: String? = null
 
     init {
+        // shortcut: the outbox runs in viewModelScope, so backing out of Radio stops delivery until the next
+        // open. A one-shot WorkManager job with a CONNECTED constraint calling Outbox.drain fixes it (T-228).
+        viewModelScope.launch { outbox.run() }
         refreshBots()
     }
 
+    /** Shows the bots stored from last time at once, then asks the backend for the current list. */
     fun refreshBots() {
-        _bots.value = BotsState.Loading
         viewModelScope.launch {
-            _bots.value = try {
+            val stored = store.bots()
+            if (stored.isNotEmpty()) _bots.value = BotsState.Loaded(stored)
+            try {
                 // The default bot first; the rest as the backend ordered them.
-                BotsState.Loaded(backend.listBots().sortedByDescending { it.isDefault })
+                val listed = backend.listBots().sortedByDescending { it.isDefault }
+                store.saveBots(listed)
+                _bots.value = BotsState.Loaded(listed)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                BotsState.Failed(e.message ?: e.toString())
+                Log.w(TAG, "Couldn't refresh the bot list", e)
+                if (stored.isEmpty()) _bots.value = BotsState.Failed(e.message ?: e.toString())
             }
         }
     }
 
-    /** Start following [botId]'s stream (and stop following any other). */
+    /** [botId]'s conversation from the phone's copy. Emits at once, then on every change. */
+    fun conversation(botId: String): Flow<Conversation> = store.conversation(botId)
+
+    /** Start following [botId] on the backend (and stop following any other). */
     fun open(botId: String) {
-        if (streamBot == botId && streamJob?.isActive == true) return
-        streamJob?.cancel()
-        streamBot = botId
-        setStream(botId) { StreamState() }
-        streamJob = viewModelScope.launch {
-            var backoffMs = 1_000L
-            while (isActive) {
-                // First connection: replay what the backend still holds, then follow.
-                val after = transcript(botId).cursor ?: StreamCursor(null, 0L)
-                try {
-                    backend.events(botId, after).collect { event ->
-                        if (event is ConversationEvent.StreamOpened) {
-                            setStream(botId) { StreamState(connected = true) }
-                            backoffMs = 1_000L
-                        }
-                        update(botId) { it.apply(event) }
-                    }
-                    setStream(botId) { StreamState(connected = false, problem = "Reconnecting…") }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: BackendException.Unauthorized) {
-                    setStream(botId) { StreamState(problem = e.message) }
-                    return@launch
-                } catch (e: Exception) {
-                    setStream(botId) { StreamState(problem = e.message ?: "Disconnected") }
-                }
-                delay(backoffMs)
-                backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
-            }
-        }
+        if (syncBot == botId && syncJob?.isActive == true) return
+        syncJob?.cancel()
+        syncBot = botId
+        syncJob = viewModelScope.launch { sync.follow(botId) }
     }
 
     /**
-     * Stop following [botId]'s stream; the screen calls this when it leaves or goes to the
-     * background. A late call for a bot that is no longer the open one changes nothing.
+     * Stop following [botId]; the screen calls this when it leaves or goes to the background. A
+     * late call for a bot that is no longer the open one changes nothing.
      */
     fun close(botId: String) {
-        if (streamBot != botId) return
-        streamJob?.cancel()
-        streamJob = null
-        streamBot = null
-        setStream(botId) { it.copy(connected = false) }
+        if (syncBot != botId) return
+        syncJob?.cancel()
+        syncJob = null
+        syncBot = null
     }
 
+    /** Shows the message now, as pending, and delivers it as soon as the backend can be reached. */
     fun send(botId: String, text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         val clientMessageId = "c_" + UUID.randomUUID().toString().replace("-", "").take(16)
-        update(botId) { it.sending(clientMessageId, trimmed) }
+        viewModelScope.launch {
+            store.queueSend(botId, trimmed, clientMessageId)
+            outbox.kick()
+        }
+    }
+
+    /** Tries a message marked not sent again. */
+    fun retry(botId: String, messageId: String) {
+        viewModelScope.launch {
+            store.retry(botId, messageId)
+            outbox.kick()
+        }
+    }
+
+    fun loadOlder(botId: String) {
         viewModelScope.launch {
             try {
-                backend.sendText(botId, trimmed, clientMessageId)
-                update(botId) { it.sent(clientMessageId) }
-                setStream(botId) { if (it.connected) it.copy(problem = null) else it }
+                sync.loadOlder(botId)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                update(botId) { it.failed(clientMessageId) }
-                setStream(botId) { it.copy(problem = e.message) }
+            } catch (_: Exception) {
+                // Offline: the older page is still there to fetch later.
             }
         }
     }
 
-    fun transcript(botId: String): Transcript = _transcripts.value[botId] ?: Transcript()
-
-    fun stream(botId: String): StreamState = _streams.value[botId] ?: StreamState()
-
-    private fun update(botId: String, change: (Transcript) -> Transcript) {
-        _transcripts.update { all -> all + (botId to change(all[botId] ?: Transcript())) }
-    }
-
-    private fun setStream(botId: String, change: (StreamState) -> StreamState) {
-        _streams.update { all -> all + (botId to change(all[botId] ?: StreamState())) }
-    }
+    /** Signal came back: try what's queued now instead of at the next retry. */
+    fun networkAvailable() = outbox.kick()
 
     override fun onCleared() {
-        streamJob?.cancel()
+        syncJob?.cancel()
+    }
+
+    private companion object {
+        const val TAG = "RadioViewModel"
     }
 }

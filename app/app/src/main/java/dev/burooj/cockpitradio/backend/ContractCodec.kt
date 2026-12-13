@@ -55,6 +55,27 @@ object ContractCodec {
             },
         ).toString()
 
+    /** One `GET /bots/{bot}/history` page. */
+    fun decodeHistory(body: String): HistoryPage {
+        val root = json.parseToJsonElement(body).jsonObject
+        val messages = root.getValue("messages").jsonArray.map { element ->
+            val m = element.jsonObject
+            HistoryMessage(
+                position = (m["position"] as JsonPrimitive).longOrNull!!,
+                messageId = m.string("message_id")!!,
+                fromBurooj = m.string("role") == "user",
+                text = m.string("text") ?: "",
+                complete = m.bool("complete") ?: true,
+                createdAt = m.string("created_at") ?: "",
+            )
+        }
+        return HistoryPage(
+            botId = root.string("bot")!!,
+            messages = messages,
+            nextBefore = (root["next_before"] as? JsonPrimitive)?.longOrNull,
+        )
+    }
+
     /** The error code of an error body, or null. */
     fun errorCode(body: String): String? = runCatching {
         json.parseToJsonElement(body).jsonObject["error"]?.jsonObject?.string("code")
@@ -72,25 +93,26 @@ object ContractCodec {
         val bot = envelope.string("bot") ?: ""
         val type = envelope.string("type") ?: ""
         val d = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
+        val at = envelope.string("at") ?: ""
         return when (type) {
             "message.user" -> ConversationEvent.UserMessage(
-                seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "",
+                seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
             )
             "turn.started" -> ConversationEvent.TurnStarted(
-                seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"),
+                seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"), at,
             )
             "message.delta" -> ConversationEvent.BotText(
-                seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = false,
+                seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = false, at = at,
             )
             "message.completed" -> ConversationEvent.BotText(
-                seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = true,
+                seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = true, at = at,
             )
-            "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "")
-            "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working")
+            "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
+            "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success",
+                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at,
             )
-            else -> ConversationEvent.Unknown(seq, bot, type)
+            else -> ConversationEvent.Unknown(seq, bot, type, at)
         }
     }
 

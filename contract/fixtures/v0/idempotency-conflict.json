@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "idempotency_key_conflict",
+    "message": "client_message_id was already used for a different message."
+  }
+}

@@ -1,0 +1,62 @@
+# switch-off check on the final head, three batches plus a re-run of two corrected breaks
+## sw1
+baseline: exit 0: 60 tests, all passed
+break: the codec stops mapping message.delta (a growing reply): exit 1: 60 tests completed, 4 failed
+  failed: a captured reply grows in one bubble on screen, then completes; a reply captured from Hermes Agent grows in place across its partials; a streamed reply grows in place, in one message, then completes; reads the recorded stream into conversation events
+  expected red: yes
+break: the reducer adds a new bubble for every partial instead of updating it in place: exit 1: 60 tests completed, 3 failed
+  failed: a reply captured from Hermes Agent grows in place across its partials; a streamed reply grows in place, in one message, then completes; replaying the same stream after a reconnect changes nothing
+  expected red: NO
+break: a turn ending closes every partial message of the bot, not only its own turn's: exit 1: 27 tests completed, 1 failed
+  failed: a turn ending finishes only that turn's messages
+  expected red: NO
+break: a complete history page no longer corrects a message that was closed early: exit 1: 27 tests completed, 1 failed
+  failed: a message finished early is corrected by a later history page holding the whole text
+  expected red: yes
+break: an event at or below the stream cursor is applied again: exit 1: 27 tests completed, 1 failed
+  failed: an event older than the stream cursor is not applied again, so it cannot resurrect a deleted message
+  expected red: yes
+restored: exit 0: 60 tests, all passed
+switch-off check: FAILED
+## sw2
+break: the sync always asks the stream to replay from the start: exit 1: 27 tests completed, 3 failed
+  failed: a backend restart ends the reply in progress and says it was cut off; a reconnect resumes from the last event seen, not from the start; after the app restarts the stream resumes from where the last run stopped
+  expected red: yes
+break: a backend restart no longer ends the reply in progress or says so: exit 1: 27 tests completed, 1 failed
+  failed: a backend restart ends the reply in progress and says it was cut off
+  expected red: yes
+break: a stream that opens and says nothing is not shown as connected: exit 1: 27 tests completed, 2 failed
+  failed: a quiet bot shows as connected as soon as its stream opens; after a backend restart with nothing to replay, the stream still shows as connected
+  expected red: yes
+break: a failure the backend client did not wrap ends the outbox: exit 1: 27 tests completed, 1 failed
+  failed: a response that breaks apart does not stop the outbox
+  expected red: yes
+break: an unreadable answer escapes the client as a decoder's exception: exit 1: 17 tests completed, 1 failed
+  failed: an answer that is not what the contract promises is a retryable BadAnswer, not a decoder's exception
+  expected red: yes
+switch-off check: passed
+## sw3
+break: catch-up walks one page and stops, as a capped walk did: exit 1: 27 tests completed, 2 failed
+  failed: catching up after a long absence fills the gap without touching what is already stored; catching up after an absence longer than any page limit leaves no hole
+  expected red: yes
+break: the fake's dropped-connection marker is filtered out before it is recognised: exit 1: 28 tests completed, 3 failed
+  failed: a backend restart ends the reply in progress and says it was cut off; a reconnect resumes from the last event seen, not from the start; dropping the connection really ends an open stream, and the next one replays what was published
+  expected red: yes
+break: history text keeps Hermes Agent's streaming cursor: exit 1: 27 tests completed, 1 failed
+  failed: a partial reply that first arrives in a history page has no streaming cursor in its text
+  expected red: yes
+break: the database carries no schema version: exit 1: 27 tests completed, 1 failed
+  failed: the database carries a schema version for the first migration to start from
+  expected red: yes
+break: a failed turn is no longer shown: exit 1: 27 tests completed, 1 failed
+  failed: a failed or cancelled turn is shown plainly, once, even when its event is replayed
+  expected red: yes
+switch-off check: passed
+## sw1b
+break: the reducer adds a new bubble for every partial instead of updating it in place: exit 1: 60 tests completed, 3 failed
+  failed: a reply captured from Hermes Agent grows in place across its partials; a streamed reply grows in place, in one message, then completes; replaying the same stream after a reconnect changes nothing
+  expected red: yes
+break: a turn ending closes every partial message of the bot, not only its own turn's: exit 1: 27 tests completed, 1 failed
+  failed: a turn ending finishes only that turn's messages
+  expected red: yes
+switch-off check: passed

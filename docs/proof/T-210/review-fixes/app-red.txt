@@ -1,0 +1,31 @@
+# app unit tests on 9883adf (the new tests, none of the fixes): run through the queue on bjslab
+# command: app/build.sh testDebugUnitTest   (job rj-20261213-105128-b6b783; the Gradle daemon was OOM-killed after the tests ran, so the summary line is missing)
+FakeBackendTest > dropping the connection really ends an open stream, and the next one replays what was published FAILED
+    java.lang.AssertionError at FakeBackendTest.kt:13
+HermesBackendTest > a malformed frame is skipped and its seq still counts FAILED
+    java.lang.AssertionError at HermesBackendTest.kt:122
+ConversationStoreTest > catching up after an absence longer than any page limit leaves no hole FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:485
+ConversationStoreTest > a backend restart ends the reply in progress and says it was cut off FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:396
+ConversationStoreTest > the database carries a schema version for the first migration to start from FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:506
+ConversationStoreTest > a reconnect resumes from the last event seen, not from the start FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:361
+ConversationStoreTest > a message finished early is corrected by a later history page holding the whole text FAILED
+    org.junit.ComparisonFailure at ConversationStoreTest.kt:338
+ConversationStoreTest > a response that breaks apart does not stop the outbox FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:458
+ConversationStoreTest > a message finished early is corrected by its own message completed event FAILED
+    org.junit.ComparisonFailure at ConversationStoreTest.kt:351
+ConversationStoreTest > a failed or cancelled turn is shown plainly, once, even when its event is replayed FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:419
+ConversationStoreTest > a turn ending finishes only that turn's messages FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:326
+ConversationStoreTest > a partial reply that first arrives in a history page has no streaming cursor in its text FAILED
+    org.junit.ComparisonFailure at ConversationStoreTest.kt:498
+ConversationStoreTest > a reply half streamed when the conversation is reopened is finished by the rest of it FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:310
+ConversationStoreTest > after the app restarts the stream resumes from where the last run stopped FAILED
+    java.lang.AssertionError at ConversationStoreTest.kt:377
+    java.lang.AssertionError at ConversationStoreTest.kt:377----- End of the daemon log -----

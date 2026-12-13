@@ -1,54 +1,222 @@
 package dev.burooj.cockpitradio.backend
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.takeWhile
+import java.io.IOException
 
 /**
- * A backend that keeps contract v0 using its fixtures (contract/fixtures/v0: scripted by the
- * cockpit plugin's tests, or captured from the live plugin): the bot list, and one stream that
- * plays back on every connection, after [ConversationEvent.StreamOpened]. It goes through the same [ContractCodec] and [SseParser] as [HermesBackend],
- * so a fixture the app can't read fails here first.
+ * A backend that keeps contract v0 using recorded fixtures (contract/fixtures/v0, written by the
+ * cockpit plugin's tests): the bot list, one recorded stream, and the history pages. It goes
+ * through the same [ContractCodec] and [SseParser] as [HermesBackend], so a fixture the app can't
+ * read fails here first.
+ *
+ * It also behaves like the plugin where the app depends on it:
+ *  - every message that reaches a bot is logged, and [history] pages that log newest-first the way
+ *    the plugin does;
+ *  - sending the same `clientMessageId` and text again is answered like the first time and does
+ *    not reach the bot again; other text under the same id is a 409;
+ *  - [events] first says the stream is open, then replays what the backend holds after the cursor
+ *    (from the start when the cursor's epoch isn't [epoch]), and (with [stayOpen]) follows live events.
+ *
+ * Tests drive it: [reachable] is airplane mode, [dropNextResponse] is a 202 lost on the way back,
+ * [publish], [userEcho] and [botSays] are the bot side, [dropConnection] ends the live stream.
  */
 class FakeBackend(
     private val botsJson: String,
-    private val recordedStream: String,
-    private val epoch: String = "fixture",
+    private val recordedStream: String?,
+    historyFixtures: List<String> = emptyList(),
+    /** Keep each [events] flow open after the replay, delivering what is published next. */
+    private val stayOpen: Boolean = false,
+    epoch: String = "fixture",
 ) : Backend {
-    val sent = mutableListOf<Triple<String, String, String>>()
+    /** The backend's run id; [restart] gives it a new one. */
+    private var epoch: String = epoch
+
+    /** Call turns handed over with [sendVoiceTurn]: (bot, transcript, client message id). */
     val voiceTurns = mutableListOf<Triple<String, String, String>>()
 
-    override suspend fun listBots(): List<Bot> = ContractCodec.decodeBots(botsJson)
+    /** The cursor each [events] call asked to resume from, in order: what a reconnect really sent. */
+    val streamRequests = mutableListOf<StreamCursor?>()
+
+    /** False plays airplane mode: every call fails as unreachable. */
+    @Volatile var reachable = true
+
+    /** The next accepted send reaches the bot, but its answer is lost: the caller sees a network failure. */
+    @Volatile var dropNextResponse = false
+
+    /** The next send is refused with this (a permanent refusal such as a 413, or a 503), then it clears. */
+    @Volatile var failNextSend: BackendException? = null
+
+    /** Every call made on the backend, whether or not it was served. */
+    var requests = 0
+        private set
+
+    /** What the bots actually received, in order: the proof of "delivered once". */
+    data class Delivered(val botId: String, val clientMessageId: String, val text: String)
+    val delivered = mutableListOf<Delivered>()
+
+    /** Older shape kept for the walking-skeleton tests: (bot, text, client message id). */
+    val sent: List<Triple<String, String, String>> get() = delivered.map { Triple(it.botId, it.text, it.clientMessageId) }
+
+    private class Stored(val botId: String, var message: HistoryMessage)
+
+    private val log = mutableListOf<Stored>()
+    private val replay = mutableListOf<ConversationEvent>()
+    private val live = MutableSharedFlow<ConversationEvent>(extraBufferCapacity = 1024)
+    private var seq = 100L
+    private var clock = 0
+    private var positions = 0L
+
+    init {
+        historyFixtures.map { ContractCodec.decodeHistory(it) }
+            .flatMap { page -> page.messages.map { page.botId to it } }
+            .distinctBy { (_, m) -> m.position }
+            .sortedBy { (_, m) -> m.position }
+            .forEach { (bot, m) -> log += Stored(bot, m); positions = maxOf(positions, m.position) }
+    }
+
+    private fun online() {
+        requests++
+        if (!reachable) throw BackendException.Unreachable(IOException("no signal"))
+    }
+
+    override suspend fun listBots(): List<Bot> {
+        online()
+        return ContractCodec.decodeBots(botsJson)
+    }
 
     override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt {
-        if (listBots().none { it.id == botId }) throw BackendException.UnknownBot(botId)
-        sent += Triple(botId, text, clientMessageId)
+        online()
+        failNextSend?.let { failNextSend = null; throw it }
+        if (ContractCodec.decodeBots(botsJson).none { it.id == botId }) throw BackendException.UnknownBot(botId)
+        val earlier = delivered.firstOrNull { it.botId == botId && it.clientMessageId == clientMessageId }
+        if (earlier != null && earlier.text != text) {
+            throw BackendException.Http(409, "client_message_id was already used for a different message.")
+        }
+        if (earlier == null) {
+            delivered += Delivered(botId, clientMessageId, text)
+            userEcho(botId, clientMessageId, text)
+        }
+        if (dropNextResponse) {
+            dropNextResponse = false
+            throw BackendException.Unreachable(IOException("the answer was lost"))
+        }
         return SendReceipt(botId, clientMessageId, clientMessageId)
     }
 
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
-        if (listBots().none { it.id == botId }) throw BackendException.UnknownBot(botId)
+        val receipt = sendText(botId, transcript, clientMessageId)
         voiceTurns += Triple(botId, transcript, clientMessageId)
-        return SendReceipt(botId, clientMessageId, clientMessageId)
+        return receipt
     }
 
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = flow {
+        online()
+        streamRequests += after
         val restarted = after != null && after.seq > 0 && after.epoch != epoch
         val from = if (restarted) 0 else after?.seq
         emit(ConversationEvent.StreamOpened(from ?: 0, botId, epoch, restarted))
-        SseParser.parseAll(recordedStream)
-            .map { ContractCodec.decodeEvent(it.data) }
-            .filter { it.botId == botId && (from == null || it.seq > from) }
-            .forEach { emit(it) }
+        // The recorded stream (seq 1..9) plus anything published since, as the plugin's replay buffer would hold.
+        val recorded = recordedStream?.let { SseParser.parseAll(it).map { frame -> ContractCodec.decodeEvent(frame.data) } }.orEmpty()
+        val held = recorded + replay
+        held.filter { it.botId == botId && (from == null || it.seq > from) }.forEach { emit(it) }
+        if (stayOpen) {
+            // The drop marker names no bot, so it is recognised before the bot filter (the other way
+            // round it never reached the stream, and no test ever reconnected).
+            live.takeWhile { !(it is ConversationEvent.Unknown && it.type == CONNECTION_DROPPED) }
+                .filter { it.botId == botId }
+                .collect { emit(it) }
+        }
+    }
+
+    override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage {
+        online()
+        val mine = log.filter { it.botId == botId }.map { it.message }.sortedBy { it.position }
+        val older = mine.filter { before == null || it.position < before }
+        val page = older.takeLast(limit.coerceIn(1, 100))
+        val more = older.size > page.size
+        return HistoryPage(botId, page, if (more) page.first().position else null)
+    }
+
+    // The bot side, for tests ---------------------------------------------------------------------
+
+    private fun nextAt() = "2026-12-13T09:00:00.%03dZ".format(++clock)
+
+    /** The echo of Burooj's message, as the plugin publishes it when the bot receives one. */
+    fun userEcho(botId: String, messageId: String, text: String) = publish(
+        ConversationEvent.UserMessage(++seq, botId, messageId, messageId, text, nextAt()),
+    )
+
+    /** A bot message as it grows ([complete] false) and when it is final. */
+    fun botSays(botId: String, messageId: String, text: String, complete: Boolean = true, turnId: String = "t1") = publish(
+        ConversationEvent.BotText(++seq, botId, messageId, turnId, text, complete, nextAt()),
+    )
+
+    /** The bot started working on Burooj's message [clientMessageId]. */
+    fun turnStarted(botId: String, turnId: String = "t1", clientMessageId: String? = null) = publish(
+        ConversationEvent.TurnStarted(++seq, botId, turnId, clientMessageId, nextAt()),
+    )
+
+    /** The bot finished (or failed, or was cancelled in) turn [turnId]. */
+    fun turnCompleted(botId: String, turnId: String = "t1", outcome: String = "success") = publish(
+        ConversationEvent.TurnCompleted(++seq, botId, turnId, outcome, nextAt()),
+    )
+
+    /** The backend process restarts: a new epoch, its numbering and replay buffer start again (the
+     *  history log is kept, as the plugin's is), and every open stream ends. */
+    fun restart(newEpoch: String) {
+        epoch = newEpoch
+        replay.clear()
+        seq = 0
+        dropConnection()
+    }
+
+    /** Log [event] the way the plugin does, hold it for replay, and deliver it to open streams. */
+    fun publish(event: ConversationEvent) {
+        when (event) {
+            is ConversationEvent.UserMessage -> if (log.none { it.botId == event.botId && it.message.messageId == event.messageId }) {
+                log += Stored(event.botId, HistoryMessage(++positions, event.messageId, true, event.text, true, event.at))
+            }
+            is ConversationEvent.BotText -> {
+                val stored = log.firstOrNull { it.botId == event.botId && it.message.messageId == event.messageId }
+                if (stored == null) {
+                    log += Stored(event.botId, HistoryMessage(++positions, event.messageId, false, event.text, event.complete, event.at))
+                } else if (!stored.message.complete) {
+                    stored.message = stored.message.copy(text = event.text, complete = event.complete)
+                }
+            }
+            is ConversationEvent.MessageDeleted -> log.removeAll { it.botId == event.botId && it.message.messageId == event.messageId }
+            else -> Unit
+        }
+        replay += event
+        live.tryEmit(event)
+    }
+
+    /** Ends every open live stream, as a dropped connection does. */
+    fun dropConnection() {
+        live.tryEmit(ConversationEvent.Unknown(0, "", CONNECTION_DROPPED))
     }
 
     companion object {
+        private const val CONNECTION_DROPPED = "__connection_dropped"
+
         /** Loads the fixtures from the classpath (they are test resources). */
         fun fromFixtures(
             stream: String = "stream-otto-reply.sse",
             loader: ClassLoader = FakeBackend::class.java.classLoader!!,
+            stayOpen: Boolean = false,
+            withRecordedStream: Boolean = true,
         ): FakeBackend {
             fun read(name: String) = loader.getResourceAsStream("v0/$name")!!.bufferedReader().readText()
-            return FakeBackend(read("bots.json"), read(stream))
+            return FakeBackend(
+                botsJson = read("bots.json"),
+                recordedStream = if (withRecordedStream) read(stream) else null,
+                historyFixtures = listOf(read("history-oldest-page.json"), read("history-newest-page.json")),
+                stayOpen = stayOpen,
+            )
         }
     }
 }

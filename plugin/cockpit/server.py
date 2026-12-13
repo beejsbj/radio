@@ -14,6 +14,7 @@ from typing import Any, Optional, Protocol
 from aiohttp import web
 
 from . import contract
+from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
 
@@ -21,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 15.0
 MAX_TEXT_LENGTH = 32_000
+# Same rule as Hermes Agent's runs API for its Idempotency-Key: 1-255 visible ASCII characters.
+MAX_KEY_LENGTH = 255
 
 DEVICE_KEY = web.RequestKey("cockpit_device", object) if hasattr(web, "RequestKey") else "cockpit_device"
 
@@ -34,6 +37,11 @@ class BotNotRouted(RuntimeError):
     (``gateway.profile_routes``); see plugin/sync-routes.sh."""
 
 
+class NotAccepted(RuntimeError):
+    """The gateway returned without taking the message (no handler, an unresolved route). Nothing
+    was recorded, so the same message can be sent again."""
+
+
 class Bridge(Protocol):
     async def list_bots(self) -> list[dict[str, Any]]: ...
 
@@ -41,12 +49,19 @@ class Bridge(Protocol):
                         kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:
         """Hand ``text`` to the bot's conversation as a message of ``kind`` (one of
         ``contract.MESSAGE_KINDS``). Raises UnknownBot. Returns the accepted message's ids;
-        everything the bot does next arrives on the event stream."""
+        everything the bot does next arrives on the event stream. Raises BotNotRouted or
+        NotAccepted when the gateway did not take it. The message is recorded (and echoed on the
+        stream) only once the gateway has taken it, so a failure here leaves nothing behind."""
         ...
 
 
 def _json(body: dict[str, Any], status: int = 200) -> web.Response:
     return web.json_response(body, status=status)
+
+
+def _valid_key(value: Any) -> bool:
+    return (isinstance(value, str) and 1 <= len(value) <= MAX_KEY_LENGTH
+            and all(33 <= ord(ch) <= 126 for ch in value))
 
 
 def _bearer(request: web.Request) -> Optional[str]:
@@ -97,6 +112,17 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
 
     app = web.Application(middlewares=[errors, auth])
     base = contract.BASE_PATH
+    # (bot, client_message_id) -> (text, done), for sends being handled right now: from the moment a
+    # copy claims the key until it has been answered. The durable record of an accepted send is the
+    # log row written when its echo is published, which happens only after the gateway has taken the
+    # message. A second copy that arrives meanwhile waits for the first to finish, then claims the
+    # key itself and looks at the log: the row is there if the first was accepted, and if it wasn't,
+    # the second tries for itself.
+    in_flight: dict[tuple[str, str], tuple[str, "asyncio.Future[None]"]] = {}
+
+    def _conflict() -> web.Response:
+        return _json(contract.error_body(
+            "idempotency_key_conflict", "client_message_id was already used for a different message."), 409)
 
     async def info(_request: web.Request) -> web.Response:
         return _json({"contract": contract.CONTRACT_VERSION, "backend": backend_name, "epoch": hub.epoch})
@@ -119,23 +145,70 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         if len(text) > MAX_TEXT_LENGTH:
             return _json(contract.error_body("too_long", f"text is over {MAX_TEXT_LENGTH} characters."), 413)
         client_message_id = body.get("client_message_id")
-        if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
-            return _json(contract.error_body("bad_request", "client_message_id must be a string."), 400)
-        if not client_message_id:
+        if client_message_id is not None and not _valid_key(client_message_id):
+            return _json(contract.error_body(
+                "bad_request", f"client_message_id must be 1-{MAX_KEY_LENGTH} visible ASCII characters."), 400)
+        supplied_key = bool(client_message_id)
+        if not supplied_key:
             import uuid
             client_message_id = uuid.uuid4().hex
         kind = body.get("kind", contract.DEFAULT_MESSAGE_KIND)
         if kind not in contract.MESSAGE_KINDS:
             return _json(contract.error_body(
                 "bad_request", f"kind must be one of {', '.join(contract.MESSAGE_KINDS)}."), 400)
+        key = (bot_id, client_message_id)
+        # client_message_id is the idempotency key: a retry of a message the bot already has is
+        # answered like the original and not sent again (Hermes Agent's runs API does the same with
+        # Idempotency-Key). The same key with other text is a mistake worth saying.
+        #
+        # The slot is claimed in the same step that finds it free: nothing awaits between the loop
+        # below ending and ``in_flight[key] = ...``, so no second copy can slip in while the log is
+        # read or the bridge is working. A copy that finds the slot taken waits for its holder, then
+        # looks again, so of several waiters woken by a failed first attempt exactly one claims the slot.
+        while (entry := in_flight.get(key)) is not None:
+            first_text, finished = entry
+            if first_text != text:
+                return _conflict()
+            await asyncio.wait({finished})
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        in_flight[key] = (text, done)
         try:
+            if supplied_key:
+                earlier = await hub.log.user_text(bot_id, client_message_id)
+                if earlier is not None:
+                    if earlier != text:
+                        return _conflict()
+                    return _json({"accepted": True, "bot": bot_id, "kind": kind, "duplicate": True,
+                                  "client_message_id": client_message_id, "message_id": client_message_id}, 202)
             accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
         except UnknownBot:
             return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
         except BotNotRouted:
             return _json(contract.error_body(
                 "bot_not_routed", f"{bot_id!r} is served but not routed for Radio yet."), 503)
+        except NotAccepted:
+            return _json(contract.error_body(
+                "not_accepted", "The gateway did not take the message; send it again."), 503)
+        finally:
+            in_flight.pop(key, None)
+            done.set_result(None)
         return _json({"accepted": True, "bot": bot_id, "kind": kind, **accepted}, 202)
+
+    async def history(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        known = {b["id"] for b in await bridge.list_bots()}
+        if bot_id not in known:
+            return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
+        try:
+            before_raw = request.query.get("before")
+            before = int(before_raw) if before_raw else None
+            limit = int(request.query.get("limit", DEFAULT_PAGE))
+            if limit < 1 or (before is not None and not 1 <= before <= MAX_POSITION):
+                raise ValueError("before or limit")
+        except ValueError:
+            return _json(contract.error_body("bad_request", "before and limit must be positive integers."), 400)
+        page = await hub.log.page(bot_id, before=before, limit=limit)
+        return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, "epoch": hub.epoch, **page})
 
     async def events(request: web.Request) -> web.StreamResponse:
         bot_id = request.match_info["bot"]
@@ -189,4 +262,5 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_get(f"{base}/bots", list_bots)
     app.router.add_post(f"{base}/bots/{{bot}}/messages", post_message)
     app.router.add_get(f"{base}/bots/{{bot}}/events", events)
+    app.router.add_get(f"{base}/bots/{{bot}}/history", history)
     return app

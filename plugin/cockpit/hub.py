@@ -15,13 +15,16 @@ import uuid
 from typing import Any, Callable, Optional
 
 from .contract import envelope, now_iso
+from .history import MessageLog
 
 REPLAY_LIMIT = 500
 
 
 class EventHub:
     def __init__(self, replay_limit: int = REPLAY_LIMIT, clock: Callable[[], str] = now_iso,
-                 epoch: Optional[str] = None):
+                 epoch: Optional[str] = None, log: Optional[MessageLog] = None):
+        # What crossed the stream, kept for history pages and idempotent sends.
+        self.log = log or MessageLog(":memory:")
         self._clock = clock
         self._seq = itertools.count(1)
         self._replay: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=replay_limit))
@@ -31,6 +34,7 @@ class EventHub:
 
     def publish(self, bot_id: str, event_type: str, data: dict[str, Any]) -> dict[str, Any]:
         event = envelope(next(self._seq), event_type, bot_id, data, at=self._clock())
+        self.log.record(event)
         self._replay[bot_id].append(event)
         for queue in list(self._subscribers[bot_id]):
             queue.put_nowait(event)

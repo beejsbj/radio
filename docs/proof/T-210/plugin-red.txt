@@ -1,0 +1,12 @@
+Red run before the implementation: history.py was a stub that remembers nothing; server.py had no history route and no duplicate handling.
+FAILED cockpit/tests/test_history.py::test_history_pages_walk_back_through_one_bots_conversation
+FAILED cockpit/tests/test_history.py::test_a_message_still_streaming_is_in_history_as_incomplete_and_completes_in_place
+FAILED cockpit/tests/test_history.py::test_a_deleted_message_leaves_history
+FAILED cockpit/tests/test_history.py::test_history_survives_a_gateway_restart
+FAILED cockpit/tests/test_history.py::test_bad_history_requests_are_refused_and_the_route_needs_a_key
+FAILED cockpit/tests/test_history.py::test_sending_the_same_message_twice_reaches_the_bot_once
+FAILED cockpit/tests/test_history.py::test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once
+FAILED cockpit/tests/test_history.py::test_two_requests_in_flight_together_reach_the_bot_once
+FAILED cockpit/tests/test_history.py::test_the_same_id_with_different_text_is_a_conflict
+FAILED cockpit/tests/test_history.py::test_an_idempotency_key_must_be_visible_ascii_of_sane_length
+10 failed, 2 passed in 0.52s

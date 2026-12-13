@@ -1,0 +1,167 @@
+"""The durable log behind history pages and idempotent sends.
+
+Every contract event the hub publishes passes through ``MessageLog.record``, which keeps one row
+per message: Burooj's texts and each bot message (partial while it streams, final once
+``message.completed`` arrives). The event stream stays the source of truth for what happens
+*now*; this log is what a client that was offline, or never connected, reads to draw what
+happened *before*. It is plain SQLite from the standard library in the plugin's data directory,
+so it survives gateway restarts and needs nothing from Hermes Agent.
+
+Hermes Agent runs every live bot on one asyncio event loop, so the log never touches the disk on
+that loop. All of it runs on one worker thread, in the order it was asked: ``record`` only queues
+a write (the loop does not wait for it), and the reads (``page``, ``user_text``) are awaited, so a
+read always sees every write queued before it.
+
+shortcut: the log starts empty, so Radio messages from before T-210, which exist only in Hermes Agent's
+``cockpit`` sessions, are not in it and older pages stop where the log begins (docs/adr/0004). A one-time,
+read-only import through the session modules Hermes Agent publishes to plugins
+(``persistence.conversation.*``) would add them; it needs Hermes Agent's profile-scoped repositories and a
+live gateway to try it against, so it is a follow-up (T-227) rather than code written blind.
+
+``position`` is the row's number in arrival order. It only grows, so a page boundary is stable
+while the conversation continues, and it is what a client hands back as ``before``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Optional, Union
+
+from . import contract
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PAGE = 50
+MAX_PAGE = 100
+# SQLite integers are 64-bit; a position outside this range can't exist.
+MAX_POSITION = 2**63 - 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages (
+    position   INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot        TEXT    NOT NULL,
+    message_id TEXT    NOT NULL,
+    role       TEXT    NOT NULL,
+    text       TEXT    NOT NULL,
+    complete   INTEGER NOT NULL,
+    created_at TEXT    NOT NULL,
+    UNIQUE (bot, message_id)
+);
+CREATE INDEX IF NOT EXISTS messages_by_position ON messages (bot, position);
+"""
+
+
+class MessageLog:
+    """One bot's messages are every row with that ``bot``; Radio has one conversation per bot."""
+
+    def __init__(self, path: Union[str, Path] = ":memory:"):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.executescript(_SCHEMA)
+        # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
+        # or history would show it as still streaming for ever.
+        self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0")
+        self._db.commit()
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cockpit-history")
+        self._closed = False
+
+    def close(self) -> None:
+        """Finishes the queued writes, then closes the file. Blocks: call it off the event loop."""
+        self._closed = True
+        self._worker.shutdown(wait=True)
+        self._db.close()
+
+    # Writing: fed by EventHub.publish -------------------------------------------------------
+
+    def record(self, event: dict[str, Any]) -> None:
+        """Queues the event's write and returns at once; it never raises into the event stream."""
+        if self._closed:
+            logger.warning("cockpit: history is closed; dropped a %s event", event.get("type"))
+            return
+        try:
+            self._worker.submit(self._record, event).add_done_callback(_report_failure)
+        except RuntimeError:
+            # close() ran between the check above and this call, on another thread, and has shut the
+            # worker down: the event is dropped the same way as one that arrived after close().
+            logger.warning("cockpit: history closed while recording; dropped a %s event", event.get("type"))
+
+    def _record(self, event: dict[str, Any]) -> None:
+        kind, bot, data = event["type"], event["bot"], event.get("data") or {}
+        message_id = data.get("message_id")
+        if not message_id:
+            return
+        if kind == contract.MESSAGE_USER:
+            # The first echo wins: a duplicate echo changes nothing.
+            self._db.execute(
+                "INSERT OR IGNORE INTO messages (bot, message_id, role, text, complete, created_at) "
+                "VALUES (?, ?, 'user', ?, 1, ?)",
+                (bot, message_id, str(data.get("text", "")), event["at"]))
+        elif kind in (contract.MESSAGE_DELTA, contract.MESSAGE_COMPLETED):
+            complete = 1 if kind == contract.MESSAGE_COMPLETED else 0
+            text = str(data.get("text", ""))
+            # A late partial must not reopen a completed message, but a later complete copy replaces an
+            # earlier one (Hermes Agent can complete a message twice), the rule the phone follows too.
+            self._db.execute(
+                "INSERT INTO messages (bot, message_id, role, text, complete, created_at) "
+                "VALUES (?, ?, 'assistant', ?, ?, ?) "
+                "ON CONFLICT (bot, message_id) DO UPDATE SET text = excluded.text, complete = excluded.complete "
+                "WHERE messages.complete = 0 OR excluded.complete = 1",
+                (bot, message_id, text, complete, event["at"]))
+        elif kind == contract.MESSAGE_DELETED:
+            self._db.execute("DELETE FROM messages WHERE bot = ? AND message_id = ?", (bot, message_id))
+        else:
+            return
+        self._db.commit()
+
+    # Reading: history pages and idempotency --------------------------------------------------
+
+    async def page(self, bot: str, *, before: Optional[int] = None, limit: int = DEFAULT_PAGE) -> dict[str, Any]:
+        """The newest ``limit`` messages older than position ``before`` (oldest first), and the
+        ``before`` that fetches the page after them, or None when nothing older remains."""
+        return await self._read(self._page, bot, before, limit)
+
+    async def user_text(self, bot: str, client_message_id: str) -> Optional[str]:
+        """The text Burooj sent under this id, or None if the bot never got one."""
+        return await self._read(self._user_text, bot, client_message_id)
+
+    async def _read(self, fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(self._worker, fn, *args)
+
+    def _page(self, bot: str, before: Optional[int], limit: int) -> dict[str, Any]:
+        limit = max(1, min(int(limit), MAX_PAGE))
+        rows = self._db.execute(
+            "SELECT position, message_id, role, text, complete, created_at FROM messages "
+            "WHERE bot = ? AND (? IS NULL OR position < ?) ORDER BY position DESC LIMIT ?",
+            (bot, before, before, limit + 1)).fetchall()
+        more = len(rows) > limit
+        rows = list(reversed(rows[:limit]))
+        messages = [{
+            "position": position,
+            "message_id": message_id,
+            # Burooj's messages are identified by the id his phone chose, so it is both.
+            "client_message_id": message_id if role == "user" else None,
+            "role": role,
+            "text": text,
+            "complete": bool(complete),
+            "created_at": created_at,
+        } for position, message_id, role, text, complete, created_at in rows]
+        return {"messages": messages, "next_before": messages[0]["position"] if more and messages else None}
+
+    def _user_text(self, bot: str, client_message_id: str) -> Optional[str]:
+        row = self._db.execute(
+            "SELECT text FROM messages WHERE bot = ? AND message_id = ? AND role = 'user'",
+            (bot, client_message_id)).fetchone()
+        return row[0] if row else None
+
+
+def _report_failure(future: "Future[None]") -> None:
+    error = future.exception()
+    if error is not None:
+        logger.error("cockpit: could not write to history.db", exc_info=error)

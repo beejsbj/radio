@@ -1,0 +1,19 @@
+cockpit resources: queued as rj-20261213-093956-835870 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-093956-835870.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-093956-835870
+mutation: history stale partial may overwrite a complete message
+  test: ConversationStoreTest.a stale history page never undoes a message the stream already completed
+  result: RED (as required)
+mutation: a send that fails to connect is given up on instead of retried
+  test: ConversationStoreTest.a message sent offline shows as pending and is delivered exactly once when signal returns
+  result: RED (as required)
+mutation: a retry sends under a new id
+  test: ConversationStoreTest.a send whose answer was lost on the way back is not delivered twice
+  result: RED (as required)
+mutation: the phone forgets its copy on start
+  test: ConversationStoreTest.a conversation opens from the phone's copy while the backend is unreachable
+  result: RED (as required)
+mutation: the stream echo is appended even when the message is already stored
+  test: ConversationStoreTest.live deltas and a later history page merge without duplicates
+  result: RED (as required)
+mutation check: passed
+cockpit resources: rj-20261213-093956-835870: completed (exit 0)

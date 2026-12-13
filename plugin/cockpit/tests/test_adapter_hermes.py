@@ -56,19 +56,20 @@ def _write_profiles(home: Path) -> None:
 def adapter(test_home, tmp_path):
     from gateway.config import PlatformConfig
     from cockpit.adapter import CockpitAdapter
+    from cockpit.history import MessageLog
     from cockpit.hub import EventHub
 
     _write_profiles(test_home)
     a = CockpitAdapter(PlatformConfig(enabled=True, extra={
-        "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json")}))
+        "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json"),
+        "history_store": str(tmp_path / "history.db")}))
     a.gateway_runner = StubRunner()
-    a.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH)
+    a.hub.log.close()
+    a.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(tmp_path / "history.db"))
     a.received = []
 
-    async def fake_gateway(event):
-        """What the gateway does with an accepted message in streaming (send + edit) mode."""
+    async def run_turn(event):
         from gateway.platforms.event import ProcessingOutcome
-        a.received.append(event)
         chat = event.source.chat_id
         await a.on_processing_start(event)
         await a.send_typing(chat)
@@ -78,6 +79,19 @@ def adapter(test_home, tmp_path):
         await a.edit_message(chat, sent.message_id, "Hi there, Burooj!")
         await a.stop_typing(chat)
         await a.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+
+    a.gateway_accepts = True
+    a.turns = []
+
+    async def fake_gateway(event):
+        """What the gateway does with a message: say whether it took it (``_gateway_accepted``) and,
+        when it did, run the turn in the background, in streaming (send + edit) mode. handle_message
+        itself returns at once, as Hermes Agent's does."""
+        import asyncio
+        a.received.append(event)
+        event._gateway_accepted = a.gateway_accepts
+        if a.gateway_accepts:
+            a.turns.append(asyncio.ensure_future(run_turn(event)))
 
     a.handle_message = fake_gateway
     return a
@@ -278,6 +292,92 @@ def test_an_edit_that_rewrites_earlier_text_has_no_delta(adapter):
     last_delta = [e for e in events if e["type"] == "message.delta"][-1]
     assert last_delta["data"] == {**last_delta["data"], "text": "Done.", "delta": None}
     assert events[-1]["type"] == "message.completed"
+
+
+def test_a_conversation_with_the_real_adapter_is_in_history_and_a_retry_does_not_rerun_the_bot(adapter):
+    key = adapter.keys.issue("radio-test")
+    headers = {"Authorization": f"Bearer {key}"}
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            body = {"text": "say hi in five words", "client_message_id": "c1"}
+            first = await client.post("/cockpit/v0/bots/otto/messages", headers=headers, json=body)
+            retry = await client.post("/cockpit/v0/bots/otto/messages", headers=headers, json=body)
+            history = await client.get("/cockpit/v0/bots/otto/history", headers=headers)
+            return first.status, await retry.json(), await history.json()
+        finally:
+            await client.close()
+
+    status, retry, history = run(go())
+    assert status == 202 and retry["duplicate"] is True
+    assert len(adapter.received) == 1  # the gateway ran the bot once
+    assert [(m["role"], m["text"], m["complete"]) for m in history["messages"]] == [
+        ("user", "say hi in five words", True), ("assistant", "Hi there, Burooj!", True)]
+
+
+def _post(adapter, bot, text, cid):
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+            first = await client.post(f"/cockpit/v0/bots/{bot}/messages", headers=headers,
+                                      json={"text": text, "client_message_id": cid})
+            first = (first.status, await first.json())
+            adapter.gateway_accepts = True  # the gateway recovers before the retry
+            retry = await client.post(f"/cockpit/v0/bots/{bot}/messages", headers=headers,
+                                      json={"text": text, "client_message_id": cid})
+            retry = (retry.status, await retry.json())
+            history = await (await client.get(f"/cockpit/v0/bots/{bot}/history", headers=headers)).json()
+            return first, retry, history
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+def test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot(adapter):
+    """handle_message can return having dropped the message (no handler, an unresolved route). If the
+    echo were already in the log, every retry would be answered 'already have it' and the bot would
+    never get the message."""
+    adapter.gateway_accepts = False
+
+    first, retry, history = _post(adapter, "otto", "buy cat food", "c1")
+
+    assert first[0] == 503 and first[1]["error"]["code"] == "not_accepted"
+    assert retry[0] == 202 and "duplicate" not in retry[1]  # a real attempt, not "already have it"
+    assert [e.message_id for e in adapter.received] == ["c1", "c1"]  # the gateway saw it twice, took it once
+    assert [(m["role"], m["text"]) for m in history["messages"]][0] == ("user", "buy cat food")
+    assert [m["text"] for m in history["messages"]].count("buy cat food") == 1
+    check_fixture("not-accepted.json", first[1])
+
+
+def test_a_message_the_gateway_fails_on_is_not_recorded_either(adapter):
+    async def broken(event):
+        raise RuntimeError("the gateway fell over")
+
+    adapter.handle_message = broken
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+            resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers,
+                                     json={"text": "hi", "client_message_id": "c1"})
+            history = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            return resp.status, history
+        finally:
+            await client.close()
+
+    status, history = run(go())
+    assert status == 500
+    assert history["messages"] == []
 
 
 # Voice turns (T-211) --------------------------------------------------------------------------

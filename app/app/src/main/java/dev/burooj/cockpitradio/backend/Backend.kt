@@ -8,10 +8,10 @@ import kotlinx.coroutines.flow.Flow
  * Implementations: [HermesBackend] (Hermes Agent through the cockpit plugin, contract v0),
  * [FakeBackend] (fixtures recorded from the plugin's tests), and later Threebot.
  *
- * Contract v0 covers what this interface declares today: the bot list, sending text, and one bot's
- * live event stream. The spec's later needs arrive as further contract versions and land here as
- * new members, in roughly this order:
- *  - history pages per bot (the conversation store syncs from them);
+ * Contract v0 covers what this interface declares today: the bot list, sending text, voice turns,
+ * one bot's live event stream, and its history pages (the conversation store syncs from them). The
+ * spec's later needs arrive as further contract versions and land here as new members, in roughly
+ * this order:
  *  - voice messages (transcript only);
  *  - attachment upload;
  *  - answering approvals and questions;
@@ -26,7 +26,9 @@ interface Backend {
     /**
      * Hand [text] to [botId]'s conversation. Everything the bot does next arrives on [events].
      * [clientMessageId] is chosen by the app so the echo on the stream can be matched to the
-     * message it already shows.
+     * message it already shows. It is also an idempotency key: sending the same id and text again
+     * is answered like the first time and does not reach the bot twice, so a caller that never
+     * saw the answer may retry safely. The same id with other text fails with [BackendException.Http] 409.
      */
     suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt
 
@@ -46,7 +48,27 @@ interface Backend {
      * closes the connection at once; callers reconnect from the cursor they hold.
      */
     fun events(botId: String, after: StreamCursor? = null): Flow<ConversationEvent>
+
+    /**
+     * One page of [botId]'s conversation as the backend has stored it: the newest [limit] messages
+     * older than position [before] (the newest of all when null), oldest first.
+     */
+    suspend fun history(botId: String, before: Long? = null, limit: Int = 50): HistoryPage
 }
+
+/** One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start. */
+data class HistoryPage(val botId: String, val messages: List<HistoryMessage>, val nextBefore: Long?)
+
+data class HistoryMessage(
+    /** The message's place in the backend's log; only grows, so it can order and page. */
+    val position: Long,
+    val messageId: String,
+    val fromBurooj: Boolean,
+    val text: String,
+    /** False while a bot message is still being written. */
+    val complete: Boolean,
+    val createdAt: String,
+)
 
 /**
  * Where one bot's stream resumes: the backend's [epoch] (a new one each time it starts) and the last
@@ -67,10 +89,25 @@ data class SendReceipt(val botId: String, val clientMessageId: String, val messa
 
 /** What can go wrong talking to a backend, in terms the screens can explain. */
 sealed class BackendException(message: String) : Exception(message) {
-    class Unauthorized : BackendException("The backend refused Radio's key.")
-    class NoKey : BackendException("Radio has no device key yet.")
-    class UnknownBot(botId: String) : BackendException("No bot \"$botId\" on the backend.")
-    class NotRouted(botId: String) : BackendException("\"$botId\" isn't routed for Radio yet.")
-    class Http(val status: Int, message: String) : BackendException(message)
-    class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}")
+    /**
+     * Whether trying the same request again later can succeed. A send that fails this way stays
+     * queued; one that fails the other way can never be delivered and is marked not sent.
+     */
+    abstract val retryable: Boolean
+
+    class Unauthorized : BackendException("The backend refused Radio's key.") { override val retryable = true }
+    class NoKey : BackendException("Radio has no device key yet.") { override val retryable = true }
+    class UnknownBot(botId: String) : BackendException("No bot \"$botId\" on the backend.") { override val retryable = false }
+    class NotRouted(botId: String) : BackendException("\"$botId\" isn't routed for Radio yet.") { override val retryable = true }
+    class Http(val status: Int, message: String) : BackendException(message) {
+        override val retryable get() = status >= 500 || status == 408 || status == 429
+    }
+    class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
+
+    /**
+     * An answer that arrived but can't be read: something between the app and the backend rewrote it
+     * (a captive portal, a proxy's error page), or it was cut short. The request may or may not have
+     * been handled, so like a lost answer it is retried: a send is safe to repeat (idempotent).
+     */
+    class BadAnswer(cause: Throwable) : BackendException("The backend's answer could not be read: ${cause.message}") { override val retryable = true }
 }

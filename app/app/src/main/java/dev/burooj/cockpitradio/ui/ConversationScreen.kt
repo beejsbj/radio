@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,22 +46,20 @@ import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.Delivery
 import dev.burooj.cockpitradio.conversation.RadioViewModel
-import dev.burooj.cockpitradio.conversation.StreamState
-import dev.burooj.cockpitradio.conversation.Transcript
+import dev.burooj.cockpitradio.store.Conversation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Unit, onBack: () -> Unit) {
     val bots by model.bots.collectAsStateWithLifecycle()
-    val transcripts by model.transcripts.collectAsStateWithLifecycle()
-    val streams by model.streams.collectAsStateWithLifecycle()
+    val conversation by remember(botId) { model.conversation(botId) }
+        .collectAsStateWithLifecycle(initialValue = Conversation())
+    val stream by model.status.collectAsStateWithLifecycle()
     val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == botId }
         ?: Bot(botId, botId, null, null, null, false)
-    val transcript = transcripts[botId] ?: Transcript()
-    val stream = streams[botId] ?: StreamState()
 
-    // Follow the stream only while this screen is shown: leaving it or sending the app to the
-    // background closes the connection, and coming back reconnects from the bot's cursor.
+    // Follow the backend only while this screen is shown: leaving it or sending the app to the
+    // background closes the connection, and coming back reconnects. The stored copy shows either way.
     LifecycleStartEffect(botId) {
         model.open(botId)
         onStopOrDispose { model.close(botId) }
@@ -79,9 +79,9 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
                         Column {
                             Text(bot.name, style = MaterialTheme.typography.titleMedium)
                             val status = when {
-                                transcript.working -> "working…"
-                                stream.problem != null -> stream.problem
-                                !stream.connected -> "connecting…"
+                                stream.working -> "working…"
+                                stream.problem != null -> stream.problem!!
+                                !stream.connected -> "offline: showing what's on this phone"
                                 else -> null
                             }
                             if (status != null) {
@@ -99,14 +99,24 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            Messages(transcript.messages, Modifier.weight(1f))
+            Messages(
+                conversation.messages,
+                waitingForSignal = !stream.connected,
+                onRetry = { model.retry(botId, it) },
+                modifier = Modifier.weight(1f),
+            )
             Composer(onSend = { model.send(botId, it) })
         }
     }
 }
 
 @Composable
-private fun Messages(messages: List<ChatMessage>, modifier: Modifier) {
+private fun Messages(
+    messages: List<ChatMessage>,
+    waitingForSignal: Boolean,
+    onRetry: (String) -> Unit,
+    modifier: Modifier,
+) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
     // Follow the bottom as messages arrive and as a streaming reply grows.
@@ -119,12 +129,12 @@ private fun Messages(messages: List<ChatMessage>, modifier: Modifier) {
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(messages, key = { it.id }) { Bubble(it) }
+        items(messages, key = { it.id }) { Bubble(it, waitingForSignal, onRetry) }
     }
 }
 
 @Composable
-private fun Bubble(message: ChatMessage) {
+private fun Bubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
     if (message.author == Author.Notice) {
         Text(
             message.text,
@@ -148,12 +158,17 @@ private fun Bubble(message: ChatMessage) {
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 val note = when (message.delivery) {
-                    Delivery.Sending -> "sending…"
-                    Delivery.Failed -> "not sent"
+                    Delivery.Sending -> if (waitingForSignal) "waiting for signal…" else "sending…"
+                    Delivery.Failed -> "not sent · tap to try again"
                     Delivery.Sent -> null
                 }
                 if (mine && note != null) {
-                    Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier,
+                    )
                 }
             }
         }

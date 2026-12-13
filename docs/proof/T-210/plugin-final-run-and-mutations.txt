@@ -1,0 +1,32 @@
+cockpit resources: queued as rj-20261213-092034-8ae6a4 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-092034-8ae6a4.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-092034-8ae6a4
+.................................                                        [100%]
+33 passed in 2.24s
+baseline: exit 0: 33 passed in 2.33s
+mutation: the adapter stops checking that a bot is routed: exit 1: 1 failed, 32 passed in 2.74s
+  failed: test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway
+  expected red: test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway: yes
+mutation: the stream stops carrying the appended delta: exit 1: 1 failed, 32 passed in 2.43s
+  failed: test_a_streamed_reply_grows_in_place_on_the_bot_stream
+  expected red: test_a_streamed_reply_grows_in_place_on_the_bot_stream: yes
+mutation: the key store stops rereading its file after a revocation: exit 1: 3 failed, 30 passed in 1.93s
+  failed: test_a_revoked_key_is_refused, test_reissuing_a_device_revokes_its_earlier_key, test_revoked_key_is_refused_by_a_store_that_already_loaded_it
+  expected red: test_revoked_key_is_refused_by_a_store_that_already_loaded_it: yes
+mutation: history pages come back oldest first instead of newest first: exit 1: 4 failed, 29 passed in 1.96s
+  failed: test_a_conversation_with_the_real_adapter_is_in_history_and_a_retry_does_not_rerun_the_bot, test_a_message_still_streaming_is_in_history_as_incomplete_and_completes_in_place, test_history_pages_walk_back_through_one_bots_conversation, test_history_survives_a_gateway_restart
+  expected red: test_history_pages_walk_back_through_one_bots_conversation: yes
+mutation: a late partial message reopens a completed one: exit 1: 1 failed, 32 passed in 1.91s
+  failed: test_a_late_partial_does_not_reopen_a_completed_message
+  expected red: test_a_late_partial_does_not_reopen_a_completed_message: yes
+mutation: the same id with different text is no longer refused: exit 1: 1 failed, 32 passed in 2.32s
+  failed: test_the_same_id_with_different_text_is_a_conflict
+  expected red: test_the_same_id_with_different_text_is_a_conflict: yes
+mutation: a send in flight is not remembered, so a second request reaches the bot: exit 1: 1 failed, 32 passed in 2.26s
+  failed: test_two_requests_in_flight_together_reach_the_bot_once
+  expected red: test_two_requests_in_flight_together_reach_the_bot_once: yes
+mutation: the duplicate check ignores what the durable log holds: exit 1: 4 failed, 29 passed in 2.40s
+  failed: test_a_conversation_with_the_real_adapter_is_in_history_and_a_retry_does_not_rerun_the_bot, test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once, test_sending_the_same_message_twice_reaches_the_bot_once, test_the_same_id_with_different_text_is_a_conflict
+  expected red: test_sending_the_same_message_twice_reaches_the_bot_once, test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once: yes
+restored: exit 0: 33 passed in 2.19s
+mutation check: passed
+cockpit resources: rj-20261213-092034-8ae6a4: completed (exit 0)

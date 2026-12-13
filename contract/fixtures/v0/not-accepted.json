@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "not_accepted",
+    "message": "The gateway did not take the message; send it again."
+  }
+}

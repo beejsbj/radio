@@ -30,9 +30,10 @@ from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 from . import contract
+from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
-from .server import BotNotRouted, UnknownBot, create_app
+from .server import BotNotRouted, NotAccepted, UnknownBot, create_app
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,10 @@ def _default_device_store() -> Path:
     except Exception:
         from hermes_constants import get_hermes_home
         return Path(get_hermes_home()) / "plugin-data" / PLATFORM_NAME / "devices.json"
+
+
+def _default_history_store() -> Path:
+    return _default_device_store().with_name("history.db")
 
 
 def _bot_id_for_profile(profile: str) -> str:
@@ -105,7 +110,9 @@ class CockpitAdapter(BasePlatformAdapter):
         if RADIO_USER_ID not in allow:
             allow.append(RADIO_USER_ID)
         extra["allow_from"] = allow
-        self.hub = EventHub()
+        # The log behind history pages and idempotent sends lives beside the device keys.
+        history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
+        self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
         self._web_runner: Optional[web.AppRunner] = None
         # Per bot: the messages of the current turn that may still be edited, by id -> text.
@@ -132,9 +139,11 @@ class CockpitAdapter(BasePlatformAdapter):
         return True
 
     async def disconnect(self) -> None:
+        # Stop serving first, so no request is mid-way when the log closes (it finishes its queued writes).
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        await asyncio.to_thread(self.hub.log.close)
         self._mark_disconnected()
 
     # Bridge: what the HTTP surface asks of Hermes Agent ----------------------------------------
@@ -190,13 +199,19 @@ class CockpitAdapter(BasePlatformAdapter):
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
         )
+        await self.handle_message(event)
+        # handle_message returns once the gateway has taken the message (and started its turn in
+        # the background), or having dropped it. Only a message it took is echoed and logged: a
+        # row for a dropped one would make every retry answer "already have it".
+        if getattr(event, "_gateway_accepted", False) is not True:
+            logger.warning("cockpit: the gateway did not take a message for bot %s", bot_id)
+            raise NotAccepted(bot_id)
         self.hub.publish(bot_id, contract.MESSAGE_USER, {
             "message_id": client_message_id,
             "client_message_id": client_message_id,
             "text": text,
             "kind": kind,
         })
-        await self.handle_message(event)
         return {"client_message_id": client_message_id, "message_id": client_message_id}
 
     # Gateway -> contract events ----------------------------------------------------------------

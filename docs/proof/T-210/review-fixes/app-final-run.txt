@@ -1,0 +1,8 @@
+# final head e81fb43, app unit tests then assembleDebug, as two separate jobs on bjslab (cockpit resources run --profile local-small)
+final-assemble.txt:BUILD SUCCESSFUL in 4m 21s
+final-assemble.txt:cockpit resources: rj-20261213-112106-f26b72: completed (exit 0)
+final-assemble.txt:EXIT 0
+final-apptests.txt:BUILD SUCCESSFUL in 2m 10s
+final-apptests.txt:cockpit resources: rj-20261213-111209-7e4b26: completed (exit 0)
+final-apptests.txt:EXIT 0
+app tests: BUILD SUCCESSFUL, no failures (60 testcases in the earlier run of identical code, before the rebase onto the merged #3).

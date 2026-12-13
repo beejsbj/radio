@@ -55,6 +55,15 @@ class HermesBackend(
             exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
         }
 
+    override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage =
+        withContext(Dispatchers.IO) {
+            val url = url("bots", botId, "history").newBuilder()
+                .addQueryParameter("limit", limit.toString())
+                .apply { if (before != null) addQueryParameter("before", before.toString()) }
+                .build()
+            exchange(request(url).get().build(), botId) { ContractCodec.decodeHistory(it) }
+        }
+
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
         // the next line (up to a heartbeat) or a connect to an unreachable backend ends at once.
@@ -153,7 +162,13 @@ class HermesBackend(
             } catch (e: IOException) {
                 throw BackendException.Unreachable(e)
             }
-            read(body)
+            try {
+                read(body)
+            } catch (e: Exception) {
+                // Not JSON, or JSON without the fields the contract promises: say so, rather than let a
+                // decoder's exception escape to callers that only expect BackendException.
+                throw BackendException.BadAnswer(e)
+            }
         }
 
     /** The response when it succeeded; otherwise the contract's error, as a [BackendException]. */

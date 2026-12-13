@@ -24,6 +24,10 @@ _Avoid_: the middle thing, operator, front desk
 The bot that gets an ask when Burooj names no one. Otto.
 _Avoid_: chief of staff, front door, orchestrator
 
+**Conversation**:
+Everything Burooj and one bot have said to each other in Cockpit Radio, as one continuous thread that does not split when Hermes Agent resets its session. The backend keeps it, and the phone keeps its own copy so it opens at once without signal. What Burooj says to the same bot in Telegram or the web is not part of it (`docs/adr/0004`).
+_Avoid_: chat, thread, session (a session is Hermes Agent's own, and resets)
+
 **Backend**:
 The system that hosts the bots and their conversations. Hermes Agent is the main one; Threebot is the other the app must stay able to use.
 _Avoid_: server, host, gateway

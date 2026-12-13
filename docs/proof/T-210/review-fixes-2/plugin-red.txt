@@ -1,0 +1,90 @@
+cockpit resources: queued as rj-20261213-122126-6f4448 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-122126-6f4448.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-122126-6f4448
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+____ test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once ____
+
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-122126-6f4448/pytest-of-admin/pytest-0/test_copies_arriving_together_0')
+
+    def test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once(tmp_path):
+        # Both copies pass the in-flight check before either has been recorded: the window is the
+        # log lookup. Nothing may separate the check from claiming the slot.
+        rig = Rig(tmp_path)
+        _slow_log_reads(rig)
+    
+        async def go():
+            client = await rig.client()
+            try:
+                return await asyncio.gather(*[_send(client, rig, "otto", "buy cat food", "c1") for _ in range(5)])
+            finally:
+                await client.close()
+    
+        results = run(go())
+>       assert rig.bridge.attempts == 1, "more than one copy reached the bridge"
+E       AssertionError: more than one copy reached the bridge
+E       assert 5 == 1
+E        +  where 5 = <cockpit.tests.test_history.ScriptedBridge object at 0x7d06cdccdf10>.attempts
+E        +    where <cockpit.tests.test_history.ScriptedBridge object at 0x7d06cdccdf10> = <cockpit.tests.test_history.Rig object at 0x7d06ce5c2950>.bridge
+
+cockpit/tests/test_history.py:447: AssertionError
+___ test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read ___
+
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-122126-6f4448/pytest-of-admin/pytest-0/test_a_different_text_under_th0')
+
+    def test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read(tmp_path):
+        rig = Rig(tmp_path)
+        _slow_log_reads(rig)
+    
+        async def go():
+            client = await rig.client()
+            try:
+                return await asyncio.gather(_send(client, rig, "otto", "buy cat food", "c1"),
+                                            _send(client, rig, "otto", "buy dog food", "c1"))
+            finally:
+                await client.close()
+    
+        first, second = run(go())
+        assert first[0] == 202
+>       assert second[0] == 409 and second[1]["error"]["code"] == "idempotency_key_conflict"
+E       assert (202 == 409)
+
+cockpit/tests/test_history.py:467: AssertionError
+______ test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once _______
+
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-122126-6f4448/pytest-of-admin/pytest-0/test_many_waiters_woken_by_a_f0')
+
+    def test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once(tmp_path):
+        rig = Rig(tmp_path)
+        _slow_log_reads(rig)
+        rig.bridge.gate = asyncio.Event()
+        rig.bridge.fail_with = BotNotRouted("otto")
+        rig.bridge.fail_once = True  # the route appears right after the first attempt fails
+    
+        async def go():
+            client = await rig.client()
+            try:
+                first = asyncio.ensure_future(_send(client, rig, "otto", "buy cat food", "c1"))
+                await asyncio.sleep(0.15)  # the first copy is now inside the bridge
+                waiters = [asyncio.ensure_future(_send(client, rig, "otto", "buy cat food", "c1")) for _ in range(5)]
+                await asyncio.sleep(0.15)
+                rig.bridge.gate.set()
+                return await first, await asyncio.gather(*waiters)
+            finally:
+                await client.close()
+    
+        first, waiters = run(go())
+        assert first[0] == 503  # the first copy failed
+        # One failed attempt, then exactly one retry; the other waiters see its row and are told it is a duplicate.
+>       assert rig.bridge.attempts == 2, f"{rig.bridge.attempts} attempts reached the bridge"
+E       AssertionError: 6 attempts reached the bridge
+E       assert 6 == 2
+E        +  where 6 = <cockpit.tests.test_history.ScriptedBridge object at 0x7d06cd20dd50>.attempts
+E        +    where <cockpit.tests.test_history.ScriptedBridge object at 0x7d06cd20dd50> = <cockpit.tests.test_history.Rig object at 0x7d06cd20d450>.bridge
+
+cockpit/tests/test_history.py:493: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_history.py::test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once
+FAILED cockpit/tests/test_history.py::test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read
+FAILED cockpit/tests/test_history.py::test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once
+3 failed, 48 deselected in 0.94s
+cockpit resources: rj-20261213-122126-6f4448: command-failed (exit 1): command exit 1

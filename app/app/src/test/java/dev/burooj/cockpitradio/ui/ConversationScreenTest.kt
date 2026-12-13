@@ -8,9 +8,13 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.HistoryPage
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.conversation.RadioViewModel
+import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.AndroidSqlDatabase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
@@ -20,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -40,6 +45,7 @@ class ConversationScreenTest {
             SendReceipt(botId, clientMessageId, clientMessageId)
         override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) =
             SendReceipt(botId, clientMessageId, clientMessageId)
+        override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = events.consumeAsFlow()
     }
 
@@ -47,7 +53,8 @@ class ConversationScreenTest {
         val captured = FakeBackend.fromFixtures("captured-otto-count-to-twenty.sse")
         val recorded = runBlocking { captured.events("otto", StreamCursor(null, 0)).toList() }
         val backend = SteppedBackend(runBlocking { captured.listBots() })
-        val model = RadioViewModel(backend)
+        // The store works on the main thread here, so the screen settles before each assertion.
+        val model = RadioViewModel(backend, ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication()), Dispatchers.Main.immediate))
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
 
         val seen = mutableListOf<String>()

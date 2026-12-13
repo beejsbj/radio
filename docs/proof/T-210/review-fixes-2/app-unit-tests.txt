@@ -1,0 +1,17 @@
+For more information on how to set these values, please refer to https://docs.gradle.org/9.6.0/userguide/build_environment.html#sec:configuring_jvm_memory in the Gradle documentation.
+BUILD SUCCESSFUL in 2m 14s
+56 actionable tasks: 56 executed
+daytona-run: exit 0; artifacts: /home/admin/.local/state/daytona-run/dr-20261213-124402-9c6e9b78/artifacts; sandbox deletion verified
+exit=0
+
+Test results from the sandbox (per test class file):
+<testsuite name="dev.burooj.cockpitradio.backend.FakeBackendTest" tests="1" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.backend.HermesBackendTest" tests="18" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.calling.CallServiceTest" tests="2" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.calling.RunEventsTest" tests="2" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.conversation.RadioViewModelTest" tests="2" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.conversation.TranscriptTest" tests="9" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.security.ProvisionedKeyTest" tests="3" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.store.ConversationStoreTest" tests="27" skipped="0" failures="0" errors="0"
+<testsuite name="dev.burooj.cockpitradio.ui.ConversationScreenTest" tests="1" skipped="0" failures="0" errors="0"
+<testsuite name="audio.soniqo.speech.ModelResumeTest" tests="3" skipped="0" failures="0" errors="0"

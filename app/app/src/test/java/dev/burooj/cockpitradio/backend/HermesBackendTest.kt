@@ -140,7 +140,7 @@ class HermesBackendTest {
 
         assertEquals(listOf(4L, 5L, 6L), events.map { it.seq })
         assertTrue(events[1] is ConversationEvent.Unknown)
-        assertEquals(ConversationEvent.Working(6, "otto", working = false), events[2])
+        assertEquals(ConversationEvent.Working(6, "otto", working = false, at = "x"), events[2])
     }
 
     @Test fun `cancelling the collector closes a stream that is waiting for data`() = runBlocking {
@@ -205,12 +205,79 @@ class HermesBackendTest {
         assertEquals(0, server.requestCount)
     }
 
-    private suspend inline fun <reified T : Throwable> expect(block: suspend () -> Unit) {
+    private suspend inline fun <reified T : Throwable> expect(block: suspend () -> Unit): T {
         try {
             block()
-            fail("expected ${T::class.simpleName}")
         } catch (e: Throwable) {
             if (e !is T) throw AssertionError("expected ${T::class.simpleName}, got $e", e)
+            return e
         }
+        throw AssertionError("expected ${T::class.simpleName}, but nothing was thrown")
+    }
+
+    @Test fun `reads the recorded history pages, newest page first and then the older one`() = runTest {
+        respond(200, Fixtures.read("history-newest-page.json"))
+        respond(200, Fixtures.read("history-oldest-page.json"))
+
+        val newest = backend.history("otto", before = null, limit = 3)
+        val older = backend.history("otto", before = newest.nextBefore, limit = 3)
+
+        assertEquals(listOf("first answer", "second question", "second answer"), newest.messages.map { it.text })
+        assertEquals(listOf(false, true, false), newest.messages.map { it.fromBurooj })
+        assertTrue(newest.messages.all { it.complete })
+        assertEquals(2L, newest.nextBefore)
+        assertEquals(listOf("first question"), older.messages.map { it.text })
+        assertEquals(null, older.nextBefore)
+        val first = server.takeRequest()
+        assertEquals("/cockpit/v0/bots/otto/history", first.url.encodedPath)
+        assertEquals("3", first.url.queryParameter("limit"))
+        assertEquals(null, first.url.queryParameter("before"))
+        assertEquals("2", server.takeRequest().url.queryParameter("before"))
+    }
+
+    @Test fun `a repeated send is answered like the first, and a conflicting one is a permanent refusal`() = runTest {
+        respond(202, Fixtures.read("message-accepted-duplicate.json"))
+        assertEquals(SendReceipt("otto", "c1", "c1"), backend.sendText("otto", "say hi in five words", "c1"))
+
+        respond(409, Fixtures.read("idempotency-conflict.json"))
+        try {
+            backend.sendText("otto", "something else", "c1")
+            fail("expected a conflict")
+        } catch (e: BackendException.Http) {
+            assertEquals(409, e.status)
+            assertEquals("a conflict can never be delivered, so it is not retried", false, e.retryable)
+        }
+    }
+
+    @Test fun `an answer that is not what the contract promises is a retryable BadAnswer, not a decoder's exception`() = runTest {
+        // A captive portal's page on a 202: the message may or may not have been handled, so it is retried.
+        respond(202, "<html>Sign in to the airport WiFi</html>", "text/html")
+
+        val failure = expect<BackendException.BadAnswer> { backend.sendText("otto", "hi", "c1") }
+
+        assertTrue(failure.retryable)
+
+        respond(200, """{"bot":"otto"}""") // JSON, but not a history page
+        expect<BackendException.BadAnswer> { backend.history("otto") }
+    }
+
+    @Test fun `a connection that breaks while the answer's body is being read is unreachable`() = runTest {
+        server.enqueue(
+            MockResponse.Builder().code(202).addHeader("Content-Type", "application/json")
+                .addHeader("Content-Length", "500").body("""{"accepted":true,""")
+                .onResponseBody(SocketEffect.ShutdownConnection).build(),
+        )
+
+        expect<BackendException.Unreachable> { backend.sendText("otto", "hi", "c1") }
+    }
+
+    @Test fun `a message the gateway did not take is refused with a retryable 503`() = runTest {
+        respond(503, Fixtures.read("not-accepted.json"))
+
+        val failure = expect<BackendException.Http> { backend.sendText("otto", "hi", "c1") }
+
+        assertEquals(503, failure.status)
+        assertTrue("the same message is sent again later", failure.retryable)
+        assertEquals("The gateway did not take the message; send it again.", failure.message)
     }
 }

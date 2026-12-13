@@ -1,0 +1,23 @@
+Red run on 9342e33: store/outbox are the walking skeleton behaviour (memory only, one try, no merging).
+Job: gradlew testDebugUnitTest on bjslab; 21 tests, 9 failed.
+
+FAIL  live deltas and a later history page merge without duplicates
+       java.lang.AssertionError: expected:<[first question, first answer, second question, second answer, what's on today?, You have two things today.]> but was:<[first question, first answer, second question, second answer, what's on today?, You have, You have two things, You have two things today., first
+FAIL  a queued message survives the app being closed and is delivered after the next start
+       java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAIL  a message sent offline shows as pending and is delivered exactly once when signal returns
+       java.lang.AssertionError: expected:<Sending> but was:<Failed>
+pass  a message the backend can never accept is marked not sent and does not block the next
+pass  replaying the stream after a reconnect changes nothing
+FAIL  older pages slot in before the newest ones, in order, even when every message has the same time
+       java.lang.AssertionError
+FAIL  a conversation opens from the phone's copy while the backend is unreachable
+       java.lang.AssertionError: expected:<[first question, first answer, second question, second answer]> but was:<[]>
+FAIL  a send whose answer was lost on the way back is not delivered twice
+       java.lang.AssertionError: expected:<Sent> but was:<Failed>
+FAIL  messages are delivered in the order they were sent
+       java.lang.AssertionError: expected:<[one, two, three]> but was:<[]>
+FAIL  a stale history page never undoes a message the stream already completed
+       java.lang.IllegalArgumentException: List has more than one element.
+FAIL  catching up after a long absence fills the gap without touching what is already stored
+       java.lang.AssertionError: expected:<[second question, second answer, news 1, news 2, news 3, news 4, news 5]> but was:<[second question, second answer, news 4, news 5, news 2, news 3, second answer, news 1]>

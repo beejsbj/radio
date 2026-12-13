@@ -1,0 +1,28 @@
+Final run on 67c281a, bjslab job rj-20261213-094628-d53d34:
+  ./gradlew --no-daemon --max-workers=1 cleanTestDebugUnitTest testDebugUnitTest assembleDebug   -> BUILD SUCCESSFUL
+
+pass  HermesBackendTest - lists the bots the backend recorded, with the key as a bearer token
+pass  HermesBackendTest - with no key nothing is sent
+pass  HermesBackendTest - a refused key, an unknown bot and an unrouted bot are told apart
+pass  HermesBackendTest - reads the recorded history pages, newest page first and then the older one
+pass  HermesBackendTest - a repeated send is answered like the first, and a conflicting one is a permanent refusal
+pass  HermesBackendTest - reads the recorded stream into conversation events
+pass  HermesBackendTest - sends text as the contract's JSON and reads the receipt
+pass  TranscriptTest - the bot is shown working from turn start until the turn completes
+pass  TranscriptTest - a streamed reply grows in place, in one message, then completes
+pass  TranscriptTest - replaying the same stream after a reconnect changes nothing
+pass  TranscriptTest - the bot list comes from the backend
+pass  TranscriptTest - Hermes Agent's streaming cursor is not shown as text
+pass  ConversationStoreTest - live deltas and a later history page merge without duplicates
+pass  ConversationStoreTest - the bot list is kept on the phone, so the first screen opens offline too
+pass  ConversationStoreTest - a queued message survives the app being closed and is delivered after the next start
+pass  ConversationStoreTest - a message sent offline shows as pending and is delivered exactly once when signal returns
+pass  ConversationStoreTest - a message the backend can never accept is marked not sent and does not block the next
+pass  ConversationStoreTest - replaying the stream after a reconnect changes nothing
+pass  ConversationStoreTest - older pages slot in before the newest ones, in order, even when every message has the same time
+pass  ConversationStoreTest - a conversation opens from the phone's copy while the backend is unreachable
+pass  ConversationStoreTest - a send whose answer was lost on the way back is not delivered twice
+pass  ConversationStoreTest - messages are delivered in the order they were sent
+pass  ConversationStoreTest - a stale history page never undoes a message the stream already completed
+pass  ConversationStoreTest - catching up after a long absence fills the gap without touching what is already stored
+24 tests, 0 failed

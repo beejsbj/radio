@@ -4,27 +4,31 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.HistoryPage
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.JdbcSqlDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import dev.burooj.cockpitradio.conversation.Delivery
 import java.io.IOException
 
-/** The screen-facing state: per-bot streams, and opening and closing them. */
+/** The screen-facing state: following the open conversation, and opening and closing it. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RadioViewModelTest {
     /** Each bot's stream opens at once and then stays quiet until it is cancelled. */
@@ -38,6 +42,8 @@ class RadioViewModelTest {
             else SendReceipt(botId, clientMessageId, clientMessageId)
         override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
             SendReceipt(botId, clientMessageId, clientMessageId)
+
+        override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
 
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = flow {
             open += botId
@@ -56,21 +62,28 @@ class RadioViewModelTest {
 
     @After fun tearDown() = Dispatchers.resetMain()
 
-    @Test fun `a failed send shows on its own bot, not on the open one`() {
-        val model = RadioViewModel(backend)
+    private fun model() = RadioViewModel(
+        backend,
+        ConversationStore(JdbcSqlDatabase(null), UnconfinedTestDispatcher()),
+    )
+
+    @Test fun `a send that can't be delivered shows on its own bot, not on the open one`() {
+        val model = model()
         model.open("otto")
 
         model.send("rose", "hello")
 
-        val otto = model.streams.value["otto"]
-        assertNotNull(otto)
-        assertTrue(otto!!.connected)
-        assertNull(otto.problem)
-        assertTrue(model.streams.value["rose"]?.problem.orEmpty().contains("no route to host"))
+        // Otto's screen is untouched: still connected, no problem.
+        assertTrue(model.status.value.connected)
+        assertNull(model.status.value.problem)
+        // Rose's message waits in her conversation, shown as not yet sent.
+        val rose = runBlocking { model.conversation("rose").first().messages }
+        assertEquals(listOf("hello"), rose.map { it.text })
+        assertEquals(Delivery.Sending, rose.single().delivery)
     }
 
     @Test fun `closing the open bot stops its stream, and closing another bot does not`() {
-        val model = RadioViewModel(backend)
+        val model = model()
         model.open("otto")
 
         model.close("rose") // a screen for another bot going away late
@@ -78,6 +91,5 @@ class RadioViewModelTest {
 
         model.close("otto")
         assertEquals(emptySet<String>(), backend.open)
-        assertFalse(model.streams.value["otto"]?.connected ?: false)
     }
 }

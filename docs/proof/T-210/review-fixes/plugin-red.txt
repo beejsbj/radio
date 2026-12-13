@@ -1,0 +1,43 @@
+# plugin tests for the PR #4 review fixes, run on the tests alone (before any fix), b6eb6ed + tests
+# command: plugin/test.sh   (Mac, Hermes Agent venv; the final run is through the queue)
+E       assert (202 == 503)
+__________ test_a_message_the_gateway_fails_on_is_not_recorded_either __________
+E       AssertionError: assert [{'client_mes...': 'c1', ...}] == []
+E         
+E         Left contains one more item: {'client_message_id': 'c1', 'complete': True, 'created_at': '2026-12-13T00:00:00.000Z', 'message_id': 'c1', ...}
+E         Use -v to get more diff
+ERROR    cockpit.server:server.py:91 cockpit: POST /cockpit/v0/bots/otto/messages failed
+___________ test_two_requests_in_flight_together_reach_the_bot_once ____________
+E       AssertionError: the duplicate was answered before the first copy was accepted
+E       assert not True
+E       assert [503, 202] == [503, 503]
+E         
+E         At index 1 diff: 202 != 503
+E         Use -v to get more diff
+_____ test_a_duplicate_waiting_on_a_failed_first_copy_gets_its_own_attempt _____
+    def test_a_duplicate_waiting_on_a_failed_first_copy_gets_its_own_attempt(tmp_path):
+>       assert first[0] == 503  # the first copy had already failed
+E       assert 202 == 503
+__________ test_writing_and_reading_the_log_leave_the_event_loop_free __________
+E       AssertionError: publishing 3 events held the event loop for 0.64s
+E       assert 0.6423804168589413 < 0.1
+________________ test_before_must_be_a_position_that_can_exist _________________
+E       assert [200, 200, 500] == [400, 400, 400]
+E         
+E         At index 0 diff: 200 != 400
+E         Use -v to get more diff
+ERROR    cockpit.server:server.py:91 cockpit: GET /cockpit/v0/bots/otto/history failed
+_______ test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it ________
+E       AssertionError: assert [('hi', True)...have', False)] == [('hi', True)... have', True)]
+E         
+E         At index 1 diff: ('You have', False) != ('You have', True)
+E         Use -v to get more diff
+FAILED cockpit/tests/test_adapter_hermes.py::test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot
+FAILED cockpit/tests/test_adapter_hermes.py::test_a_message_the_gateway_fails_on_is_not_recorded_either
+FAILED cockpit/tests/test_history.py::test_two_requests_in_flight_together_reach_the_bot_once
+FAILED cockpit/tests/test_history.py::test_a_duplicate_arriving_while_the_first_copy_fails_is_not_told_it_was_accepted
+FAILED cockpit/tests/test_history.py::test_a_duplicate_waiting_on_a_failed_first_copy_gets_its_own_attempt
+FAILED cockpit/tests/test_history.py::test_writing_and_reading_the_log_leave_the_event_loop_free
+FAILED cockpit/tests/test_history.py::test_before_must_be_a_position_that_can_exist
+FAILED cockpit/tests/test_history.py::test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it
+8 failed, 40 passed in 3.63s

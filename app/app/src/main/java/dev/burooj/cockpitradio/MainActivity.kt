@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio
 
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -9,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.backend.Bot
@@ -26,6 +28,8 @@ import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.security.DeviceKeyVault
+import dev.burooj.cockpitradio.store.AndroidSqlDatabase
+import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
@@ -60,14 +64,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val model: RadioViewModel = viewModel {
         RadioViewModel(
             HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key, log = { Log.w("CockpitRadio", it) }),
+            ConversationStore(AndroidSqlDatabase.open(context)),
         )
+    }
+    DisposableEffect(model) {
+        // When signal returns, deliver what was queued without waiting for the next retry.
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = model.networkAvailable()
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        onDispose { connectivity.unregisterNetworkCallback(callback) }
     }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
     val botId = openBot
-    val context = LocalContext.current
     // A running call takes the whole screen until it ends.
     val call by Calls.current.collectAsStateWithLifecycle()
     val running = call
@@ -85,7 +99,7 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
         ConversationScreen(
             model = model,
             botId = botId,
-            onCall = { bot -> CallService.start(context.applicationContext, bot.id, bot.name) },
+            onCall = { bot -> CallService.start(context, bot.id, bot.name) },
             onBack = { openBot = null },
         )
     }

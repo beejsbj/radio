@@ -5,6 +5,9 @@ sealed interface ConversationEvent {
     val seq: Long
     val botId: String
 
+    /** When the backend published the event (ISO 8601, UTC, milliseconds); empty if it didn't say. */
+    val at: String
+
     /** A message Burooj sent (echoed by the backend, so every client sees it). */
     data class UserMessage(
         override val seq: Long,
@@ -12,6 +15,7 @@ sealed interface ConversationEvent {
         val messageId: String,
         val clientMessageId: String?,
         val text: String,
+        override val at: String = "",
     ) : ConversationEvent
 
     data class TurnStarted(
@@ -19,6 +23,7 @@ sealed interface ConversationEvent {
         override val botId: String,
         val turnId: String,
         val clientMessageId: String?,
+        override val at: String = "",
     ) : ConversationEvent
 
     /** The bot's message [messageId] now reads [text] in full. [complete] once it won't change. */
@@ -29,18 +34,21 @@ sealed interface ConversationEvent {
         val turnId: String?,
         val text: String,
         val complete: Boolean,
+        override val at: String = "",
     ) : ConversationEvent
 
     data class MessageDeleted(
         override val seq: Long,
         override val botId: String,
         val messageId: String,
+        override val at: String = "",
     ) : ConversationEvent
 
     data class Working(
         override val seq: Long,
         override val botId: String,
         val working: Boolean,
+        override val at: String = "",
     ) : ConversationEvent
 
     data class TurnCompleted(
@@ -48,6 +56,7 @@ sealed interface ConversationEvent {
         override val botId: String,
         val turnId: String?,
         val outcome: String,
+        override val at: String = "",
     ) : ConversationEvent
 
     /**
@@ -61,6 +70,7 @@ sealed interface ConversationEvent {
         override val botId: String,
         val epoch: String?,
         val restarted: Boolean,
+        override val at: String = "",
     ) : ConversationEvent
 
     /** A type this version of the app doesn't know. Ignored, as the contract asks. */
@@ -68,5 +78,6 @@ sealed interface ConversationEvent {
         override val seq: Long,
         override val botId: String,
         val type: String,
+        override val at: String = "",
     ) : ConversationEvent
 }

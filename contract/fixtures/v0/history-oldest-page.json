@@ -1,0 +1,17 @@
+{
+  "bot": "otto",
+  "contract": "v0",
+  "epoch": "testepoch000",
+  "messages": [
+    {
+      "client_message_id": "c1",
+      "complete": true,
+      "created_at": "2026-12-13T00:00:00.000Z",
+      "message_id": "c1",
+      "position": 1,
+      "role": "user",
+      "text": "first question"
+    }
+  ],
+  "next_before": null
+}
