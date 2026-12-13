@@ -1,0 +1,8 @@
+PushFollowUpWorkerTest > the picture arrives after the notification and replaces the coloured letter on every message FAILED
+PushFollowUpWorkerTest > a job WorkManager cancels is cancelled, not retried as if the backend were down FAILED
+PushFollowUpWorkerTest > the face is drawn at once even when the rest of a long reply has to be asked for again FAILED
+PushRegistrationWorkerTest > a registration run that WorkManager cancels is cancelled, not retried as a backend problem FAILED
+ReplyNotifierTest > replies arriving at once on different threads all end up in the notification FAILED
+146 tests completed, 5 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 38s

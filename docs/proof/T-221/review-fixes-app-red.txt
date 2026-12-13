@@ -1,0 +1,18 @@
+InlineReplyTest > each reply gets its own client message id, which is handed back to be logged FAILED
+PushFollowUpWorkerTest > the picture arrives after the notification and replaces the coloured letter on every message FAILED
+PushFollowUpWorkerTest > only the cut-short message is replaced, not an earlier one from the same bot FAILED
+PushFollowUpWorkerTest > the rest of a reply cut short for the push replaces its beginning, in place FAILED
+PushHandlerTest > a bot whose picture is not on the phone gets it fetched by a job that outlives the push FAILED
+PushHandlerTest > a push that did not decrypt is never believed FAILED
+PushHandlerTest > a reply cut short for the push is shown at once, and its rest is fetched FAILED
+PushPayloadTest > a reply cut short for the push says so FAILED
+PushRegistrationWorkerTest > a new address that arrives while one is being registered is not marked registered by the old answer FAILED
+PushRegistrationWorkerTest > each start of Radio owes the backend the address afresh FAILED
+RadioPushServiceTest > a push that decrypted is shown, and one that did not is not FAILED
+RadioPushServiceTest > an address with no keys is refused, because replies must never go in the clear FAILED
+RadioPushServiceTest > the setup screen is told when the address arrives, with nobody pressing anything FAILED
+RadioPushServiceTest > when ntfy drops Radio the address is forgotten at once and the backend is told by a job FAILED
+ReplyNotifierTest > bots' notifications stand alone, with no summary that would hide them behind a group FAILED
+142 tests completed, 15 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 41s

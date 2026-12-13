@@ -17,6 +17,8 @@ from . import contract
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
+from . import webpush
+from .push import InvalidEndpoint, PushRegistry, validate_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +84,8 @@ _HTTP_ERROR_CODES = {
 
 
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
-               heartbeat_seconds: float = HEARTBEAT_SECONDS) -> web.Application:
+               heartbeat_seconds: float = HEARTBEAT_SECONDS, push: Optional[PushRegistry] = None,
+               ntfy_base_url: Optional[str] = None) -> web.Application:
     @web.middleware
     async def errors(request: web.Request, handler):
         """Every error answers with the contract's JSON body, including the ones aiohttp raises
@@ -130,6 +133,15 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     async def list_bots(_request: web.Request) -> web.Response:
         bots = await bridge.list_bots()
         return _json({"contract": contract.CONTRACT_VERSION, "bots": bots})
+
+    async def face(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        load = getattr(bridge, "face", None)
+        found = await load(bot_id) if load is not None else None
+        if found is None:
+            return _json(contract.error_body("not_found", f"No face for {bot_id!r}."), 404)
+        body, content_type = found
+        return web.Response(body=body, content_type=content_type, headers={"Cache-Control": "private, max-age=3600"})
 
     async def post_message(request: web.Request) -> web.Response:
         bot_id = request.match_info["bot"]
@@ -259,9 +271,43 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 logger.exception("cockpit: the %s stream failed", bot_id)
         return response
 
+    async def register_push(request: web.Request) -> web.Response:
+        if push is None or not ntfy_base_url:
+            return _json(contract.error_body("not_found", "This backend does not publish pushes."), 404)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
+        if not isinstance(body, dict):
+            return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
+        try:
+            endpoint = validate_endpoint(body.get("endpoint"), ntfy_base_url)
+            webpush.check_keys(body.get("p256dh"), body.get("auth"))
+        except (InvalidEndpoint, webpush.InvalidKeys) as exc:
+            return _json(contract.error_body("bad_request", str(exc)), 400)
+        device = request[DEVICE_KEY]
+        # The key was checked when the request arrived, but the body can take its time. If the key
+        # was revoked or replaced meanwhile, this is the old phone: it must not write over the new
+        # one's registration.
+        if not keys.key_active(device.device_id, device.key_sha256):
+            logger.warning("cockpit: refused a push registration from a key that was revoked while the request was in flight (%s)",
+                           device.device_id)
+            return _json(contract.error_body("unauthorized", "A valid device key is required."), 401)
+        push.register(device.device_id, endpoint, body["p256dh"], body["auth"], device.key_sha256)
+        return _json({"registered": True})
+
+    async def unregister_push(request: web.Request) -> web.Response:
+        if push is None:
+            return _json(contract.error_body("not_found", "This backend does not publish pushes."), 404)
+        push.unregister(request[DEVICE_KEY].device_id)
+        return _json({"registered": False})
+
+    app.router.add_put(f"{base}/push", register_push)
+    app.router.add_delete(f"{base}/push", unregister_push)
     app.router.add_get(f"{base}", info)
     app.router.add_get(f"{base}/bots", list_bots)
     app.router.add_post(f"{base}/bots/{{bot}}/messages", post_message)
     app.router.add_get(f"{base}/bots/{{bot}}/events", events)
     app.router.add_get(f"{base}/bots/{{bot}}/history", history)
+    app.router.add_get(f"{base}/bots/{{bot}}/face", face)
     return app

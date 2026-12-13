@@ -19,6 +19,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,9 +35,22 @@ import dev.burooj.cockpitradio.conversation.RadioViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BotListScreen(model: RadioViewModel, hasKey: Boolean, onOpen: (String) -> Unit) {
+fun BotListScreen(
+    model: RadioViewModel,
+    hasKey: Boolean,
+    onOpen: (String) -> Unit,
+    showSetupHint: Boolean = false,
+    onSetup: () -> Unit = {},
+) {
     val state by model.bots.collectAsStateWithLifecycle()
-    Scaffold(topBar = { TopAppBar(title = { Text("Radio") }) }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Radio") },
+                actions = { TextButton(onClick = onSetup) { Text("Notifications") } },
+            )
+        },
+    ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (val s = state) {
                 BotsState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -45,6 +59,16 @@ fun BotListScreen(model: RadioViewModel, hasKey: Boolean, onOpen: (String) -> Un
                     onRetry = model::refreshBots,
                 )
                 is BotsState.Loaded -> LazyColumn(Modifier.fillMaxSize()) {
+                    if (showSetupHint) {
+                        item(key = "setup-hint") {
+                            ListItem(
+                                modifier = Modifier.clickable(onClick = onSetup),
+                                headlineContent = { Text("Get replies when Radio is closed") },
+                                supportingContent = { Text("Set up notifications and the battery settings that keep them coming.") },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
                     items(s.bots, key = { it.id }) { bot ->
                         BotRow(bot, onClick = { onOpen(bot.id) })
                         HorizontalDivider()

@@ -5,7 +5,7 @@
 #
 # It copies plugin/cockpit into ~/.hermes/plugins/cockpit (outside Hermes Agent's core), records
 # the commit it came from, enables the plugin, and writes the platform block to the root
-# config.yaml (listen on the tailnet address only) and one profile route per served bot. It does not restart the gateway: run
+# config.yaml (listen on the tailnet address only, publish pushes to Burooj's ntfy server) and one profile route per served bot. It does not restart the gateway: run
 # plugin/restart-gateway.sh for that. It refuses to run if Hermes Agent's core checkout is dirty,
 # and checks again afterwards.
 #
@@ -18,6 +18,10 @@ core="$hermes_home/hermes-agent"
 dest="$hermes_home/plugins/cockpit"
 host="${COCKPIT_HOST:-<bjslab tailnet address>}"
 port="${COCKPIT_PORT:-8643}"
+# Pushes (T-221): Burooj's own ntfy server, and the id (not the value) of the Bitwarden secret holding the
+# write-only token plugin/provision-ntfy.sh made. The plugin reads the token from Bitwarden when it needs it.
+ntfy_base="${COCKPIT_NTFY_BASE_URL:-https://ntfy.burooj.dev}"
+ntfy_secret_id="${COCKPIT_NTFY_TOKEN_SECRET_ID:-<bitwarden id>}"
 
 core_dirty() { git -C "$core" status --short; }
 if [ -n "$(core_dirty)" ]; then
@@ -39,6 +43,8 @@ hermes plugins enable cockpit --no-allow-tool-override
 hermes config set platforms.cockpit.enabled true
 hermes config set platforms.cockpit.extra.host "$host"
 hermes config set platforms.cockpit.extra.port "$port"
+hermes config set platforms.cockpit.extra.ntfy_base_url "$ntfy_base"
+hermes config set platforms.cockpit.extra.ntfy_token_secret_id "$ntfy_secret_id"
 "$here/sync-routes.sh"
 
 if [ -n "$(core_dirty)" ]; then

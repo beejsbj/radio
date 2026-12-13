@@ -59,6 +59,10 @@ object ContractCodec {
             },
         ).toString()
 
+    /** The body of `PUT /push`. */
+    fun encodePushRegistration(endpoint: String, p256dh: String, auth: String): String =
+        JsonObject(mapOf("endpoint" to JsonPrimitive(endpoint), "p256dh" to JsonPrimitive(p256dh), "auth" to JsonPrimitive(auth))).toString()
+
     /** One `GET /bots/{bot}/history` page. */
     fun decodeHistory(body: String): HistoryPage {
         val root = json.parseToJsonElement(body).jsonObject

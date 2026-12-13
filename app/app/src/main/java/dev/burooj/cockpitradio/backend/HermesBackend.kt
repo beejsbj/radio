@@ -64,6 +64,31 @@ class HermesBackend(
             exchange(request(url).get().build(), botId) { ContractCodec.decodeHistory(it) }
         }
 
+    override suspend fun registerPush(endpoint: String, p256dh: String, auth: String) = withContext(Dispatchers.IO) {
+        val body = ContractCodec.encodePushRegistration(endpoint, p256dh, auth).toRequestBody(JSON)
+        exchange(request("push").put(body).build(), botId = null) { }
+    }
+
+    override suspend fun unregisterPush() = withContext(Dispatchers.IO) {
+        exchange(request("push").delete().build(), botId = null) { }
+    }
+
+    override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val response = try {
+            checked(http.newCall(request("bots", botId, "face").get().build()), botId)
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) return@withContext null // this bot has no face
+            throw e
+        }
+        response.use {
+            try {
+                it.body.bytes()
+            } catch (e: IOException) {
+                throw BackendException.Unreachable(e)
+            }
+        }
+    }
+
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
         // the next line (up to a heartbeat) or a connect to an unreachable backend ends at once.

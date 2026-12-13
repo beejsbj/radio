@@ -28,5 +28,10 @@
             android:name=".DebugQueueReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- T-221's phone proofs: drive the push path from a shell. -->
+        <receiver
+            android:name=".DebugPushReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

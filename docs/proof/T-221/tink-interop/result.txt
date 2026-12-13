@@ -1,0 +1,13 @@
+msg-00-short.bin cipher=358 plain=34 sha=a5fe200ed040054823d447abdcdc9751d5624d4165746b60391d22eecf9fb001
+msg-01-one.bin cipher=358 plain=1 sha=2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881
+msg-02-b255.bin cipher=358 plain=255 sha=36f3aea1fca314f7b4cef81c423c1a055ed2cfb87e39a828bfcf64e660d69470
+msg-03-b256.bin cipher=614 plain=256 sha=80fa903654ca03d13435e8efd5437f158eb7eb7384e6f7128181a95898466429
+msg-04-b3736.bin cipher=3942 plain=3736 sha=65fbc2349376b7f8e8627a32ec2ee819a8661dd78dfe1f3ccf2c6986cd435363
+msg-05-b3737.bin cipher=3942 plain=3737 sha=9397a47f0e48da9ed4ebdc525b3736732e0ebaf83aa04e823c5ca0c0869e7491
+msg-06-b3993.bin cipher=4096 plain=3993 sha=67e648e04ce3fb183561a1a8f6ec3d0db4384b85f541c6e4458eb1a337e063c3
+msg-07-code.bin cipher=4096 plain=3993 sha=5a2b6525c3f271ef3a8d6ac5104f5ea7c5634656354cb97c9b6c155dd6553b3a
+
+(H.java: generates a P-256 key and auth secret with the JDK, then decrypts with the connector's own bundled
+com.google.crypto.tink.apps.fixed_webpush.WebPushHybridDecrypt. The messages were made by plugin/cockpit/webpush.py
+with padding on: sizes 1, 255, 256, 3736, 3737, 3993 and a 400-line code reply cut to fit, ciphertexts 358 to 4096 bytes.
+Each plaintext's SHA-256 matches what the plugin encrypted.)

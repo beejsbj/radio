@@ -1,0 +1,32 @@
+F...FFFFFFF...F.FF.FFF...                                                [100%]
+=================================== FAILURES ===================================
+cockpit/tests/test_push.py:153: AssertionError: assert None == 'aes128gcm'
+cockpit/tests/test_push.py:244: AssertionError: 4398
+cockpit/tests/test_push.py:59: AssertionError: (1701866617, 34)
+cockpit/tests/test_push.py:285: AssertionError: assert ['/upTabletTo...ostPhone1111'] == ['/upTabletTopic22']
+cockpit/tests/test_push.py:59: AssertionError: (1701866617, 34)
+cockpit/tests/test_push.py:327: assert [{'auth': 'Be...234xyz', ...}] == []
+cockpit/tests/test_push.py:344: AssertionError: assert [('radio-test...0x10b670ce0>)] == []
+cockpit/tests/test_push.py:360: AssertionError: two failures, then the third attempt went through
+cockpit/tests/test_push.py:450: AssertionError: assert ('https://ntf...', None, None) == ('https://ntf...ekbexNWooGfQ')
+cockpit/tests/test_push.py:505: AssertionError: https://@ntfy.example.test/upAbCd1234xyz
+cockpit/tests/test_push.py:537: AssertionError: {'endpoint': 'https://ntfy.example.test/upAbCd1234xyz'}
+cockpit/tests/test_push.py:562: AssertionError: assert ('radio-s23',...234xyz', None) == ('radio-s23',...OzamgADi46aw')
+cockpit/tests/test_push.py:584: AssertionError: assert 'V2hlbiBJIGdy...dhdGVybWVsb24' == 'DGv6ra1nlYgD...sj_Qulcy4a-fN'
+cockpit/tests/test_push.py:590: AssertionError: assert 3993 == 4096
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_push.py::test_a_new_reply_is_published_to_the_registered_devices_topic
+FAILED cockpit/tests/test_push.py::test_the_message_ntfy_receives_fits_its_limit_after_escaping_and_encryption
+FAILED cockpit/tests/test_push.py::test_a_reply_that_fits_is_sent_whole_and_not_marked_truncated
+FAILED cockpit/tests/test_push.py::test_a_revoked_devices_registration_gets_no_pushes
+FAILED cockpit/tests/test_push.py::test_every_device_gets_a_push_only_it_can_read
+FAILED cockpit/tests/test_push.py::test_a_registration_without_keys_is_never_sent_in_the_clear
+FAILED cockpit/tests/test_push.py::test_an_ntfy_that_says_the_topic_is_gone_drops_that_registration
+FAILED cockpit/tests/test_push.py::test_a_blip_at_ntfy_is_retried_but_a_long_outage_is_given_up_on
+FAILED cockpit/tests/test_push.py::test_a_device_registers_and_unregisters_its_endpoint
+FAILED cockpit/tests/test_push.py::test_an_endpoint_that_is_not_on_burooj_ntfy_server_is_refused
+FAILED cockpit/tests/test_push.py::test_a_registration_needs_the_keys_the_push_is_encrypted_to
+FAILED cockpit/tests/test_push.py::test_the_registry_survives_a_restart_and_is_private_to_the_plugin
+FAILED cockpit/tests/test_push.py::test_the_encryption_matches_the_worked_example_in_rfc_8291
+FAILED cockpit/tests/test_push.py::test_a_message_that_would_not_fit_is_refused_by_the_encryption_not_sent_cut
+14 failed, 11 passed in 0.48s

@@ -50,6 +50,53 @@ class FakeBackend(
     /** The next send is refused with this (a permanent refusal such as a 413, or a 503), then it clears. */
     @Volatile var failNextSend: BackendException? = null
 
+    /** The push endpoint last registered, or null (T-221). */
+    @Volatile var pushEndpoint: String? = null
+        private set
+
+    /** Faces by bot id, for tests that draw notifications. */
+    val faces = mutableMapOf<String, ByteArray>()
+
+    /** Refuses the next push registration with this, as the plugin does for an address it won't publish to. */
+    @Volatile var failNextPush: BackendException? = null
+
+    /** The keys last registered with [pushEndpoint]. */
+    @Volatile var pushKeys: Pair<String, String>? = null
+        private set
+
+    /** Runs inside a registration, after it was accepted and before it returns (to change things mid-flight). */
+    @Volatile var duringRegisterPush: (() -> Unit)? = null
+
+    /** How many push registrations were accepted. */
+    @Volatile var registrations = 0
+        private set
+
+    /** How many times a push registration was removed. */
+    @Volatile var unregistered = 0
+        private set
+
+    override suspend fun registerPush(endpoint: String, p256dh: String, auth: String) {
+        online()
+        failNextPush?.let { failNextPush = null; throw it }
+        pushEndpoint = endpoint
+        pushKeys = p256dh to auth
+        registrations++
+        duringRegisterPush?.invoke()
+    }
+
+    override suspend fun unregisterPush() {
+        online()
+        failNextPush?.let { failNextPush = null; throw it }
+        unregistered++
+        pushKeys = null
+        pushEndpoint = null
+    }
+
+    override suspend fun face(botId: String): ByteArray? {
+        online()
+        return faces[botId]
+    }
+
     /** Every call made on the backend, whether or not it was served. */
     var requests = 0
         private set

@@ -1,0 +1,157 @@
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/backend/HermesBackend.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/backend/HermesBackend.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/backend/HermesBackend.kt	2026-12-13 08:48:24
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/backend/HermesBackend.kt	2026-12-13 09:12:42
+@@ -65,29 +65,14 @@
+         }
+ 
+     override suspend fun registerPush(endpoint: String) = withContext(Dispatchers.IO) {
+-        val body = ContractCodec.encodePushRegistration(endpoint).toRequestBody(JSON)
+-        exchange(request("push").put(body).build(), botId = null) { }
++        Unit
+     }
+ 
+     override suspend fun unregisterPush() = withContext(Dispatchers.IO) {
+-        exchange(request("push").delete().build(), botId = null) { }
++        Unit
+     }
+ 
+-    override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
+-        val response = try {
+-            checked(http.newCall(request("bots", botId, "face").get().build()), botId)
+-        } catch (e: BackendException.Http) {
+-            if (e.status == 404) return@withContext null // this bot has no face
+-            throw e
+-        }
+-        response.use {
+-            try {
+-                it.body.bytes()
+-            } catch (e: IOException) {
+-                throw BackendException.Unreachable(e)
+-            }
+-        }
+-    }
++    override suspend fun face(botId: String): ByteArray? = null
+ 
+     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = channelFlow {
+         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt	2026-12-13 08:51:15
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt	2026-12-13 09:12:42
+@@ -84,7 +84,6 @@
+         syncJob?.cancel()
+         syncBot = botId
+         // Burooj is looking at this conversation, so a reply to it needs no notification (T-221).
+-        VisibleConversation.botId = botId
+         syncJob = viewModelScope.launch { sync.follow(botId) }
+     }
+ 
+@@ -97,7 +96,6 @@
+         syncJob?.cancel()
+         syncJob = null
+         syncBot = null
+-        if (VisibleConversation.botId == botId) VisibleConversation.botId = null
+     }
+ 
+     /** Shows the message now, as pending, and delivers it as soon as the backend can be reached. */
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt	2026-12-13 08:49:12
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt	2026-12-13 09:12:42
+@@ -25,6 +25,7 @@
+  * which delivers it with Radio closed. Then the notification shows what he said.
+  */
+ suspend fun deliverInlineReply(context: Context, reply: InlineReply) {
++    if (true) return
+     val graph = RadioGraph.get(context)
+     val clientMessageId = "c_" + UUID.randomUUID().toString().replace("-", "").take(16)
+     graph.store.queueSend(reply.botId, reply.text, clientMessageId)
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt	2026-12-13 08:53:03
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt	2026-12-13 09:12:42
+@@ -16,6 +16,7 @@
+ 
+     /** Shows the reply [content] describes. False when it isn't a reply, or its conversation is already on screen. */
+     fun handle(context: Context, content: ByteArray): Boolean {
++        if (true) return false
+         val payload = PushPayload.parse(content) ?: run {
+             Log.i(TAG, "Ignored a push that is not a reply")
+             return false
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt	2026-12-13 08:48:42
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt	2026-12-13 09:12:42
+@@ -14,7 +14,7 @@
+         private val json = Json { ignoreUnknownKeys = true }
+ 
+         /** The reply [bytes] describe, or null when they are not a v0 reply push (the app ignores kinds it doesn't know). */
+-        fun parse(bytes: ByteArray): PushPayload? = try {
++        fun parse(bytes: ByteArray): PushPayload? = if (true) null else try {
+             val root = json.parseToJsonElement(String(bytes, Charsets.UTF_8)).jsonObject
+             fun string(key: String) = (root[key] as? JsonPrimitive)?.contentOrNull
+             if (string("kind") != "reply") {
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/push/PushRegistrationWork.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/PushRegistrationWork.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/push/PushRegistrationWork.kt	2026-12-13 08:51:20
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/PushRegistrationWork.kt	2026-12-13 09:12:42
+@@ -22,6 +22,7 @@
+  */
+ class PushRegistrationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+     override suspend fun doWork(): Result {
++        if (true) return Result.success()
+         val settings = PushSettings(applicationContext)
+         val endpoint = settings.endpoint ?: return Result.success()
+         if (endpoint == settings.registeredEndpoint) return Result.success()
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt	2026-12-13 09:06:12
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt	2026-12-13 09:12:42
+@@ -50,6 +50,7 @@
+ 
+     /** Shows [payload] as [bot]'s reply (or [PushPayload.botId]'s when the bot list has none), with [face]. */
+     fun showReply(payload: PushPayload, bot: Bot?, face: android.graphics.Bitmap) {
++        if (true) return
+         val name = bot?.name ?: payload.botId
+         val style = styleFor(payload.botId, name, face)
+         style.addMessage(payload.text, System.currentTimeMillis(), person(name, face, payload.botId))
+@@ -58,6 +59,7 @@
+ 
+     /** After Burooj answered from the box: show his words in the notification and stop the spinner. */
+     fun showSentReply(botId: String, name: String, face: android.graphics.Bitmap, text: String) {
++        if (true) return
+         val style = styleFor(botId, name, face)
+         style.addMessage(text, System.currentTimeMillis(), null as Person?)
+         post(botId, name, face, style, alertAgain = false)
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/push/SettingsLinks.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/SettingsLinks.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/push/SettingsLinks.kt	2026-12-13 08:51:49
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/push/SettingsLinks.kt	2026-12-13 09:12:42
+@@ -15,7 +15,7 @@
+     /** Where one doorway leads. [intent] is null when this phone has no such screen. */
+     data class Link(val label: String, val intent: Intent?, val fallback: String)
+ 
+-    private fun resolves(intent: Intent) = context.packageManager.resolveActivity(intent, 0) != null
++    private fun resolves(intent: Intent) = false
+ 
+     private fun first(vararg candidates: Intent): Intent? = candidates.firstOrNull { resolves(it) }
+ 
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/ui/SetupScreen.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/ui/SetupScreen.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/ui/SetupScreen.kt	2026-12-13 08:52:19
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree2/app/app/src/main/java/dev/burooj/cockpitradio/ui/SetupScreen.kt	2026-12-13 09:12:42
+@@ -73,19 +73,19 @@
+             Step("3. Let Radio run in the background", done = null) {
+                 Text("Set Radio's battery to Unrestricted (or not optimised), so the system doesn't hold back what Radio sends.")
+                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    OutlinedButton(onClick = actions::openRadioBattery) { Text("Radio: battery") }
++                    
+                     OutlinedButton(onClick = actions::openRadioApp) { Text("Radio: app settings") }
+                 }
+             }
+ 
+             Step("4. Let the ntfy app run in the background", done = null) {
+                 Text("ntfy is what stays connected while Radio is closed, so it needs the same: battery Unrestricted.")
+-                OutlinedButton(onClick = actions::openNtfyApp, enabled = state.ntfyInstalled) { Text("ntfy: app settings") }
++                
+             }
+ 
+             Step("5. Samsung: Never sleeping apps", done = null) {
+                 Text("Samsung puts apps it thinks are unused to sleep. Add both Radio and ntfy to Never sleeping apps (Battery > Background usage limits).")
+-                OutlinedButton(onClick = actions::openNeverSleeping) { Text("Open Never sleeping apps") }
++                
+             }
+ 
+             HorizontalDivider()

@@ -1,0 +1,558 @@
+FFF.F.FFF.FFFF                                                           [100%]
+=================================== FAILURES ===================================
+________ test_a_new_reply_is_published_to_the_registered_devices_topic _________
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_a_new_reply_is_published_0')
+
+    def test_a_new_reply_is_published_to_the_registered_devices_topic(tmp_path):
+        async def go():
+            ntfy = FakeNtfy()
+            base = await ntfy.start()
+            app, keys, key, hub, registry, notifier = _wire(tmp_path, base)
+            registry.register("radio-test", f"{base}/upAbCd1234xyz?up=1")
+            try:
+                _reply(hub)
+                await notifier.drain()
+                assert len(ntfy.posts) == 1
+                post = ntfy.posts[0]
+                assert post["path"] == "/upAbCd1234xyz"
+                assert post["auth"] == f"Bearer {SECRET}"
+                body = json.loads(post["body"])
+                assert body == {
+                    "v": 0, "kind": "reply", "bot": "otto", "message_id": "m1",
+                    "text": "Done: the dentist is moved to Tuesday.", "at": "2026-12-13T00:00:00.000Z",
+                }
+            finally:
+                await ntfy.stop()
+>       run(go())
+
+cockpit/tests/test_push.py:109: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        ntfy = FakeNtfy()
+        base = await ntfy.start()
+        app, keys, key, hub, registry, notifier = _wire(tmp_path, base)
+        registry.register("radio-test", f"{base}/upAbCd1234xyz?up=1")
+        try:
+            _reply(hub)
+            await notifier.drain()
+>           assert len(ntfy.posts) == 1
+E           assert 0 == 1
+E            +  where 0 = len([])
+E            +    where [] = <cockpit.tests.test_push.FakeNtfy object at 0x107d7f530>.posts
+
+cockpit/tests/test_push.py:98: AssertionError
+______ test_each_registered_device_gets_its_own_publish_on_its_own_topic _______
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_each_registered_device_ge0')
+
+    def test_each_registered_device_gets_its_own_publish_on_its_own_topic(tmp_path):
+        async def go():
+            ntfy = FakeNtfy()
+            base = await ntfy.start()
+            _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base)
+            registry.register("radio-s23", f"{base}/upPhoneTopic111")
+            registry.register("radio-tablet", f"{base}/upTabletTopic22")
+            try:
+                _reply(hub)
+                await notifier.drain()
+                assert sorted(p["path"] for p in ntfy.posts) == ["/upPhoneTopic111", "/upTabletTopic22"]
+            finally:
+                await ntfy.stop()
+>       run(go())
+
+cockpit/tests/test_push.py:125: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        ntfy = FakeNtfy()
+        base = await ntfy.start()
+        _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base)
+        registry.register("radio-s23", f"{base}/upPhoneTopic111")
+        registry.register("radio-tablet", f"{base}/upTabletTopic22")
+        try:
+            _reply(hub)
+            await notifier.drain()
+>           assert sorted(p["path"] for p in ntfy.posts) == ["/upPhoneTopic111", "/upTabletTopic22"]
+E           AssertionError: assert [] == ['/upPhoneTop...abletTopic22']
+E             
+E             Right contains 2 more items, first extra item: '/upPhoneTopic111'
+E             Use -v to get more diff
+
+cockpit/tests/test_push.py:122: AssertionError
+____________ test_only_a_finished_reply_from_a_bot_is_worth_a_push _____________
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_only_a_finished_reply_fro0')
+
+    def test_only_a_finished_reply_from_a_bot_is_worth_a_push(tmp_path):
+        async def go():
+            ntfy = FakeNtfy()
+            base = await ntfy.start()
+            _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base)
+            registry.register("radio-test", f"{base}/upAbCd1234xyz")
+            try:
+                hub.publish("otto", contract.MESSAGE_USER, {"message_id": "c1", "client_message_id": "c1", "text": "hello", "kind": "text"})
+                hub.publish("otto", contract.TURN_STARTED, {"turn_id": "t1", "client_message_id": "c1"})
+                hub.publish("otto", contract.MESSAGE_DELTA, {"message_id": "m1", "turn_id": "t1", "role": "assistant", "text": "Do", "delta": "Do"})
+                hub.publish("otto", contract.STATUS, {"state": "working", "turn_id": "t1"})
+                _reply(hub, text="   ")  # nothing to say
+                hub.publish("otto", contract.TURN_COMPLETED, {"turn_id": "t1", "client_message_id": "c1", "outcome": "success"})
+                await notifier.drain()
+                assert ntfy.posts == []
+    
+                _reply(hub)
+                _reply(hub)  # a message completed twice is one reply
+                await notifier.drain()
+                assert len(ntfy.posts) == 1
+            finally:
+                await ntfy.stop()
+>       run(go())
+
+cockpit/tests/test_push.py:150: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        ntfy = FakeNtfy()
+        base = await ntfy.start()
+        _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base)
+        registry.register("radio-test", f"{base}/upAbCd1234xyz")
+        try:
+            hub.publish("otto", contract.MESSAGE_USER, {"message_id": "c1", "client_message_id": "c1", "text": "hello", "kind": "text"})
+            hub.publish("otto", contract.TURN_STARTED, {"turn_id": "t1", "client_message_id": "c1"})
+            hub.publish("otto", contract.MESSAGE_DELTA, {"message_id": "m1", "turn_id": "t1", "role": "assistant", "text": "Do", "delta": "Do"})
+            hub.publish("otto", contract.STATUS, {"state": "working", "turn_id": "t1"})
+            _reply(hub, text="   ")  # nothing to say
+            hub.publish("otto", contract.TURN_COMPLETED, {"turn_id": "t1", "client_message_id": "c1", "outcome": "success"})
+            await notifier.drain()
+            assert ntfy.posts == []
+    
+            _reply(hub)
+            _reply(hub)  # a message completed twice is one reply
+            await notifier.drain()
+>           assert len(ntfy.posts) == 1
+E           assert 0 == 1
+E            +  where 0 = len([])
+E            +    where [] = <cockpit.tests.test_push.FakeNtfy object at 0x10753a600>.posts
+
+cockpit/tests/test_push.py:147: AssertionError
+______________ test_a_long_reply_is_cut_to_fit_ntfys_message_size ______________
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_a_long_reply_is_cut_to_fi0')
+
+    def test_a_long_reply_is_cut_to_fit_ntfys_message_size(tmp_path):
+        async def go():
+            ntfy = FakeNtfy()
+            base = await ntfy.start()
+            _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base)
+            registry.register("radio-test", f"{base}/upAbCd1234xyz")
+            try:
+                _reply(hub, text="é" * 5000)  # multi-byte on purpose: the limit is in bytes
+                await notifier.drain()
+                raw = ntfy.posts[0]["body"].encode("utf-8")
+                assert len(raw) <= 4096
+                text = json.loads(ntfy.posts[0]["body"])["text"]
+                assert text.endswith("…") and text.startswith("éééé")
+            finally:
+                await ntfy.stop()
+>       run(go())
+
+cockpit/tests/test_push.py:182: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        ntfy = FakeNtfy()
+        base = await ntfy.start()
+        _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base)
+        registry.register("radio-test", f"{base}/upAbCd1234xyz")
+        try:
+            _reply(hub, text="é" * 5000)  # multi-byte on purpose: the limit is in bytes
+            await notifier.drain()
+>           raw = ntfy.posts[0]["body"].encode("utf-8")
+                  ^^^^^^^^^^^^^
+E           IndexError: list index out of range
+
+cockpit/tests/test_push.py:176: IndexError
+_____ test_a_rejected_token_is_fetched_again_once_and_the_publish_retried ______
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_a_rejected_token_is_fetch0')
+
+    def test_a_rejected_token_is_fetched_again_once_and_the_publish_retried(tmp_path):
+        async def go():
+            ntfy = FakeNtfy()
+            ntfy.statuses = [401]
+            base = await ntfy.start()
+            token = FixedToken("tk_old", "tk_new")
+            _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base, token)
+            registry.register("radio-test", f"{base}/upAbCd1234xyz")
+            try:
+                _reply(hub)
+                await notifier.drain()
+                assert [p["auth"] for p in ntfy.posts] == ["Bearer tk_old", "Bearer tk_new"]
+            finally:
+                await ntfy.stop()
+>       run(go())
+
+cockpit/tests/test_push.py:214: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        ntfy = FakeNtfy()
+        ntfy.statuses = [401]
+        base = await ntfy.start()
+        token = FixedToken("tk_old", "tk_new")
+        _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base, token)
+        registry.register("radio-test", f"{base}/upAbCd1234xyz")
+        try:
+            _reply(hub)
+            await notifier.drain()
+>           assert [p["auth"] for p in ntfy.posts] == ["Bearer tk_old", "Bearer tk_new"]
+E           AssertionError: assert [] == ['Bearer tk_o...earer tk_new']
+E             
+E             Right contains 2 more items, first extra item: 'Bearer tk_old'
+E             Use -v to get more diff
+
+cockpit/tests/test_push.py:211: AssertionError
+_ test_with_no_token_nothing_is_published_and_the_gap_is_logged_without_a_secret _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_with_no_token_nothing_is_0')
+caplog = <_pytest.logging.LogCaptureFixture object at 0x107d9f110>
+
+    def test_with_no_token_nothing_is_published_and_the_gap_is_logged_without_a_secret(tmp_path, caplog):
+        class NoToken(NtfyToken):
+            def __init__(self):
+                pass
+    
+            async def get(self, *, refresh: bool = False):
+                return None
+    
+        async def go():
+            ntfy = FakeNtfy()
+            base = await ntfy.start()
+            _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base, NoToken())
+            registry.register("radio-test", f"{base}/upAbCd1234xyz")
+            try:
+                with caplog.at_level(logging.WARNING):
+                    _reply(hub)
+                    await notifier.drain()
+                assert ntfy.posts == []
+                assert "no ntfy token" in caplog.text.lower()
+            finally:
+                await ntfy.stop()
+>       run(go())
+
+cockpit/tests/test_push.py:238: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        ntfy = FakeNtfy()
+        base = await ntfy.start()
+        _app, _keys, _key, hub, registry, notifier = _wire(tmp_path, base, NoToken())
+        registry.register("radio-test", f"{base}/upAbCd1234xyz")
+        try:
+            with caplog.at_level(logging.WARNING):
+                _reply(hub)
+                await notifier.drain()
+            assert ntfy.posts == []
+>           assert "no ntfy token" in caplog.text.lower()
+E           AssertionError: assert 'no ntfy token' in ''
+E            +  where '' = <built-in method lower of str object at 0x101de9660>()
+E            +    where <built-in method lower of str object at 0x101de9660> = ''.lower
+E            +      where '' = <_pytest.logging.LogCaptureFixture object at 0x107d9f110>.text
+
+cockpit/tests/test_push.py:235: AssertionError
+_____________ test_a_device_registers_and_unregisters_its_endpoint _____________
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_a_device_registers_and_un0')
+
+    def test_a_device_registers_and_unregisters_its_endpoint(tmp_path):
+        async def go():
+            app, keys, key, hub, registry, notifier = _wire(tmp_path, "https://ntfy.example.test")
+            client = TestClient(TestServer(app))
+            await client.start_server()
+            try:
+                endpoint = "https://ntfy.example.test/upAbCd1234xyz?up=1"
+                r = await client.put("/cockpit/v0/push", json={"endpoint": endpoint}, headers=auth(key))
+                assert r.status == 200
+                assert await r.json() == {"registered": True}
+                assert registry.endpoints() == [("radio-test", endpoint)]
+    
+                # Registering again from the same device replaces its endpoint rather than adding a second.
+                again = "https://ntfy.example.test/upZzZz9999xyz?up=1"
+                r = await client.put("/cockpit/v0/push", json={"endpoint": again}, headers=auth(key))
+                assert r.status == 200
+                assert registry.endpoints() == [("radio-test", again)]
+    
+                r = await client.delete("/cockpit/v0/push", headers=auth(key))
+                assert r.status == 200
+                assert registry.endpoints() == []
+            finally:
+                await client.close()
+>       run(go())
+
+cockpit/tests/test_push.py:266: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        app, keys, key, hub, registry, notifier = _wire(tmp_path, "https://ntfy.example.test")
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            endpoint = "https://ntfy.example.test/upAbCd1234xyz?up=1"
+            r = await client.put("/cockpit/v0/push", json={"endpoint": endpoint}, headers=auth(key))
+>           assert r.status == 200
+E           AssertionError: assert 404 == 200
+E            +  where 404 = <ClientResponse(http://127.0.0.1:52786/cockpit/v0/push) [404 Not Found]>\n<CIMultiDictProxy('Content-Type': 'applicatio...set=utf-8', 'Content-Length': '56', 'Date': 'Sun, 13 Dec 2026 13:40:22 GMT', 'Server': 'Python/3.12 aiohttp/3.12.15')>\n.status
+
+cockpit/tests/test_push.py:251: AssertionError
+________ test_an_endpoint_that_is_not_on_burooj_ntfy_server_is_refused _________
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_an_endpoint_that_is_not_o0')
+
+    def test_an_endpoint_that_is_not_on_burooj_ntfy_server_is_refused(tmp_path):
+        """The plugin posts to whatever it is given, so a device must not be able to aim it elsewhere."""
+        async def go():
+            app, keys, key, hub, registry, notifier = _wire(tmp_path, "https://ntfy.example.test")
+            client = TestClient(TestServer(app))
+            await client.start_server()
+            try:
+                bad = [
+                    "https://ntfy.sh/upAbCd1234xyz",                      # someone else's ntfy
+                    "https://ntfy.example.test.evil.test/upAbCd1234xyz",   # a lookalike host
+                    "https://evil@ntfy.example.test/upAbCd1234xyz",        # userinfo tricks
+                    "http://ntfy.example.test/upAbCd1234xyz",              # wrong scheme
+                    "https://ntfy.example.test/agents",                    # a topic that is not a UnifiedPush one
+                    "https://ntfy.example.test/up",                        # too short to be random
+                    "https://ntfy.example.test/upAbCd1234xyz/extra",       # more than a topic
+                    "https://127.0.0.1:8080/upAbCd1234xyz",                # an internal address
+                    "ftp://ntfy.example.test/upAbCd1234xyz",
+                    "",
+                ]
+                for endpoint in bad:
+                    r = await client.put("/cockpit/v0/push", json={"endpoint": endpoint}, headers=auth(key))
+                    assert r.status == 400, endpoint
+                    assert (await r.json())["error"]["code"] == "bad_request"
+                for body in (b"not json", b"[]", b"{}", b'{"endpoint": 5}'):
+                    r = await client.put("/cockpit/v0/push", data=body, headers=auth(key))
+                    assert r.status == 400
+                assert registry.endpoints() == []
+            finally:
+                await client.close()
+>       run(go())
+
+cockpit/tests/test_push.py:313: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+        app, keys, key, hub, registry, notifier = _wire(tmp_path, "https://ntfy.example.test")
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            bad = [
+                "https://ntfy.sh/upAbCd1234xyz",                      # someone else's ntfy
+                "https://ntfy.example.test.evil.test/upAbCd1234xyz",   # a lookalike host
+                "https://evil@ntfy.example.test/upAbCd1234xyz",        # userinfo tricks
+                "http://ntfy.example.test/upAbCd1234xyz",              # wrong scheme
+                "https://ntfy.example.test/agents",                    # a topic that is not a UnifiedPush one
+                "https://ntfy.example.test/up",                        # too short to be random
+                "https://ntfy.example.test/upAbCd1234xyz/extra",       # more than a topic
+                "https://127.0.0.1:8080/upAbCd1234xyz",                # an internal address
+                "ftp://ntfy.example.test/upAbCd1234xyz",
+                "",
+            ]
+            for endpoint in bad:
+                r = await client.put("/cockpit/v0/push", json={"endpoint": endpoint}, headers=auth(key))
+>               assert r.status == 400, endpoint
+E               AssertionError: https://ntfy.sh/upAbCd1234xyz
+E               assert 404 == 400
+E                +  where 404 = <ClientResponse(http://127.0.0.1:52790/cockpit/v0/push) [404 Not Found]>\n<CIMultiDictProxy('Content-Type': 'applicatio...set=utf-8', 'Content-Length': '56', 'Date': 'Sun, 13 Dec 2026 13:40:22 GMT', 'Server': 'Python/3.12 aiohttp/3.12.15')>\n.status
+
+cockpit/tests/test_push.py:305: AssertionError
+_____ test_validate_endpoint_keeps_the_up_flag_ntfy_needs_and_nothing_else _____
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_validate_endpoint_keeps_t0')
+
+    def test_validate_endpoint_keeps_the_up_flag_ntfy_needs_and_nothing_else(tmp_path):
+        assert validate_endpoint("https://ntfy.example.test/upAbCd1234xyz?up=1", "https://ntfy.example.test") == \
+            "https://ntfy.example.test/upAbCd1234xyz?up=1"
+        assert validate_endpoint("https://ntfy.example.test/upAbCd1234xyz", "https://ntfy.example.test") == \
+            "https://ntfy.example.test/upAbCd1234xyz"
+        for bad in ("https://ntfy.example.test/upAbCd1234xyz?secret=1", "https://ntfy.example.test/upAbCd1234xyz#frag"):
+            try:
+                validate_endpoint(bad, "https://ntfy.example.test")
+            except InvalidEndpoint:
+                continue
+>           raise AssertionError(f"{bad} was accepted")
+E           AssertionError: https://ntfy.example.test/upAbCd1234xyz?secret=1 was accepted
+
+cockpit/tests/test_push.py:326: AssertionError
+______ test_the_registry_survives_a_restart_and_is_private_to_the_plugin _______
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_the_registry_survives_a_r0')
+
+    def test_the_registry_survives_a_restart_and_is_private_to_the_plugin(tmp_path):
+        path = tmp_path / "push.json"
+        PushRegistry(path).register("radio-s23", "https://ntfy.example.test/upAbCd1234xyz")
+>       assert PushRegistry(path).endpoints() == [("radio-s23", "https://ntfy.example.test/upAbCd1234xyz")]
+E       AssertionError: assert [] == [('radio-s23'...AbCd1234xyz')]
+E         
+E         Right contains one more item: ('radio-s23', 'https://ntfy.example.test/upAbCd1234xyz')
+E         Use -v to get more diff
+
+cockpit/tests/test_push.py:332: AssertionError
+_ test_the_token_comes_from_the_environment_or_from_bitwarden_at_the_time_it_is_needed _
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-86/test_the_token_comes_from_the_0')
+
+    def test_the_token_comes_from_the_environment_or_from_bitwarden_at_the_time_it_is_needed(tmp_path):
+        async def go():
+            assert await NtfyToken(env={"COCKPIT_NTFY_TOKEN": "tk_from_env"}).get() == "tk_from_env"
+    
+            script = tmp_path / "bws"
+            script.write_text("#!/bin/sh\necho \"$@\" > \"$0.args\"\necho '{\"value\": \"tk_from_bitwarden\"}'\n")
+            script.chmod(0o755)
+            token = NtfyToken(env={}, secret_id="11111111-2222-3333-4444-555555555555", command=[str(script), "secret", "get"])
+            assert await token.get() == "tk_from_bitwarden"
+            assert (tmp_path / "bws.args").read_text().split() == ["secret", "get", "11111111-2222-3333-4444-555555555555", "-o", "json"]
+            assert await NtfyToken(env={}).get() is None
+>       run(go())
+
+cockpit/tests/test_push.py:349: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+cockpit/tests/conftest.py:34: in run
+    return asyncio.run(coro)
+           ^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/Users/burooj/.local/share/uv/python/cpython-3.12.14-macos-aarch64-none/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def go():
+>       assert await NtfyToken(env={"COCKPIT_NTFY_TOKEN": "tk_from_env"}).get() == "tk_from_env"
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NtfyToken' object has no attribute 'get'
+
+cockpit/tests/test_push.py:340: AttributeError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_push.py::test_a_new_reply_is_published_to_the_registered_devices_topic
+FAILED cockpit/tests/test_push.py::test_each_registered_device_gets_its_own_publish_on_its_own_topic
+FAILED cockpit/tests/test_push.py::test_only_a_finished_reply_from_a_bot_is_worth_a_push
+FAILED cockpit/tests/test_push.py::test_a_long_reply_is_cut_to_fit_ntfys_message_size
+FAILED cockpit/tests/test_push.py::test_a_rejected_token_is_fetched_again_once_and_the_publish_retried
+FAILED cockpit/tests/test_push.py::test_with_no_token_nothing_is_published_and_the_gap_is_logged_without_a_secret
+FAILED cockpit/tests/test_push.py::test_a_device_registers_and_unregisters_its_endpoint
+FAILED cockpit/tests/test_push.py::test_an_endpoint_that_is_not_on_burooj_ntfy_server_is_refused
+FAILED cockpit/tests/test_push.py::test_validate_endpoint_keeps_the_up_flag_ntfy_needs_and_nothing_else
+FAILED cockpit/tests/test_push.py::test_the_registry_survives_a_restart_and_is_private_to_the_plugin
+FAILED cockpit/tests/test_push.py::test_the_token_comes_from_the_environment_or_from_bitwarden_at_the_time_it_is_needed
+11 failed, 3 passed in 0.31s

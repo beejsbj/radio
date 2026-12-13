@@ -129,4 +129,17 @@ class RadioViewModelTest {
         model.close("otto")
         assertEquals(emptySet<String>(), backend.open)
     }
+
+    @Test fun `the open conversation is the one a reply needs no notification for`() {
+        val model = model()
+
+        model.open("otto")
+        assertEquals("otto", dev.burooj.cockpitradio.push.VisibleConversation.botId)
+
+        model.close("rose") // a late close of another bot changes nothing
+        assertEquals("otto", dev.burooj.cockpitradio.push.VisibleConversation.botId)
+
+        model.close("otto")
+        assertNull(dev.burooj.cockpitradio.push.VisibleConversation.botId)
+    }
 }

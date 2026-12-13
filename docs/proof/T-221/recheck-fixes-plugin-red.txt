@@ -1,0 +1,24 @@
+E           AssertionError: the lost phone's topic got a push
+E           assert [{'auth': 'Be...ne1111', ...}] == []
+E             
+E             Left contains one more item: {'auth': 'Bearer tk_thisisnotarealtokenbutitmustneverbelogged', 'body': b'\x1b3\xb1\x16\x1fX\xc3\'qPf\x8c;\xcdX\xd5\x0...5\xb6\xaf}2\xf8X\x13\xae\x19A\x9bR\xc28/1uk\x83\xac', 'content_encoding': 'aes128gcm', 'path': '/upLostPhone1111', ...}
+E             Use -v to get more diff
+E           AssertionError: assert [{'auth': 'Be...ne1111', ...}] == []
+E             
+E             Left contains one more item: {'auth': 'Bearer tk_thisisnotarealtokenbutitmustneverbelogged', 'body': b'\xf9\x7f\xf5\xef\xbbJ\x12a40\x85\xd3E\x9f;\x...9,~\xe0M\t\xf4<\xc7(\x7f\xa9\x06\xb7a\x81\xfe/R\xf9', 'content_encoding': 'aes128gcm', 'path': '/upLostPhone1111', ...}
+E             Use -v to get more diff
+E           AssertionError: assert [{'auth': 'Be...234xyz', ...}] == []
+E             
+E             Left contains one more item: {'auth': 'Bearer tk_thisisnotarealtokenbutitmustneverbelogged', 'body': b'`\nH\xa0[\xa3\x01XD\x96i\x8ay\xba\x9d\xca\x0...xdez\xcb\x9bp;j\xcf\x96u\x81\x9fl:uh\xe4fh\xd80 \x00X', 'content_encoding': 'aes128gcm', 'path': '/upAbCd1234xyz', ...}
+E             Use -v to get more diff
+E           AssertionError: accepted 'oH7h6Uql3B2ocg85twj3-g!!!!'
+E       AssertionError: two different lengths in one bucket look alike
+E       assert 116 == 264
+E        +  where 116 = len(b'\x124\xca\xf1NB\xa0;\x07")\xdcd\x04\xa5\\\x00\x00\x10\x00A\x048M?\xba\xfc\x95\xdf\xb6\xa5\x12J}\n\xf83\xbd\x1c\xeb\x...8b\xa5R(\xca\xa7$X\xa5e\x00\x10\x13M`WFr!\xd1w9\xd7\x84\xaa\xeaJh\xb2\xd7\xa2S{\xfd\xdd\xd0\xb4\x9cm\xacaT\x8b\x11\xce')
+E        +  and   264 = len(b'cz\x92\x1d\x9fxZ:\xcf7k\xb0\r\x0c\xae>\x00\x00\x10\x00A\x04\xf9\xc4\xecU\xf4\x008\x9f\x01\xe1\xfevH<\x99c\xff\x0e-\x...e\x8f\xaf\x84\xbdj\xd63\x18\x96TBF\x7f%\x02\xf2,\xc0N\x87a \xc4\xb7\x0b\x01\xe9J\x0bsM@Y0\x90\xab\xe5\xdb\x82\x1ah\xec')
+FAILED cockpit/tests/test_push.py::test_a_new_key_under_the_same_device_id_does_not_inherit_the_lost_phones_topic
+FAILED cockpit/tests/test_push.py::test_revoke_then_issue_the_same_id_also_gets_nothing_until_the_new_phone_registers
+FAILED cockpit/tests/test_push.py::test_a_registration_that_does_not_say_which_key_made_it_gets_nothing
+FAILED cockpit/tests/test_push.py::test_keys_that_are_not_exactly_base64url_are_refused
+FAILED cockpit/tests/test_push.py::test_a_reply_is_padded_so_its_exact_length_is_not_visible
+5 failed, 26 passed in 0.86s

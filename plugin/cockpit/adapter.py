@@ -33,6 +33,8 @@ from . import contract, voices
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
+from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
+from .push import PushRegistry
 from .server import BotNotRouted, NotAccepted, UnknownBot, create_app
 
 logger = logging.getLogger(__name__)
@@ -111,6 +113,9 @@ def _read_profile_meta(home: Path) -> dict[str, Any]:
         return {}
 
 
+FACE_FILE = Path("assets") / "avatar.png"
+
+
 def bot_from_profile(profile: str, home: Path, default_bot: str,
                      configured_voices: Optional[dict[str, dict[str, str]]] = None) -> dict[str, Any]:
     meta = _read_profile_meta(home)
@@ -122,6 +127,7 @@ def bot_from_profile(profile: str, home: Path, default_bot: str,
         name,
         description=(str(meta["description"]).strip() or None) if meta.get("description") else None,
         color=str(ui["color"]) if isinstance(ui, dict) and ui.get("color") else None,
+        face_url=f"{contract.BASE_PATH}/bots/{bot_id}/face" if (Path(home) / FACE_FILE).is_file() else None,
         is_default=bot_id == default_bot,
         voice=voices.voice_for(bot_id, configured_voices),
     )
@@ -150,6 +156,17 @@ class CockpitAdapter(BasePlatformAdapter):
         history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
         self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
+        # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
+        self._ntfy_base_url = str(extra["ntfy_base_url"]).rstrip("/") if extra.get("ntfy_base_url") else None
+        self.push = PushRegistry(_default_device_store().with_name("push.json") if not extra.get("device_store")
+                                 else Path(extra["device_store"]).with_name("push.json"))
+        self.notifier: Optional[PushNotifier] = None
+        if self._ntfy_base_url:
+            token = NtfyToken(secret_id=extra.get("ntfy_token_secret_id"))
+            self.notifier = PushNotifier(
+                self.push, NtfyPublisher(self._ntfy_base_url, token),
+                is_active=self.keys.key_active)
+            self.hub.add_listener(self.notifier.on_event)
         self._web_runner: Optional[web.AppRunner] = None
         # Per bot: the messages of the current turn that may still be edited, by id -> text.
         self._open_messages: dict[str, dict[str, str]] = {}
@@ -159,7 +176,8 @@ class CockpitAdapter(BasePlatformAdapter):
     # Lifecycle -------------------------------------------------------------------------------
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
-        app = create_app(self, self.keys, self.hub)
+        app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
+                         ntfy_base_url=self._ntfy_base_url)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:
@@ -179,6 +197,8 @@ class CockpitAdapter(BasePlatformAdapter):
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        if self.notifier is not None:
+            await self.notifier.close()
         await asyncio.to_thread(self.hub.log.close)
         self._mark_disconnected()
 
@@ -218,6 +238,23 @@ class CockpitAdapter(BasePlatformAdapter):
         if callable(offload):
             return await offload(self._read_bots)
         return await asyncio.to_thread(self._read_bots)
+
+    async def face(self, bot_id: str) -> Optional[tuple[bytes, str]]:
+        """The bot's face (its profile's ``assets/avatar.png``), or None when it has none."""
+        for profile, home in await self._served():
+            if _bot_id_for_profile(profile) == bot_id:
+                path = Path(home) / FACE_FILE
+                try:
+                    return await asyncio.to_thread(path.read_bytes), "image/png"
+                except OSError:
+                    return None
+        return None
+
+    async def _served(self) -> list[tuple[str, Path]]:
+        offload = getattr(self.gateway_runner, "_run_in_executor_with_context", None)
+        if callable(offload):
+            return await offload(self._served_profiles)
+        return await asyncio.to_thread(self._served_profiles)
 
     async def send_text(self, bot_id: str, text: str, client_message_id: str,
                         kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:

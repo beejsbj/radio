@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.Flow
  *  - attachment upload;
  *  - answering approvals and questions;
  *  - memory summaries; appending a call transcript without running a turn;
- *  - push registration (ntfy / UnifiedPush);
  *  - the live-voice credential, read tools, the judge, and feedback intake.
  */
 interface Backend {
@@ -54,6 +53,22 @@ interface Backend {
      * older than position [before] (the newest of all when null), oldest first.
      */
     suspend fun history(botId: String, before: Long? = null, limit: Int = 50): HistoryPage
+
+    /**
+     * Tell the backend where to push this device's new replies: [endpoint] is the UnifiedPush
+     * address the ntfy app made for Radio, and [p256dh] and [auth] are the public key and auth secret
+     * the UnifiedPush connector made for it (base64url): the backend encrypts every push to them
+     * (RFC 8291), so nothing between it and the phone can read a reply. The backend keeps one
+     * registration per device, so a second call replaces the first. A backend that publishes no
+     * pushes ignores it.
+     */
+    suspend fun registerPush(endpoint: String, p256dh: String, auth: String) {}
+
+    /** Stop pushes to this device. */
+    suspend fun unregisterPush() {}
+
+    /** [botId]'s face as an image, or null when it has none. */
+    suspend fun face(botId: String): ByteArray? = null
 }
 
 /** One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start. */

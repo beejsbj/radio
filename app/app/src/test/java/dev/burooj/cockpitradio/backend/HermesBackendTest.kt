@@ -14,6 +14,7 @@ import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -279,5 +280,49 @@ class HermesBackendTest {
         assertEquals(503, failure.status)
         assertTrue("the same message is sent again later", failure.retryable)
         assertEquals("The gateway did not take the message; send it again.", failure.message)
+    }
+
+    @Test fun `registers the push address with its encryption keys on PUT push, with the key`() = runTest {
+        respond(200, """{"registered":true}""")
+
+        backend.registerPush("https://ntfy.burooj.dev/upAbCdEfGh123456?up=1", "BPublicKey_-", "AuthSecret_-")
+
+        val request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/cockpit/v0/push", request.url.encodedPath)
+        assertEquals("Bearer cpr_test", request.headers["Authorization"])
+        assertEquals(
+            """{"endpoint":"https://ntfy.burooj.dev/upAbCdEfGh123456?up=1","p256dh":"BPublicKey_-","auth":"AuthSecret_-"}""",
+            request.body!!.utf8(),
+        )
+    }
+
+    @Test fun `a refused push address is a permanent refusal carrying the plugin's words`() = runTest {
+        respond(400, """{"v":0,"error":{"code":"bad_request","message":"push endpoint must be on https://ntfy.burooj.dev"}}""")
+
+        val failure = expect<BackendException.Http> { backend.registerPush("https://ntfy.sh/upX", "k", "a") }
+
+        assertEquals(400, failure.status)
+        assertTrue(failure.message!!.contains("ntfy.burooj.dev"))
+        assertTrue("asking again would be refused again", !failure.retryable)
+    }
+
+    @Test fun `unregisters with DELETE push`() = runTest {
+        respond(200, """{"registered":true}""")
+
+        backend.unregisterPush()
+
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/cockpit/v0/push", request.url.encodedPath)
+    }
+
+    @Test fun `fetches a bot's face as bytes, and a bot with none as null`() = runTest {
+        server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "image/png").body(okio.Buffer().write(byteArrayOf(1, 2, 3))).build())
+        respond(404, """{"v":0,"error":{"code":"not_found","message":"no face"}}""")
+
+        assertEquals(listOf<Byte>(1, 2, 3), backend.face("otto")!!.toList())
+        assertEquals("/cockpit/v0/bots/otto/face", server.takeRequest().url.encodedPath)
+        assertNull(backend.face("rose"))
     }
 }

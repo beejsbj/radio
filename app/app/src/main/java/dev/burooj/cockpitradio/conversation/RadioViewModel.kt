@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.push.VisibleConversation
 import dev.burooj.cockpitradio.store.Conversation
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.ConversationSync
@@ -86,6 +87,8 @@ class RadioViewModel(
         if (syncBot == botId && syncJob?.isActive == true) return
         syncJob?.cancel()
         syncBot = botId
+        // Burooj is looking at this conversation, so a reply to it needs no notification (T-221).
+        VisibleConversation.botId = botId
         syncJob = viewModelScope.launch { sync.follow(botId) }
     }
 
@@ -98,6 +101,7 @@ class RadioViewModel(
         syncJob?.cancel()
         syncJob = null
         syncBot = null
+        if (VisibleConversation.botId == botId) VisibleConversation.botId = null
     }
 
     /** Shows the message now, as pending, and delivers it as soon as the backend can be reached. */
@@ -145,6 +149,7 @@ class RadioViewModel(
 
     override fun onCleared() {
         syncJob?.cancel()
+        if (VisibleConversation.botId == syncBot) VisibleConversation.botId = null
     }
 
     private companion object {

@@ -1,0 +1,23 @@
+app+speech testDebugUnitTest at the re-check fix commit (radio-mac-gradle, JDK 17)
+FakeBackendTest                      tests=1 failed=0
+HermesBackendTest                    tests=22 failed=0
+CallServiceTest                      tests=2 failed=0
+RunEventsTest                        tests=2 failed=0
+RadioViewModelTest                   tests=5 failed=0
+TranscriptTest                       tests=9 failed=0
+InlineReplyTest                      tests=5 failed=0
+PushFollowUpWorkerTest               tests=9 failed=0
+PushHandlerTest                      tests=7 failed=0
+PushPayloadTest                      tests=5 failed=0
+PushRegistrationWorkerTest           tests=13 failed=0
+RadioPushServiceTest                 tests=6 failed=0
+ReplyNotifierTest                    tests=10 failed=0
+SettingsLinksTest                    tests=6 failed=0
+ProvisionedKeyTest                   tests=3 failed=0
+ConversationStoreTest                tests=27 failed=0
+OutboxLeaseTest                      tests=3 failed=0
+ConversationScreenTest               tests=1 failed=0
+SetupScreenTest                      tests=6 failed=0
+OutboxWorkerTest                     tests=4 failed=0
+ModelResumeTest                      tests=3 failed=0
+TOTAL tests=149 failed=0

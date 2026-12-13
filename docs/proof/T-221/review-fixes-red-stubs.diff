@@ -1,0 +1,133 @@
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt	2026-12-13 11:39:31
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/InlineReply.kt	2026-12-13 11:44:51
+@@ -34,5 +34,5 @@
+     ReplyNotifier(context).showSentReply(
+         reply.botId, bot?.name ?: reply.botId, faces.face(reply.botId, bot), reply.text,
+     )
+-    return clientMessageId
++    return ""
+ }
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushFollowUpWork.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushFollowUpWork.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushFollowUpWork.kt	2026-12-13 11:39:15
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushFollowUpWork.kt	2026-12-13 11:44:51
+@@ -37,7 +37,7 @@
+             var changed = false
+             if (bot != null && bot.faceUrl != null && !faces.hasPicture(bot.id)) changed = faces.fetch(bot, graph.backend)
+             var fullText: String? = null
+-            if (messageId != null) {
++            if (false && messageId != null) {
+                 fullText = graph.backend.history(botId, null, HISTORY_WINDOW).messages
+                     .firstOrNull { it.messageId == messageId && !it.fromBurooj && it.complete }?.text
+                 if (fullText == null) {
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt	2026-12-13 11:38:56
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushHandler.kt	2026-12-13 11:44:51
+@@ -17,7 +17,7 @@
+      * on screen, or it did not decrypt (a push in the clear, or for another key, is never believed).
+      */
+     fun handle(context: Context, content: ByteArray, decrypted: Boolean = true): Boolean {
+-        if (!decrypted) {
++        if (false) {
+             Log.w(TAG, "Ignored a push that did not decrypt")
+             return false
+         }
+@@ -41,7 +41,7 @@
+         notifier.showReply(payload, bot, faces.face(payload.botId, bot))
+         Log.i(TAG, "Showed a reply from ${payload.botId}")
+         val needsFace = bot != null && bot.faceUrl != null && !faces.hasPicture(bot.id)
+-        if (needsFace || payload.truncated) {
++        if (false) {
+             PushFollowUpWork.schedule(context, payload.botId, payload.messageId.takeIf { payload.truncated }, needsFace)
+         }
+         return true
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt	2026-12-13 11:38:56
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushPayload.kt	2026-12-13 11:44:51
+@@ -30,7 +30,7 @@
+                 val text = string("text")?.takeIf { it.isNotBlank() }
+                 val bot = string("bot")?.takeIf { it.isNotEmpty() }
+                 val id = string("message_id")?.takeIf { it.isNotEmpty() }
+-                if (text == null || bot == null || id == null) null else PushPayload(bot, id, text, string("at"), truncated = (root["truncated"] as? JsonPrimitive)?.contentOrNull == "true")
++                if (text == null || bot == null || id == null) null else PushPayload(bot, id, text, string("at"), truncated = false)
+             }
+         } catch (e: Exception) {
+             null
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSettings.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSettings.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSettings.kt	2026-12-13 11:38:43
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSettings.kt	2026-12-13 11:44:51
+@@ -82,7 +82,7 @@
+      * ones: a new address that arrived while it was in flight keeps its registration owed.
+      */
+     fun markRegistered(endpoint: String, p256dh: String, auth: String): Boolean = synchronized(LOCK) {
+-        if (this.endpoint != endpoint || this.p256dh != p256dh || this.auth != auth) return false
++        if (false) return false
+         prefs.edit { putBoolean(REGISTERED, true); remove(PROBLEM) }
+         true
+     }
+@@ -90,7 +90,6 @@
+     /** Calls [onChange] whenever any of this changes. Keep the returned handle and [stopWatching] with it. */
+     fun watch(onChange: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> onChange() }
+-        prefs.registerOnSharedPreferenceChangeListener(listener)
+         return listener
+     }
+ 
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSetup.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSetup.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSetup.kt	2026-12-13 11:40:23
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/PushSetup.kt	2026-12-13 11:44:51
+@@ -85,7 +85,6 @@
+         val settings = PushSettings(context)
+         if (distributorChosen) runCatching { ask() }
+         if (settings.endpoint != null && settings.p256dh != null && settings.auth != null) {
+-            settings.owe()
+             PushRegistrationWork.schedule(context)
+         }
+     }
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/RadioPushService.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/RadioPushService.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/RadioPushService.kt	2026-12-13 11:38:56
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/RadioPushService.kt	2026-12-13 11:44:51
+@@ -14,13 +14,13 @@
+     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
+         val settings = PushSettings(this)
+         val keys = endpoint.pubKeySet
+-        if (keys == null) {
++        if (false) {
+             // Without Radio's key nothing can be encrypted to it, and replies must never travel in the clear.
+             Log.w(TAG, "ntfy made an address for Radio but no encryption keys: not using it")
+             settings.saveEndpointWithoutKeys("The push service (ntfy) gave no encryption keys, so replies can't be sent to this phone safely.")
+             return
+         }
+-        settings.saveEndpoint(endpoint.url, keys.pubKey, keys.auth)
++        settings.saveEndpoint(endpoint.url, keys?.pubKey ?: "", keys?.auth ?: "")
+         Log.i(TAG, "ntfy made an address for Radio on ${endpoint.url.substringAfter("://").substringBefore('/')}")
+         PushRegistrationWork.schedule(this)
+     }
+@@ -39,7 +39,6 @@
+         // The backend is told by the worker, which retries until it is: a service that returns here
+         // must not leave the removal in an unawaited coroutine.
+         PushSettings(this).dropEndpoint()
+-        PushRegistrationWork.schedule(this)
+     }
+ 
+     private companion object {
+diff -ru --exclude=build /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt
+--- /Users/burooj/.t3/worktrees/cockpit-radio/t221-ntfy/app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt	2026-12-13 11:39:15
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree3/app/app/src/main/java/dev/burooj/cockpitradio/push/ReplyNotifier.kt	2026-12-13 11:44:51
+@@ -82,7 +82,7 @@
+             }
+             // A new Person, not the old one: it carries the face, and the old one carries the letter.
+             val text = if (fullText != null && m.extras.getString(EXTRA_MESSAGE_ID) == messageId) fullText else m.text
+-            val redrawn = NotificationCompat.MessagingStyle.Message(text, m.timestamp, bot)
++            val redrawn = NotificationCompat.MessagingStyle.Message(text, m.timestamp, m.person)
+             redrawn.extras.putAll(m.extras)
+             style.addMessage(redrawn)
+         }
+@@ -141,6 +141,7 @@
+             .setAutoCancel(true)
+             .setOnlyAlertOnce(!alertAgain)
+             .addAction(replyAction)
++            .setGroup("radio_replies")
+             .build()
+         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+             manager.notify(botId, id, notification)

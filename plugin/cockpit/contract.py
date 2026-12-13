@@ -53,17 +53,19 @@ def bot(
     *,
     description: Optional[str] = None,
     color: Optional[str] = None,
+    face_url: Optional[str] = None,
     is_default: bool = False,
     voice: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
-    """One entry of ``GET /bots``. ``face_url`` is reserved for a later version. ``voice`` names the
-    bot's voice per speech engine (``{"kokoro": "af_bella", "supertonic": "F3"}``), or is None."""
+    """One entry of ``GET /bots``. ``face_url`` is the path of the bot's face on this same host
+    (``/cockpit/v0/bots/<id>/face``), or None when it has none. ``voice`` names the bot's voice per
+    speech engine (``{"kokoro": "af_bella", "supertonic": "F3"}``), or is None."""
     return {
         "id": bot_id,
         "name": name,
         "description": description,
         "color": color,
-        "face_url": None,
+        "face_url": face_url,
         "is_default": is_default,
         "voice": dict(voice) if voice else None,
     }

@@ -1,0 +1,11 @@
+cockpit resources: queued as rj-20261213-184345-5181e3 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-184345-5181e3.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-184345-5181e3
+........................................................................ [ 76%]
+......................                                                   [100%]
+94 passed in 7.09s
+cockpit resources: rj-20261213-184345-5181e3: completed (exit 0)
+cockpit resources: queued as rj-20261213-184358-096fb6 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-184358-096fb6.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-184358-096fb6
+published to ntfy: True (358 encrypted bytes; topic not shown)
+published a full-size push: True (4096 encrypted bytes)
+cockpit resources: rj-20261213-184358-096fb6: completed (exit 0)
