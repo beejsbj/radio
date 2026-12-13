@@ -1,0 +1,2 @@
+Proof runs on 1db046c, the T-212 fixes merged with main at bdd2192 (T-210). Superseded by the runs one directory up, made after main moved again (T-228, T-232) and was merged. Kept as evidence: 116 app tests, 12 speech, 14 call, 69 plugin passed; the APK was 74,795,371 bytes against main's 74,729,635.
+`../final-tests-oom-killed.log` is the one job that did not finish: the three-module test job was killed by the 2 GiB slot, so the tests were run as separate jobs.

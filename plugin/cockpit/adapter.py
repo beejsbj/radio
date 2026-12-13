@@ -29,7 +29,7 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
-from . import contract
+from . import contract, voices
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -81,7 +81,8 @@ def _read_profile_meta(home: Path) -> dict[str, Any]:
         return {}
 
 
-def bot_from_profile(profile: str, home: Path, default_bot: str) -> dict[str, Any]:
+def bot_from_profile(profile: str, home: Path, default_bot: str,
+                     configured_voices: Optional[dict[str, dict[str, str]]] = None) -> dict[str, Any]:
     meta = _read_profile_meta(home)
     bot_id = _bot_id_for_profile(profile)
     ui = ((meta.get("ui_meta") or {}).get("hermes-bots") or {}) if isinstance(meta.get("ui_meta"), dict) else {}
@@ -92,6 +93,7 @@ def bot_from_profile(profile: str, home: Path, default_bot: str) -> dict[str, An
         description=(str(meta["description"]).strip() or None) if meta.get("description") else None,
         color=str(ui["color"]) if isinstance(ui, dict) and ui.get("color") else None,
         is_default=bot_id == default_bot,
+        voice=voices.voice_for(bot_id, configured_voices),
     )
 
 
@@ -106,6 +108,10 @@ class CockpitAdapter(BasePlatformAdapter):
         self._host = str(extra.get("host") or DEFAULT_HOST)
         self._port = int(extra.get("port") or DEFAULT_PORT)
         self._default_bot = str(extra.get("default_bot") or DEFAULT_BOT)
+        configured = voices.parse_config(extra.get("voices"))
+        for problem in configured.problems:
+            logger.warning("cockpit: ignoring a voice in the plugin's configuration: %s", problem)
+        self._voices = configured.voices
         allow = list(extra.get("allow_from") or [])
         if RADIO_USER_ID not in allow:
             allow.append(RADIO_USER_ID)
@@ -159,7 +165,7 @@ class CockpitAdapter(BasePlatformAdapter):
 
     def _read_bots(self) -> list[dict[str, Any]]:
         """Blocking: walks the profile directories and reads each profile.yaml."""
-        bots = [bot_from_profile(name, home, self._default_bot) for name, home in self._served_profiles()]
+        bots = [bot_from_profile(name, home, self._default_bot, self._voices) for name, home in self._served_profiles()]
         return sorted(bots, key=lambda b: b["name"].lower())
 
     async def list_bots(self) -> list[dict[str, Any]]:

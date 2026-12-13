@@ -123,6 +123,36 @@ A call is push-to-talk in direct mode: tap **Talk**, speak, tap **Send**. The ph
     app/proof/call-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
   ```
 
+## Voices (T-212)
+
+In direct mode the phone speaks each bot's reply in that bot's own voice, so Otto and Rose can be told apart by ear. Two speech engines sit behind the same speech SDK interface (`voice/VoiceEngine.kt`), and each bot has a voice in each.
+
+- **Which engine speaks.** `VoiceEngine.Default`, set from the bake-off table in [docs/research/2026-12-13-voice-bakeoff.md](research/2026-12-13-voice-bakeoff.md). To try the other one on a call from a shell, add `--es engine kokoro` (or `supertonic`) to the `START_CALL` intent above. The first call on an engine downloads that engine's models; the Feel page switch comes later (spec story 64).
+- **Which voice a bot speaks in.** The backend decides. The bot list carries `voice: {"kokoro": …, "supertonic": …}` for each bot (`docs/contract/v0.md`), and the call picks the active engine's id when it opens. A bot with none is spoken in the engine's default voice.
+- **Changing a bot's voice.** The picks that ship are `PROVISIONAL` in `plugin/cockpit/voices.py`. To change one without a code change, set it in `~/.hermes/config.yaml` on bjslab and restart the gateway (plugin lock, restart log, as above):
+
+  ```yaml
+  platforms:
+    cockpit:
+      extra:
+        voices:
+          rose: {kokoro: bf_emma, supertonic: F5}   # either engine may be left out
+  ```
+
+  The ids must be in the plugin's catalogue (`KOKORO_VOICES`, `SUPERTONIC_VOICES`); anything else is ignored and logged as "ignoring a voice in the plugin's configuration". A new voice means extending the catalogue and, for Kokoro, `VoiceAssets.KOKORO_ENGLISH_VOICES` in the app.
+- **Kokoro's English voices.** The SDK downloads one voice per language, so only `af_heart` is English. `VoiceAssets` fetches the other eight English presets (1 KB each) from the same Hugging Face revision when a Kokoro call opens. A voice that is missing on the phone (offline at the first call, or a voice the plugin names that the app doesn't have) is spoken in the engine's default voice and logged once (`RadioVoiceFront`); it never fails the reply.
+- **Supertonic's models.** Fetched only when a call is set to speak with Supertonic, after the same metered-network prompt, which states about 555 MB. They are pinned to a Hugging Face commit and checked against SHA-256 (`app/speech/UPSTREAM.md`, change 2).
+- **Hearing the samples.** The bake-off renders a line per bot in each engine to WAV files (see the research note for where they are). `python3 app/proof/make-sample-spec.py` writes the list from the plugin's voice table.
+- **Running the bake-off again** (debug build, phone locked, media volume 0, nothing plays):
+
+  ```sh
+  python3 app/proof/make-sample-spec.py > /tmp/samples.json
+  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+    app/proof/bakeoff-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk /tmp/samples.json out-dir
+  ```
+
+  It installs the APK, starts `VoiceBenchmarkService` by `am start-foreground-service`, waits for it, and pulls back `results.json` and the WAVs. `app/proof/bakeoff-table.py out-dir/results.json` prints the table.
+
 ## Delivering messages when Radio is closed (T-228)
 
 A message Burooj sends is queued on the phone first (T-210), then delivered by the **outbox**. Two things run it, and never at once:

@@ -6,7 +6,11 @@
       "face_url": null,
       "id": "cook",
       "is_default": false,
-      "name": "Cook"
+      "name": "Cook",
+      "voice": {
+        "kokoro": "af_bella",
+        "supertonic": "F3"
+      }
     },
     {
       "color": null,
@@ -14,7 +18,11 @@
       "face_url": null,
       "id": "hermes",
       "is_default": false,
-      "name": "Hermes"
+      "name": "Hermes",
+      "voice": {
+        "kokoro": "af_heart",
+        "supertonic": "F1"
+      }
     },
     {
       "color": "hsl(184 68% 58%)",
@@ -22,7 +30,11 @@
       "face_url": null,
       "id": "otto",
       "is_default": true,
-      "name": "Otto"
+      "name": "Otto",
+      "voice": {
+        "kokoro": "am_michael",
+        "supertonic": "M1"
+      }
     },
     {
       "color": null,
@@ -30,7 +42,11 @@
       "face_url": null,
       "id": "rose",
       "is_default": false,
-      "name": "Rose"
+      "name": "Rose",
+      "voice": {
+        "kokoro": "af_nicole",
+        "supertonic": "F2"
+      }
     }
   ],
   "contract": "v0"

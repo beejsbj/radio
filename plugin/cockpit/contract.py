@@ -54,8 +54,10 @@ def bot(
     description: Optional[str] = None,
     color: Optional[str] = None,
     is_default: bool = False,
+    voice: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
-    """One entry of ``GET /bots``. ``face_url`` and ``voice`` are reserved for later versions."""
+    """One entry of ``GET /bots``. ``face_url`` is reserved for a later version. ``voice`` names the
+    bot's voice per speech engine (``{"kokoro": "af_bella", "supertonic": "F3"}``), or is None."""
     return {
         "id": bot_id,
         "name": name,
@@ -63,6 +65,7 @@ def bot(
         "color": color,
         "face_url": None,
         "is_default": is_default,
+        "voice": dict(voice) if voice else None,
     }
 
 

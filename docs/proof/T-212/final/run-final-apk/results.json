@@ -1,0 +1,71 @@
+{
+ "device": "samsung SM-S916W",
+ "android": "17",
+ "started_epoch_ms": 1797167395586,
+ "finished_epoch_ms": 1797167499963,
+ "rounds": 1,
+ "replies": [
+  "Done. I moved the dentist to Thursday.",
+  "You have three things today: the dentist at ten, a delivery shift at two, and groceries on the way home."
+ ],
+ "battery_percent": 57,
+ "thermal_at_end": 0,
+ "loads": [
+  {
+   "round": 1,
+   "engine": "kokoro",
+   "load_ms": 4041.33104,
+   "first_request_ms": 1696.315416,
+   "thermal": 0
+  },
+  {
+   "round": 1,
+   "engine": "supertonic",
+   "load_ms": 4961.191873,
+   "first_request_ms": 13113.373537,
+   "thermal": 0
+  }
+ ],
+ "samples": [
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 1,
+   "first_audio_ms": 1610.072448,
+   "total_ms": 4967.668019,
+   "audio_ms": 4375,
+   "chunks": 3,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 2,
+   "first_audio_ms": 1714.093957,
+   "total_ms": 24508.07098,
+   "audio_ms": 9275,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 1,
+   "first_audio_ms": 17523.871452,
+   "total_ms": 17523.92567,
+   "audio_ms": 2970,
+   "chunks": 1,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 2,
+   "first_audio_ms": 17562.640566,
+   "total_ms": 32685.325456,
+   "audio_ms": 7058.75283446712,
+   "chunks": 2,
+   "sample_rate": 44100
+  }
+ ]
+}

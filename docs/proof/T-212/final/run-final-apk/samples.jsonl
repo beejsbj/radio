@@ -1,0 +1,4 @@
+{"engine":"kokoro","round":1,"reply":1,"first_audio_ms":1610.072448,"total_ms":4967.668019,"audio_ms":4375,"chunks":3,"sample_rate":24000}
+{"engine":"kokoro","round":1,"reply":2,"first_audio_ms":1714.093957,"total_ms":24508.07098,"audio_ms":9275,"chunks":5,"sample_rate":24000}
+{"engine":"supertonic","round":1,"reply":1,"first_audio_ms":17523.871452,"total_ms":17523.92567,"audio_ms":2970,"chunks":1,"sample_rate":44100}
+{"engine":"supertonic","round":1,"reply":2,"first_audio_ms":17562.640566,"total_ms":32685.325456,"audio_ms":7058.75283446712,"chunks":2,"sample_rate":44100}

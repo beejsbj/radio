@@ -1,0 +1,453 @@
+{
+ "device": "samsung SM-S916W",
+ "android": "17",
+ "started_epoch_ms": 1797162300475,
+ "finished_epoch_ms": 1797164209603,
+ "rounds": 2,
+ "replies": [
+  "Done. I moved the dentist to Thursday.",
+  "You have three things today: the dentist at ten, a delivery shift at two, and groceries on the way home.",
+  "Rain is due around four, so you might want to take the earlier slot for your run.",
+  "That recipe takes about twenty minutes. Start by dicing the onions while the oil heats.",
+  "I've saved that as a journal entry. Want me to read back what you wrote on Monday?",
+  "Good news, the build passed. I opened the pull request and left it for your review.",
+  "Your eating out budget is nearly spent. You're at ninety two dollars of a hundred this month.",
+  "I couldn't find that book in your library, but I did find two others by the same author. Should I fetch one?",
+  "Sure, no rush. When you're ready, tell me which task to start on, and I'll pull up the details.",
+  "Heads up, your legs were sore after Tuesday's shift, so I kept today's session short. Ten minutes of stretching, then a slow walk if you feel up to it."
+ ],
+ "battery_percent": 63,
+ "thermal_at_end": 0,
+ "loads": [
+  {
+   "round": 1,
+   "engine": "kokoro",
+   "load_ms": 3861.327134,
+   "first_request_ms": 1610.608541,
+   "thermal": 0
+  },
+  {
+   "round": 1,
+   "engine": "supertonic",
+   "load_ms": 5679.792238,
+   "first_request_ms": 17953.846243,
+   "thermal": 0
+  },
+  {
+   "round": 2,
+   "engine": "kokoro",
+   "load_ms": 15346.548484,
+   "first_request_ms": 10423.778381,
+   "thermal": 0
+  },
+  {
+   "round": 2,
+   "engine": "supertonic",
+   "load_ms": 5948.101456,
+   "first_request_ms": 14469.450463,
+   "thermal": 0
+  }
+ ],
+ "samples": [
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 1,
+   "first_audio_ms": 1615.544114,
+   "total_ms": 5002.572915,
+   "audio_ms": 4375,
+   "chunks": 3,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 2,
+   "first_audio_ms": 4409.174946,
+   "total_ms": 55706.699979,
+   "audio_ms": 9275,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 3,
+   "first_audio_ms": 20317.397076,
+   "total_ms": 71603.229765,
+   "audio_ms": 7425,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 4,
+   "first_audio_ms": 10134.091871,
+   "total_ms": 41310.442901,
+   "audio_ms": 7525,
+   "chunks": 4,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 5,
+   "first_audio_ms": 10197.724527,
+   "total_ms": 41202.395088,
+   "audio_ms": 7050,
+   "chunks": 4,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 6,
+   "first_audio_ms": 10450.928954,
+   "total_ms": 31297.469727,
+   "audio_ms": 6550,
+   "chunks": 3,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 7,
+   "first_audio_ms": 20666.127336,
+   "total_ms": 80469.085178,
+   "audio_ms": 9725,
+   "chunks": 6,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 8,
+   "first_audio_ms": 10266.536975,
+   "total_ms": 51105.267949,
+   "audio_ms": 9025,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 9,
+   "first_audio_ms": 10072.616663,
+   "total_ms": 71192.263514,
+   "audio_ms": 9450,
+   "chunks": 6,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 1,
+   "reply": 10,
+   "first_audio_ms": 10347.155673,
+   "total_ms": 83591.377416,
+   "audio_ms": 13800,
+   "chunks": 8,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 1,
+   "first_audio_ms": 13046.007443,
+   "total_ms": 13046.049787,
+   "audio_ms": 2970,
+   "chunks": 1,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 2,
+   "first_audio_ms": 13054.05885,
+   "total_ms": 26066.322282,
+   "audio_ms": 6781.814058956917,
+   "chunks": 2,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 3,
+   "first_audio_ms": 13076.237599,
+   "total_ms": 26098.784053,
+   "audio_ms": 5048.9795918367345,
+   "chunks": 2,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 4,
+   "first_audio_ms": 17458.54317,
+   "total_ms": 34964.153476,
+   "audio_ms": 6323.832199546486,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 5,
+   "first_audio_ms": 17501.92166,
+   "total_ms": 34969.809309,
+   "audio_ms": 5643.854875283447,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 6,
+   "first_audio_ms": 17487.423014,
+   "total_ms": 34943.956028,
+   "audio_ms": 5948.0952380952385,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 7,
+   "first_audio_ms": 17466.138691,
+   "total_ms": 34953.839518,
+   "audio_ms": 6185.32879818594,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 8,
+   "first_audio_ms": 17530.888535,
+   "total_ms": 52479.700396,
+   "audio_ms": 7329.705215419502,
+   "chunks": 4,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 9,
+   "first_audio_ms": 17488.216504,
+   "total_ms": 52453.665293,
+   "audio_ms": 6789.886621315193,
+   "chunks": 4,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 1,
+   "reply": 10,
+   "first_audio_ms": 17526.111243,
+   "total_ms": 52500.75899,
+   "audio_ms": 9981.451247165533,
+   "chunks": 4,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 1,
+   "first_audio_ms": 10073.258173,
+   "total_ms": 31412.502436,
+   "audio_ms": 4275,
+   "chunks": 3,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 2,
+   "first_audio_ms": 10475.051663,
+   "total_ms": 61795.588466,
+   "audio_ms": 9275,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 3,
+   "first_audio_ms": 20311.844315,
+   "total_ms": 71786.437525,
+   "audio_ms": 7425,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 4,
+   "first_audio_ms": 10478.413069,
+   "total_ms": 41240.980089,
+   "audio_ms": 7550,
+   "chunks": 4,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 5,
+   "first_audio_ms": 10385.004892,
+   "total_ms": 41246.485505,
+   "audio_ms": 7050,
+   "chunks": 4,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 6,
+   "first_audio_ms": 10292.1576,
+   "total_ms": 30893.101082,
+   "audio_ms": 6550,
+   "chunks": 3,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 7,
+   "first_audio_ms": 20542.021294,
+   "total_ms": 85072.661062,
+   "audio_ms": 9700,
+   "chunks": 6,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 8,
+   "first_audio_ms": 12792.617079,
+   "total_ms": 54403.854927,
+   "audio_ms": 9025,
+   "chunks": 5,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 9,
+   "first_audio_ms": 10239.298277,
+   "total_ms": 71726.387473,
+   "audio_ms": 9425,
+   "chunks": 6,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "kokoro",
+   "round": 2,
+   "reply": 10,
+   "first_audio_ms": 11364.833641,
+   "total_ms": 88380.552935,
+   "audio_ms": 13800,
+   "chunks": 8,
+   "sample_rate": 24000
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 1,
+   "first_audio_ms": 14238.558953,
+   "total_ms": 14238.589422,
+   "audio_ms": 2970,
+   "chunks": 1,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 2,
+   "first_audio_ms": 14024.446818,
+   "total_ms": 27871.654208,
+   "audio_ms": 7011.56462585034,
+   "chunks": 2,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 3,
+   "first_audio_ms": 17897.417754,
+   "total_ms": 34129.961862,
+   "audio_ms": 5234.444444444444,
+   "chunks": 2,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 4,
+   "first_audio_ms": 17813.533378,
+   "total_ms": 35354.831392,
+   "audio_ms": 6323.832199546486,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 5,
+   "first_audio_ms": 17508.757441,
+   "total_ms": 35199.516497,
+   "audio_ms": 5643.854875283447,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 6,
+   "first_audio_ms": 17558.670149,
+   "total_ms": 35063.643007,
+   "audio_ms": 5948.0952380952385,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 7,
+   "first_audio_ms": 17544.553847,
+   "total_ms": 35036.104413,
+   "audio_ms": 6185.32879818594,
+   "chunks": 3,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 8,
+   "first_audio_ms": 17478.739472,
+   "total_ms": 52481.733417,
+   "audio_ms": 7257.95918367347,
+   "chunks": 4,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 9,
+   "first_audio_ms": 17493.46041,
+   "total_ms": 49582.138054,
+   "audio_ms": 6785.170068027211,
+   "chunks": 4,
+   "sample_rate": 44100
+  },
+  {
+   "engine": "supertonic",
+   "round": 2,
+   "reply": 10,
+   "first_audio_ms": 13084.514475,
+   "total_ms": 39163.265038,
+   "audio_ms": 10107.528344671202,
+   "chunks": 4,
+   "sample_rate": 44100
+  }
+ ]
+}

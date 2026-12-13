@@ -16,6 +16,7 @@ import dev.burooj.cockpitradio.call.CallStatus
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.voice.VoiceFront
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -74,6 +75,7 @@ class CallRuntime(
     private val backend: Backend,
     private val bot: CallBot,
     private val onEnded: () -> Unit,
+    voiceEngine: VoiceEngine = VoiceEngine.Default,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val serial = Dispatchers.Default.limitedParallelism(1)
@@ -122,7 +124,7 @@ class CallRuntime(
             post { if (engine.status.talking) CallEvent.TalkReleased(now()) else null }
         }
         override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
-    })
+    }, voiceEngine)
 
     fun start() {
         post { CallEvent.CallStarted(now(), bot, CallMode.Direct) }

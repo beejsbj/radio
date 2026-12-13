@@ -83,6 +83,12 @@ data class Bot(
     val color: String?,
     val faceUrl: String?,
     val isDefault: Boolean,
+    /**
+     * The bot's voice for each speech engine, by engine id (`"kokoro"` to `"af_bella"`, `"supertonic"`
+     * to `"F3"`), as the backend delivers it. Empty when the backend names none: the app then speaks
+     * the bot in the engine's default voice.
+     */
+    val voice: Map<String, String> = emptyMap(),
 )
 
 data class SendReceipt(val botId: String, val clientMessageId: String, val messageId: String)

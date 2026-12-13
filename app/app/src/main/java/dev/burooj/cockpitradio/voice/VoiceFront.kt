@@ -18,6 +18,7 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechConfig
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,7 @@ import kotlin.concurrent.write
 
 /**
  * The audio front (spec: Audio front) for a push-to-talk call, on soniqo's speech SDK: Silero VAD
- * and Parakeet-EOU recognise speech, Kokoro speaks.
+ * and Parakeet-EOU recognise speech, and [engine] (Kokoro or Supertonic) speaks.
  *
  * - The microphone runs only while the gate is open, on the voice-communication source with the
  *   platform's echo canceller and noise suppressor.
@@ -61,6 +62,7 @@ class VoiceFront(
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val listener: Listener,
+    private val engine: VoiceEngine = VoiceEngine.Default,
 ) {
     interface Listener {
         fun onModelsProgress(percent: Int)
@@ -79,6 +81,9 @@ class VoiceFront(
     private val native = ReentrantReadWriteLock()
     private var pipeline: SpeechPipeline? = null
     @Volatile private var closing = false
+
+    // Which voices of [engine] are on disk, known once the models are (see [speak]).
+    @Volatile private var voices: VoiceChoice? = null
 
     private var record: AudioRecord? = null
     private var effects: List<AudioEffect> = emptyList()
@@ -113,8 +118,8 @@ class VoiceFront(
      */
     suspend fun prepare() {
         try {
-            if (!SpeechModels.downloading) {
-                val needed = withContext(Dispatchers.IO) { SpeechModels.bytesToFetch(context) }
+            if (!SpeechModels.downloading(engine)) {
+                val needed = withContext(Dispatchers.IO) { SpeechModels.bytesToFetch(context, engine) }
                 val network = SpeechModels.network(context)
                 if (needed > 0 && network != SpeechModels.Network.Unmetered &&
                     !listener.onDownloadNeedsConsent(needed, mobile = network == SpeechModels.Network.Mobile)
@@ -122,22 +127,33 @@ class VoiceFront(
                     return
                 }
             }
-            val download = SpeechModels.fetch(context)
-            val progress = scope.launch { SpeechModels.percent.collect { listener.onModelsProgress(it) } }
+            val download = SpeechModels.fetch(context, engine)
+            val progress = scope.launch { SpeechModels.percent(engine).collect { listener.onModelsProgress(it) } }
             val dir = try { download.await() } finally { progress.cancel() }
             if (closing) return
-            val p = withContext(Dispatchers.IO) {
-                SpeechPipeline(
-                    SpeechConfig(
-                        modelDir = dir,
-                        pipelineMode = PipelineMode.TRANSCRIBE_ONLY,
-                        enableEnhancer = false,
-                        // Push-to-talk ends the turn, not a pause: keep decoding across sentence ends.
-                        continueAfterEou = true,
-                        endOfSpeechSilenceSec = 0.8f,
-                    ),
-                )
+            // The constructor can't be interrupted, and withContext throws CancellationException once it
+            // returns if the call has ended meanwhile, which would drop the finished pipeline unfreed.
+            var built: SpeechPipeline? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    built = SpeechPipeline(
+                        SpeechConfig(
+                            modelDir = dir,
+                            ttsModel = engine.model,
+                            pipelineMode = PipelineMode.TRANSCRIBE_ONLY,
+                            enableEnhancer = false,
+                            // Push-to-talk ends the turn, not a pause: keep decoding across sentence ends.
+                            continueAfterEou = true,
+                            endOfSpeechSilenceSec = 0.8f,
+                        ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                built?.close()
+                throw e
             }
+            val p = built ?: return
+            voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
             // close() may have run while the pipeline was being built: then free it here.
             val kept = native.write { if (closing) false else true.also { pipeline = p } }
             if (!kept) {
@@ -302,7 +318,10 @@ class VoiceFront(
         }
     }
 
-    /** Speak [text] in [voice] (a Kokoro voice id; empty for the default). */
+    /**
+     * Speak [text] in [voice] (a voice id of [engine]; empty for the engine's default). A voice that
+     * isn't available on this phone is spoken in the engine's default voice instead.
+     */
     fun speak(utteranceId: String, text: String, voice: String) {
         stopPlayback()
         if (closing) return
@@ -317,8 +336,10 @@ class VoiceFront(
                     failed = "Another app has the audio"
                     return@launch
                 }
+                // A voice the engine hasn't got is spoken in its default, never failed or left silent.
+                val speakIn = voices?.resolve(voice) ?: ""
                 val ran = withPipeline { p ->
-                    p.synthesizeStreaming(text, "en", voice) { chunk, _ ->
+                    p.synthesizeStreaming(text, "en", speakIn) { chunk, _ ->
                         if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
                         val tr = t ?: newTrack(chunk.sampleRate).also {
                             t = it

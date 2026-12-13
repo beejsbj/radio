@@ -29,6 +29,10 @@ object ContractCodec {
                 color = bot.string("color"),
                 faceUrl = bot.string("face_url"),
                 isDefault = bot.bool("is_default") ?: false,
+                voice = (bot["voice"] as? JsonObject)
+                    ?.mapNotNull { (engine, voice) -> (voice as? JsonPrimitive)?.contentOrNull?.let { engine to it } }
+                    ?.toMap()
+                    .orEmpty(),
             )
         }
     }

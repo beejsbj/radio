@@ -172,6 +172,46 @@ def test_listing_bots_does_not_block_the_gateways_event_loop(adapter, monkeypatc
     assert ticks >= 10, f"the event loop ran only {ticks} times while the bot list was read"
 
 
+def _bots_through(adapter):
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            resp = await client.get("/cockpit/v0/bots", headers={"Authorization": f"Bearer {key}"})
+            return {b["id"]: b for b in (await resp.json())["bots"]}
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+def test_the_bot_list_delivers_each_bots_voice(adapter):
+    from cockpit import voices
+    by_id = _bots_through(adapter)
+    assert {"hermes", "otto", "rose", "cook"} <= set(by_id)
+    for bot_id, bot in by_id.items():
+        assert bot["voice"] == voices.PROVISIONAL[bot_id], bot_id
+    assert by_id["otto"]["voice"] != by_id["rose"]["voice"]
+
+
+def test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list(test_home, tmp_path):
+    from gateway.config import PlatformConfig
+    from cockpit.adapter import CockpitAdapter
+    from cockpit import voices
+
+    _write_profiles(test_home)
+    a = CockpitAdapter(PlatformConfig(enabled=True, extra={
+        "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json"),
+        "voices": {"rose": {"kokoro": "bf_emma", "supertonic": "F5"}, "otto": {"kokoro": "af_nonexistent"}}}))
+    a.gateway_runner = StubRunner()
+    by_id = _bots_through(a)
+    assert by_id["rose"]["voice"] == {"kokoro": "bf_emma", "supertonic": "F5"}
+    # A voice the app cannot render is left out, not delivered: Otto keeps his provisional pick.
+    assert by_id["otto"]["voice"] == voices.PROVISIONAL["otto"]
+
+
 def test_a_message_runs_in_the_named_bots_profile(adapter):
     key = adapter.keys.issue("radio-test")
 

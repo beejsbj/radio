@@ -1,0 +1,184 @@
+code head 1db046ca9560b0207c299f3706cdca47212cfa73
+cockpit resources: queued as rj-20261213-135546-c803db (local-small); nothing has started
+cockpit resources: waiting (position 7, 10 s): local slot held by rj-20261213-134141-5956fa (cockpit-radio-t232, started 2026-12-13T13:55:37Z)
+cockpit resources: waiting (position 6, 29 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:12Z)
+cockpit resources: waiting (position 6, 51 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 74 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 98 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 120 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 142 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 163 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 187 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 6, 210 s): local slot held by rj-20261213-134243-ea6c70 (repo, started 2026-12-13T13:56:20Z)
+cockpit resources: waiting (position 5, 233 s): 5 older request(s) ahead in FIFO order (oldest rj-20261213-134334-c05553)
+cockpit resources: waiting (position 5, 258 s): local slot held by rj-20261213-134334-c05553 (cockpit-radio-t222, started 2026-12-13T13:59:56Z)
+cockpit resources: waiting (position 5, 279 s): local slot held by rj-20261213-134334-c05553 (cockpit-radio-t222, started 2026-12-13T13:59:56Z)
+cockpit resources: waiting (position 5, 302 s): local slot held by rj-20261213-134334-c05553 (cockpit-radio-t222, started 2026-12-13T13:59:56Z)
+cockpit resources: waiting (position 5, 326 s): local slot held by rj-20261213-134334-c05553 (cockpit-radio-t222, started 2026-12-13T13:59:56Z)
+cockpit resources: waiting (position 5, 351 s): local slot held by rj-20261213-134334-c05553 (cockpit-radio-t222, started 2026-12-13T13:59:56Z)
+cockpit resources: waiting (position 5, 381 s): local slot held by rj-20261213-134334-c05553 (cockpit-radio-t222, started 2026-12-13T13:59:56Z)
+cockpit resources: waiting (position 4, 405 s): 4 older request(s) ahead in FIFO order (oldest rj-20261213-134552-9ebb90)
+cockpit resources: waiting (position 4, 428 s): local slot held by rj-20261213-134552-9ebb90 (cockpit-radio-t231, started 2026-12-13T14:02:49Z)
+cockpit resources: waiting (position 4, 451 s): local slot held by rj-20261213-134552-9ebb90 (cockpit-radio-t231, started 2026-12-13T14:02:49Z)
+cockpit resources: waiting (position 3, 474 s): local slot held by rj-20261213-134552-9ebb90 (cockpit-radio-t231, started 2026-12-13T14:02:49Z)
+cockpit resources: waiting (position 3, 502 s): local slot held by rj-20261213-134552-9ebb90 (cockpit-radio-t231, started 2026-12-13T14:02:49Z)
+cockpit resources: waiting (position 3, 531 s): local slot held by rj-20261213-134552-9ebb90 (cockpit-radio-t231, started 2026-12-13T14:02:49Z)
+cockpit resources: waiting (position 2, 560 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:04:57Z)
+cockpit resources: waiting (position 2, 582 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 606 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 631 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 656 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 681 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 705 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 729 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 756 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 781 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 805 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 831 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 858 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 884 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 906 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 2, 929 s): local slot held by rj-20261213-134831-947e99 (cockpit-radio-t212-main, started 2026-12-13T14:05:12Z)
+cockpit resources: waiting (position 1, 952 s): 1 older request(s) ahead in FIFO order (oldest rj-20261213-135102-7fd5ea)
+cockpit resources: waiting (position 1, 973 s): local slot held by rj-20261213-135102-7fd5ea (koffee-kahwa, started 2026-12-13T14:11:50Z)
+cockpit resources: waiting (position 1, 993 s): local slot held by rj-20261213-135102-7fd5ea (koffee-kahwa, started 2026-12-13T14:11:50Z)
+cockpit resources: waiting (position 1, 1013 s): local slot held by rj-20261213-135102-7fd5ea (koffee-kahwa, started 2026-12-13T14:11:50Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-135546-c803db.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-135546-c803db
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:processDebugNavigationResources
+> Task :speech:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :speech:compileDebugKotlin
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+
+> Task :speech:javaPreCompileDebug
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile
+> Task :speech:compileDebugUnitTestKotlin
+> Task :speech:javaPreCompileDebugUnitTest
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugJavaRes
+> Task :speech:compressDebugUnitTestJavaRes
+> Task :speech:extractDebugUnitTestJavaRes
+> Task :speech:testDebugUnitTest
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :app:compileDebugKotlin
+> Task :app:javaPreCompileDebug
+> Task :app:compileDebugJavaWithJavac
+> Task :speech:writeDebugAarMetadata
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :speech:extractDeepLinksDebug
+
+> Task :speech:processDebugManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+
+> Task :app:processDebugMainManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :speech:mapDebugSourceSetPaths
+> Task :speech:compileDebugLibraryResources
+> Task :app:processDebugResources
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:21:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:23:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:27:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:35:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/calling/CallVoiceTest.kt:80:110 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/ui/ConversationScreenTest.kt:38:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/voice/VoiceChoiceTest.kt:52:39 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'File?'.
+
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugJavaRes
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest5825273961258029221.xml:43:9-48:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest5825273961258029221.xml:43 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest5825273961258029221.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest5825273961258029221.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:generateDebugUnitTestConfig
+> Task :app:testDebugUnitTest
+
+The message received from the daemon indicates that the daemon has disappeared.
+Build request sent: Build{id=25c9f241-37ce-4ca5-bc50-dd33044dc5a4, currentDir=/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app}
+Attempting to read last messages from the daemon log...
+Daemon pid: 1997083
+  log file: /home/admin/.gradle/daemon/9.6.0/daemon-1997083.out.log
+----- Last 20 lines from daemon log file - daemon-1997083.out.log -----
+2026-12-13T09:13:30.261-0500 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] Stop as soon as idle requested. The daemon is busy
+2026-12-13T09:13:30.261-0500 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] daemon stop has been requested. Sleeping until state changes.
+2026-12-13T09:13:30.268-0500 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] The daemon has started executing the build.
+2026-12-13T09:13:30.269-0500 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] Executing build with daemon context: DefaultDaemonContext[uid=1104a991-426f-46a4-9f1c-0114d9fce57c,javaHome=/usr/lib/jvm/java-17-openjdk-amd64,javaVersion=17,javaVendor=Ubuntu,daemonRegistryDir=/home/admin/.gradle/daemon,pid=1997083,idleTimeout=120000,priority=NORMAL,applyInstrumentationAgent=true,nativeServicesMode=ENABLED,daemonOpts=-XX:MaxMetaspaceSize=384m,-XX:ReservedCodeCacheSize=128m,-XX:+UseSerialGC,-Xmx768m,-Dfile.encoding=UTF-8,-Duser.country=US,-Duser.language=en,-Duser.variant]
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:21:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:23:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:27:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:35:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/calling/CallVoiceTest.kt:80:110 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/ui/ConversationScreenTest.kt:38:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/src/test/java/dev/burooj/cockpitradio/voice/VoiceChoiceTest.kt:52:39 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'File?'.
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest5825273961258029221.xml:43:9-48:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest5825273961258029221.xml:43 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest5825273961258029221.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest5825273961258029221.xml:0 to replace other declarations but no other declaration present----- End of the daemon log -----
+
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+cockpit resources: rj-20261213-135546-c803db: memory-limited (exit 1): 1 process(es) OOM-killed inside the job's 2.0 GiB cgroup (command exit 1)
+exit 1

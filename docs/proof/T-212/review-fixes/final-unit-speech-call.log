@@ -1,0 +1,82 @@
+code head b9273bbbd5a4e7982c970451a023e8b1453548b8
+cockpit resources: queued as rj-20261213-160619-9b6a87 (local-small); nothing has started
+cockpit resources: waiting (position 4, 9 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 4, 33 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 4, 62 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 4, 90 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 4, 119 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 3, 147 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 3, 179 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 3, 210 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 2, 239 s): local slot held by rj-20261213-155530-ac78e2 (repo, started 2026-12-13T16:06:03Z)
+cockpit resources: waiting (position 2, 266 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 294 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 323 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 352 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 381 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 410 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 438 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 467 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 494 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 525 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 557 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 587 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 617 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 649 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 676 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 703 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 731 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 759 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 790 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: waiting (position 2, 820 s): local slot held by rj-20261213-160236-7aa363 (cockpit-radio-t231, started 2026-12-13T16:10:35Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-160619-9b6a87.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-160619-9b6a87
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:processDebugNavigationResources
+> Task :speech:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :speech:compileDebugKotlin
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final2/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+
+> Task :speech:javaPreCompileDebug
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile
+> Task :speech:compileDebugUnitTestKotlin
+> Task :speech:javaPreCompileDebugUnitTest
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugJavaRes
+> Task :speech:compressDebugUnitTestJavaRes
+> Task :speech:extractDebugUnitTestJavaRes
+> Task :speech:testDebugUnitTest
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final2/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 46s
+20 actionable tasks: 20 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+cockpit resources: rj-20261213-160619-9b6a87: completed (exit 0)
+exit 0

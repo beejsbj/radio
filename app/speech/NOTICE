@@ -23,3 +23,7 @@ Models are not part of this repository. The app downloads them from Hugging Face
   - Parakeet realtime EOU 120M (soniqo/Parakeet-EOU-120M-ONNX-INT8, from
     nvidia/parakeet_realtime_eou_120m-v1): CC-BY-4.0, NVIDIA Corporation
   - Kokoro 82M (soniqo/Kokoro-82M-ONNX, from hexgrad/Kokoro-82M): Apache-2.0
+  - Supertonic 3 (soniqo/Supertonic-3-LiteRT, from Supertone/supertonic-3), downloaded only when a
+    call is set to speak with Supertonic: code MIT; model weights BigScience Open RAIL-M, which allows
+    commercial use and redistribution and carries use-based restrictions that must be passed on.
+    See docs/research/2026-12-13-voice-bakeoff.md.

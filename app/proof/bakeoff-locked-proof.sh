@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# T-212: run the voice bake-off on the S23+ while it is locked, and bring the results back.
+#
+#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+#     app/proof/bakeoff-locked-proof.sh APK SAMPLE_SPEC OUT_DIR [ROUNDS [REPLIES]]
+#
+# Run it on bjslab under the phone lock, as one script, so no other worker installs over the app
+# while it runs. APK is the debug build; SAMPLE_SPEC comes from app/proof/make-sample-spec.py;
+# OUT_DIR receives results.json, the WAV samples and the log. It never wakes or unlocks the phone,
+# keeps media volume at 0, and plays nothing: audio is rendered to buffers and files inside the app.
+#
+# It stops, changing nothing, when the phone is not locked (someone may be using it; set BAKEOFF_AWAKE=1
+# only when you are the one using it) or is not on
+# Wi-Fi (the first run downloads about a gigabyte of speech models).
+set -uo pipefail
+
+apk=${1:?usage: bakeoff-locked-proof.sh APK SAMPLE_SPEC OUT_DIR [ROUNDS [REPLIES]]}
+spec=${2:?sample spec}
+out=${3:?output dir}
+rounds=${4:-5}
+replies=${5:-10}
+serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+package=dev.burooj.cockpitradio
+service=$package/.voice.VoiceBenchmarkService
+adb=(adb -s "$serial")
+mkdir -p "$out"
+
+step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
+locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'; }
+
+{
+step "phone state"
+"${adb[@]}" get-state || exit 1
+lock_state=$(locked)
+echo "$lock_state"
+"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+# BAKEOFF_AWAKE=1 is for Burooj, standing at the phone with the screen on: the same run, unlocked, to
+# see how much faster the engines are when Android lets the app use the big cores (see the note).
+if [[ ${BAKEOFF_AWAKE:-0} != 1 ]]; then
+  [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
+fi
+wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
+echo "Wi-Fi networks connected: $wifi"
+[[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before the model download"; exit 4; }
+"${adb[@]}" shell dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered)'
+
+step "media volume to 0"
+"${adb[@]}" shell cmd media_session volume --stream 3 --set 0 >/dev/null 2>&1
+[[ $(volume) == "volume is 0" ]] || { echo "media volume is not 0; stopping"; exit 1; }
+volume
+
+step "install, clear the last run, hand over the sample list"
+"${adb[@]}" install -r "$apk" || exit 1
+"${adb[@]}" shell "run-as $package sh -c 'rm -rf files/bench; mkdir -p files/bench'" || exit 1
+"${adb[@]}" push "$spec" /data/local/tmp/radio-samples.json >/dev/null
+"${adb[@]}" shell "run-as $package cp /data/local/tmp/radio-samples.json files/bench/samples.json" || exit 1
+"${adb[@]}" shell rm -f /data/local/tmp/radio-samples.json
+
+step "start the benchmark by intent (phone stays locked)"
+"${adb[@]}" logcat -c
+"${adb[@]}" shell am start-foreground-service -n "$service" -a dev.burooj.cockpitradio.action.RUN_BENCHMARK --ei rounds "$rounds" --ei replies "$replies"
+sleep 5
+echo "$(locked)"
+"${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground|foregroundServiceType' | head -5
+
+step "waiting for it to finish (status changes only)"
+last=""
+for _ in $(seq 1 ${BAKEOFF_MAX_POLLS:-240}); do
+  now=$("${adb[@]}" shell "run-as $package sh -c 'cat files/bench/status.txt 2>/dev/null; ls files/bench 2>/dev/null'" | tr '\n' ' ')
+  status=${now#* }
+  if [[ $status != "$last" ]]; then echo "$(date -u +%T) $status"; last=$status; fi
+  case $now in *" done "*|*" failed "*) break;; esac
+  sleep 15
+done
+
+step "bring the results back"
+"${adb[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"
+ls -l "$out" "$out/samples" 2>/dev/null
+volume
+echo "$(locked)  (the phone was never woken or unlocked)"
+
+step "Radio's log"
+"${adb[@]}" logcat -d -v time -s RadioBench AndroidRuntime | tail -30
+} 2>&1 | tee "$out/bakeoff-proof.log"

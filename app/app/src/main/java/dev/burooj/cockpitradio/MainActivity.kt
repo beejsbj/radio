@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.calling.CallService
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
@@ -105,7 +106,7 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
         ConversationScreen(
             model = model,
             botId = botId,
-            onCall = { bot -> CallService.start(context, bot.id, bot.name) },
+            onCall = { bot -> CallService.start(context, bot.id, bot.name, VoiceEngine.Default.voiceFor(bot)) },
             onBack = { openBot = null },
         )
     }
