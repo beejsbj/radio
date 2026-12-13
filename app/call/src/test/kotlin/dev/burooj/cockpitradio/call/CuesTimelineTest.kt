@@ -698,8 +698,9 @@ class CuesTimelineTest {
         at(2_000) { CallEvent.Connectivity(it, online = true) }
         at(60_000) { CallEvent.Connectivity(it, online = false) } // "no signal" again: plays, sounding 60.04 s to 60.94 s
         burooj.says("tell Rose the meeting moved, hold on", fromMs = 59_000, toMs = 60_000, turnModel = TurnModelSays.Complete)
-        // The spotter's hit comes after the stretch ended and while the cue sounds.
-        at(60_500) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
+        // The spotter's hit comes after the cue's stop report (60.94 s): the stale window of the skipped
+        // cue is the only thing that could make it an echo's.
+        at(61_200) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
         burooj.says("to Thursday at ten", fromMs = 65_000, toMs = 66_000, turnModel = TurnModelSays.Complete)
         run(untilMs = 100_000)
     }
@@ -731,5 +732,83 @@ class CuesTimelineTest {
 
         assertEquals(listOf("what time is it", "and remind me to buy milk tomorrow"), call.backend.received.map { it.text })
         assertEquals("both turns were acknowledged", listOf(Cue.HeardYou, Cue.HeardYou), call.cueNames())
+    }
+
+    // -- the last round (Haiku and Opus on 43c2231) ----------------------------------------------------
+
+    // A quiet turn (likely a cue's echo) emits no cue at all: a refused or unanswered one plays no "no
+    // signal", whose leak would be the next quiet turn, for as long as the backend keeps failing.
+    @Test
+    fun `S3 a leak does not chain through no signal when the backend refuses every turn`() {
+        val call = handsFreeCall().apply {
+            leak = "you"
+            repeat(80) { backend.refuses("otto") }
+            burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+            run(untilMs = 60_000)
+        }
+
+        val noSignals = call.cueNames().count { it == Cue.NoSignal }
+        assertTrue("no signal cues: $noSignals, turns sent: ${call.backend.received.size}", noSignals <= 2 && call.backend.received.size <= 3)
+    }
+
+    @Test
+    fun `S3b a leak does not chain through no signal when the backend never answers`() {
+        val call = handsFreeCall().apply {
+            leak = "you"
+            repeat(40) { backend.ignores("otto") }
+            ticks(everyMs = 1_000, untilMs = 300_000)
+            burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+            run(untilMs = 300_000)
+        }
+
+        val noSignals = call.cueNames().count { it == Cue.NoSignal }
+        assertTrue("no signal cues: $noSignals, turns sent: ${call.backend.received.size}", noSignals <= 2 && call.backend.received.size <= 3)
+    }
+
+    @Test
+    fun `S5 a leak does not chain through no signal when every turn fails`() {
+        val call = handsFreeCall().apply {
+            leak = "you"
+            repeat(12) { backend.fails("otto", afterMs = 900) }
+            burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+            run(untilMs = 60_000)
+        }
+
+        assertTrue("turns sent: ${call.backend.received.size}", call.backend.received.size <= 3)
+    }
+
+    // A cue the recogniser hears but writes nothing for is still a cue's echo: it must not clear a
+    // waiting "hold on" or move the pause.
+    @Test
+    fun `S4 a blank echo during a hold on keeps the hold`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Sure.", afterMs = 30_000)
+            ticks(everyMs = 500, untilMs = 40_000)
+            burooj.says("tell Rose the meeting moved", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            burooj.says("hold on", fromMs = 2_500, toMs = 3_000)
+            at(3_500) { CallEvent.CueSounding(it, true, "Working on it.") }
+            at(4_400) { CallEvent.CueSounding(it, false, "Working on it.") }
+            burooj.stretch("", 3_600, 4_100).forEach { (t, make) -> at(t, make) }
+            burooj.says("to Thursday at ten", fromMs = 9_000, toMs = 10_000)
+            run(untilMs = 40_000)
+        }
+
+        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+    }
+
+    // The report is stamped late and recognition is slow: the echo's transcript still arrives after the
+    // cue's report, which pairs with its ask however late it is stamped.
+    @Test
+    fun `S8c a report stamped 4 and a half seconds late with slow recognition still takes the echo out`() {
+        val call = handsFreeCall().apply {
+            leak = "heard you"
+            cueReportDelayMs = 4_500
+            burooj.sttMs = 5_000
+            backend.answers("otto", "It's twenty past three.", afterMs = 30_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            run(untilMs = 40_000)
+        }
+
+        assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
     }
 }
