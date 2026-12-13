@@ -121,3 +121,16 @@ tests to cues off, which hid it. Now:
 - Known limits (T-249): Haiku 3, 4 and 5, in docs/dev.md and the PR body.
 - Green: [green-round-4.log](green-round-4.log): call 94 of 94, app 358 of 358, `assembleDebug` in its own run. `origin/main` moved (a smoke test and `app/proof/fake-backend.py`), touching none of these files: no merge this round.
 
+### Round 4, Opus on 6d67de7 (R1 to R7)
+
+- R1, R2 (the echo's restore undoing his real stretch): fixed by the round-4 change above, "an echo changes no state". Both are tests now; they pass on the fix
+  (Opus reproduced them red at 6d67de7; I did not re-run them there).
+- R3 (a leak chains through the bot's "working" cue, ten stray turns): a quiet turn plays no "working" and so no "done" (`SentTurn.quiet`). Red first:
+  [red-round-4b-call.log](red-round-4b-call.log) (`[add milk to the list, you, you, you, you you, …]`). After: his one real turn has its own cues, each leaking once: two stray words, then it stops.
+  The test pins that, not Opus's "exactly one stray", because his turn's own "heard you" and "working" both leak.
+- R7 (his real follow-up got no "heard you"): a stretch counts as a possible echo only if it began in a cue's window **and** has at most 4 words (the longest cue). Red: `both turns were acknowledged expected [HeardYou, HeardYou] but was [HeardYou]`.
+  R4 ("yes" during "Needs a yes or no."): kept and sent; it is short, so it still gets no "heard you" (known limit, T-249).
+- R6 (a skipped cue's stale ask): the newest ask of a phrase only, and only an ask within 4 s before the report. R6 and its control pass.
+- Docs: the duplicated interruption paragraph in docs/dev.md is removed, and the "partial echo reaches the bot once" line now says it plays no cue.
+- Green: [green-round-4b.log](green-round-4b.log): call 101 of 101, app 358 of 358, `assembleDebug` in its own run.
+

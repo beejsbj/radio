@@ -61,7 +61,7 @@ class CallEngine(private val callId: String) {
 
     /** A turn sent and not yet answered: who it went to, whether the backend started it, and when
      *  the call last heard anything about it. */
-    private class SentTurn(val bot: CallBot, var started: Boolean, var lastHeardAt: Long, var working: Boolean = false)
+    private class SentTurn(val bot: CallBot, var started: Boolean, var lastHeardAt: Long, var working: Boolean = false, val quiet: Boolean = false)
 
     /** Turns sent and not yet completed, by client turn id. */
     private val sentTurns = linkedMapOf<String, SentTurn>()
@@ -140,6 +140,8 @@ class CallEngine(private val callId: String) {
         if (event.sounding) {
             // The report is stamped when the runtime's queue reaches it, which under load is after speech
             // the cue caused was stamped: the cue began no later than the engine asked for it.
+            // Only an ask close before the report: an older one was skipped by the player and stands for nothing.
+            askedCues.removeAll { event.at - it.at > CUE_MAX_MS }
             val asked = askedCues.firstOrNull { it.phrase == event.phrase }?.also { askedCues.remove(it) }
             soundedCues += SoundedCue(event.phrase, minOf(event.at, asked?.at ?: event.at))
             while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
@@ -308,7 +310,9 @@ class CallEngine(private val callId: String) {
             val words = withoutCueWords(event)
             // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace.
             val echo = words.isBlank() && event.transcript.isNotBlank()
-            val duringCue = soundedCues.any { it.covers(event.startedAt) }
+            // Short as well as inside a cue's window: his requests are longer than any cue, so a real
+            // follow-up that starts as "heard you" sounds is still acknowledged.
+            val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
             return apply(event.at, handsFree.segment(event.copy(transcript = words), echo = echo, duringCue = duringCue))
         }
         val opened = windowOpenedAt ?: return emptyList()
@@ -334,7 +338,7 @@ class CallEngine(private val callId: String) {
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
         val clientTurnId = "$callId-turn-${++turnCount}"
-        sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at)
+        sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, quiet = quiet)
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         return (if (quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
             CallAction.AppendTranscript(TranscriptLine(at, Speaker.Burooj, text)),
@@ -382,7 +386,9 @@ class CallEngine(private val callId: String) {
     private fun toolRan(at: Long, run: RunEvent.Tool): List<CallAction> {
         val turn = run.turnId?.let { backendTurns[it] }?.let { sentTurns[it] } ?: return emptyList()
         turn.lastHeardAt = at
-        if (run.finished || !settings.cues || turn.working) return emptyList()
+        // A quiet turn (likely a cue's own echo) says nothing, not even "working": the bot's tool would be
+        // heard again as the next turn, one backend turn per loop.
+        if (run.finished || !settings.cues || turn.working || turn.quiet) return emptyList()
         turn.working = true
         return cue(Cue.Working)
     }
@@ -480,5 +486,8 @@ class CallEngine(private val callId: String) {
         /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
         const val ECHO_TAIL_MS = 600L
         const val RECENT_CUES = 4
+
+        /** The most words the longest cue has: a stretch longer than this is not a cue's echo. */
+        const val MAX_ECHO_WORDS = 4
     }
 }

@@ -672,7 +672,11 @@ class CuesTimelineTest {
             }
         }
 
-        assertEquals(listOf("add milk to the list", "you"), call.backend.received.map { it.text })
+        // His one real turn has its own cues ("heard you", "working"), each leaking once: two stray
+        // words, and then it stops (without the fix: ten, one more for every turn).
+        assertEquals(listOf("add milk to the list", "you", "you"), call.backend.received.map { it.text })
+        assertEquals("only his real turn is acknowledged and worked on", 1, call.cueNames().count { it == Cue.HeardYou })
+        assertEquals(1, call.cueNames().count { it == Cue.Working })
     }
 
     @Test
