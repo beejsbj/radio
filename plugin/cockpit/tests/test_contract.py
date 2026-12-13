@@ -28,12 +28,13 @@ class ScriptedBridge:
     async def list_bots(self):
         return BOTS
 
-    async def send_text(self, bot_id, text, client_message_id):
+    async def send_text(self, bot_id, text, client_message_id, kind="text"):
         if bot_id not in {b["id"] for b in BOTS}:
             raise UnknownBot(bot_id)
-        self.sent.append((bot_id, text, client_message_id))
+        self.sent.append((bot_id, text, client_message_id) if kind == "text" else (bot_id, text, client_message_id, kind))
         self.hub.publish(bot_id, contract.MESSAGE_USER, {"message_id": client_message_id,
-                                                         "client_message_id": client_message_id, "text": text})
+                                                         "client_message_id": client_message_id, "text": text,
+                                                         "kind": kind})
         return {"client_message_id": client_message_id, "message_id": client_message_id}
 
 
@@ -198,9 +199,32 @@ def test_sending_text_is_accepted_and_echoed_on_the_stream(tmp_path):
 
     (status, body), events = run(go())
     assert status == 202
-    assert body == {"accepted": True, "bot": "otto", "client_message_id": "c1", "message_id": "c1"}
+    assert body == {"accepted": True, "bot": "otto", "kind": "text", "client_message_id": "c1", "message_id": "c1"}
     assert bridge.sent == [("otto", "say hi in five words", "c1")]
     assert events[0]["type"] == "message.user" and events[0]["data"]["text"] == "say hi in five words"
+
+
+def test_a_voice_turn_is_accepted_as_its_own_kind(tmp_path):
+    app, _keys, key, _hub, bridge = _setup(tmp_path)
+
+    async def go():
+        client = await _client(app)
+        try:
+            stream = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+            resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key),
+                                     json={"text": "what time is it", "client_message_id": "v1",
+                                           "kind": "voice_turn"})
+            accepted = (resp.status, await resp.json())
+            events, _raw = await read_events(stream, 1)
+            return accepted, events
+        finally:
+            await client.close()
+
+    (status, body), events = run(go())
+    assert status == 202 and body["kind"] == "voice_turn"
+    assert bridge.sent == [("otto", "what time is it", "v1", "voice_turn")]
+    assert events[0]["data"]["kind"] == "voice_turn"
+    check_fixture("voice-turn-accepted.json", body)
 
 
 def test_bad_sends_are_refused_with_reasons(tmp_path):
@@ -214,6 +238,7 @@ def test_bad_sends_are_refused_with_reasons(tmp_path):
                 ("empty", "/cockpit/v0/bots/otto/messages", {"text": "  "}),
                 ("not_text", "/cockpit/v0/bots/otto/messages", {"text": 5}),
                 ("unknown_bot", "/cockpit/v0/bots/nobody/messages", {"text": "hi"}),
+                ("unknown_kind", "/cockpit/v0/bots/otto/messages", {"text": "hi", "kind": "audio"}),
             ]:
                 resp = await client.post(path, headers=auth(key), json=body)
                 out[name] = (resp.status, await resp.json())
@@ -229,6 +254,7 @@ def test_bad_sends_are_refused_with_reasons(tmp_path):
     assert out["empty"][0] == 400 and out["not_text"][0] == 400 and out["not_json"][0] == 400
     assert out["unknown_bot"][0] == 404 and out["unknown_bot"][1]["error"]["code"] == "unknown_bot"
     assert out["unknown_stream"][0] == 404
+    assert out["unknown_kind"][0] == 400 and out["unknown_kind"][1]["error"]["code"] == "bad_request"
     assert bridge.sent == []
     check_fixture("unknown-bot.json", out["unknown_bot"][1])
 

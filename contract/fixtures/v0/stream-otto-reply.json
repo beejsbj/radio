@@ -4,6 +4,7 @@
     "bot": "otto",
     "data": {
       "client_message_id": "c1",
+      "kind": "text",
       "message_id": "c1",
       "text": "say hi in five words"
     },

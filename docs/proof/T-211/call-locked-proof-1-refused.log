@@ -1,0 +1,50 @@
+[V] will control stream=3 (STREAM_MUSIC)
+[V] will get volume
+[V] Connecting to AudioService
+[V] volume is 0 in range [0..15]
+
+== 2026-12-13T09:55:01Z  install
+Performing Streamed Install
+Success
+    versionName=0.1.0
+
+== 2026-12-13T09:55:18Z  no call running yet
+(no services)
+
+== 2026-12-13T09:55:18Z  start a call with Otto by intent
+Starting service: Intent { act=dev.burooj.cockpitradio.action.START_CALL cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }
+Error: Requires permission not exported from uid 10434
+
+== 2026-12-13T09:55:23Z  PROOF: dumpsys activity services while locked
+isKeyguardShowing=true
+  * ServiceRecord{bf21879 u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+    startForegroundCount=0
+    createTime=-5s463ms startingBgTimeout=--
+
+== 2026-12-13T09:55:24Z  holding the call 45s; model download so far
+isKeyguardShowing=true
+  * ServiceRecord{bf21879 u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+4	./cache
+4	./code_cache
+8	./files
+12	./shared_prefs
+72	./databases
+101	.
+[V] will control stream=3 (STREAM_MUSIC)
+[V] will get volume
+[V] Connecting to AudioService
+[V] volume is 0 in range [0..15]
+
+== 2026-12-13T09:56:09Z  end the call
+Starting service: Intent { act=dev.burooj.cockpitradio.action.END_CALL cmp=dev.burooj.cockpitradio/.calling.CallService }
+Error: Requires permission not exported from uid 10434
+  * ServiceRecord{bf21879 u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+
+== 2026-12-13T09:56:13Z  Radio's log
+
+== 2026-12-13T09:56:13Z  no audio stored: Radio's private files
+no audio files
+
+== 2026-12-13T09:56:13Z  phone left locked, screen as it was
+isKeyguardShowing=true
+  mWakefulness=Dozing

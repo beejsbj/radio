@@ -37,9 +37,11 @@ class BotNotRouted(RuntimeError):
 class Bridge(Protocol):
     async def list_bots(self) -> list[dict[str, Any]]: ...
 
-    async def send_text(self, bot_id: str, text: str, client_message_id: str) -> dict[str, Any]:
-        """Hand ``text`` to the bot's conversation. Raises UnknownBot. Returns the accepted
-        message's ids; everything the bot does next arrives on the event stream."""
+    async def send_text(self, bot_id: str, text: str, client_message_id: str,
+                        kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:
+        """Hand ``text`` to the bot's conversation as a message of ``kind`` (one of
+        ``contract.MESSAGE_KINDS``). Raises UnknownBot. Returns the accepted message's ids;
+        everything the bot does next arrives on the event stream."""
         ...
 
 
@@ -122,14 +124,18 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         if not client_message_id:
             import uuid
             client_message_id = uuid.uuid4().hex
+        kind = body.get("kind", contract.DEFAULT_MESSAGE_KIND)
+        if kind not in contract.MESSAGE_KINDS:
+            return _json(contract.error_body(
+                "bad_request", f"kind must be one of {', '.join(contract.MESSAGE_KINDS)}."), 400)
         try:
-            accepted = await bridge.send_text(bot_id, text, client_message_id)
+            accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
         except UnknownBot:
             return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
         except BotNotRouted:
             return _json(contract.error_body(
                 "bot_not_routed", f"{bot_id!r} is served but not routed for Radio yet."), 503)
-        return _json({"accepted": True, "bot": bot_id, **accepted}, 202)
+        return _json({"accepted": True, "bot": bot_id, "kind": kind, **accepted}, 202)
 
     async def events(request: web.Request) -> web.StreamResponse:
         bot_id = request.match_info["bot"]

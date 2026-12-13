@@ -1,0 +1,145 @@
+.......F.FF...FFF.......                                                 [100%]
+=================================== FAILURES ===================================
+_ test_a_voice_turn_reaches_hermes_as_a_voice_message_holding_only_its_transcript _
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x723334870650>
+
+    def test_a_voice_turn_reaches_hermes_as_a_voice_message_holding_only_its_transcript(adapter):
+        from gateway.platforms.event import MessageType
+    
+        echoed = _post_turns(adapter, [("what time is it", "v1", "voice_turn")])
+    
+        event = adapter.received[-1]
+>       assert event.message_type == MessageType.VOICE
+E       AssertionError: assert <MessageType.TEXT: 'text'> == <MessageType.VOICE: 'voice'>
+E        +  where <MessageType.TEXT: 'text'> = MessageEvent(text='what time is it', message_type=<MessageType.TEXT: 'text'>, user_id='burooj', user_name='Burooj', so...7), allow_gateway_control=True, reply_expected=None, inherit_channel_pin=False, edit_revision=None, media_filenames=[]).message_type
+E        +  and   <MessageType.VOICE: 'voice'> = <enum 'MessageType'>.VOICE
+
+cockpit/tests/test_adapter_hermes.py:288: AssertionError
+____ test_ottos_spoken_style_hook_fires_for_a_voice_turn_and_not_for_typing ____
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x723334883010>
+spoken_style = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-084936-a6fcd9/cockpit-test-hermes-home-ds506n0p/plugins/spoken-style')
+
+    @requires_spoken_style
+    def test_ottos_spoken_style_hook_fires_for_a_voice_turn_and_not_for_typing(adapter, spoken_style):
+        _post_turns(adapter, [("what time is it", "v1", "voice_turn"), ("what time is it", "c1", "text")])
+        voice, typed = adapter.received[-2:]
+    
+        voice_notes = _pre_llm_call_contexts(voice)
+        typed_notes = _pre_llm_call_contexts(typed)
+    
+>       assert any("spoken aloud" in note for note in voice_notes), voice_notes
+E       AssertionError: []
+E       assert False
+E        +  where False = any(<generator object test_ottos_spoken_style_hook_fires_for_a_voice_turn_and_not_for_typing.<locals>.<genexpr> at 0x723334c87e00>)
+
+cockpit/tests/test_adapter_hermes.py:336: AssertionError
+_________________ test_the_server_never_speaks_radios_replies __________________
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x723334880390>
+
+    def test_the_server_never_speaks_radios_replies(adapter):
+        """Radio speaks replies on the phone; the gateway's own auto-TTS must stay off even when
+        voice.auto_tts is on, or a voice turn would also buy audio nobody hears."""
+        adapter._auto_tts_default = True
+>       assert adapter._should_auto_tts_for_chat("otto") is False
+E       AssertionError: assert True is False
+E        +  where True = _should_auto_tts_for_chat('otto')
+E        +    where _should_auto_tts_for_chat = <cockpit.adapter.CockpitAdapter object at 0x723334880390>._should_auto_tts_for_chat
+
+cockpit/tests/test_adapter_hermes.py:344: AssertionError
+____________ test_sending_text_is_accepted_and_echoed_on_the_stream ____________
+
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-084936-a6fcd9/pytest-of-admin/pytest-0/test_sending_text_is_accepted_0')
+
+    def test_sending_text_is_accepted_and_echoed_on_the_stream(tmp_path):
+        app, _keys, key, _hub, bridge = _setup(tmp_path)
+    
+        async def go():
+            client = await _client(app)
+            try:
+                stream = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+                assert stream.status == 200
+                assert stream.headers["Content-Type"].startswith("text/event-stream")
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key),
+                                         json={"text": "say hi in five words", "client_message_id": "c1"})
+                accepted = (resp.status, await resp.json())
+                events, _raw = await read_events(stream, 1)
+                return accepted, events
+            finally:
+                await client.close()
+    
+        (status, body), events = run(go())
+        assert status == 202
+>       assert body == {"accepted": True, "bot": "otto", "kind": "text", "client_message_id": "c1", "message_id": "c1"}
+E       AssertionError: assert {'accepted': ...age_id': 'c1'} == {'accepted': ...: 'text', ...}
+E         
+E         Omitting 4 identical items, use -vv to show
+E         Right contains 1 more item:
+E         {'kind': 'text'}
+E         Use -v to get more diff
+
+cockpit/tests/test_contract.py:134: AssertionError
+________________ test_a_voice_turn_is_accepted_as_its_own_kind _________________
+
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-084936-a6fcd9/pytest-of-admin/pytest-0/test_a_voice_turn_is_accepted_0')
+
+    def test_a_voice_turn_is_accepted_as_its_own_kind(tmp_path):
+        app, _keys, key, _hub, bridge = _setup(tmp_path)
+    
+        async def go():
+            client = await _client(app)
+            try:
+                stream = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key),
+                                         json={"text": "what time is it", "client_message_id": "v1",
+                                               "kind": "voice_turn"})
+                accepted = (resp.status, await resp.json())
+                events, _raw = await read_events(stream, 1)
+                return accepted, events
+            finally:
+                await client.close()
+    
+        (status, body), events = run(go())
+>       assert status == 202 and body["kind"] == "voice_turn"
+                                 ^^^^^^^^^^^^
+E       KeyError: 'kind'
+
+cockpit/tests/test_contract.py:156: KeyError
+___________________ test_bad_sends_are_refused_with_reasons ____________________
+
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-084936-a6fcd9/pytest-of-admin/pytest-0/test_bad_sends_are_refused_wit0')
+
+    def test_bad_sends_are_refused_with_reasons(tmp_path):
+        app, _keys, key, _hub, bridge = _setup(tmp_path)
+    
+        async def go():
+            client = await _client(app)
+            try:
+                out = {}
+                for name, path, body in [
+                    ("empty", "/cockpit/v0/bots/otto/messages", {"text": "  "}),
+                    ("not_text", "/cockpit/v0/bots/otto/messages", {"text": 5}),
+                    ("unknown_bot", "/cockpit/v0/bots/nobody/messages", {"text": "hi"}),
+                    ("unknown_kind", "/cockpit/v0/bots/otto/messages", {"text": "hi", "kind": "audio"}),
+                ]:
+                    resp = await client.post(path, headers=auth(key), json=body)
+                    out[name] = (resp.status, await resp.json())
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key), data=b"not json")
+                out["not_json"] = (resp.status, await resp.json())
+                resp = await client.get("/cockpit/v0/bots/nobody/events", headers=auth(key))
+                out["unknown_stream"] = (resp.status, await resp.json())
+                return out
+            finally:
+                await client.close()
+    
+        out = run(go())
+        assert out["empty"][0] == 400 and out["not_text"][0] == 400 and out["not_json"][0] == 400
+        assert out["unknown_bot"][0] == 404 and out["unknown_bot"][1]["error"]["code"] == "unknown_bot"
+        assert out["unknown_stream"][0] == 404
+>       assert out["unknown_kind"][0] == 400 and out["unknown_kind"][1]["error"]["code"] == "bad_request"
+E       assert (202 == 400)
+
+cockpit/tests/test_contract.py:189: AssertionError
+6 failed, 18 passed in 2.65s

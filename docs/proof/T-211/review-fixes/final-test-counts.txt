@@ -1,0 +1,10 @@
+TEST-audio.soniqo.speech.ModelResumeTest.xml: tests="3" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.call.PushToTalkTimelineTest.xml: tests="14" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.backend.HermesBackendTest.xml: tests="13" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.calling.CallServiceTest.xml: tests="2" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.calling.RunEventsTest.xml: tests="2" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.conversation.RadioViewModelTest.xml: tests="2" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.conversation.TranscriptTest.xml: tests="9" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.security.ProvisionedKeyTest.xml: tests="3" skipped="0" failures="0" errors="0"
+TEST-dev.burooj.cockpitradio.ui.ConversationScreenTest.xml: tests="1" skipped="0" failures="0" errors="0"
+22d1dde0f32d4a2bd2b4678608405672d969516dc52643527fdaf15d8796e433  app/build/outputs/apk/debug/app-debug.apk

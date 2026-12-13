@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
  * live event stream. The spec's later needs arrive as further contract versions and land here as
  * new members, in roughly this order:
  *  - history pages per bot (the conversation store syncs from them);
- *  - voice turns (marked as voice) and voice messages (transcript only);
+ *  - voice messages (transcript only);
  *  - attachment upload;
  *  - answering approvals and questions;
  *  - memory summaries; appending a call transcript without running a turn;
@@ -29,6 +29,13 @@ interface Backend {
      * message it already shows.
      */
     suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt
+
+    /**
+     * Hand one of Burooj's call turns to [botId] as a voice turn: the [transcript] recognised on
+     * the phone, never audio. The bot treats it as spoken (on Hermes Agent, a voice message), so
+     * its reply is phrased to be heard. Replies arrive on [events] like any other.
+     */
+    suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
     /**
      * [botId]'s live events. With [after] the stream first replays what the backend still holds

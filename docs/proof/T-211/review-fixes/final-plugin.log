@@ -1,0 +1,6 @@
+cockpit resources: queued as rj-20261213-112803-c9c047 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-112803-c9c047.scope: 2.0 GiB, no swap, 3 CPUs, 1800-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-112803-c9c047
+...............................                                          [100%]
+31 passed in 4.83s
+cockpit resources: rj-20261213-112803-c9c047: completed (exit 0)
+exit 0

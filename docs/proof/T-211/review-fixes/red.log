@@ -1,0 +1,163 @@
+cockpit resources: queued as rj-20261213-111330-fca2a6 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-111330-fca2a6.scope: 2.0 GiB, no swap, 3 CPUs, 1800-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-111330-fca2a6
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:processDebugNavigationResources
+> Task :speech:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :speech:compileDebugKotlin
+
+> Task :speech:javaPreCompileDebug
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile
+
+> Task :speech:compileDebugUnitTestKotlin FAILED
+e: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/speech/src/test/kotlin/audio/soniqo/speech/ModelResumeTest.kt:47:96 Type checking has run into a recursive problem. Easiest workaround: specify the types of your declarations explicitly.
+
+> Task :speech:javaPreCompileDebugUnitTest
+> Task :speech:compressDebugJavaRes
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+
+> Task :call:test FAILED
+
+PushToTalkTimelineTest > a turn the backend never answers times out as no answer FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:153
+
+PushToTalkTimelineTest > if the audio front never signals the end of the turn, what was heard is still sent FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:206
+
+PushToTalkTimelineTest > a turn whose send fails says Otto did not answer FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:139
+
+PushToTalkTimelineTest > a backend restart mid-turn says Otto did not answer FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:222
+
+PushToTalkTimelineTest > pressing talk while the last turn is still being recognised does not lose it FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:186
+
+PushToTalkTimelineTest > a reply that arrives before its turn-started is still spoken FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:172
+
+PushToTalkTimelineTest > the call's status follows the turn FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:234
+
+PushToTalkTimelineTest > a failed or cancelled turn says Otto did not answer, and the call carries on FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:121
+
+14 tests completed, 8 failed
+
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :app:compileDebugKotlin
+> Task :app:javaPreCompileDebug
+> Task :app:compileDebugJavaWithJavac
+> Task :speech:writeDebugAarMetadata
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :speech:extractDeepLinksDebug
+
+> Task :speech:processDebugManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+
+> Task :app:processDebugMainManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :speech:mapDebugSourceSetPaths
+> Task :speech:compileDebugLibraryResources
+> Task :app:processDebugResources
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin
+
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugJavaRes
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest8190123257099094748.xml:35:9-40:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest8190123257099094748.xml:35 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest8190123257099094748.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest8190123257099094748.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:generateDebugUnitTestConfig
+> Task :app:testDebugUnitTest
+
+The message received from the daemon indicates that the daemon has disappeared.
+Build request sent: Build{id=9488524f-446d-475d-a86e-d8b06f417aba, currentDir=/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app}
+Attempting to read last messages from the daemon log...
+Daemon pid: 1051084
+  log file: /home/admin/.gradle/daemon/9.6.0/daemon-1051084.out.log
+----- Last 20 lines from daemon log file - daemon-1051084.out.log -----
+
+PushToTalkTimelineTest > a reply that arrives before its turn-started is still spoken FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:172
+
+PushToTalkTimelineTest > the call's status follows the turn FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:234
+
+PushToTalkTimelineTest > a failed or cancelled turn says Otto did not answer, and the call carries on FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:121
+
+14 tests completed, 8 failed
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest8190123257099094748.xml:35:9-40:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest8190123257099094748.xml:35 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest8190123257099094748.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest8190123257099094748.xml:0 to replace other declarations but no other declaration present----- End of the daemon log -----
+
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+cockpit resources: rj-20261213-111330-fca2a6: memory-limited (exit 1): 1 process(es) OOM-killed inside the job's 2.0 GiB cgroup (command exit 1)
+exit 1

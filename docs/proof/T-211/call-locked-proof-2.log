@@ -1,0 +1,61 @@
+
+== 2026-12-13T10:01:24Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+Wi-Fi networks connected: 1
+
+== 2026-12-13T10:01:24Z  media volume to 0
+volume is 0
+
+== 2026-12-13T10:01:24Z  install
+Performing Streamed Install
+Success
+    versionName=0.1.0
+
+== 2026-12-13T10:01:41Z  no call running yet
+(no services)
+
+== 2026-12-13T10:01:41Z  start a call with Otto by intent
+Starting service: Intent { act=dev.burooj.cockpitradio.action.START_CALL cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }
+
+== 2026-12-13T10:01:46Z  PROOF: dumpsys activity services while locked
+isKeyguardShowing=true
+  * ServiceRecord{57d68f0 u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: com.android.shell; callingUid: 2000; uidState: NONE; uidBFSL: n/a; BFGS denied: false; intent: Intent { act=dev.burooj.cockpitradio.action.START_CALL xflg=0x4 cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }; code:SYSTEM_UID; tempAllowListReason:<,reasonCode:SYSTEM_ALLOW_LISTED,duration:9223372036854775807,callingUid:-1>; allowWiu:51; targetSdkVersion:37; callerTargetSdkVersion:36; startForegroundCount:0; bindFromPackage:null; isBindService:false]
+    isForeground=true foregroundId=21 types=0x00000002 foregroundNoti=Notification(channel=calls shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE|SILENT color=0x00000000 category=call actions=1 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+    createTime=-5s185ms startingBgTimeout=--
+
+== 2026-12-13T10:01:46Z  holding the call 60s; model download so far
+isKeyguardShowing=true
+  * ServiceRecord{57d68f0 u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+    isForeground=true foregroundId=21 types=0x00000002 foregroundNoti=Notification(channel=calls shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE|SILENT color=0x00000000 category=call actions=1 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+4	./cache/data/user/0/dev.burooj.cockpitradio/no_backup
+7	./cache/data/user/0/dev.burooj.cockpitradio
+11	./cache/data/user/0
+14	./cache/data/user
+18	./cache/data
+21	./cache
+4	./code_cache
+36	./files/models/voices
+322879	./files/models
+322887	./files
+12	./shared_prefs
+72	./databases
+168	./no_backup
+323165	.
+volume is 0
+
+== 2026-12-13T10:02:47Z  end the call
+Starting service: Intent { act=dev.burooj.cockpitradio.action.END_CALL cmp=dev.burooj.cockpitradio/.calling.CallService }
+(no services: call ended)
+
+== 2026-12-13T10:02:51Z  Radio's log
+
+== 2026-12-13T10:02:51Z  no audio stored: Radio's private files
+no audio files
+
+== 2026-12-13T10:02:51Z  phone left locked, screen as it was
+isKeyguardShowing=true
+  mWakefulness=Dozing

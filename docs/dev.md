@@ -97,3 +97,28 @@ plugin/proof/ask-bot.sh /path/to/keyfile otto "reply with just the word ready"
 ```
 
 This sends one message and prints the bot's events until the turn completes. Keep prompts short: these are Burooj's live bots.
+
+## Calls (T-211)
+
+A call is push-to-talk in direct mode: tap **Talk**, speak, tap **Send**. The phone recognises the speech, sends the transcript to the bot as a voice turn (contract: `kind: "voice_turn"`), and speaks the bot's reply. Open one from a conversation's call button.
+
+- **Modules.** `app/call` is the call engine, pure Kotlin with no Android; `./gradlew :call:test` runs its timeline tests (seam 1) on a plain JVM. `app/speech` is soniqo's speech SDK, copied (see `app/speech/UPSTREAM.md`); the app's audio front (`voice/VoiceFront.kt`) and call runtime (`calling/`) sit on both.
+- **Models.** Not in the repository. The first call downloads about 330 MB from Hugging Face into the app's private files, `files/models` (Silero VAD, Parakeet-EOU 120M, Kokoro 82M; licenses in `app/speech/NOTICE`), and the call screen shows the progress. On a metered network it asks first. An interrupted download resumes where it stopped, and ending the call doesn't stop it. Later calls load the models from there. They can also be pushed over ADB instead (`app/speech/UPSTREAM.md`).
+- **No audio is kept.** The microphone runs only while Talk is on; samples pass through memory to the recogniser and are dropped. Only the transcript leaves the phone.
+- **Locked phone.** `CallService` is a foreground service (microphone and media playback) with a silent notification, so a call keeps going with the screen off. Started from the app it holds the microphone; started by intent from a shell it holds media playback only, and the first press of Talk in the app adds the microphone.
+- **Start a call from a shell** (no screen needed):
+
+  ```sh
+  adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService \
+    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto
+  adb shell dumpsys activity services dev.burooj.cockpitradio   # the running call
+  adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService \
+    -a dev.burooj.cockpitradio.action.END_CALL
+  ```
+
+- **The locked-phone proof** runs all of that on bjslab under the phone lock, refusing to run unless the phone is locked and on Wi-Fi:
+
+  ```sh
+  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+    app/proof/call-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
+  ```

@@ -33,6 +33,12 @@ EVENT_TYPES = (
 
 TURN_OUTCOMES = ("success", "failure", "cancelled")
 
+# What a message to a bot is. ``text`` is typed. ``voice_turn`` is one of Burooj's turns in a call,
+# recognised on the phone: it holds the transcript only, never audio, and reaches Hermes Agent as a
+# voice message so spoken-turn plugins and ``auxiliary.voice_chat`` apply.
+MESSAGE_KINDS = ("text", "voice_turn")
+DEFAULT_MESSAGE_KIND = "text"
+
 # The id the default profile is listed under. Hermes Agent's own api_server uses the same handle.
 DEFAULT_PROFILE_BOT_ID = "hermes"
 

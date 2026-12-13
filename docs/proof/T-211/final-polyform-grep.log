@@ -1,0 +1,11 @@
+== grep -rli polyform over the whole repo at 6fb5ff7 (excluding .git)
+./plugin/.testdeps/packaging/licenses/_spdx.py
+./docs/adr/0003-no-noncommercial-code.md
+./docs/research/2026-12-13-scouts.md
+grep exit 0 (1 = nothing found)
+== same grep, docs/ excluded (docs/adr/0003 and docs/research name the license only to forbid it)
+./plugin/.testdeps/packaging/licenses/_spdx.py
+grep exit 0 (1 = nothing found)
+== the one non-docs hit is plugin/.testdeps/, a test-only pip install ignored by plugin/.gitignore (packaging's SPDX license list). Files git tracks that mention PolyForm:
+docs/adr/0003-no-noncommercial-code.md
+docs/research/2026-12-13-scouts.md

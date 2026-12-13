@@ -1,0 +1,149 @@
+cockpit resources: queued as rj-20261213-111451-03bc0f (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-111451-03bc0f.scope: 2.0 GiB, no swap, 3 CPUs, 1800-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-111451-03bc0f
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:processDebugNavigationResources
+> Task :speech:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :speech:compileDebugKotlin
+
+> Task :speech:javaPreCompileDebug
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile
+
+> Task :speech:compileDebugUnitTestKotlin
+e: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/speech/src/test/kotlin/audio/soniqo/speech/ModelResumeTest.kt:47:96 Type checking has run into a recursive problem. Easiest workaround: specify the types of your declarations explicitly.
+
+> Task :speech:compileDebugUnitTestKotlin FAILED
+> Task :speech:javaPreCompileDebugUnitTest
+> Task :speech:compressDebugJavaRes
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :app:compileDebugKotlin
+> Task :app:javaPreCompileDebug
+> Task :app:compileDebugJavaWithJavac
+> Task :speech:writeDebugAarMetadata
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :speech:extractDeepLinksDebug
+
+> Task :speech:processDebugManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+
+> Task :app:processDebugMainManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :speech:mapDebugSourceSetPaths
+> Task :speech:compileDebugLibraryResources
+> Task :app:processDebugResources
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin
+
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugJavaRes
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest6451046855744667999.xml:36:9-41:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest6451046855744667999.xml:36 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest6451046855744667999.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest6451046855744667999.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:generateDebugUnitTestConfig
+
+> Task :app:testDebugUnitTest
+
+CallServiceTest > a stray Talk with no call running leaves no foreground service behind FAILED
+    java.lang.AssertionError at CallServiceTest.kt:26
+
+CallServiceTest > an End call with no call running leaves no foreground service behind FAILED
+    java.lang.AssertionError at CallServiceTest.kt:34
+
+32 tests completed, 2 failed
+
+> Task :app:testDebugUnitTest FAILED
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/build/reports/problems/problems-report.html
+
+FAILURE: Build completed with 2 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':speech:compileDebugUnitTestKotlin' (registered by plugin 'com.android.internal.library').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: TYPECHECKER_HAS_RUN_INTO_RECURSIVE_PROBLEM
+       Kotlin compiler error
+         Type checking has run into a recursive problem. Easiest workaround: specify the types of your declarations explicitly.
+         Location: /mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/speech/src/test/kotlin/audio/soniqo/speech/ModelResumeTest.kt line 47
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':app:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo2/app/app/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 45s
+55 actionable tasks: 55 executed
+cockpit resources: rj-20261213-111451-03bc0f: command-failed (exit 1): command exit 1
+exit 1

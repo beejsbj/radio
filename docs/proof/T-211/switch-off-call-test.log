@@ -1,0 +1,36 @@
+cockpit resources: queued as rj-20261213-095459-414d11 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-095459-414d11.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-095459-414d11
+121:            CallAction.SendVoiceTurn(to, text, clientTurnId),
+== diff
+diff --git a/app/call/src/main/kotlin/dev/burooj/cockpitradio/call/CallEngine.kt b/app/call/src/main/kotlin/dev/burooj/cockpitradio/call/CallEngine.kt
+index 90da454..ab1426b 100644
+--- a/app/call/src/main/kotlin/dev/burooj/cockpitradio/call/CallEngine.kt
++++ b/app/call/src/main/kotlin/dev/burooj/cockpitradio/call/CallEngine.kt
+@@ -118,7 +118,7 @@ class CallEngine(private val callId: String) {
+         sentTurns[clientTurnId] = to
+         return listOf(
+             CallAction.AppendTranscript(TranscriptLine(event.at, Speaker.Burooj, text)),
+-            CallAction.SendVoiceTurn(to, text, clientTurnId),
++            // switched off: CallAction.SendVoiceTurn(to, text, clientTurnId),
+         )
+     }
+ 
+> Task :call:test FAILED
+PushToTalkTimelineTest > pressing talk while Otto speaks stops him and the next turn is sent FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:84
+PushToTalkTimelineTest > one push-to-talk turn reaches Otto as a voice turn and his reply is spoken FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:26
+PushToTalkTimelineTest > speech while the talk control is off never reaches Otto FAILED
+    java.lang.AssertionError at PushToTalkTimelineTest.kt:53
+5 tests completed, 3 failed
+BUILD FAILED in 47s
+== failure messages
+<testcase name="pressing talk while Otto speaks stops him and the next turn is sent"
+message="java.lang.AssertionError: Otto's first reply was cut when Burooj pressed talk expected:&lt;[3000]&gt; but was:&lt;[]&gt;"
+<testcase name="one push-to-talk turn reaches Otto as a voice turn and his reply is spoken"
+message="java.lang.AssertionError: Otto received one voice turn holding the transcript expected:&lt;[(otto, what time is it)]&gt; but was:&lt;[]&gt;"
+<testcase name="speech while the talk control is off never reaches Otto"
+message="java.lang.AssertionError: expected:&lt;[remind me at five]&gt; but was:&lt;[]&gt;"
+<testcase name="ending the call shuts the gate, stops playback and ends"
+<testcase name="a press with nothing said sends nothing"
+cockpit resources: rj-20261213-095459-414d11: completed (exit 0)

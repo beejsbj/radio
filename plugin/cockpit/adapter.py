@@ -161,7 +161,8 @@ class CockpitAdapter(BasePlatformAdapter):
             return await offload(self._read_bots)
         return await asyncio.to_thread(self._read_bots)
 
-    async def send_text(self, bot_id: str, text: str, client_message_id: str) -> dict[str, Any]:
+    async def send_text(self, bot_id: str, text: str, client_message_id: str,
+                        kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:
         bots = {b["id"]: b for b in await self.list_bots()}
         if bot_id not in bots:
             raise UnknownBot(bot_id)
@@ -178,9 +179,12 @@ class CockpitAdapter(BasePlatformAdapter):
         if (source.profile or None) != expected or getattr(source, "profile_route_rejected", False):
             logger.warning("cockpit: bot %s has no profile route for the cockpit platform", bot_id)
             raise BotNotRouted(bot_id)
+        # A voice turn is a voice message holding only its transcript: no media, so the gateway has
+        # nothing to transcribe, and its VOICE type is the marker spoken-style and the
+        # auxiliary.voice_chat route read.
         event = MessageEvent(
             text=text,
-            message_type=MessageType.TEXT,
+            message_type=MessageType.VOICE if kind == "voice_turn" else MessageType.TEXT,
             source=source,
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
@@ -190,6 +194,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "message_id": client_message_id,
             "client_message_id": client_message_id,
             "text": text,
+            "kind": kind,
         })
         await self.handle_message(event)
         return {"client_message_id": client_message_id, "message_id": client_message_id}
@@ -284,6 +289,12 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome": getattr(outcome, "value", str(outcome)),
         })
         self._turn_ids.pop(bot_id, None)
+
+    def _should_auto_tts_for_chat(self, chat_id: str) -> bool:
+        """Never: Radio speaks replies on the phone, in each bot's own voice (spec: Direct mode).
+        Without this, a voice turn on a gateway with ``voice.auto_tts`` set would also make the
+        server synthesize (and pay for) audio nobody hears."""
+        return False
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": str(chat_id), "type": "dm", "chat_id": str(chat_id)}

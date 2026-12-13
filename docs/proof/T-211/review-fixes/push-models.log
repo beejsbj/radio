@@ -1,0 +1,104 @@
+
+== 2026-12-13T11:25:28Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+    versionName=0.1.0
+    lastUpdateTime=2026-12-13 06:25:27
+/dev/block/dm-70 461G 317G  144G  69% /data/user/0
+
+== 2026-12-13T11:25:28Z  Radio's private files before
+total 19
+drwxrwxrwx 5 u0_a434 u0_a434 3452 2026-12-13 06:03 .
+drwx------ 8 u0_a434 u0_a434 3452 2026-12-13 05:01 ..
+drwxrwxrwx 2 u0_a434 u0_a434 3452 2026-12-13 05:54 bench
+drwx------ 3 u0_a434 u0_a434 3452 2026-12-13 05:01 models
+drwx------ 4 u0_a434 u0_a434 3452 2026-12-13 06:03 models-int8-parakeet_eou-onnx-supertonic
+-rw------- 1 u0_a434 u0_a434   24 2026-12-13 05:54 profileInstalled
+322911	files/models
+total 322849
+drwx------ 3 u0_a434 u0_a434      3452 2026-12-13 05:01 .
+drwxrwxrwx 5 u0_a434 u0_a434      3452 2026-12-13 06:03 ..
+-rw------- 1 u0_a434 u0_a434       524 2026-12-13 05:01 config.json
+-rw------- 1 u0_a434 u0_a434      5077 2026-12-13 05:01 dict_es.json
+-rw------- 1 u0_a434 u0_a434     51497 2026-12-13 05:01 dict_fr.json
+-rw------- 1 u0_a434 u0_a434      3983 2026-12-13 05:01 dict_hi.json
+-rw------- 1 u0_a434 u0_a434      3926 2026-12-13 05:01 dict_it.json
+-rw------- 1 u0_a434 u0_a434     37438 2026-12-13 05:01 dict_pt.json
+-rw------- 1 u0_a434 u0_a434   3009642 2026-12-13 05:01 kokoro-e2e-realtime.onnx
+-rw------- 1 u0_a434 u0_a434   3643581 2026-12-13 05:01 kokoro-e2e.onnx
+-rw------- 1 u0_a434 u0_a434 162013184 2026-12-13 05:01 kokoro-e2e.onnx.data
+-rw------- 1 u0_a434 u0_a434        40 2026-12-13 06:10 kokoro-revision.txt
+-rw------- 1 u0_a434 u0_a434        58 2026-12-13 06:10 model-set.txt
+-rw------- 1 u0_a434 u0_a434  15757826 2026-12-13 05:01 parakeet-eou-decoder.onnx
+-rw------- 1 u0_a434 u0_a434 131741896 2026-12-13 05:01 parakeet-eou-encoder.onnx
+-rw------- 1 u0_a434 u0_a434   5589132 2026-12-13 05:01 parakeet-eou-joint.onnx
+-rw------- 1 u0_a434 u0_a434         4 2026-12-13 06:10 precision.txt
+-rw------- 1 u0_a434 u0_a434   2243022 2026-12-13 05:01 silero-vad.onnx
+-rw------- 1 u0_a434 u0_a434   3000469 2026-12-13 05:01 us_gold.json
+-rw------- 1 u0_a434 u0_a434   3099517 2026-12-13 05:01 us_silver.json
+-rw------- 1 u0_a434 u0_a434         1 2026-12-13 06:10 version.txt
+-rw------- 1 u0_a434 u0_a434     17437 2026-12-13 05:01 vocab.json
+-rw------- 1 u0_a434 u0_a434      1822 2026-12-13 05:01 vocab_index.json
+drwx------ 2 u0_a434 u0_a434      3452 2026-12-13 05:54 voices
+
+== 2026-12-13T11:25:28Z  stage the models in /data/local/tmp/radio-models
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/models/: 29 files pushed, 0 skipped. 62.6 MB/s (330228268 bytes in 5.029s)
+
+== 2026-12-13T11:25:33Z  copy into Radio's private files and swap in (the app is stopped first; it is not running a call)
+
+== 2026-12-13T11:25:35Z  verify: every file and size against bjslab's copy
+all 29 files match
+322879	files/models
+6
+v6|precision=INT8|stt=PARAKEET_EOU|backend=ONNX|tts=KOKORO
+b561586381f1b212a8d6bd2a46483e04f54f4ebf
+files/models:
+total 322849
+drwxrwxrwx 3 u0_a434 u0_a434      3452 2026-12-13 06:25 .
+drwxrwxrwx 5 u0_a434 u0_a434      3452 2026-12-13 06:25 ..
+-rw-rw-rw- 1 u0_a434 u0_a434       524 2026-12-13 06:25 config.json
+-rw-rw-rw- 1 u0_a434 u0_a434      5077 2026-12-13 06:25 dict_es.json
+-rw-rw-rw- 1 u0_a434 u0_a434     51497 2026-12-13 06:25 dict_fr.json
+-rw-rw-rw- 1 u0_a434 u0_a434      3983 2026-12-13 06:25 dict_hi.json
+-rw-rw-rw- 1 u0_a434 u0_a434      3926 2026-12-13 06:25 dict_it.json
+-rw-rw-rw- 1 u0_a434 u0_a434     37438 2026-12-13 06:25 dict_pt.json
+-rw-rw-rw- 1 u0_a434 u0_a434   3009642 2026-12-13 06:25 kokoro-e2e-realtime.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434   3643581 2026-12-13 06:25 kokoro-e2e.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434 162013184 2026-12-13 06:25 kokoro-e2e.onnx.data
+-rw-rw-rw- 1 u0_a434 u0_a434        40 2026-12-13 06:25 kokoro-revision.txt
+-rw-rw-rw- 1 u0_a434 u0_a434        58 2026-12-13 06:25 model-set.txt
+-rw-rw-rw- 1 u0_a434 u0_a434  15757826 2026-12-13 06:25 parakeet-eou-decoder.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434 131741896 2026-12-13 06:25 parakeet-eou-encoder.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434   5589132 2026-12-13 06:25 parakeet-eou-joint.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434         4 2026-12-13 06:25 precision.txt
+-rw-rw-rw- 1 u0_a434 u0_a434   2243022 2026-12-13 06:25 silero-vad.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434   3000469 2026-12-13 06:25 us_gold.json
+-rw-rw-rw- 1 u0_a434 u0_a434   3099517 2026-12-13 06:25 us_silver.json
+-rw-rw-rw- 1 u0_a434 u0_a434         1 2026-12-13 06:25 version.txt
+-rw-rw-rw- 1 u0_a434 u0_a434     17437 2026-12-13 06:25 vocab.json
+-rw-rw-rw- 1 u0_a434 u0_a434      1822 2026-12-13 06:25 vocab_index.json
+drwxrwxr-x 2 u0_a434 u0_a434      3452 2026-12-13 06:25 voices
+
+files/models/voices:
+total 38
+drwxrwxr-x 2 u0_a434 u0_a434 3452 2026-12-13 06:25 .
+drwxrwxrwx 3 u0_a434 u0_a434 3452 2026-12-13 06:25 ..
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 af_heart.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 ef_dora.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 ff_siwis.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 hf_alpha.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 if_sara.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 jf_alpha.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 pf_dora.bin
+-rw-rw-rw- 1 u0_a434 u0_a434 1024 2026-12-13 06:25 zf_xiaobei.bin
+
+== 2026-12-13T11:25:36Z  remove the staging copy
+ls: /data/local/tmp/radio-models: No such file or directory
+
+== 2026-12-13T11:25:36Z  phone left locked, screen as it was
+isKeyguardShowing=true
+  mWakefulness=Dozing
+exit 0
+
+[exited with code 0]

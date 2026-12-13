@@ -36,6 +36,8 @@ class RadioViewModelTest {
         override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt =
             if (botId == "rose") throw BackendException.Unreachable(IOException("no route to host"))
             else SendReceipt(botId, clientMessageId, clientMessageId)
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+            SendReceipt(botId, clientMessageId, clientMessageId)
 
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = flow {
             open += botId

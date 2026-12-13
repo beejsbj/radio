@@ -76,6 +76,20 @@ class HermesBackendTest {
         assertEquals("""{"text":"say hi in five words","client_message_id":"c1"}""", request.body!!.utf8())
     }
 
+    @Test fun `sends a call turn as a voice turn holding only its transcript`() = runTest {
+        respond(202, Fixtures.read("voice-turn-accepted.json"))
+
+        val receipt = backend.sendVoiceTurn("otto", "what time is it", "v1")
+
+        assertEquals(SendReceipt("otto", "v1", "v1"), receipt)
+        val request = server.takeRequest()
+        assertEquals("/cockpit/v0/bots/otto/messages", request.url.encodedPath)
+        assertEquals(
+            """{"text":"what time is it","client_message_id":"v1","kind":"voice_turn"}""",
+            request.body!!.utf8(),
+        )
+    }
+
     @Test fun `reads the recorded stream into conversation events`() = runTest {
         respond(200, Fixtures.read("stream-otto-reply.sse"), "text/event-stream")
 

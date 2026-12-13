@@ -1,0 +1,24 @@
+# soniqo speech-android, copied
+
+- **Source:** https://github.com/soniqo/speech-android, tag `v0.0.29`, commit `63a49400d825070b6e26ba4bd4b5e13aba98e407` (2026-12-04).
+- **License:** Apache-2.0 (`LICENSE` here). Attribution and bundled components: `NOTICE`.
+- **Copied:** `sdk/src/main` (Kotlin SDK, manifest, JNI bridge source) and `sdk/consumer-rules.pro`, unchanged. The copy is commit `9992b38` on this branch. Not copied: the demo apps, the SDK's tests, and the `speech-core` submodule (`cc2a5a438ea1fbc2cbd14164eed635d6a3835b74`).
+- **Changed here:** one divergence in `src/`, below. `build.gradle.kts` and `src/test` are ours.
+
+## Divergence from upstream
+
+`ModelManager.ensureModels` (and `plannedModelBytes`, which mirrors it) uses the `hadMarkers` guard that upstream's own `ensureLlmModels` and `ensureResumableSet` already use, and writes its markers (`version.txt`, `model-set.txt`, `precision.txt`, `kokoro-revision.txt`) before downloading instead of after. Upstream wrote them only once the whole set had arrived, so a first download cut short left no markers, and the next call wiped the finished files and the `.tmp` partials and fetched everything again from byte 0. Now an interrupted download resumes by Range. `src/test/kotlin/audio/soniqo/speech/ModelResumeTest.kt` covers it. Carry this change forward on every update until upstream makes it; each changed spot is marked "Cockpit Radio change".
+
+## How it builds
+
+The Kotlin layer compiles from this copy. The native libraries (`libspeech_android.so`, `libonnxruntime.so`, `libLiteRt.so`, `libc++_shared.so`, arm64-v8a only) come from soniqo's published `audio.soniqo:speech:0.0.29` AAR, the build of the same tag. The `extractSoniqoNative` task checks the AAR's SHA-256 before unpacking it. `src/main/cpp` is kept for reference and is not compiled.
+
+To build the native code from source instead: add `speech-core` at the commit above, run soniqo's `setup.sh` (ONNX Runtime 1.27.0, LiteRT 2.4.1), install NDK `29.0.14206865` and CMake `4.1.2`, and restore upstream's `externalNativeBuild` block. That needs more memory than bjslab's 2 GiB job slot; use Daytona.
+
+## Models
+
+Downloaded on the phone at the first call by `ModelManager.ensureModels` into the app's private files (`files/models`), about 330 MB: Silero VAD v5, Parakeet-EOU 120M INT8, and Kokoro 82M with its dictionaries and eight voices. The call screen asks before downloading on a metered network. Nothing is committed. To pre-load them without the phone's own download, push a filled `models` directory with `adb push` and `run-as`; `docs/proof/T-211/review-fixes/models-pushed.md` records how it was done for Burooj's phone and how to remove it. Licenses are in `NOTICE`.
+
+## Updating
+
+Copy the new tag's `sdk/src/main` over `src/main`, bump `soniqoSpeech` in `gradle/libs.versions.toml`, and update the SHA-256 in `build.gradle.kts`, this file and `NOTICE`.

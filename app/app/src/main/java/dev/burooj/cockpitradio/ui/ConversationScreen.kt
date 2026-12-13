@@ -49,7 +49,7 @@ import dev.burooj.cockpitradio.conversation.Transcript
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConversationScreen(model: RadioViewModel, botId: String, onBack: () -> Unit) {
+fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Unit, onBack: () -> Unit) {
     val bots by model.bots.collectAsStateWithLifecycle()
     val transcripts by model.transcripts.collectAsStateWithLifecycle()
     val streams by model.streams.collectAsStateWithLifecycle()
@@ -88,6 +88,11 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onBack: () -> Unit)
                                 Text(status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { onCall(bot) }) {
+                        Icon(painterResource(R.drawable.ic_call), contentDescription = "Call ${bot.name}")
                     }
                 },
             )

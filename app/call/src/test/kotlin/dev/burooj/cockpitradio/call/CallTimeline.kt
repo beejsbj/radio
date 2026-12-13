@@ -1,0 +1,241 @@
+package dev.burooj.cockpitradio.call
+
+import java.util.PriorityQueue
+
+/**
+ * Seam 1 of the spec's Testing Decisions: a scripted call, played through the real [CallEngine].
+ *
+ * A test scripts the world around the engine (what Burooj says and when, how each bot answers,
+ * what the judge says, how long speech takes to play) and the moments Burooj acts. [run] plays
+ * the timeline in time order: each event goes into the engine, and each action the engine emits
+ * is acted on by the scripted world, which may schedule further events. No audio hardware, no
+ * network, no clock.
+ *
+ * Tests check what Burooj or a bot could observe: [backend]'s received turns, [speaker]'s spoken
+ * lines, the [transcript]. Later voice tickets extend the scripted world (keywords, the own-voice
+ * check, live voice) rather than replace it.
+ */
+class CallTimeline(val engine: CallEngine) {
+    /** Every action the engine emitted, with the time it emitted it. */
+    val actions = mutableListOf<Timed<CallAction>>()
+
+    /** Every event the engine was given. */
+    val events = mutableListOf<CallEvent>()
+
+    val burooj = ScriptedBurooj()
+    val backend = ScriptedBackend()
+    val speaker = ScriptedSpeaker()
+    val judge = ScriptedJudge()
+
+    val transcript: List<TranscriptLine>
+        get() = actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }
+
+    private var order = 0L
+    private val queue = PriorityQueue<Pending>(compareBy<Pending>({ it.at }, { it.order }))
+
+    private data class Pending(val at: Long, val order: Long, val make: (Long) -> CallEvent)
+
+    /** Schedule an event at [ms]; [make] receives the time. */
+    fun at(ms: Long, make: (Long) -> CallEvent) {
+        queue += Pending(ms, order++, make)
+    }
+
+    /** A [CallEvent.Tick] every [everyMs] up to [untilMs], as the app's runtime sends them. */
+    fun ticks(everyMs: Long = 1_000, untilMs: Long = 120_000) {
+        var t = everyMs
+        while (t <= untilMs) {
+            at(t) { CallEvent.Tick(it) }
+            t += everyMs
+        }
+    }
+
+    /** Play the timeline until nothing is left or [untilMs] passes. */
+    fun run(untilMs: Long = 120_000): CallTimeline {
+        while (queue.isNotEmpty() && queue.peek().at <= untilMs) {
+            val next = queue.poll()
+            val event = next.make(next.at)
+            events += event
+            for (action in engine.handle(event)) {
+                actions += Timed(next.at, action)
+                react(next.at, action)
+            }
+        }
+        return this
+    }
+
+    private fun react(now: Long, action: CallAction) {
+        when (action) {
+            CallAction.OpenGate -> burooj.gateOpened(now)
+            CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
+            is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
+                .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
+                .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
+            CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
+            is CallAction.AskJudge -> {
+                val answer = judge.answerNow(action.question)
+                at(now + judge.latencyMs) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
+            }
+            else -> Unit
+        }
+    }
+}
+
+data class Timed<T>(val at: Long, val value: T)
+
+/**
+ * What the microphone would hear, and what the audio front makes of it. On [CallAction.CloseGate]
+ * the audio front transcribes what was said while the gate was open and then signals the end of
+ * the turn, both [sttMs] later.
+ *
+ * [leakMs] models a front that also hears speech from before the gate opened (a recogniser that
+ * kept running, or a long pre-speech ring): it reports what was said up to that long before the
+ * press, with the times it was really spoken. The engine's window rule must keep it out.
+ * [losesEndOfTurn] models a front that fails before signalling the end of the turn.
+ */
+class ScriptedBurooj(var sttMs: Long = 250, var leakMs: Long = 0, var losesEndOfTurn: Boolean = false) {
+    private data class Utterance(val text: String, val fromMs: Long, val toMs: Long)
+
+    private val utterances = mutableListOf<Utterance>()
+    private var openedAt: Long? = null
+
+    fun says(text: String, fromMs: Long, toMs: Long) {
+        utterances += Utterance(text, fromMs, toMs)
+    }
+
+    internal fun gateOpened(now: Long) {
+        openedAt = now
+    }
+
+    internal fun gateClosed(now: Long): List<Pair<Long, (Long) -> CallEvent>> {
+        val opened = openedAt ?: return emptyList()
+        openedAt = null
+        val heard = utterances.filter { it.toMs > opened - leakMs && it.fromMs < now }
+        val ready = now + sttMs
+        val segments = heard.map { u ->
+            val from = if (leakMs > 0) u.fromMs else maxOf(u.fromMs, opened)
+            ready to { t: Long -> CallEvent.SpeechSegment(t, from, minOf(u.toMs, now), u.text) }
+        }
+        return if (losesEndOfTurn) segments else segments + (ready to { t: Long -> CallEvent.EndOfTurn(t) })
+    }
+}
+
+enum class TurnKind { Voice, HandOff }
+
+/** A turn a bot received, as the backend saw it. */
+data class ReceivedTurn(val at: Long, val botId: String, val text: String, val kind: TurnKind)
+
+/** How each bot answers, and what each bot received. */
+class ScriptedBackend {
+    private sealed interface Answer {
+        /** The turn ends with [text]; with [messageFirst] its message arrives before TurnStarted. */
+        data class Reply(val text: String, val afterMs: Long, val messageFirst: Boolean) : Answer
+        /** The turn ends with [outcome] and no message. */
+        data class Fails(val outcome: String, val afterMs: Long) : Answer
+        /** The backend never answers. */
+        data object Silent : Answer
+        /** The send itself fails, as the app's runtime reports it: the turn completes as a failure. */
+        data object Refuses : Answer
+    }
+
+    private val answers = mutableMapOf<String, ArrayDeque<Answer>>()
+    private var turns = 0
+
+    val received = mutableListOf<ReceivedTurn>()
+
+    /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
+    fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {
+        queue(botId) += Answer.Reply(text, afterMs, messageFirst)
+    }
+
+    /** [botId]'s next turn ends with [outcome] (`failure` or `cancelled`) and says nothing. */
+    fun fails(botId: String, outcome: String = "failure", afterMs: Long = 900) {
+        queue(botId) += Answer.Fails(outcome, afterMs)
+    }
+
+    /** [botId]'s next turn is never answered: no event ever comes back. */
+    fun ignores(botId: String) {
+        queue(botId) += Answer.Silent
+    }
+
+    /** Sending [botId]'s next turn fails (the backend is unreachable). */
+    fun refuses(botId: String) {
+        queue(botId) += Answer.Refuses
+    }
+
+    private fun queue(botId: String) = answers.getOrPut(botId) { ArrayDeque() }
+
+    internal fun receive(now: Long, botId: String, text: String, clientTurnId: String, kind: TurnKind): List<Pair<Long, RunEvent>> {
+        val answer = queue(botId).removeFirstOrNull() ?: Answer.Silent
+        if (answer == Answer.Refuses) return listOf(now to RunEvent.TurnCompleted(botId, null, clientTurnId, "failure"))
+        received += ReceivedTurn(now, botId, text, kind)
+        val turnId = "t_${++turns}"
+        val messageId = "m_$turns"
+        val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
+        return when (answer) {
+            is Answer.Reply -> {
+                val half = RunEvent.BotMessage(botId, turnId, messageId, answer.text.take(answer.text.length / 2), complete = false)
+                val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true)
+                val ordered = if (answer.messageFirst) {
+                    // The stream delivered the message ahead of TurnStarted.
+                    listOf(now + 40 to half, now + 60 to whole, now + answer.afterMs to started.second)
+                } else {
+                    listOf(started, now + answer.afterMs / 2 to half, now + answer.afterMs to whole)
+                }
+                ordered + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success"))
+            }
+            is Answer.Fails -> listOf(started, now + answer.afterMs to RunEvent.TurnCompleted(botId, turnId, null, answer.outcome))
+            Answer.Silent, Answer.Refuses -> emptyList()
+        }
+    }
+}
+
+/** A line Burooj heard, and when it started playing. */
+data class SpokenLine(val at: Long, val text: String, val voice: String)
+
+/** Playback: speech starts [firstAudioMs] after it is asked for and lasts [msPerChar] a character. */
+class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
+    val spoken = mutableListOf<SpokenLine>()
+    private var playing: String? = null
+    private var playingUntil = 0L
+
+    internal fun speak(now: Long, action: CallAction.Speak): List<Pair<Long, (Long) -> CallEvent>> {
+        val start = now + firstAudioMs
+        spoken += SpokenLine(start, action.text, action.voice)
+        playing = action.utteranceId
+        playingUntil = start + action.text.length * msPerChar
+        val id = action.utteranceId
+        return listOf(
+            start to { t: Long -> CallEvent.Playback(t, id, PlaybackState.Started) },
+            playingUntil to { t: Long ->
+                if (playing == id) playing = null
+                CallEvent.Playback(t, id, PlaybackState.Finished)
+            },
+        )
+    }
+
+    internal fun stop(now: Long): ((Long) -> CallEvent)? {
+        val id = playing?.takeIf { now < playingUntil } ?: return null
+        playing = null
+        return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped) }
+    }
+}
+
+/** The judge's scripted answers, by question type. Unscripted questions fail the test. */
+class ScriptedJudge(var latencyMs: Long = 400) : Judge {
+    private val answers = mutableMapOf<Class<out JudgeQuestion>, JudgeAnswer>()
+    val asked = mutableListOf<JudgeQuestion>()
+
+    fun <Q : JudgeQuestion> answers(question: Class<Q>, answer: JudgeAnswer) {
+        answers[question] = answer
+    }
+
+    override suspend fun answer(question: JudgeQuestion): JudgeAnswer = answerNow(question)
+
+    /** The harness plays the timeline without coroutines, so it asks synchronously. */
+    internal fun answerNow(question: JudgeQuestion): JudgeAnswer {
+        asked += question
+        return answers[question.javaClass] ?: error("The judge was asked $question, which the test did not script")
+    }
+}

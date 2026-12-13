@@ -1,0 +1,16 @@
+$ git grep -il polyform 109c504
+HEAD:docs/adr/0003-no-noncommercial-code.md
+HEAD:docs/design/2026-12-13-directions/README.md
+HEAD:docs/proof/T-211/final-polyform-grep.log
+HEAD:docs/research/2026-12-13-scouts.md
+HEAD:docs/research/2026-12-13-voicefocus-approach.md
+$ git grep -il -e openbot -e vox -- app plugin (source only)
+HEAD:app/app/src/main/java/dev/burooj/cockpitradio/MainActivity.kt
+app/speech/LICENSE
+app/speech/NOTICE
+
+Reading: every PolyForm hit is documentation that records the licence boundary (ADR 0003, the
+scouting and design notes from main, and T-211's earlier grep log). No source file mentions it.
+The one "openbot" hit in source is MainActivity's variable `openBot` (the open bot's id), not a
+reference to the OpenBot project. soniqo's LICENSE (Apache-2.0) and NOTICE are present.
+Result: passed.

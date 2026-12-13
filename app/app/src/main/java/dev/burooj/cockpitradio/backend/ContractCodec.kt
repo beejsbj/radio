@@ -42,12 +42,17 @@ object ContractCodec {
         )
     }
 
-    fun encodeSend(text: String, clientMessageId: String): String =
+    /** Message kinds a send can carry. [VOICE_TURN] holds a call turn's transcript. */
+    const val TEXT = "text"
+    const val VOICE_TURN = "voice_turn"
+
+    fun encodeSend(text: String, clientMessageId: String, kind: String = TEXT): String =
         JsonObject(
-            mapOf(
-                "text" to JsonPrimitive(text),
-                "client_message_id" to JsonPrimitive(clientMessageId),
-            ),
+            buildMap {
+                put("text", JsonPrimitive(text))
+                put("client_message_id", JsonPrimitive(clientMessageId))
+                if (kind != TEXT) put("kind", JsonPrimitive(kind))
+            },
         ).toString()
 
     /** The error code of an error body, or null. */

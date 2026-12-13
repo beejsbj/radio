@@ -4,6 +4,7 @@ the app's tests load."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -277,3 +278,101 @@ def test_an_edit_that_rewrites_earlier_text_has_no_delta(adapter):
     last_delta = [e for e in events if e["type"] == "message.delta"][-1]
     assert last_delta["data"] == {**last_delta["data"], "text": "Done.", "delta": None}
     assert events[-1]["type"] == "message.completed"
+
+
+# Voice turns (T-211) --------------------------------------------------------------------------
+
+SPOKEN_STYLE_DIR = Path(os.environ.get("SPOKEN_STYLE_DIR")
+                        or Path.home() / ".hermes" / "profiles" / "otto" / "plugins" / "spoken-style")
+requires_spoken_style = pytest.mark.skipif(
+    not (SPOKEN_STYLE_DIR / "__init__.py").exists(),
+    reason=f"Otto's spoken-style plugin is not at {SPOKEN_STYLE_DIR} (set SPOKEN_STYLE_DIR)")
+
+
+def _post_turns(adapter, turns):
+    """POST each (text, client_message_id, kind) to Otto; return the stream's message.user events."""
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+            stream = await client.get("/cockpit/v0/bots/otto/events", headers=headers)
+            for text, cid, kind in turns:
+                body = {"text": text, "client_message_id": cid}
+                if kind is not None:
+                    body["kind"] = kind
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers, json=body)
+                assert resp.status == 202, await resp.text()
+            events, _raw = await read_events(stream, 9 * len(turns))
+            return [e for e in events if e["type"] == "message.user"]
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+def test_a_voice_turn_reaches_hermes_as_a_voice_message_holding_only_its_transcript(adapter):
+    from gateway.platforms.event import MessageType
+
+    echoed = _post_turns(adapter, [("what time is it", "v1", "voice_turn")])
+
+    event = adapter.received[-1]
+    assert event.message_type == MessageType.VOICE
+    assert event.text == "what time is it"
+    assert event.media_urls == [] and event.media_types == []  # no audio travels, ever
+    assert (event.source.chat_id, event.source.profile, event.message_id) == ("otto", "otto", "v1")
+    assert [(e["data"]["text"], e["data"]["kind"]) for e in echoed] == [("what time is it", "voice_turn")]
+
+
+def test_typed_text_still_arrives_as_text(adapter):
+    from gateway.platforms.event import MessageType
+
+    _post_turns(adapter, [("hello", "c1", None)])
+    assert adapter.received[-1].message_type == MessageType.TEXT
+
+
+@pytest.fixture
+def spoken_style(test_home):
+    """Otto's spoken-style plugin, loaded through Hermes Agent's own plugin discovery next to cockpit."""
+    from hermes_cli.plugins import discover_plugins
+    link = test_home / "plugins" / "spoken-style"
+    if not link.exists():
+        link.symlink_to(SPOKEN_STYLE_DIR, target_is_directory=True)
+    (test_home / "config.yaml").write_text("plugins:\n  enabled:\n    - cockpit\n    - spoken-style\n")
+    discover_plugins(force=True)
+    return link
+
+
+def _pre_llm_call_contexts(event) -> list[str]:
+    """What Hermes Agent's pre_llm_call hooks add for a turn running ``event``, bound the way the
+    gateway binds a turn (``set_session_vars(turn_event=…)``)."""
+    from gateway.session_context import clear_session_vars, set_session_vars
+    from hermes_cli.plugins import invoke_hook
+    tokens = set_session_vars(platform="cockpit", chat_id=event.source.chat_id, user_id="burooj",
+                              turn_event=event)
+    try:
+        results = invoke_hook("pre_llm_call", platform="cockpit", sender_id="burooj")
+    finally:
+        clear_session_vars(tokens)
+    return [r["context"] for r in results if isinstance(r, dict) and r.get("context")]
+
+
+@requires_spoken_style
+def test_ottos_spoken_style_hook_fires_for_a_voice_turn_and_not_for_typing(adapter, spoken_style):
+    _post_turns(adapter, [("what time is it", "v1", "voice_turn"), ("what time is it", "c1", "text")])
+    voice, typed = adapter.received[-2:]
+
+    voice_notes = _pre_llm_call_contexts(voice)
+    typed_notes = _pre_llm_call_contexts(typed)
+
+    assert any("spoken aloud" in note for note in voice_notes), voice_notes
+    assert not any("spoken aloud" in note for note in typed_notes), typed_notes
+
+
+def test_the_server_never_speaks_radios_replies(adapter):
+    """Radio speaks replies on the phone; the gateway's own auto-TTS must stay off even when
+    voice.auto_tts is on, or a voice turn would also buy audio nobody hears."""
+    adapter._auto_tts_default = True
+    assert adapter._should_auto_tts_for_chat("otto") is False

@@ -15,12 +15,19 @@ class FakeBackend(
     private val epoch: String = "fixture",
 ) : Backend {
     val sent = mutableListOf<Triple<String, String, String>>()
+    val voiceTurns = mutableListOf<Triple<String, String, String>>()
 
     override suspend fun listBots(): List<Bot> = ContractCodec.decodeBots(botsJson)
 
     override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt {
         if (listBots().none { it.id == botId }) throw BackendException.UnknownBot(botId)
         sent += Triple(botId, text, clientMessageId)
+        return SendReceipt(botId, clientMessageId, clientMessageId)
+    }
+
+    override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+        if (listBots().none { it.id == botId }) throw BackendException.UnknownBot(botId)
+        voiceTurns += Triple(botId, transcript, clientMessageId)
         return SendReceipt(botId, clientMessageId, clientMessageId)
     }
 

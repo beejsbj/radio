@@ -16,11 +16,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.HermesBackend
+import dev.burooj.cockpitradio.calling.CallService
+import dev.burooj.cockpitradio.calling.Calls
+import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.ui.BotListScreen
+import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
 import dev.burooj.cockpitradio.ui.RadioTheme
 import kotlinx.coroutines.Dispatchers
@@ -60,11 +67,26 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
     }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
     val botId = openBot
-    if (botId == null) {
+    val context = LocalContext.current
+    // A running call takes the whole screen until it ends.
+    val call by Calls.current.collectAsStateWithLifecycle()
+    val running = call
+    if (running != null) {
+        val callBotId = running.state.value.botId
+        val bots by model.bots.collectAsStateWithLifecycle()
+        val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callBotId }
+            ?: Bot(callBotId, running.state.value.botName, null, null, null, false)
+        CallScreen(running, bot)
+    } else if (botId == null) {
         BotListScreen(model = model, hasKey = hasKey, onOpen = { openBot = it })
     } else {
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).
         BackHandler { openBot = null }
-        ConversationScreen(model = model, botId = botId, onBack = { openBot = null })
+        ConversationScreen(
+            model = model,
+            botId = botId,
+            onCall = { bot -> CallService.start(context.applicationContext, bot.id, bot.name) },
+            onBack = { openBot = null },
+        )
     }
 }

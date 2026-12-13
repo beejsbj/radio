@@ -1,0 +1,19 @@
+cockpit resources: queued as rj-20261213-112801-b6aab2 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-112801-b6aab2.scope: 2.0 GiB, no swap, 3 CPUs, 1800-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-112801-b6aab2
+baseline: exit 0: 14 tests, all passed
+break: the engine never sends the voice turn (stub out SendVoiceTurn): exit 1: 14 tests completed, 10 failed
+  failed: a failed or cancelled turn says Otto did not answer, and the call carries on; a reply that arrives before its turn-started is still spoken; a turn whose send fails says Otto did not answer; ending the call while Otto speaks stops him; if the audio front never signals the end of the turn, what was heard is still sent; one push-to-talk turn reaches Otto as a voice turn and his reply is spoken; pressing talk while Otto speaks stops him and the next turn is sent; pressing talk while the last turn is still being recognised does not lose it; speech while the talk control is off never reaches Otto; the call's status follows the turn
+  expected red: yes
+break: the engine accepts every segment (val inWindow = true; the review's mutation): exit 1: 14 tests completed, 1 failed
+  failed: speech while the talk control is off never reaches Otto
+  expected red: yes
+break: a press while the last turn is being recognised reopens the window: exit 1: 14 tests completed, 1 failed
+  failed: pressing talk while the last turn is still being recognised does not lose it
+  expected red: yes
+break: a failed or cancelled turn ends silently instead of in NoAnswer: exit 1: 14 tests completed, 2 failed
+  failed: a failed or cancelled turn says Otto did not answer, and the call carries on; a turn whose send fails says Otto did not answer
+  expected red: yes
+restored: exit 0: 14 tests, all passed
+switch-off check: passed
+cockpit resources: rj-20261213-112801-b6aab2: completed (exit 0)
+exit 0

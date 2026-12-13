@@ -2,5 +2,6 @@
   "accepted": true,
   "bot": "otto",
   "client_message_id": "c1",
+  "kind": "text",
   "message_id": "c1"
 }

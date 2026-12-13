@@ -1,0 +1,81 @@
+package dev.burooj.cockpitradio.call
+
+/**
+ * Everything the call engine asks the rest of the app to do (spec: Call engine). The engine only
+ * decides; adapters act: the audio front, the speaker, the backend client, the live-voice client,
+ * the judge client and the transcript.
+ *
+ * Rules emit the push-to-talk subset today (T-211); the rest are named so later tickets add rules,
+ * not types.
+ */
+sealed interface CallAction {
+    /** Let Burooj's speech through to the call, or stop letting it through. With push-to-talk the
+     *  gate is open exactly while the talk control is on; nothing is transcribed while it is shut. */
+    data object OpenGate : CallAction
+    data object CloseGate : CallAction
+
+    /** Talk to another bot from now on (T-215). */
+    data class SwitchBot(val bot: CallBot) : CallAction
+
+    /** Change between live and direct mode, between turns (T-225). */
+    data class SwitchMode(val mode: CallMode) : CallAction
+
+    /**
+     * Direct mode: send Burooj's turn to [bot] as a voice turn. It reaches Hermes Agent as a voice
+     * message holding only the transcript. [clientTurnId] comes back on the bot's run events.
+     */
+    data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
+
+    /** Live mode: the app passes a job to [bot], because the judge heard an ask or a change
+     *  (ADR 0002; T-226). */
+    data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
+
+    /** Live mode: give the live voice Burooj's turn, or context it may speak or must keep silent
+     *  (T-225, T-226). */
+    data class SendToLiveVoice(val text: String) : CallAction
+    data class PassContextToLiveVoice(val text: String, val spoken: Boolean) : CallAction
+
+    /** Say [text] aloud in [voice]. Playback reports back with [utteranceId]. */
+    data class Speak(val utteranceId: String, val text: String, val voice: String) : CallAction
+
+    /**
+     * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing
+     * to say, could not be sent, was lost to a backend restart, or went unanswered too long. The
+     * call carries on; Burooj can ask again. T-219 gives this a cue in Hermes's voice.
+     */
+    data class NoAnswer(val bot: CallBot, val clientTurnId: String) : CallAction
+
+    /** Play a pre-recorded cue in Hermes's voice (T-219). */
+    data class PlayCue(val cue: Cue) : CallAction
+
+    /** Lower, restore or cut what is playing (T-217). Push-to-talk stops it. */
+    data object DuckPlayback : CallAction
+    data object ResumePlayback : CallAction
+    data object StopPlayback : CallAction
+
+    /** Answer a bot's approval request or question (T-218). */
+    data class AnswerApproval(val botId: String, val requestId: String, val approved: Boolean) : CallAction
+    data class AnswerQuestion(val botId: String, val requestId: String, val text: String) : CallAction
+
+    /** Put the judge a closed question; its answer comes back as [CallEvent.JudgeAnswered]
+     *  (T-215). */
+    data class AskJudge(val questionId: String, val question: JudgeQuestion) : CallAction
+
+    /** Add a line to the call's transcript. Transcripts and timings are all a call keeps; never
+     *  audio. */
+    data class AppendTranscript(val line: TranscriptLine) : CallAction
+
+    data class EndCall(val reason: EndReason) : CallAction
+}
+
+data class TranscriptLine(val at: Long, val speaker: Speaker, val text: String)
+
+sealed interface Speaker {
+    data object Burooj : Speaker
+    data class Bot(val botId: String) : Speaker
+    data object Hermes : Speaker
+}
+
+enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect }
+
+enum class EndReason { Burooj, Idle }

@@ -56,6 +56,8 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(project(":call"))
+    implementation(project(":speech"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

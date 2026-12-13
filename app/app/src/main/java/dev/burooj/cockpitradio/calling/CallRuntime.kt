@@ -1,0 +1,256 @@
+package dev.burooj.cockpitradio.calling
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.RunEvent
+import dev.burooj.cockpitradio.call.TranscriptLine
+import dev.burooj.cockpitradio.voice.VoiceFront
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/** What the call screen shows. */
+data class CallUiState(
+    val botId: String,
+    val botName: String,
+    val mode: CallMode = CallMode.Direct,
+    val phase: CallPhase = CallPhase.Preparing(0),
+    val gateOpen: Boolean = false,
+    val lines: List<TranscriptLine> = emptyList(),
+    val problem: String? = null,
+)
+
+sealed interface CallPhase {
+    /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
+    data class Preparing(val percent: Int) : CallPhase
+    /** The models must download on a metered network: about [megabytes] MB. Waits for a tap. */
+    data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean) : CallPhase
+    /** The voice is ready but the bot's stream hasn't opened yet. */
+    data object Connecting : CallPhase
+    data object Ready : CallPhase
+    data object Listening : CallPhase
+    data object Recognising : CallPhase
+    data object Waiting : CallPhase
+    data object Speaking : CallPhase
+    /** The bot didn't answer the last turn (CallAction.NoAnswer); Burooj can ask again. */
+    data object NoAnswer : CallPhase
+    data object Ended : CallPhase
+}
+
+/**
+ * One call, running: the [CallEngine] wired to its adapters. Events from the screen, the audio
+ * front and the bot's stream are stamped with the call's elapsed time and fed to the engine one at
+ * a time on one serial queue; the engine's actions go to the audio front, the backend and the
+ * screen. The screen's phase is derived from [CallEngine.status] after every event, so it can't
+ * drift from what the engine believes.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CallRuntime(
+    context: Context,
+    private val backend: Backend,
+    private val bot: CallBot,
+    private val onEnded: () -> Unit,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serial = Dispatchers.Default.limitedParallelism(1)
+    private val startedAt = SystemClock.elapsedRealtime()
+    private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
+
+    private val engine = CallEngine("c_" + UUID.randomUUID().toString().replace("-", "").take(12))
+
+    private val _state = MutableStateFlow(CallUiState(bot.id, bot.name))
+    val state: StateFlow<CallUiState> = _state.asStateFlow()
+
+    // Touched only on the serial queue.
+    private var ended = false
+    private var voiceReady = false
+    private var streamOpen = false
+    private var preparing: CallPhase = CallPhase.Preparing(0)
+    private var downloadConsent: CompletableDeferred<Boolean>? = null
+
+    private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
+        override fun onModelsProgress(percent: Int) = serially { preparing = CallPhase.Preparing(percent) }
+
+        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
+            val answer = CompletableDeferred<Boolean>()
+            serially {
+                downloadConsent = answer
+                preparing = CallPhase.NeedsDownloadConsent((bytes + 999_999) / 1_000_000, mobile)
+            }
+            return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
+        }
+
+        override fun onReady() = serially { voiceReady = true }
+        override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) =
+            post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript) }
+        override fun onEndOfTurn() = post { CallEvent.EndOfTurn(now()) }
+        override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {
+            val playback = when {
+                started -> PlaybackState.Started
+                finished -> PlaybackState.Finished
+                else -> PlaybackState.Stopped
+            }
+            post { CallEvent.Playback(now(), utteranceId, playback) }
+        }
+        override fun onInterrupted(reason: String) {
+            _state.update { it.copy(problem = reason) }
+            // Shut the gate if it is open; what was heard so far still goes as the turn.
+            post { if (engine.status.talking) CallEvent.TalkReleased(now()) else null }
+        }
+        override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
+    })
+
+    fun start() {
+        post { CallEvent.CallStarted(now(), bot, CallMode.Direct) }
+        scope.launch { voice.prepare() }
+        scope.launch { followBot() }
+        scope.launch {
+            // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
+            while (isActive) {
+                delay(TICK_MS)
+                post { CallEvent.Tick(now()) }
+            }
+        }
+    }
+
+    /** The talk control: off if it is on, on if it is off. Decided on the queue, from the engine. */
+    fun talk() = post { if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now()) }
+
+    /** Burooj agreed to download the models on a metered network. */
+    fun allowDownload() = serially { downloadConsent?.complete(true) }
+
+    fun end() = post { CallEvent.EndRequested(now()) }
+
+    /** Run [block] on the serial queue, then refresh the screen from the engine. */
+    private fun serially(block: () -> Unit) {
+        scope.launch(serial) {
+            block()
+            refresh()
+        }
+    }
+
+    /** Feed the engine the event [make] returns (none for null), on the serial queue. */
+    private fun post(make: () -> CallEvent?) = serially {
+        val event = make()
+        if (event != null) for (action in engine.handle(event)) perform(action)
+    }
+
+    private fun perform(action: CallAction) {
+        when (action) {
+            CallAction.OpenGate -> {
+                _state.update { it.copy(problem = null) }
+                // The front couldn't open (no mic, still flushing, not ready): shut the window again.
+                if (!voice.openGate()) post { CallEvent.TalkReleased(now()) }
+            }
+            CallAction.CloseGate -> voice.closeGate()
+            is CallAction.SendVoiceTurn -> scope.launch {
+                try {
+                    backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(problem = "Not sent: ${e.message}") }
+                    // The turn ends here as a failure, so the engine says no answer and moves on.
+                    post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
+                }
+            }
+            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
+            CallAction.StopPlayback -> voice.stopPlayback()
+            is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
+            is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            is CallAction.EndCall -> finish()
+            // Not emitted by any rule yet (see CallAction).
+            else -> Log.w(TAG, "no adapter for $action yet")
+        }
+    }
+
+    /** The screen's phase, from what the engine and the adapters report. Serial queue only. */
+    private fun refresh() {
+        val status = engine.status
+        val phase = when {
+            ended -> CallPhase.Ended
+            !voiceReady -> preparing
+            !streamOpen -> CallPhase.Connecting
+            else -> phaseOf(status)
+        }
+        _state.update { it.copy(phase = phase, gateOpen = status.talking && !ended) }
+    }
+
+    /** Follow the bot's live stream for the length of the call, reconnecting where it left off. */
+    private suspend fun followBot() {
+        var after: StreamCursor? = null
+        var epoch: String? = null
+        var backoffMs = 1_000L
+        while (scope.isActive && !ended) {
+            try {
+                backend.events(bot.id, after).collect { event ->
+                    backoffMs = 1_000L
+                    if (event is ConversationEvent.StreamOpened) {
+                        epoch = event.epoch
+                        serially { streamOpen = true }
+                    } else {
+                        after = StreamCursor(epoch, event.seq)
+                    }
+                    event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendException.Unauthorized) {
+                _state.update { it.copy(problem = e.message) }
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "bot stream dropped: ${e.message}")
+            }
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
+        }
+    }
+
+    private fun finish() {
+        if (ended) return
+        ended = true
+        refresh()
+        voice.close()
+        scope.cancel()
+        onEnded()
+    }
+
+    companion object {
+        private const val TAG = "RadioCall"
+        private const val TICK_MS = 1_000L
+
+        /** The screen's phase for the engine's [status], once the voice and the stream are up. */
+        fun phaseOf(status: CallStatus): CallPhase = when {
+            status.talking -> CallPhase.Listening
+            status.recognising -> CallPhase.Recognising
+            status.speaking -> CallPhase.Speaking
+            status.asking -> CallPhase.Waiting
+            status.unanswered != null -> CallPhase.NoAnswer
+            else -> CallPhase.Ready
+        }
+    }
+}

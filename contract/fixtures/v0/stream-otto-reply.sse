@@ -1,6 +1,6 @@
 id: 1
 event: message.user
-data: {"v":0,"seq":1,"type":"message.user","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"c1","client_message_id":"c1","text":"say hi in five words"}}
+data: {"v":0,"seq":1,"type":"message.user","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"c1","client_message_id":"c1","text":"say hi in five words","kind":"text"}}
 
 id: 2
 event: turn.started

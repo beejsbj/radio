@@ -38,6 +38,8 @@ class ConversationScreenTest {
         override suspend fun listBots() = botList
         override suspend fun sendText(botId: String, text: String, clientMessageId: String) =
             SendReceipt(botId, clientMessageId, clientMessageId)
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) =
+            SendReceipt(botId, clientMessageId, clientMessageId)
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = events.consumeAsFlow()
     }
 
@@ -46,7 +48,7 @@ class ConversationScreenTest {
         val recorded = runBlocking { captured.events("otto", StreamCursor(null, 0)).toList() }
         val backend = SteppedBackend(runBlocking { captured.listBots() })
         val model = RadioViewModel(backend)
-        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onBack = {}) } }
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
 
         val seen = mutableListOf<String>()
         for (event in recorded) {

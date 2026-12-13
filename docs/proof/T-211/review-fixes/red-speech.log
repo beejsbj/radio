@@ -1,0 +1,60 @@
+cockpit resources: queued as rj-20261213-112502-5a29a8 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-112502-5a29a8.scope: 2.0 GiB, no swap, 3 CPUs, 1800-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-112502-5a29a8
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources UP-TO-DATE
+> Task :speech:packageDebugResources UP-TO-DATE
+> Task :speech:processDebugNavigationResources UP-TO-DATE
+> Task :speech:parseDebugLocalResources UP-TO-DATE
+> Task :speech:generateDebugRFile UP-TO-DATE
+> Task :speech:compileDebugKotlin UP-TO-DATE
+> Task :speech:javaPreCompileDebug UP-TO-DATE
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :speech:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :speech:compileDebugUnitTestKotlin
+> Task :speech:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugJavaRes UP-TO-DATE
+> Task :speech:compressDebugUnitTestJavaRes
+> Task :speech:extractDebugUnitTestJavaRes
+
+> Task :speech:testDebugUnitTest
+
+ModelResumeTest > the markers are written before the download, so a second interruption resumes too FAILED
+    java.lang.AssertionError at ModelResumeTest.kt:99
+
+ModelResumeTest > a first download cut short resumes its partial files by Range FAILED
+    java.lang.AssertionError at ModelResumeTest.kt:79
+
+3 tests completed, 2 failed
+
+> Task :speech:testDebugUnitTest FAILED
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':speech:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t211-fix/repo/app/speech/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 53s
+16 actionable tasks: 4 executed, 12 up-to-date
+cockpit resources: rj-20261213-112502-5a29a8: command-failed (exit 1): command exit 1
+exit 1
+<failure message="java.lang.AssertionError: expected:&lt;[6, v6|precision=INT8|stt=PARAKEET_EOU|backend=ONNX|tts=KOKORO, b561586381f1b212a8d6bd2a46483e04f54f4ebf]&gt; but was:&lt;[(missing), (missing), (missing)]&gt;"
+<failure message="java.lang.AssertionError: expected:&lt;bytes=400-&gt; but was:&lt;null&gt;"
