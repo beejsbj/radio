@@ -44,7 +44,8 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var stretchStartedAt = 0L
     private var ignoringStretch = false
     private var pausedAt: Long? = null
-    private var completeAt: Long? = null
+    /** Pauses the turn model called complete. A set, so a verdict on a cue's echo can't overwrite his. */
+    private val completePauses = mutableSetOf<Long>()
     private var sendNow = false
     private var holding = false
 
@@ -60,11 +61,6 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     private var tickAskedFor: Long? = null
 
-    // What a stretch found when it started, so that one that turns out to be a cue's echo can be taken back.
-    private var holdingBefore = false
-    private var pausedAtBefore: Long? = null
-    private var completeAtBefore: Long? = null
-
     /** Whether any stretch of this turn was Burooj's own, not made only while a cue sounded (see [segment]). */
     private var ownSpeech = false
 
@@ -75,18 +71,15 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         }
         speaking = true
         stretchStartedAt = at
-        holdingBefore = holding
-        pausedAtBefore = pausedAt
-        completeAtBefore = completeAt
-        // Burooj carries on after "hold on": the usual rules apply from the next pause.
-        holding = false
+        // Nothing else changes until the transcript is in and known to be his (see [segment]): the
+        // stretch may be a cue's echo, which changes no state at all.
         return Step()
     }
 
     /**
      * A stretch's transcript is in. [echo]: it was only a cue's own words, taken out by the engine, so
-     * it was not Burooj speaking: the hold, the pause and the turn model's verdict stand as they were
-     * before it. [duringCue]: it began while a cue sounded, so a turn made only of such stretches is
+     * it was not Burooj speaking, and it changes nothing: not the hold, not the pause, not the turn
+     * model's verdicts (a verdict on its pause can't match his). [duringCue]: it began while a cue sounded, so a turn made only of such stretches is
      * not answered with "heard you" (a leak that came back with every cue would chain them).
      */
     fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
@@ -96,14 +89,13 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         }
         if (echo) {
             speaking = false
-            holding = holdingBefore
-            pausedAt = pausedAtBefore
-            completeAt = completeAtBefore
             spotted = null
             return decide(event.at)
         }
         if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
+        // Burooj carries on after "hold on": the usual rules apply from the next pause.
+        holding = false
         pausedAt = event.endedAt
         val text = event.transcript.trim()
         val alone = phraseAlone(text)
@@ -137,7 +129,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun verdict(event: CallEvent.TurnModelVerdict): Step {
         if (settings.endOfTurn != EndOfTurnMethod.TurnModel) return Step()
-        if (event.complete) completeAt = event.pausedAt
+        if (event.complete) completePauses += event.pausedAt
         return decide(event.at)
     }
 
@@ -194,7 +186,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         stretchStartedAt = 0L
         ignoringStretch = false
         pausedAt = null
-        completeAt = null
+        completePauses.clear()
         sendNow = false
         holding = false
         spotted = null
@@ -233,7 +225,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         val limit = when {
             holding -> settings.holdOnMaxMs
             settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
-            completeAt == pause -> 0L
+            pause in completePauses -> 0L
             else -> settings.turnModelMaxPauseMs
         }
         if (now - pause >= limit) return finish()

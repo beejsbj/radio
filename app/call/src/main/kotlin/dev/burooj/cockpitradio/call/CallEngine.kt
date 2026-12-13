@@ -214,7 +214,11 @@ class CallEngine(private val callId: String) {
     /** [cue] as an action, unless the cues switch is off. */
     private fun cue(cue: Cue, bot: CallBot? = null): List<CallAction> {
         if (!settings.cues) return emptyList()
-        askedCues += AskedCue(cue.phrase(bot?.name), now)
+        // Only the newest ask of a phrase: one the player skipped (held, not rendered) never reports,
+        // and must not pair with the next report of the same words.
+        val phrase = cue.phrase(bot?.name)
+        askedCues.removeAll { it.phrase == phrase }
+        askedCues += AskedCue(phrase, now)
         while (askedCues.size > RECENT_CUES * 2) askedCues.removeFirst()
         return listOf(CallAction.PlayCue(cue, bot))
     }

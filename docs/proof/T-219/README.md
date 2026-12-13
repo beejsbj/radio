@@ -111,3 +111,13 @@ tests to cues off, which hid it. Now:
 - **Opus 5 (honest note):** the pair "speech that began before the cue…" / "the same words that began after…" was green when written (it guards a rule the first version already had); it is not red-first evidence. The tests above are.
 - Green: [green-round-3.log](green-round-3.log): call 92 of 92, app 358 of 358, `assembleDebug` in its own run. `origin/main` had not moved. Device proofs: `not run: no ADB (phone off Wi-Fi)`.
 
+### Round 4 (Haiku on 6d67de7)
+
+- **An echo changes no state at all** (Haiku 1). The snapshot-and-restore of round 3 could overwrite his real transcript's pause when the echo started before it
+  arrived (his turn was then never sent). Removed. A stretch's start now changes nothing; the hold is cleared and the pause set only by a stretch that carries his words;
+  the turn model's complete verdicts are a set of pauses, so a verdict on an echo's pause can't overwrite his. Red first: [red-round-4-call.log](red-round-4-call.log)
+  (`expected [remind me to call the depot] but was []`); the round-3 cases stay green.
+- **Skipped cues** (Haiku 2): only the newest ask of a phrase is kept, so a cue the player skipped doesn't start the next one's window early. Red: `…moved[, send now]` (the command was ignored).
+- Known limits (T-249): Haiku 3, 4 and 5, in docs/dev.md and the PR body.
+- Green: [green-round-4.log](green-round-4.log): call 94 of 94, app 358 of 358, `assembleDebug` in its own run. `origin/main` moved (a smoke test and `app/proof/fake-backend.py`), touching none of these files: no merge this round.
+

@@ -1,0 +1,8 @@
+> Task :speech:testDebugUnitTest UP-TO-DATE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :app:testDebugUnitTest
+BUILD SUCCESSFUL in 37s
+> Task :app:assembleDebug
+BUILD SUCCESSFUL in 11s
+call 94/94, app 358/358 (JUnit XML); assembleDebug in its own run
