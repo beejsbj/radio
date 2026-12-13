@@ -11,8 +11,17 @@ package dev.burooj.cockpitradio.call
 sealed interface CallEvent {
     val at: Long
 
-    /** The call opened with [bot] in [mode]. Always the first event. */
-    data class CallStarted(override val at: Long, val bot: CallBot, val mode: CallMode) : CallEvent
+    /**
+     * The call opened with [bot] in [mode]. Always the first event. [settings] are the Feel
+     * settings it opens with; [roster] is every bot the call can move to (T-215 fills it in).
+     */
+    data class CallStarted(
+        override val at: Long,
+        val bot: CallBot,
+        val mode: CallMode,
+        val settings: CallSettings = CallSettings(),
+        val roster: List<CallBot> = emptyList(),
+    ) : CallEvent
 
     /** Burooj tapped the talk control on (pressed) or off (released). */
     data class TalkPressed(override val at: Long) : CallEvent
@@ -115,5 +124,8 @@ sealed interface RunEvent {
 /** Live-voice events (T-225). Empty until live mode exists. */
 sealed interface LiveVoiceEvent
 
-/** The Feel settings a call runs with (T-214). Empty until the Feel page exists. */
-data class CallSettings(val placeholder: Unit = Unit)
+/**
+ * The Feel settings a call runs with (T-214 grows this). [cues] is the cues switch: off, the
+ * engine emits no [CallAction.PlayCue].
+ */
+data class CallSettings(val cues: Boolean = true)
