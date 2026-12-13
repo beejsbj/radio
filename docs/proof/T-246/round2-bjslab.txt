@@ -1,0 +1,2 @@
+# plugin/test.sh on bjslab, scratch clone (scratch/t246-fix-<random>) of e779944, via cockpit resources run --profile local-small
+161 passed in 24.35s (exit 0)

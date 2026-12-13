@@ -51,11 +51,17 @@ hermes config set display.platforms.cockpit.live_status full
 hermes config set platforms.cockpit.extra.ntfy_base_url "$ntfy_base"
 hermes config set platforms.cockpit.extra.ntfy_token_secret_id "$ntfy_secret_id"
 "$here/sync-routes.sh"
-# The same for each bot profile a cockpit route reaches: their turns read their own config.
-"$here/profile-display.sh"
+# The same for each bot profile a cockpit route reaches: their turns read their own config. A failure here
+# is reported after the core-checkout check below, not before it, so that check always runs (T-246).
+display_status=0
+"$here/profile-display.sh" || display_status=$?
 
 if [ -n "$(core_dirty)" ]; then
   echo "Hermes Agent's core checkout changed during install: investigate before restarting." >&2
   exit 1
+fi
+if [ "$display_status" -ne 0 ]; then
+  echo "the plugin is installed, but plugin/profile-display.sh failed (see above): Radio's tool lines may show twice in some bot profiles. Fix it and run plugin/profile-display.sh again." >&2
+  exit "$display_status"
 fi
 echo "installed cockpit plugin from $commit into $dest (listen $host:$port); restart the gateway to load it"

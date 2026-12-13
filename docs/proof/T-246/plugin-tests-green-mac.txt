@@ -1,0 +1,3 @@
+# GREEN: full plugin suite on the fix (Mac, Hermes Agent present), on 0a2e2ae
+..........                                                               [100%]
+153 passed, 1 skipped in 15.20s

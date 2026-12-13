@@ -1,0 +1,4 @@
+# RED (review round): the round's new script tests against the profile-display.sh and uninstall.sh of 011cab4
+FAILED cockpit/tests/test_scripts.py::test_a_real_failure_while_removing_a_profiles_key_is_not_hidden
+FAILED cockpit/tests/test_scripts.py::test_hermes_missing_from_the_path_is_not_hidden_either
+FAILED cockpit/tests/test_scripts.py::test_uninstall_fails_loudly_when_it_cannot_remove_its_display_keys
