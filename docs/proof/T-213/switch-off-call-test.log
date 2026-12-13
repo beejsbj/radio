@@ -1,0 +1,50 @@
+9bb622d T-213: document hands-free turns, model licenses, and record the green engine run
+cockpit resources: queued as rj-20261213-111010-865e78 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-111010-865e78.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-111010-865e78
+=================== SWITCH: criterion 1: an unfinished verdict no longer holds the turn
+== diff
+66c66
+<         if (event.complete) completeAt = event.pausedAt
+---
+>         completeAt = event.pausedAt
+gradle exit 1
+<testcase name="a mid-thought pause does not end the turn while the turn model says the speech is incomplete"
+message="java.lang.AssertionError: Otto received one turn holding the whole thought expected:&lt;[I need you to add eggs and oat milk to my list]&gt; but was:&lt;[I need you to add]&gt;"
+== restored, same test again
+gradle exit 0
+<testcase name="a mid-thought pause does not end the turn while the turn model says the speech is incomplete"
+=================== SWITCH: criterion 2a: send now does nothing
+== diff
+75c75
+<                 sendNow = true
+---
+>                 return Step()
+gradle exit 1
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+message="java.lang.AssertionError: Otto received the turn without the command phrase expected:&lt;[add eggs to my list]&gt; but was:&lt;[add eggs to my list send now]&gt;"
+== restored, same test again
+gradle exit 0
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+=================== SWITCH: criterion 2b: hold on does nothing
+== diff
+80c80
+<                 holding = true
+---
+>                 return Step()
+gradle exit 1
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+message="java.lang.AssertionError: one turn, holding both parts, without the command phrase expected:&lt;[add to my list oat milk and eggs]&gt; but was:&lt;[add to my list, hold on, oat milk and eggs]&gt;"
+== restored, same test again
+gradle exit 0
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+=================== SWITCH: criterion 3: the pause slider is ignored
+== diff
+118d117
+<             settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
+gradle exit 1
+<testcase name="with the pause slider the turn ends once the pause reaches the set length"
+message="java.lang.AssertionError: the turn ended 1.5 s into the pause expected:&lt;5100&gt; but was:&lt;6600&gt;"
+== restored, same test again
+gradle exit 0
+<testcase name="with the pause slider the turn ends once the pause reaches the set length"
+cockpit resources: rj-20261213-111010-865e78: completed (exit 0)

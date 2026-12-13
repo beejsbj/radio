@@ -1,0 +1,13 @@
+# InterruptionTest with CallRuntime.interruption switched back to the old rule (only while talking), then restored; Mac, radio-mac-gradle
+=== SWITCHED OFF
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.calling.InterruptionTest
+InterruptionTest > a hands-free call is released whatever the status says, so the microphone stops FAILED
+    java.lang.AssertionError at InterruptionTest.kt:16
+2 tests completed, 1 failed
+BUILD FAILED in 16s
+[radio-mac-gradle] exit 1, elapsed 16s
+=== RESTORED
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.calling.InterruptionTest
+BUILD SUCCESSFUL in 13s
+[radio-mac-gradle] exit 0, elapsed 14s
+testsuite name="dev.burooj.cockpitradio.calling.InterruptionTest" tests="2" skipped="0" failures="0" errors="0"

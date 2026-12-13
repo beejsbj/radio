@@ -1,0 +1,153 @@
+# 9b47ba1 T-213: hands-free breaks in the repo's switch-off checker, Burooj's Mac via radio-mac-gradle, --rerun-tasks
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164: :call:test :app:testDebugUnitTest :app:assembleDebug --rerun-tasks
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:processResources NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:javaPreCompileDebug
+> Task :app:javaPreCompileDebug
+> Task :speech:parseDebugLocalResources
+> Task :speech:writeDebugAarMetadata
+> Task :app:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :app:generateDebugRFile
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :speech:extractDeepLinksDebug
+> Task :app:mergeDebugResources
+> Task :speech:mapDebugSourceSetPaths
+> Task :speech:compileDebugLibraryResources
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+
+> Task :speech:processDebugManifest
+/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+
+> Task :speech:mergeDebugAssets
+
+> Task :app:processDebugMainManifest
+/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifest
+> Task :app:mergeDebugAssets
+
+> Task :app:mergeDebugUnitTestManifest
+/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest8174168073106358922.xml:44:9-49:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest8174168073106358922.xml:44 to replace other declarations but no other declaration present
+/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest8174168073106358922.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest8174168073106358922.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:processDebugManifestForPackage
+> Task :app:compressDebugAssets
+> Task :app:processDebugResources
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:desugarDebugFileDependencies
+> Task :app:mergeDebugJniLibFolders
+> Task :app:checkDebugDuplicateClasses
+> Task :speech:extractSoniqoNative
+> Task :call:compileKotlin
+
+> Task :speech:compileDebugKotlin
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+
+> Task :call:compileJava NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:compressDebugJavaRes
+> Task :speech:bundleLibRuntimeToDirDebug
+> Task :app:mergeLibDexDebug
+> Task :speech:mergeDebugJniLibFolders
+> Task :speech:mergeDebugNativeLibs
+> Task :speech:copyDebugJniLibsProjectOnly
+> Task :app:mergeDebugNativeLibs
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libLiteRt.so, libandroidx.graphics.path.so, libc++_shared.so, libonnxruntime.so, libonnxruntime4j_jni.so, libspeech_android.so. Run with --info option to learn more.
+
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :app:mergeExtDexDebug
+> Task :call:test
+> Task :app:compileDebugKotlin
+> Task :app:compileDebugJavaWithJavac
+> Task :app:compressDebugJavaRes
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:mergeDebugJavaResource
+> Task :app:dexBuilderDebug
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+> Task :app:compileDebugUnitTestKotlin
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:21:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:23:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:27:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:35:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/app/src/test/java/dev/burooj/cockpitradio/ui/ConversationScreenTest.kt:38:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:generateDebugUnitTestConfig
+> Task :app:testDebugUnitTest
+
+[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 5s
+74 actionable tasks: 74 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 66s
+== gradle exit 0
+== results
+testsuite name="dev.burooj.cockpitradio.call.HandsFreeTurnsTimelineTest" tests="23" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.call.PushToTalkTimelineTest" tests="14" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.backend.FakeBackendTest" tests="1" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.backend.HermesBackendTest" tests="18" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.calling.CallServiceTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.calling.RunEventsTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.conversation.RadioViewModelTest" tests="4" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.conversation.TranscriptTest" tests="9" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.security.ProvisionedKeyTest" tests="3" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.store.ConversationStoreTest" tests="27" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.store.OutboxLeaseTest" tests="3" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScreenTest" tests="1" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.work.OutboxWorkerTest" tests="4" skipped="0" failures="0" errors="0"
+-rw-r--r--@ 1 burooj  staff  75002537 Dec 13 12:54 app/app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,133 @@
+0f14356 T-213: a hands-free call's status says speaking or asking before listening
+cockpit resources: queued as rj-20261213-134243-ea6c70 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-134243-ea6c70.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-134243-ea6c70
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :call:compileTestKotlin UP-TO-DATE
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:processDebugNavigationResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :speech:generateDebugResources UP-TO-DATE
+> Task :speech:packageDebugResources UP-TO-DATE
+> Task :speech:parseDebugLocalResources UP-TO-DATE
+> Task :speech:generateDebugRFile UP-TO-DATE
+> Task :speech:compileDebugKotlin UP-TO-DATE
+> Task :speech:javaPreCompileDebug UP-TO-DATE
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug
+> Task :app:compileDebugJavaWithJavac
+> Task :speech:writeDebugAarMetadata
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :speech:extractDeepLinksDebug
+
+> Task :speech:processDebugManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+
+> Task :app:processDebugMainManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :speech:mapDebugSourceSetPaths
+> Task :speech:compileDebugLibraryResources
+> Task :app:processDebugResources
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:21:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:23:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:27:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:35:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/ui/ConversationScreenTest.kt:38:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugJavaRes
+> Task :app:compressDebugUnitTestJavaRes
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest3240289955105496971.xml:44:9-49:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest3240289955105496971.xml:44 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest3240289955105496971.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest3240289955105496971.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+> Task :app:generateDebugUnitTestConfig
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:compressDebugJavaRes
+> Task :app:testDebugUnitTest
+
+The message received from the daemon indicates that the daemon has disappeared.
+Build request sent: Build{id=edd11757-3ba8-4598-ad62-29282d5d25c4, currentDir=/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app}
+Attempting to read last messages from the daemon log...
+Daemon pid: 1895784
+  log file: /home/admin/.gradle/daemon/9.6.0/daemon-1895784.out.log
+----- Last 20 lines from daemon log file - daemon-1895784.out.log -----
+2026-12-13T08:56:42.344-0500 [DEBUG] [org.gradle.launcher.daemon.server.exec.ApplyClientEnvironmentVariables] Configuring env variables: [PATH, INVOCATION_ID, COCKPIT_RESOURCES_JOB, COCKPIT_JOB_EVENTS, COCKPIT_JOB_DEADLINE, LANG, DBUS_SESSION_BUS_ADDRESS, XDG_SESSION_ID, XDG_SESSION_TYPE, ANDROID_HOME, LOGNAME, PWD, COCKPIT_RESOURCES_TOKEN, XDG_SESSION_CLASS, SHELL, COCKPIT_RESOURCES_LOCATION, SSH_CLIENT, OLDPWD, USER, TMPDIR, SSH_CONNECTION, TEMP, TMP, XDG_RUNTIME_DIR, HOME, SHLVL]
+2026-12-13T08:56:42.350-0500 [DEBUG] [org.gradle.launcher.daemon.server.exec.RequestStopIfSingleUsedDaemon] Requesting daemon stop after processing Build{id=edd11757-3ba8-4598-ad62-29282d5d25c4, currentDir=/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app}
+2026-12-13T08:56:42.350-0500 [LIFECYCLE] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] Daemon will be stopped at the end of the build 
+2026-12-13T08:56:42.351-0500 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] Stop as soon as idle requested. The daemon is busy
+2026-12-13T08:56:42.351-0500 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] daemon stop has been requested. Sleeping until state changes.
+2026-12-13T08:56:42.356-0500 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] The daemon has started executing the build.
+2026-12-13T08:56:42.357-0500 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] Executing build with daemon context: DefaultDaemonContext[uid=82b45514-1b8c-4bbb-9fbc-98110fb94ec3,javaHome=/usr/lib/jvm/java-17-openjdk-amd64,javaVersion=17,javaVendor=Ubuntu,daemonRegistryDir=/home/admin/.gradle/daemon,pid=1895784,idleTimeout=120000,priority=NORMAL,applyInstrumentationAgent=true,nativeServicesMode=ENABLED,daemonOpts=-Xmx768m,-Dfile.encoding=UTF-8,-Duser.country=US,-Duser.language=en,-Duser.variant]
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:21:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:23:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:27:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:35:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/src/test/java/dev/burooj/cockpitradio/ui/ConversationScreenTest.kt:38:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest3240289955105496971.xml:44:9-49:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest3240289955105496971.xml:44 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest3240289955105496971.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest3240289955105496971.xml:0 to replace other declarations but no other declaration present----- End of the daemon log -----
+
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+cockpit resources: rj-20261213-134243-ea6c70: memory-limited (exit 1): 1 process(es) OOM-killed inside the job's 2.0 GiB cgroup (command exit 1)

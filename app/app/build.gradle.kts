@@ -55,6 +55,19 @@ android {
         versionCode = buildNumber
         versionName = "0.1.$buildNumber+$buildSha"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        // Radio runs on one arm64 phone, and soniqo's native libraries are arm64 only.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    // soniqo's AAR and ONNX Runtime's both carry ONNX Runtime 1.27.0's libonnxruntime.so (the
+    // same release; the two files differ only in 347 bytes of trailing metadata, checked
+    // 2026-12-13). The app needs one copy: soniqo's native code and the Java API share it.
+    packaging {
+        jniLibs {
+            pickFirsts += "**/libonnxruntime.so"
+        }
     }
 
     signingConfigs {
@@ -146,6 +159,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.androidx.work.runtime)
+    implementation(libs.onnxruntime.android)
     implementation(libs.unifiedpush.connector)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)

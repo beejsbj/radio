@@ -65,7 +65,7 @@ class CallTimeline(val engine: CallEngine) {
 
     private fun react(now: Long, action: CallAction) {
         when (action) {
-            CallAction.OpenGate -> burooj.gateOpened(now)
+            CallAction.OpenGate -> burooj.gateOpened(now).forEach { (time, make) -> at(time, make) }
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
             is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
@@ -77,6 +77,7 @@ class CallTimeline(val engine: CallEngine) {
                 val answer = judge.answerNow(action.question)
                 at(now + judge.latencyMs) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
+            is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             else -> Unit
         }
     }
@@ -84,33 +85,68 @@ class CallTimeline(val engine: CallEngine) {
 
 data class Timed<T>(val at: Long, val value: T)
 
+/** What the turn model (Smart Turn) makes of the pause after a stretch of speech. */
+enum class TurnModelSays { Complete, Incomplete }
+
 /**
- * What the microphone would hear, and what the audio front makes of it. On [CallAction.CloseGate]
- * the audio front transcribes what was said while the gate was open and then signals the end of
- * the turn, both [sttMs] later.
+ * What the microphone would hear, and what the audio front makes of it. Speech is recognised only
+ * while the gate is open.
+ *
+ * - Push-to-talk (T-211): on [CallAction.CloseGate] the audio front transcribes what was said while
+ *   the gate was open and then signals the end of the turn, both [sttMs] later.
+ * - Hands-free (T-213, when [handsFree]): each stretch of speech said while the gate is open is
+ *   reported as it happens. Its start reaches the engine as [CallEvent.SpeechStarted] at once; its
+ *   end is confirmed [pauseConfirmMs] after Burooj stops (the detector's own silence), and then
+ *   the transcript follows [sttMs] later and the turn model's verdict [turnModelMs] later.
  *
  * [leakMs] models a front that also hears speech from before the gate opened (a recogniser that
  * kept running, or a long pre-speech ring): it reports what was said up to that long before the
  * press, with the times it was really spoken. The engine's window rule must keep it out.
  * [losesEndOfTurn] models a front that fails before signalling the end of the turn.
  */
-class ScriptedBurooj(var sttMs: Long = 250, var leakMs: Long = 0, var losesEndOfTurn: Boolean = false) {
-    private data class Utterance(val text: String, val fromMs: Long, val toMs: Long)
+class ScriptedBurooj(
+    var sttMs: Long = 250,
+    var leakMs: Long = 0,
+    var losesEndOfTurn: Boolean = false,
+    var pauseConfirmMs: Long = 300,
+    var turnModelMs: Long = 100,
+) {
+    private data class Utterance(val text: String, val fromMs: Long, val toMs: Long, val turnModel: TurnModelSays)
 
     private val utterances = mutableListOf<Utterance>()
     private var openedAt: Long? = null
 
-    fun says(text: String, fromMs: Long, toMs: Long) {
-        utterances += Utterance(text, fromMs, toMs)
+    /** Hands-free: the gate stays open and stretches of speech are reported as they happen. */
+    var handsFree = false
+
+    /** Burooj says [text] from [fromMs] to [toMs]; hands-free, the turn model then judges the
+     *  pause after it as [turnModel]. */
+    fun says(text: String, fromMs: Long, toMs: Long, turnModel: TurnModelSays = TurnModelSays.Complete) {
+        utterances += Utterance(text, fromMs, toMs, turnModel)
     }
 
-    internal fun gateOpened(now: Long) {
+    /** Hands-free: the utterances already reported, so a gate that opens again doesn't repeat them. */
+    private val reported = mutableSetOf<Utterance>()
+
+    internal fun gateOpened(now: Long): List<Pair<Long, (Long) -> CallEvent>> {
         openedAt = now
+        if (!handsFree) return emptyList()
+        return utterances.filter { it.fromMs >= now && reported.add(it) }.flatMap { u ->
+            val confirmed = u.toMs + pauseConfirmMs
+            listOf(
+                u.fromMs to { t: Long -> CallEvent.SpeechStarted(t) },
+                confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, u.fromMs, u.toMs, u.text) },
+                confirmed + turnModelMs to { t: Long ->
+                    CallEvent.TurnModelVerdict(t, pausedAt = u.toMs, complete = u.turnModel == TurnModelSays.Complete)
+                },
+            )
+        }
     }
 
     internal fun gateClosed(now: Long): List<Pair<Long, (Long) -> CallEvent>> {
         val opened = openedAt ?: return emptyList()
         openedAt = null
+        if (handsFree) return emptyList()
         val heard = utterances.filter { it.toMs > opened - leakMs && it.fromMs < now }
         val ready = now + sttMs
         val segments = heard.map { u ->

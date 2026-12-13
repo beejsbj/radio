@@ -15,8 +15,8 @@ import java.io.File
 
 /**
  * The speech models a call needs (about 330 MB with Kokoro: Silero VAD, Parakeet-EOU, Kokoro; the
- * other [VoiceEngine] has its own set), shared by every call and downloaded at most once at a time
- * for each engine.
+ * other [VoiceEngine] has its own set; each also takes Smart Turn v3.2, 11 MB, for hands-free
+ * turns), shared by every call and downloaded at most once at a time for each engine.
  *
  * The download runs in the app's own scope, not a call's: ending the call doesn't stop it, so a
  * started download finishes while Radio's process lives, and if the process dies it resumes by
@@ -32,15 +32,17 @@ object SpeechModels {
     /** [engine]'s running download's progress, by bytes. */
     fun percent(engine: VoiceEngine): StateFlow<Int> = percents.getValue(engine).asStateFlow()
 
-    /** Radio's model set: soniqo's defaults without the speech enhancer. */
+    /** Radio's model set: soniqo's defaults without the speech enhancer, with Smart Turn (11.1 MB,
+     *  T-213). Push-to-talk calls don't use Smart Turn, but one set means one shared download. */
     private const val ENHANCER = false
+    private const val SMART_TURN = true
 
     fun ready(context: Context, engine: VoiceEngine = VoiceEngine.Default): Boolean =
-        ModelManager.areModelsReady(context, ttsModel = engine.model, enableEnhancer = ENHANCER)
+        ModelManager.areModelsReady(context, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER)
 
     /** Bytes still to fetch (an estimate from published sizes); 0 when everything is here. */
     fun bytesToFetch(context: Context, engine: VoiceEngine = VoiceEngine.Default): Long =
-        if (ready(context, engine)) 0L else ModelManager.plannedModelBytes(context, ttsModel = engine.model, enableEnhancer = ENHANCER)
+        if (ready(context, engine)) 0L else ModelManager.plannedModelBytes(context, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER)
 
     /**
      * Whether [engine]'s own models are downloading. Another engine's download doesn't count: the
@@ -56,7 +58,7 @@ object SpeechModels {
         downloads.start(engine) {
             val percent = percents.getValue(engine)
             val dir = ModelManager.ensureModels(
-                context.applicationContext, ttsModel = engine.model, enableEnhancer = ENHANCER,
+                context.applicationContext, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER,
                 onProgress = { p ->
                     if (p.totalBytes > 0) percent.value = (p.totalBytesDownloaded * 100 / p.totalBytes).toInt().coerceIn(0, 100)
                 },

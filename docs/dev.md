@@ -125,8 +125,8 @@ This sends one message and prints the bot's events until the turn completes. Kee
 A call is push-to-talk in direct mode: tap **Talk**, speak, tap **Send**. The phone recognises the speech, sends the transcript to the bot as a voice turn (contract: `kind: "voice_turn"`), and speaks the bot's reply. Open one from a conversation's call button.
 
 - **Modules.** `app/call` is the call engine, pure Kotlin with no Android; `./gradlew :call:test` runs its timeline tests (seam 1) on a plain JVM. `app/speech` is soniqo's speech SDK, copied (see `app/speech/UPSTREAM.md`); the app's audio front (`voice/VoiceFront.kt`) and call runtime (`calling/`) sit on both.
-- **Models.** Not in the repository. The first call downloads about 330 MB from Hugging Face into the app's private files, `files/models` (Silero VAD, Parakeet-EOU 120M, Kokoro 82M; licenses in `app/speech/NOTICE`), and the call screen shows the progress. On a metered network it asks first. An interrupted download resumes where it stopped, and ending the call doesn't stop it. Later calls load the models from there. They can also be pushed over ADB instead (`app/speech/UPSTREAM.md`).
-- **No audio is kept.** The microphone runs only while Talk is on; samples pass through memory to the recogniser and are dropped. Only the transcript leaves the phone.
+- **Models.** Not in the repository. The first call downloads about 340 MB from Hugging Face into the app's private files, `files/models` (Silero VAD, Parakeet-EOU 120M, Kokoro 82M, and Smart Turn v3.2 for hands-free turns; licenses in `app/speech/NOTICE`), and the call screen shows the progress. On a metered network it asks first. An interrupted download resumes where it stopped, and ending the call doesn't stop it. Later calls load the models from there. They can also be pushed over ADB instead (`app/speech/UPSTREAM.md`).
+- **No audio is kept.** In a push-to-talk call the microphone runs only while Talk is on; in a hands-free call (the default) it runs for the whole call, until it ends or something interrupts it. Either way, samples pass through memory to the recogniser (and, hands-free, the turn model and the keyword spotter) and are dropped. Only the transcript leaves the phone.
 - **Locked phone.** `CallService` is a foreground service (microphone and media playback) with a silent notification, so a call keeps going with the screen off. Started from the app it holds the microphone; started by intent from a shell it holds media playback only, and the first press of Talk in the app adds the microphone.
 - **Start a call from a shell** (no screen needed):
 
@@ -196,3 +196,30 @@ flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
 ```
 
 It force-stops Radio, queues "test from Radio's background sender, no reply needed" to Otto, waits for the worker's log line, and asks the plugin's history route (`plugin/proof/history-check.sh`) whether the message is there exactly once.
+
+## Hands-free turns (T-213)
+
+Calls are hands-free by default: the microphone stays on for the whole call and the call engine decides when each turn ends. Push-to-talk is still there: start a call with `--ez hands_free false`.
+
+- **How a turn ends.** After each short pause (300 ms of silence), Smart Turn v3.2, the turn model, judges from how the speech sounds whether Burooj has finished. A pause it calls complete ends the turn; one it calls unfinished keeps the turn open, for up to 3 s of pause. Saying "send now" (or tapping **Send now**) ends the turn at once; "hold on" keeps it open through any pause until he speaks again, for up to 30 s of silence. A phone call or another app taking the audio stops the microphone and sends what was heard; the chip says **Mic off**, and tapping **Send now** starts it again. The pause slider, the fallback method, ends a turn after a fixed pause instead (1.2 s by default). The settings are `CallSettings` in `app/call`; the Feel page (T-214) will expose them. Rules: `app/call/.../HandsFreeTurns.kt`; timelines: `HandsFreeTurnsTimelineTest`.
+- **How long it takes.** In hands-free calls the recogniser transcribes while Burooj speaks, so only the last moment is left at a pause, and the turn model runs once that pause's transcript is in (side by side, the two slowed each other several-fold). A command phrase counts when the keyword spotter hears it, or when Burooj says it on its own after a pause. A transcript that only ends in one ("tell Rose to hold on") waits up to 1 s for the spotter, which lags by about 650 ms, and without it the words stay in the turn: losing Burooj's words is worse than missing a command (provisional). A late hit never reaches into the next turn. On the S23+, with synthetic speech and the phone locked, a finished turn ended a median 1.9 s after the speech (p90 2.2 s), and about 0.6 s at the start of a call; `docs/proof/T-213/README.md` has the breakdown.
+- **While a reply plays,** speech and command phrases are ignored, so the bot's own voice coming back is never taken as a turn. Barge-in (T-217) replaces this.
+- **The turn model** is soniqo's audio-in export of pipecat's Smart Turn v3.2 (`soniqo/Smart-Turn-v3.2-ONNX` at `b48fdbe2`, int8, 11.1 MB, BSD-2-Clause). The app downloads it with the other speech models (`SpeechModels`), for push-to-talk calls too, so there is one model set and one shared download. It runs on ONNX Runtime's Java API (`onnxruntime-android` 1.27.0), the same release soniqo's native library is built with, so the APK keeps one `libonnxruntime.so` (`pickFirsts` in `app/app/build.gradle.kts`).
+- **The keyword spotter** is soniqo's streaming spotter running sherpa-onnx's GigaSpeech keyword-spotting Zipformer (`sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`, Apache-2.0). Its files are rearranged into the layout soniqo's spotter reads and pushed to the phone; the app does not download them. Without them, hands-free calls still work, and the command phrases count only when said on their own after a pause (the log says `keyword spotter off`). To build and push, on bjslab:
+
+  ```sh
+  app/models/kws/build-bundle.sh /tmp/radio-kws
+  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh /tmp/radio-kws models_kws
+  ```
+
+  The bundle is about 14 MB on the phone. With Smart Turn (11.1 MB), T-213 adds about 25 MB to the speech models.
+- **The latency proof** plays synthetic speech into a real call in place of the microphone (debug builds only, `--es proof_audio DIR`, never sending a turn to the bot) and logs the time from the end of the speech to the end of the turn. Make the audio with Kokoro voices on any machine, then run the proof on bjslab with the phone locked:
+
+  ```sh
+  uv run --with kokoro-onnx --with scipy python -I app/proof/turn-latency/make_utterances.py kokoro-v1.0.onnx voices-v1.0.bin /tmp/utterances
+  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+    app/proof/turn-latency/turn-latency-proof.sh app/app/build/outputs/apk/debug/app-debug.apk /tmp/utterances /tmp/radio-kws > proof.log
+  python3 -I app/proof/turn-latency/summarise.py proof.log /tmp/utterances/utterances.tsv
+  ```
+
+  Kokoro's model files are `kokoro-v1.0.onnx` and `voices-v1.0.bin` from `thewh1teagle/kokoro-onnx`'s `model-files-v1.0` release.

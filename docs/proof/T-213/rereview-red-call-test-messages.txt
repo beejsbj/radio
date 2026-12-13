@@ -1,0 +1,8 @@
+a confirmed send now from the last stretch is left out but does not end the turn once Burooj carries on 
+    java.lang.AssertionError: expected:<[add eggs and milk to my list]> but was:<[add eggs and milk, to my list]>
+a send now heard as Burooj carries on does not end the turn early 
+    java.lang.AssertionError: expected:<[add eggs and milk to my list]> but was:<[add eggs and milk, to my list]>
+the talk control sends at once, even while a trailing phrase waits for the spotter 
+    java.lang.AssertionError: expected:<2700> but was:<3550>
+hold on said on its own does not take hold on off the stretch before it 
+    java.lang.AssertionError: expected:<[tell Rose to hold on the line]> but was:<[tell Rose to the line]>

@@ -1,0 +1,95 @@
+86d6a4a T-213: hands-free turn timelines (red): turn model, send now, hold on, pause slider
+cockpit resources: queued as rj-20261213-104751-54744e (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-104751-54744e.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-104751-54744e
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+
+> Task :call:test FAILED
+
+HandsFreeTurnsTimelineTest > speech while Otto's reply plays is not taken as a turn FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:162
+
+HandsFreeTurnsTimelineTest > in a hands-free call the talk control sends the turn now FAILED
+    java.util.NoSuchElementException at HandsFreeTurnsTimelineTest.kt:146
+
+HandsFreeTurnsTimelineTest > when the turn model says the speech is complete the turn ends at once FAILED
+    java.util.NoSuchElementException at HandsFreeTurnsTimelineTest.kt:53
+
+HandsFreeTurnsTimelineTest > with the pause slider the turn ends once the pause reaches the set length FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:134
+
+HandsFreeTurnsTimelineTest > send now ends the turn at once, even while the turn model says the speech is incomplete FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:83
+
+HandsFreeTurnsTimelineTest > a mid-thought pause does not end the turn while the turn model says the speech is incomplete FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:39
+
+HandsFreeTurnsTimelineTest > hold on keeps the turn open past a pause until Burooj carries on FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:103
+
+HandsFreeTurnsTimelineTest > a pause the turn model keeps calling unfinished still ends the turn at its limit FAILED
+    java.util.NoSuchElementException at HandsFreeTurnsTimelineTest.kt:67
+
+HandsFreeTurnsTimelineTest > a hands-free call opens the gate when it starts FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:169
+
+HandsFreeTurnsTimelineTest > hold on lets go after its own limit FAILED
+    java.util.NoSuchElementException at HandsFreeTurnsTimelineTest.kt:116
+
+15 tests completed, 10 failed
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+4 actionable tasks: 4 executed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':call:test'.
+> There were failing tests. See the report at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/call/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 52s
+<testcase name="speech while Otto's reply plays is not taken as a turn"
+message="java.lang.AssertionError: expected:&lt;[tell me about the week]&gt; but was:&lt;[]&gt;"
+<testcase name="in a hands-free call the talk control sends the turn now"
+message="java.util.NoSuchElementException: List is empty."
+<testcase name="when the turn model says the speech is complete the turn ends at once"
+message="java.util.NoSuchElementException: List is empty."
+<testcase name="with the pause slider the turn ends once the pause reaches the set length"
+message="java.lang.AssertionError: expected:&lt;[remind me at five]&gt; but was:&lt;[]&gt;"
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+message="java.lang.AssertionError: Otto received the turn without the command phrase expected:&lt;[add eggs to my list]&gt; but was:&lt;[]&gt;"
+<testcase name="a mid-thought pause does not end the turn while the turn model says the speech is incomplete"
+message="java.lang.AssertionError: Otto received one turn holding the whole thought expected:&lt;[I need you to add eggs and oat milk to my list]&gt; but was:&lt;[]&gt;"
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+message="java.lang.AssertionError: one turn, holding both parts, without the command phrase expected:&lt;[add to my list oat milk and eggs]&gt; but was:&lt;[]&gt;"
+<testcase name="a pause the turn model keeps calling unfinished still ends the turn at its limit"
+message="java.util.NoSuchElementException: List is empty."
+<testcase name="a hands-free call opens the gate when it starts"
+message="java.lang.AssertionError: expected:&lt;[Timed(at=0, value=OpenGate)]&gt; but was:&lt;[]&gt;"
+<testcase name="hold on lets go after its own limit"
+message="java.util.NoSuchElementException: List is empty."
+<testcase name="pressing talk while Otto speaks stops him and the next turn is sent"
+<testcase name="one push-to-talk turn reaches Otto as a voice turn and his reply is spoken"
+<testcase name="speech while the talk control is off never reaches Otto"
+<testcase name="ending the call shuts the gate, stops playback and ends"
+<testcase name="a press with nothing said sends nothing"
+cockpit resources: rj-20261213-104751-54744e: command-failed (exit 1): command exit 1

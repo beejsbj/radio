@@ -1,0 +1,100 @@
+0f14356 T-213: a hands-free call's status says speaking or asking before listening
+cockpit resources: queued as rj-20261213-152744-26d06a (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-152744-26d06a.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-152744-26d06a
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin UP-TO-DATE
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar UP-TO-DATE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:processDebugNavigationResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :speech:generateDebugResources UP-TO-DATE
+> Task :speech:packageDebugResources UP-TO-DATE
+> Task :speech:parseDebugLocalResources UP-TO-DATE
+> Task :speech:generateDebugRFile UP-TO-DATE
+> Task :speech:compileDebugKotlin UP-TO-DATE
+> Task :speech:javaPreCompileDebug UP-TO-DATE
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :speech:writeDebugAarMetadata UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :speech:extractDeepLinksDebug UP-TO-DATE
+> Task :speech:processDebugManifest UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :speech:mapDebugSourceSetPaths UP-TO-DATE
+> Task :speech:compileDebugLibraryResources UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugJavaRes UP-TO-DATE
+> Task :app:compressDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:extractDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets UP-TO-DATE
+> Task :app:packageDebugUnitTestForUnitTest UP-TO-DATE
+> Task :app:mergeDebugUnitTestManifest UP-TO-DATE
+> Task :app:processDebugUnitTestManifest UP-TO-DATE
+> Task :app:generateDebugUnitTestConfig UP-TO-DATE
+> Task :speech:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :speech:compressDebugJavaRes UP-TO-DATE
+> Task :app:testDebugUnitTest
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 8s
+50 actionable tasks: 1 executed, 49 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+10:44 TEST-dev.burooj.cockpitradio.backend.FakeBackendTest.xml
+10:44 TEST-dev.burooj.cockpitradio.backend.HermesBackendTest.xml
+10:44 TEST-dev.burooj.cockpitradio.calling.CallServiceTest.xml
+10:44 TEST-dev.burooj.cockpitradio.calling.RunEventsTest.xml
+10:44 TEST-dev.burooj.cockpitradio.conversation.RadioViewModelTest.xml
+10:44 TEST-dev.burooj.cockpitradio.conversation.TranscriptTest.xml
+10:44 TEST-dev.burooj.cockpitradio.security.ProvisionedKeyTest.xml
+10:44 TEST-dev.burooj.cockpitradio.store.ConversationStoreTest.xml
+10:44 TEST-dev.burooj.cockpitradio.ui.ConversationScreenTest.xml
+testsuite name="dev.burooj.cockpitradio.backend.FakeBackendTest" tests="1" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.backend.HermesBackendTest" tests="18" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.calling.CallServiceTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.calling.RunEventsTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.conversation.RadioViewModelTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.conversation.TranscriptTest" tests="9" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.security.ProvisionedKeyTest" tests="3" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.store.ConversationStoreTest" tests="27" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScreenTest" tests="1" skipped="0" failures="0" errors="0"
+
+== earlier tries, not counted: two Daytona runs (dr-20261213-152251-1558d9db, dr-20261213-152516-5d4d9d9d) passed :call:test (15 + 14) but stopped before the app tests: Maven Central answered 429 for org.robolectric:nativeruntime-dist-compat:1.0.20

@@ -1,0 +1,72 @@
+# test_summarise.py at b730b65, with Hydrogen's before-its-pause case added (before the fix)
+FFF
+======================================================================
+FAIL: test_a_hit_before_its_own_stretch_ends_is_timed_against_that_stretch (__main__.SpotterHits.test_a_hit_before_its_own_stretch_ends_is_timed_against_that_stretch)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/proof/turn-latency/test_summarise.py", line 68, in test_a_hit_before_its_own_stretch_ends_is_timed_against_that_stretch
+    self.assertEqual(rows, ["| turnproof_keywords | HoldOn at 4000 | being said | -300 | - |"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['| turnproof_keywords | HoldOn at 4000 | 1500 | 1000 |'] != ['| turnproof_keywords | HoldOn at 4000 | being said | -300 | - |']
+
+First differing element 0:
+'| turnproof_keywords | HoldOn at 4000 | 1500 | 1000 |'
+'| turnproof_keywords | HoldOn at 4000 | being said | -300 | - |'
+
+- ['| turnproof_keywords | HoldOn at 4000 | 1500 | 1000 |']
+?                                           ^^     ^^^^
+
++ ['| turnproof_keywords | HoldOn at 4000 | being said | -300 | - |']
+?                                           ^^^^^^^^^^^^^^^     ^
+
+
+======================================================================
+FAIL: test_a_hit_logged_without_its_name_still_counts (__main__.SpotterHits.test_a_hit_logged_without_its_name_still_counts)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/proof/turn-latency/test_summarise.py", line 73, in test_a_hit_logged_without_its_name_still_counts
+    self.assertEqual(rows, ["| turnproof_keywords | hit at 2700 | the one before | 700 | - |"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['| turnproof_keywords | hit at 2700 | 700 | - |'] != ['| turnproof_keywords | hit at 2700 | the one before | 700 | - |']
+
+First differing element 0:
+'| turnproof_keywords | hit at 2700 | 700 | - |'
+'| turnproof_keywords | hit at 2700 | the one before | 700 | - |'
+
+- ['| turnproof_keywords | hit at 2700 | 700 | - |']
++ ['| turnproof_keywords | hit at 2700 | the one before | 700 | - |']
+?                                       +++++++++++++++++
+
+
+======================================================================
+FAIL: test_each_hit_is_timed_against_its_own_call (__main__.SpotterHits.test_each_hit_is_timed_against_its_own_call)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/proof/turn-latency/test_summarise.py", line 56, in test_each_hit_is_timed_against_its_own_call
+    self.assertEqual(rows, [
+    ~~~~~~~~~~~~~~~~^^^^^^^^
+        "| turnproof_latency | SendNow at 3650 | the one before | 650 | 150 |",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        "| turnproof_keywords | HoldOn at 4150 | the one before | 650 | - |",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ])
+    ^^
+AssertionError: Lists differ: ['| t[32 chars]50 | 650 | 150 |', '| turnproof_keywords | Hol[20 chars]- |'] != ['| t[32 chars]50 | the one before | 650 | 150 |', '| turnpro[54 chars]- |']
+
+First differing element 0:
+'| turnproof_latency | SendNow at 3650 | 650 | 150 |'
+'| turnproof_latency | SendNow at 3650 | the one before | 650 | 150 |'
+
+- ['| turnproof_latency | SendNow at 3650 | 650 | 150 |',
++ ['| turnproof_latency | SendNow at 3650 | the one before | 650 | 150 |',
+?                                          +++++++++++++++++
+
+-  '| turnproof_keywords | HoldOn at 4150 | 650 | - |']
++  '| turnproof_keywords | HoldOn at 4150 | the one before | 650 | - |']
+?                                          +++++++++++++++++
+
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.113s
+
+FAILED (failures=3)

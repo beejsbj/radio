@@ -19,12 +19,19 @@ package dev.burooj.cockpitradio.call
  *    restart, or isn't started within [TURN_START_TIMEOUT_MS] (or goes [TURN_QUIET_TIMEOUT_MS]
  *    without a word once started) ends in [CallAction.NoAnswer]. The call carries on.
  *  - Both sides land in the call transcript. Nothing else is kept.
+ *
+ * Hands-free calls (T-213, [CallSettings.handsFree]): the gate opens when the call starts, and
+ * [HandsFreeTurns] decides when each turn ends (the turn model, "send now", "hold on", the pause
+ * slider). The talk control then means "send now". An interruption, reported as the control's
+ * release, shuts the gate and sends what was heard; the control then opens it again.
  */
 class CallEngine(private val callId: String) {
     private var active = false
     private var ended = false
     private var bot: CallBot? = null
     private var mode = CallMode.Direct
+    private var settings = CallSettings()
+    private val handsFree = HandsFreeTurns(settings)
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -59,6 +66,12 @@ class CallEngine(private val callId: String) {
     val status: CallStatus
         get() = when {
             !active -> CallStatus()
+            // Hands-free the gate stays open, so listening is what's left when nothing else is on.
+            settings.handsFree && gateOpen -> when {
+                playing != null -> CallStatus(speaking = true)
+                sentTurns.isNotEmpty() -> CallStatus(asking = true)
+                else -> CallStatus(talking = true)
+            }
             gateOpen -> CallStatus(talking = true)
             windowOpenedAt != null -> CallStatus(recognising = true)
             playing != null -> CallStatus(speaking = true)
@@ -78,27 +91,74 @@ class CallEngine(private val callId: String) {
             is CallEvent.Run -> run(event)
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(EndReason.Burooj)
-            is CallEvent.Tick -> tick(event.at)
+            is CallEvent.SpeechStarted ->
+                if (listening) apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null)) else emptyList()
+            is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
+            is CallEvent.KeywordHit -> if (listening) apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null)) else emptyList()
+            // T-211's timeouts, and in a hands-free call the pause that may have run out.
+            is CallEvent.Tick -> tick(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
+            is CallEvent.SettingsChanged -> settingsChanged(event)
             // Rules for these arrive with later tickets (see CallEvent).
-            is CallEvent.KeywordHit,
             is CallEvent.LiveVoice,
             is CallEvent.JudgeAnswered,
             is CallEvent.Connectivity,
             is CallEvent.Credit,
-            is CallEvent.SettingsChanged,
             -> emptyList()
         }
     }
+
+    /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
+    private val listening: Boolean get() = settings.handsFree && gateOpen
 
     private fun start(event: CallEvent.CallStarted): List<CallAction> {
         if (active) return emptyList()
         active = true
         bot = event.bot
         mode = event.mode
-        return emptyList()
+        settings = event.settings
+        handsFree.settings = settings
+        return if (settings.handsFree) openHandsFreeGate(event.at) else emptyList()
+    }
+
+    /** Hands-free: the gate stays open for the call (T-216 will narrow it to Burooj's own voice). */
+    private fun openHandsFreeGate(at: Long): List<CallAction> {
+        if (gateOpen) return emptyList()
+        gateOpen = true
+        windowOpenedAt = at
+        windowClosedAt = null
+        heard.clear()
+        handsFree.reset()
+        return listOf(CallAction.OpenGate)
+    }
+
+    private fun settingsChanged(event: CallEvent.SettingsChanged): List<CallAction> {
+        val was = settings.handsFree
+        settings = event.settings
+        handsFree.settings = settings
+        return when {
+            settings.handsFree && !was -> openHandsFreeGate(event.at)
+            !settings.handsFree && was && gateOpen -> {
+                gateOpen = false
+                windowOpenedAt = null
+                handsFree.reset()
+                listOf(CallAction.CloseGate)
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun apply(at: Long, step: HandsFreeTurns.Step): List<CallAction> {
+        val actions = mutableListOf<CallAction>()
+        step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
+        step.turn?.let { actions += sendTurn(at, it) }
+        return actions
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
+        if (settings.handsFree) {
+            // After an interruption the control starts listening again; otherwise it sends now.
+            return if (gateOpen) apply(event.at, handsFree.sendNowPressed(event.at)) else openHandsFreeGate(event.at)
+        }
         // Already talking, or the last turn is still being recognised: a re-tap must not reopen the
         // window and drop what that turn heard.
         if (gateOpen || windowOpenedAt != null) return emptyList()
@@ -120,12 +180,21 @@ class CallEngine(private val callId: String) {
 
     private fun talkReleased(event: CallEvent.TalkReleased): List<CallAction> {
         if (!gateOpen) return emptyList()
+        if (settings.handsFree) {
+            // Hands-free, only an interruption releases the control (a phone call, another app's
+            // audio, a dead microphone): stop listening, and send what was heard so far.
+            gateOpen = false
+            windowOpenedAt = null
+            windowClosedAt = null
+            return listOf(CallAction.CloseGate) + apply(event.at, handsFree.flush())
+        }
         gateOpen = false
         windowClosedAt = event.at
         return listOf(CallAction.CloseGate)
     }
 
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
+        if (settings.handsFree) return if (gateOpen) apply(event.at, handsFree.segment(event)) else emptyList()
         val opened = windowOpenedAt ?: return emptyList()
         val closed = windowClosedAt
         val inWindow = event.startedAt >= opened - SEGMENT_HEAD_MS && (closed == null || event.startedAt < closed)
@@ -134,11 +203,16 @@ class CallEngine(private val callId: String) {
     }
 
     private fun endOfTurn(at: Long): List<CallAction> {
-        if (gateOpen || windowOpenedAt == null) return emptyList()
+        if (settings.handsFree || gateOpen || windowOpenedAt == null) return emptyList()
         val text = heard.joinToString(" ").trim()
         heard.clear()
         windowOpenedAt = null
         windowClosedAt = null
+        return sendTurn(at, text)
+    }
+
+    /** Burooj's turn is over: send what he said to the current bot. */
+    private fun sendTurn(at: Long, text: String): List<CallAction> {
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).

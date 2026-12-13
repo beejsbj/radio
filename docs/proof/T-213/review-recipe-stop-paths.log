@@ -1,0 +1,185 @@
+# turn-latency-proof.sh against app/proof/turn-latency/fake-adb/adb, which never reaches a device; script as committed with this log
+=================== CASE: phone unlocked at the start
+
+== 2026-12-13T19:22:21Z  phone state
+device
+isKeyguardShowing=false mWakefulness=Asleep
+phone is not locked: stopping without touching it
+
+== 2026-12-13T19:22:22Z  cleanup (exit 3)
+isKeyguardShowing=false mWakefulness=Asleep
+== script exit 3
+== fake adb calls that change the phone:
+== media volume left at: untouched, 7
+=================== CASE: phone unreachable
+
+== 2026-12-13T19:22:22Z  phone state
+error: device offline
+
+== 2026-12-13T19:22:22Z  cleanup (exit 1)
+isKeyguardShowing=true mWakefulness=Asleep
+== script exit 1
+== fake adb calls that change the phone:
+== media volume left at: untouched, 7
+=================== CASE: screen on (Awake) at the start
+
+== 2026-12-13T19:22:22Z  phone state
+device
+isKeyguardShowing=true mWakefulness=Awake
+phone's screen is on: stopping without touching it
+
+== 2026-12-13T19:22:22Z  cleanup (exit 3)
+isKeyguardShowing=true mWakefulness=Awake
+== script exit 3
+== fake adb calls that change the phone:
+== media volume left at: untouched, 7
+=================== CASE: locked and Dozing, as the S23+ reads: the whole run
+
+== 2026-12-13T19:22:22Z  phone state
+device
+isKeyguardShowing=true mWakefulness=Dozing
+Wi-Fi networks connected: 1
+
+== 2026-12-13T19:22:22Z  media volume to 0
+found media volume 7; it goes back at the end
+
+== 2026-12-13T19:22:22Z  install
+
+== 2026-12-13T19:22:22Z  keyword-spotting bundle and synthetic proof audio into Radio's private files
+
+== 2026-12-13T19:22:22Z  call with proof audio files/turnproof_latency (hands-free, dry run: nothing is sent to a bot)
+
+== 2026-12-13T19:22:35Z  PROOF: turnproof_latency
+
+== 2026-12-13T19:22:35Z  turn ends, turn-model verdicts and keyword hits
+(no services: call ended)
+
+== 2026-12-13T19:22:38Z  call with proof audio files/turnproof_keywords (hands-free, dry run: nothing is sent to a bot)
+
+== 2026-12-13T19:22:51Z  PROOF: turnproof_keywords
+
+== 2026-12-13T19:22:51Z  turn ends, turn-model verdicts and keyword hits
+(no services: call ended)
+
+== 2026-12-13T19:22:54Z  done
+
+== 2026-12-13T19:22:54Z  cleanup (exit 0)
+files/bench/samples/supertonic-otto-M1.wav
+media volume put back to 7 (now 7)
+isKeyguardShowing=true mWakefulness=Dozing
+== script exit 0
+== fake adb calls that change the phone:
+shell cmd media_session volume --stream 3 --set 0
+install -r /nonexistent.apk
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/models_kws && mkdir -p files/models_kws'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency && mkdir -p files/turnproof_latency'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_keywords && mkdir -p files/turnproof_keywords'
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio turnproof_latency
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.END_CALL
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio turnproof_keywords
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.END_CALL
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency files/turnproof_keywords; find files -type f; [ ! -d cache ] || find cache -type f'
+shell cmd media_session volume --stream 3 --set 7
+== media volume left at: 7
+=================== CASE: Dozing, then the screen wakes during the first call
+
+== 2026-12-13T19:22:54Z  phone state
+device
+isKeyguardShowing=true mWakefulness=Dozing
+Wi-Fi networks connected: 1
+
+== 2026-12-13T19:22:54Z  media volume to 0
+found media volume 7; it goes back at the end
+
+== 2026-12-13T19:22:55Z  install
+
+== 2026-12-13T19:22:55Z  keyword-spotting bundle and synthetic proof audio into Radio's private files
+
+== 2026-12-13T19:22:55Z  call with proof audio files/turnproof_latency (hands-free, dry run: nothing is sent to a bot)
+phone in use or reachable no more (isKeyguardShowing=true, mWakefulness=Awake): stopping
+
+== 2026-12-13T19:23:25Z  cleanup (exit 6)
+proof call ended
+files/bench/samples/supertonic-otto-M1.wav
+media volume put back to 7 (now 7)
+isKeyguardShowing=true mWakefulness=Awake
+== script exit 6
+== fake adb calls that change the phone:
+shell cmd media_session volume --stream 3 --set 0
+install -r /nonexistent.apk
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/models_kws && mkdir -p files/models_kws'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency && mkdir -p files/turnproof_latency'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_keywords && mkdir -p files/turnproof_keywords'
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio turnproof_latency
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.END_CALL
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency files/turnproof_keywords; find files -type f; [ ! -d cache ] || find cache -type f'
+shell cmd media_session volume --stream 3 --set 7
+== media volume left at: 7
+=================== CASE: the screen wakes, and adb fails to delete and list the audio
+
+== 2026-12-13T19:23:25Z  phone state
+device
+isKeyguardShowing=true mWakefulness=Asleep
+Wi-Fi networks connected: 1
+
+== 2026-12-13T19:23:25Z  media volume to 0
+found media volume 7; it goes back at the end
+
+== 2026-12-13T19:23:25Z  install
+
+== 2026-12-13T19:23:25Z  keyword-spotting bundle and synthetic proof audio into Radio's private files
+
+== 2026-12-13T19:23:25Z  call with proof audio files/turnproof_latency (hands-free, dry run: nothing is sent to a bot)
+phone in use or reachable no more (isKeyguardShowing=true, mWakefulness=Awake): stopping
+
+== 2026-12-13T19:23:55Z  cleanup (exit 6)
+proof call ended
+run-as: unknown package
+could not delete or list the proof audio over adb: check files/turnproof_* by hand
+media volume put back to 7 (now 7)
+isKeyguardShowing=true mWakefulness=Awake
+== script exit 6
+== fake adb calls that change the phone:
+shell cmd media_session volume --stream 3 --set 0
+install -r /nonexistent.apk
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/models_kws && mkdir -p files/models_kws'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency && mkdir -p files/turnproof_latency'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_keywords && mkdir -p files/turnproof_keywords'
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio turnproof_latency
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.END_CALL
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency files/turnproof_keywords; find files -type f; [ ! -d cache ] || find cache -type f'
+shell cmd media_session volume --stream 3 --set 7
+== media volume left at: 7
+=================== CASE: hang-up (SIGHUP) during the first call
+
+== 2026-12-13T19:23:55Z  phone state
+device
+isKeyguardShowing=true mWakefulness=Asleep
+Wi-Fi networks connected: 1
+
+== 2026-12-13T19:23:55Z  media volume to 0
+found media volume 7; it goes back at the end
+
+== 2026-12-13T19:23:55Z  install
+
+== 2026-12-13T19:23:55Z  keyword-spotting bundle and synthetic proof audio into Radio's private files
+
+== 2026-12-13T19:23:56Z  call with proof audio files/turnproof_latency (hands-free, dry run: nothing is sent to a bot)
+
+== 2026-12-13T19:24:16Z  cleanup (exit 129)
+proof call ended
+files/bench/samples/supertonic-otto-M1.wav
+media volume put back to 7 (now 7)
+isKeyguardShowing=true mWakefulness=Asleep
+== script exit 129
+== fake adb calls that change the phone:
+shell cmd media_session volume --stream 3 --set 0
+install -r /nonexistent.apk
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/models_kws && mkdir -p files/models_kws'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency && mkdir -p files/turnproof_latency'
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_keywords && mkdir -p files/turnproof_keywords'
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio turnproof_latency
+shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.END_CALL
+shell run-as dev.burooj.cockpitradio sh -c 'rm -rf files/turnproof_latency files/turnproof_keywords; find files -type f; [ ! -d cache ] || find cache -type f'
+shell cmd media_session volume --stream 3 --set 7
+== media volume left at: 7

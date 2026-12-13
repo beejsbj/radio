@@ -1,0 +1,45 @@
+# test_summarise.py against summarise.py at 1147c60 (before the fix)
+FF
+======================================================================
+FAIL: test_a_hit_logged_without_its_name_still_counts (__main__.SpotterHits.test_a_hit_logged_without_its_name_still_counts)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/proof/turn-latency/test_summarise.py", line 64, in test_a_hit_logged_without_its_name_still_counts
+    self.assertEqual(rows, ["| turnproof_keywords | hit at 2700 | 700 | - |"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != ['| turnproof_keywords | hit at 2700 | 700 | - |']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'| turnproof_keywords | hit at 2700 | 700 | - |'
+
+- []
++ ['| turnproof_keywords | hit at 2700 | 700 | - |']
+
+======================================================================
+FAIL: test_each_hit_is_timed_against_its_own_call (__main__.SpotterHits.test_each_hit_is_timed_against_its_own_call)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/proof/turn-latency/test_summarise.py", line 56, in test_each_hit_is_timed_against_its_own_call
+    self.assertEqual(rows, [
+    ~~~~~~~~~~~~~~~~^^^^^^^^
+        "| turnproof_latency | SendNow at 3650 | 650 | 150 |",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        "| turnproof_keywords | HoldOn at 4150 | 650 | - |",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ])
+    ^^
+AssertionError: Lists differ: ['| SendNow at 3650 | 150 | - |', '| HoldOn a[15 chars]- |'] != ['| turnproof_latency | SendNow at 3650 | 650[58 chars]- |']
+
+First differing element 0:
+'| SendNow at 3650 | 150 | - |'
+'| turnproof_latency | SendNow at 3650 | 650 | 150 |'
+
+- ['| SendNow at 3650 | 150 | - |', '| HoldOn at 4150 | 650 | - |']
++ ['| turnproof_latency | SendNow at 3650 | 650 | 150 |',
++  '| turnproof_keywords | HoldOn at 4150 | 650 | - |']
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.058s
+
+FAILED (failures=2)

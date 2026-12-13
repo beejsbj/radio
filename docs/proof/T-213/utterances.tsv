@@ -1,0 +1,25 @@
+latency/u01.wav	am_michael	What's on my list for today?
+latency/u02.wav	bm_george	Add oat milk to the shopping list.
+latency/u03.wav	am_eric	How long until my next stop?
+latency/u04.wav	bm_lewis	Remind me to call the depot at five.
+latency/u05.wav	am_adam	What's the weather looking like this afternoon?
+latency/u06.wav	am_michael	Tell Rose I'll be home by seven.
+latency/u07.wav	bm_george	Did Klaw finish the build?
+latency/u08.wav	am_eric	Read me my last message from Cook.
+latency/u09.wav	bm_lewis	Put gas in the car on my list for tomorrow.
+latency/u10.wav	am_adam	What did Coach say about my run?
+latency/u11.wav	am_michael	How much did I spend on food this week?
+latency/u12.wav	bm_george	Schedule a dentist appointment for next Tuesday.
+latency/u13.wav	am_eric	Is there anything urgent in my email?
+latency/u14.wav	bm_lewis	Ask the librarian for a book about Kashmir.
+latency/u15.wav	am_adam	What time does the pharmacy close?
+latency/u16.wav	am_michael	Remind me to stretch when I get home.
+latency/u17.wav	bm_george	Send Otto a note to plan the weekend.
+latency/u18.wav	am_eric	How many packages are left on the route?
+latency/u19.wav	bm_lewis	Turn this into a task for tomorrow morning.
+latency/u20.wav	am_adam	Thanks, that's all for now.
+keywords/k01.wav	am_michael	Add oat milk to my list, send now.
+keywords/k02.wav	bm_george	Remind me to call the depot, send now.
+keywords/k03.wav	am_eric	Tell Rose the meeting moved, send now.
+keywords/k04.wav	bm_lewis	Tell Rose the meeting moved, hold on. | 4.0 | to Thursday at ten.
+keywords/k05.wav	am_adam	Hold on. | 3.5 | What's the weather tomorrow?

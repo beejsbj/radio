@@ -18,10 +18,13 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechConfig
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import dev.burooj.cockpitradio.BuildConfig
+import dev.burooj.cockpitradio.call.Keyword
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -37,14 +40,19 @@ import kotlin.concurrent.read
 import kotlin.concurrent.write
 
 /**
- * The audio front (spec: Audio front) for a push-to-talk call, on soniqo's speech SDK: Silero VAD
- * and Parakeet-EOU recognise speech, and [engine] (Kokoro or Supertonic) speaks.
+ * The audio front (spec: Audio front), on soniqo's speech SDK: Silero VAD and Parakeet-EOU recognise
+ * speech, and [engine] (Kokoro or Supertonic) speaks.
  *
  * - The microphone runs only while the gate is open, on the voice-communication source with the
- *   platform's echo canceller and noise suppressor.
- * - When the gate shuts, the front flushes the recogniser, waits for the last transcript, and then
- *   reports [Listener.onSegment] for each recognised stretch and always [Listener.onEndOfTurn],
- *   even when something failed, so the call never waits for a turn that can't come.
+ *   platform's echo canceller and noise suppressor. Debug proofs may pass an [input] to use instead.
+ * - Push-to-talk (T-211): when the gate shuts, the front flushes the recogniser, waits for the last
+ *   transcript, and then reports [Listener.onSegment] for each recognised stretch and always
+ *   [Listener.onEndOfTurn], even when something failed, so the call never waits for a turn that
+ *   can't come.
+ * - Hands-free (T-213, [handsFree]): the front reports each stretch of speech as it starts and
+ *   ends, the turn model's verdict on each pause ([TurnModel], Smart Turn v3.2), and the command
+ *   phrases the keyword spotter hears ([CommandSpotter]). It never decides when a turn ends; the
+ *   call engine does, and tells the front through [turnEnded].
  * - Every [speak] ends in exactly one [Listener.onPlayback] with started = false.
  * - Losing audio focus, or a phone call starting, stops playback and reports
  *   [Listener.onInterrupted], so the runtime can shut the gate.
@@ -54,14 +62,18 @@ import kotlin.concurrent.write
  * pipeline is shared with background jobs (the microphone loop, the flush after the gate shuts,
  * synthesis), so every call into it goes through [withPipeline], under a read lock; [close] frees
  * it only under the write lock, once those calls have returned. It never touches a freed pipeline.
+ * The turn model and the keyword spotter, native too, live under the same lock.
  *
  * Times passed to the listener come from [clock], the call's own elapsed-time clock.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class VoiceFront(
     private val context: Context,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val listener: Listener,
+    private val handsFree: Boolean = false,
+    private val input: AudioInput? = null,
     private val engine: VoiceEngine = VoiceEngine.Default,
 ) {
     interface Listener {
@@ -75,6 +87,16 @@ class VoiceFront(
         /** Something outside the call took the audio (a phone call, another app). */
         fun onInterrupted(reason: String)
         fun onProblem(message: String)
+
+        /** Hands-free: speech began. */
+        fun onSpeechStarted(at: Long) = Unit
+
+        /** Hands-free: the turn model's probability that the turn is complete, for the pause that
+         *  began at [pausedAt]. */
+        fun onTurnModel(pausedAt: Long, probability: Float) = Unit
+
+        /** Hands-free: a command phrase was heard. */
+        fun onKeyword(at: Long, keyword: Keyword) = Unit
     }
 
     // The native pipeline and the lock that guards its lifetime (see the class comment).
@@ -90,6 +112,15 @@ class VoiceFront(
     private var micJob: Job? = null
     private var closeJob: Job? = null
     @Volatile private var gateOpen = false
+
+    // Hands-free only. The models are guarded by [native], like the pipeline.
+    private var turnModel: TurnModel? = null
+    private var spotter: CommandSpotter? = null
+    private val turnAudio = TurnAudio(TurnModel.WINDOW)
+    @Volatile private var pausedAt: Long? = null
+    // A pause's turn-model question, asked once the recogniser has finished with the stretch.
+    @Volatile private var pendingJudgement: Pair<Long, FloatArray>? = null
+    private val turnModelThread = Dispatchers.Default.limitedParallelism(1)
 
     // What the recogniser has produced since the gate last opened.
     private val segments = mutableListOf<Triple<Long, Long, String>>()
@@ -142,9 +173,16 @@ class VoiceFront(
                             ttsModel = engine.model,
                             pipelineMode = PipelineMode.TRANSCRIBE_ONLY,
                             enableEnhancer = false,
-                            // Push-to-talk ends the turn, not a pause: keep decoding across sentence ends.
+                            // The call engine ends the turn, not the recogniser: keep decoding across
+                            // sentence ends. Push-to-talk splits speech at 0.8 s pauses; hands-free at
+                            // short pauses, each of which the turn model then judges.
                             continueAfterEou = true,
-                            endOfSpeechSilenceSec = 0.8f,
+                            endOfSpeechSilenceSec = if (handsFree) HANDS_FREE_PAUSE_MS / 1000f else 0.8f,
+                            // Hands-free: stream speech-to-text while Burooj speaks, so only the last
+                            // half-second is left to transcribe when he pauses. Without it speech-core
+                            // transcribes the whole stretch after the pause, about 2 s on the S23+, and
+                            // the turn waits for that transcript (docs/proof/T-213, phone run 2).
+                            emitPartialTranscriptions = handsFree,
                         ),
                     )
                 }
@@ -153,11 +191,28 @@ class VoiceFront(
                 throw e
             }
             val p = built ?: return
-            voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
-            // close() may have run while the pipeline was being built: then free it here.
-            val kept = native.write { if (closing) false else true.also { pipeline = p } }
+            // Until the pipeline is handed over below, it and the hands-free models are freed here if
+            // anything fails, or if the call ends while they load: as above, withContext then throws
+            // once the load returns.
+            var model: TurnModel? = null
+            var commands: CommandSpotter? = null
+            try {
+                voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
+                if (handsFree) withContext(Dispatchers.IO) { loadHandsFree(dir).let { model = it.first; commands = it.second } }
+            } catch (e: Throwable) {
+                p.close()
+                model?.close()
+                commands?.close()
+                throw e
+            }
+            // close() may have run while the models were being built: then free them here.
+            val kept = native.write {
+                if (closing) false else true.also { pipeline = p; turnModel = model; spotter = commands }
+            }
             if (!kept) {
                 p.close()
+                model?.close()
+                commands?.close()
                 return
             }
             scope.launch { collect(p) }
@@ -173,19 +228,60 @@ class VoiceFront(
         }
     }
 
+    /** Hands-free: Smart Turn (downloaded with the speech models) and the keyword spotter (pushed
+     *  to the phone; see docs/dev.md). Either may be missing: the call still works without it. */
+    private fun loadHandsFree(dir: String): Pair<TurnModel?, CommandSpotter?> {
+        val model = try {
+            TurnModel(java.io.File(dir, TurnModel.FILE))
+        } catch (e: Exception) {
+            // Without it, pauses end turns at the engine's limit for an unfinished verdict.
+            Log.e(TAG, "turn model failed", e)
+            listener.onProblem("Turn model failed to load: ${e.message ?: e.javaClass.simpleName}")
+            null
+        }
+        val commands = try {
+            CommandSpotter.load(context.filesDir).also {
+                if (it == null) Log.w(TAG, "keyword spotter off: no ${CommandSpotter.DIR} bundle on the phone")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "keyword spotter failed", e)
+            null
+        }
+        return model to commands
+    }
+
     private suspend fun collect(p: SpeechPipeline) {
         p.events.collect { event ->
             when (event) {
                 is SpeechEvent.SpeechStarted -> {
-                    lastEngineEventAt = clock()
-                    if (speechStartedAt == null) speechStartedAt = clock()
+                    val now = clock()
+                    lastEngineEventAt = now
+                    if (speechStartedAt == null) speechStartedAt = now
+                    if (handsFree && gateOpen) {
+                        // Call-clock times, so the proof can set spotter hits against speech.
+                        Log.i(TAG, "speech started atMs=$now")
+                        listener.onSpeechStarted(now)
+                    }
                 }
-                is SpeechEvent.SpeechEnded, is SpeechEvent.PartialTranscription -> lastEngineEventAt = clock()
+                is SpeechEvent.SpeechEnded -> {
+                    val now = clock()
+                    lastEngineEventAt = now
+                    if (handsFree && gateOpen) pauseHeard(now - HANDS_FREE_PAUSE_MS)
+                }
+                is SpeechEvent.PartialTranscription -> lastEngineEventAt = clock()
                 is SpeechEvent.TranscriptionCompleted -> {
                     val now = clock()
                     lastEngineEventAt = now
                     val text = event.text.trim()
-                    if (text.isNotEmpty()) synchronized(segments) { segments += Triple(speechStartedAt ?: now, now, text) }
+                    if (handsFree) {
+                        pausedAt?.let { Log.i(TAG, "segment in %d ms after the pause (stt %.0f ms)".format(now - it, event.sttMs)) }
+                        // Every stretch closes with a segment, blank or not, so the engine knows
+                        // the speech it heard starting has ended.
+                        if (gateOpen) listener.onSegment(speechStartedAt ?: now, pausedAt ?: now, text)
+                        pendingJudgement?.let { (at, audio) -> pendingJudgement = null; judge(at, audio) }
+                    } else if (text.isNotEmpty()) {
+                        synchronized(segments) { segments += Triple(speechStartedAt ?: now, now, text) }
+                    }
                     speechStartedAt = null
                 }
                 is SpeechEvent.Error -> Log.w(TAG, "pipeline: ${event.message}")
@@ -194,18 +290,68 @@ class VoiceFront(
         }
     }
 
+    /** Hands-free: a pause began at [at]. Keep the turn so far for the turn model, which runs
+     *  once the recogniser has transcribed the stretch: run side by side, the two ONNX Runtime
+     *  sessions slowed each other several-fold on the S23+ (about 80 ms and 100 ms alone, about
+     *  500 ms and 1.5 s together; docs/proof/T-213, phone run 3). */
+    private fun pauseHeard(at: Long) {
+        Log.i(TAG, "pause atMs=$at")
+        pausedAt = at
+        if (turnModel == null) return
+        pendingJudgement = at to turnAudio.snapshot()
+    }
+
+    /** Ask the turn model whether the turn that paused at [at] sounds complete. */
+    private fun judge(at: Long, audio: FloatArray) {
+        scope.launch(turnModelThread) {
+            val started = clock()
+            val probability = try {
+                native.read { turnModel?.completeProbability(audio) } ?: return@launch
+            } catch (e: Exception) {
+                Log.w(TAG, "turn model: ${e.message}")
+                return@launch
+            }
+            Log.i(TAG, "turn model p=%.3f in %d ms".format(probability, clock() - started))
+            if (!closing) listener.onTurnModel(at, probability)
+        }
+    }
+
+    /** Hands-free: the call engine ended the turn at [at]. The next turn's audio starts afresh. */
+    fun turnEnded(at: Long, text: String) {
+        turnAudio.reset()
+        input?.turnEnded(at, text)
+    }
+
+    /** Whether audio is flowing into the call: the gate is open and its source still running. */
+    val isListening: Boolean get() = gateOpen && (input != null || micJob?.isActive == true)
+
     /**
      * Open the gate: start the microphone and feed the recogniser. False, with the reason reported,
      * when it can't; the runtime then shuts the gate again.
      */
-    @SuppressLint("MissingPermission") // CallScreen asks for RECORD_AUDIO before the first press.
+    @SuppressLint("MissingPermission") // CallScreen asks for RECORD_AUDIO before the call starts.
     fun openGate(): Boolean {
         if (closing) return false
-        if (gateOpen) return true
+        if (gateOpen && isListening) return true
+        // Hands-free, the microphone can stop under an open gate (a call took it): start afresh.
+        if (gateOpen) releaseMic()
         if (closeJob?.isActive == true) return false.also { listener.onProblem("Still hearing your last turn") }
         if (withPipeline { true } != true) return false.also { listener.onProblem("Speech isn't ready yet") }
         synchronized(segments) { segments.clear() }
         speechStartedAt = null
+        pausedAt = null
+        pendingJudgement = null
+        turnAudio.reset()
+        withPipeline { spotter?.let { s -> runCatching { s.reset() } } }
+        if (input != null) {
+            gateOpen = true
+            val problem = input.start(scope) { buf, read -> onFrame(buf, read) }
+            if (problem != null) {
+                gateOpen = false
+                return false.also { listener.onProblem(problem) }
+            }
+            return true
+        }
         val minBytes = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         val r = try {
             AudioRecord.Builder()
@@ -260,10 +406,61 @@ class VoiceFront(
                     if (gateOpen && !closing) listener.onInterrupted("The microphone stopped (error $read)")
                     break
                 }
-                if (read > 0) withPipeline { it.pushAudio(if (read == buf.size) buf else buf.copyOf(read)) } ?: break
+                if (read > 0 && !onFrame(buf, read)) break
             }
         }
         return true
+    }
+
+    /** One frame of audio into the recogniser and, hands-free, the turn model's buffer and the
+     *  keyword spotter. False once the pipeline is gone. */
+    private fun onFrame(buf: FloatArray, read: Int): Boolean {
+        val frame = if (read == buf.size) buf else buf.copyOf(read)
+        val hits = withPipeline { p ->
+            p.pushAudio(frame)
+            if (!handsFree) return@withPipeline emptyList()
+            turnAudio.append(frame, read)
+            val s = spotter ?: return@withPipeline emptyList()
+            try {
+                s.push(frame, read)
+            } catch (e: Exception) {
+                Log.w(TAG, "keyword spotter stopped: ${e.message}")
+                // Only this loop uses the spotter, so it can go here.
+                spotter = null
+                runCatching { s.close() }
+                emptyList()
+            }
+        } ?: return false
+        if (hits.isNotEmpty()) {
+            val now = clock()
+            hits.forEach {
+                // Times only in release logs: which command was heard is for debug builds (the proofs).
+                Log.i(TAG, if (BuildConfig.DEBUG) "keyword $it atMs=$now" else "keyword atMs=$now")
+                listener.onKeyword(now, it)
+            }
+        }
+        return true
+    }
+
+    /** Stop the microphone and free it, without flushing the recogniser (hands-free). */
+    private fun releaseMic() {
+        val r = record
+        val fx = effects
+        val mic = micJob
+        record = null
+        effects = emptyList()
+        micJob = null
+        gateOpen = false
+        input?.stop()
+        cleanup.launch {
+            runCatching { r?.stop() }
+            if (withTimeoutOrNull(MIC_STOP_TIMEOUT_MS) { mic?.join() } != null) {
+                fx.forEach { runCatching { it.release() } }
+                r?.release()
+            } else {
+                Log.w(TAG, "microphone loop didn't stop; leaving its recorder unreleased")
+            }
+        }
     }
 
     /**
@@ -273,6 +470,11 @@ class VoiceFront(
      * Approach adapted from soniqo speech-android's OverlayBubbleService (Apache-2.0).
      */
     fun closeGate() {
+        if (handsFree) {
+            // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
+            if (gateOpen) releaseMic()
+            return
+        }
         if (!gateOpen) {
             if (!closing) listener.onEndOfTurn()
             return
@@ -416,6 +618,7 @@ class VoiceFront(
         record = null
         effects = emptyList()
         runCatching { r?.stop() }
+        input?.stop()
         runCatching { audio.removeOnModeChangedListener(modeListener) }
         val jobs = listOfNotNull(micJob, closeJob, speakJob)
         cleanup.launch {
@@ -429,6 +632,10 @@ class VoiceFront(
                 try {
                     pipeline?.let { runCatching { it.stop() }; it.close() }
                     pipeline = null
+                    spotter?.let { runCatching { it.close() } }
+                    spotter = null
+                    turnModel?.let { runCatching { it.close() } }
+                    turnModel = null
                 } finally {
                     lock.unlock()
                 }
@@ -477,8 +684,13 @@ class VoiceFront(
 
     private companion object {
         const val TAG = "RadioVoiceFront"
-        const val SAMPLE_RATE = 16_000
-        const val FRAME = 512
+        const val SAMPLE_RATE = AudioInput.SAMPLE_RATE
+        const val FRAME = AudioInput.FRAME
+
+        /** Hands-free: the silence that marks a pause for the turn model to judge. Smart Turn's
+         *  authors run it after about 200 ms of silence; this is a little longer, so short gaps
+         *  between words don't split the recogniser's stretches. */
+        const val HANDS_FREE_PAUSE_MS = 300L
         const val SILENCE_FRAMES = 40 // 1.3 s, longer than the 0.8 s end-of-speech silence
         const val QUIET_MS = 400L
         const val SETTLE_TIMEOUT_MS = 6_000L
@@ -495,5 +707,33 @@ class VoiceFront(
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
+    }
+}
+
+/** The current turn's audio, the last [capacity] samples of it, for the turn model. Memory only. */
+private class TurnAudio(private val capacity: Int) {
+    private val ring = FloatArray(capacity)
+    private var total = 0L
+
+    @Synchronized
+    fun append(samples: FloatArray, count: Int) {
+        for (i in 0 until count) {
+            ring[(total % capacity).toInt()] = samples[i]
+            total++
+        }
+    }
+
+    @Synchronized
+    fun reset() {
+        total = 0
+    }
+
+    @Synchronized
+    fun snapshot(): FloatArray {
+        val n = minOf(total, capacity.toLong()).toInt()
+        val out = FloatArray(n)
+        val start = total - n
+        for (i in 0 until n) out[i] = ring[((start + i) % capacity).toInt()]
+        return out
     }
 }

@@ -7,6 +7,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- T-213's latency proof plays files instead of the microphone. A live microphone keeps the
+         CPU awake through a screen-off call; a file input needs a wake lock to stay in real time. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application>
         <service

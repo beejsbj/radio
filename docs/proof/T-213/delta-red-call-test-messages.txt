@@ -1,0 +1,6 @@
+hold on said on its own does not take hold on off the stretch before it, spotter first
+    java.lang.AssertionError: expected:<[tell Rose to hold on the line]> but was:<[tell Rose to the line]>
+a hit well into the next stretch is that stretch's, even while the last one's phrase waits
+    java.lang.AssertionError: expected:<[tell Rose to hold on and, hold on, the kids too that's all]> but was:<[tell Rose to and, hold on, the kids too, that's all]>
+a later stretch ends the wait for the spotter on the one before
+    java.lang.AssertionError: expected:<[tell Rose to hold on please the line]> but was:<[tell Rose to please the line]>

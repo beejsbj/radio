@@ -1,0 +1,48 @@
+6a312fa T-213: script the late send-now timeline as phone run 4 saw it
+cockpit resources: queued as rj-20261213-123651-35ce97 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-123651-35ce97.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-123651-35ce97
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin UP-TO-DATE
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar UP-TO-DATE
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+
+> Task :call:test
+
+HandsFreeTurnsTimelineTest > hold on at the end of the transcript keeps the turn open, before the spotter reports it FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:136
+
+HandsFreeTurnsTimelineTest > send now is left out of a turn that ended before the spotter reported it FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:121
+
+17 tests completed, 2 failed
+
+> Task :call:test FAILED
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/build/reports/problems/problems-report.html
+
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':call:test'.
+> There were failing tests. See the report at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-213/repo/app/call/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+4 actionable tasks: 2 executed, 2 up-to-date
+
+BUILD FAILED in 39s
+cockpit resources: rj-20261213-123651-35ce97: command-failed (exit 1): command exit 1
