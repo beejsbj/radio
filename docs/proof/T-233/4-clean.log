@@ -1,0 +1,18 @@
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-d831e8db-5520254ed84efd04: checkNoTrackedKeys
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:checkNoTrackedKeys
+
+[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-d831e8db-5520254ed84efd04/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 4s
+1 actionable task: 1 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 5s

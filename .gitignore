@@ -1,0 +1,5 @@
+# Signing keys never go in this repository (see docs/dev.md, "One debug key").
+*.keystore
+*.jks
+*.pkcs12
+*.p12

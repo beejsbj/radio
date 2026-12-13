@@ -7,6 +7,16 @@ plugins {
 // Where the debug build finds the cockpit plugin. Tailnet only; see docs/contract/v0.md.
 val backendUrl = (findProperty("cockpit.backendUrl") as String?) ?: "http://<bjslab tailnet address>:8643/cockpit/v0"
 
+// The debug signing key lives outside the repository (T-233): a key in a repo that may go public lets
+// anyone sign an APK Android accepts as an update to Radio, with Radio's data and device key. Every
+// build host keeps the one file at the same path, so every debug build is signed alike and installs over
+// any other. Override the path with -Pradio.debugKeystore=... or RADIO_DEBUG_KEYSTORE; see docs/dev.md.
+val debugKeystore = file(
+    (findProperty("radio.debugKeystore") as String?)
+        ?: System.getenv("RADIO_DEBUG_KEYSTORE")
+        ?: "${System.getProperty("user.home")}/.cockpit-radio/debug.keystore",
+)
+
 android {
     namespace = "dev.burooj.cockpitradio"
     // Compose 1.13 needs 37.1 or later (AGP's minor-API-level syntax).
@@ -23,6 +33,16 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = debugKeystore
+            storeType = "pkcs12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildFeatures {
@@ -48,6 +68,46 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 }
+
+// Signing a debug APK needs the shared key; say where to get it instead of failing in AGP's own words.
+val checkDebugKeystore by tasks.registering {
+    val keystore = debugKeystore
+    doLast {
+        if (!keystore.isFile) {
+            throw GradleException(
+                "No debug signing key at $keystore.\n" +
+                    "Radio's debug builds all use one key kept outside the repo. Copy it from bjslab:\n" +
+                    "  mkdir -p ~/.cockpit-radio && ssh bjslab 'cat ~/.android/debug.keystore' > ~/.cockpit-radio/debug.keystore && chmod 600 ~/.cockpit-radio/debug.keystore\n" +
+                    "or point -Pradio.debugKeystore=PATH (or RADIO_DEBUG_KEYSTORE) at it. See docs/dev.md.",
+            )
+        }
+    }
+}
+tasks.matching { it.name.startsWith("validateSigning") }.configureEach { dependsOn(checkDebugKeystore) }
+
+// A signing key must never be committed. Fails every build while git tracks one (skipped where there is no git, such as a Daytona upload).
+val checkNoTrackedKeys by tasks.registering {
+    val repoDir = rootDir
+    doLast {
+        val tracked = try {
+            val top = providers.exec {
+                commandLine("git", "-C", repoDir.absolutePath, "rev-parse", "--show-toplevel")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get().trim()
+            if (top.isEmpty()) emptyList() else providers.exec {
+                commandLine("git", "-C", top, "ls-files")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.get().lines()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val keys = tracked.filter { f -> listOf(".keystore", ".jks", ".pkcs12", ".p12").any { f.lowercase().endsWith(it) } }
+        if (keys.isNotEmpty()) {
+            throw GradleException("Git tracks a signing key: ${keys.joinToString()}. Remove it with `git rm --cached`; keys live outside the repo (docs/dev.md).")
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(checkNoTrackedKeys) }
 
 // The test JVM shares bjslab's 2 GiB job slot with Gradle's own. 512 MiB is enough for the
 // Robolectric Compose test (the job peaked at 1.6 GB of the slot on 2026-12-13).
