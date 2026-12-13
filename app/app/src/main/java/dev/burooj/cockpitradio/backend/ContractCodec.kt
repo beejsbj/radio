@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.backend
 
+import dev.burooj.cockpitradio.update.AppBuild
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -94,6 +95,26 @@ object ContractCodec {
             botId = root.string("bot")!!,
             messages = messages,
             nextBefore = (root["next_before"] as? JsonPrimitive)?.longOrNull,
+        )
+    }
+
+    /** `GET /app/latest` (T-235). */
+    fun decodeBuild(body: String): AppBuild {
+        val root = try {
+            json.parseToJsonElement(body).jsonObject
+        } catch (e: Exception) {
+            throw BackendException.BadAnswer(e)
+        }
+        fun missing(name: String): Nothing =
+            throw BackendException.BadAnswer(IllegalArgumentException("the build is missing \"$name\""))
+        fun number(name: String): Long = (root[name] as? JsonPrimitive)?.longOrNull ?: missing(name)
+        return AppBuild(
+            versionCode = number("version_code"),
+            versionName = root.string("version_name") ?: missing("version_name"),
+            sha = root.string("sha") ?: missing("sha"),
+            sha256 = (root.string("sha256") ?: missing("sha256")).lowercase(),
+            size = number("size"),
+            summary = root.string("summary") ?: "",
         )
     }
 

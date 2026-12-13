@@ -3,6 +3,8 @@ package dev.burooj.cockpitradio
 import android.Manifest
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
+import android.provider.Settings
 import android.net.Network
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,6 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.withStateAtLeast
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.backend.Bot
@@ -43,6 +48,10 @@ import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
 import dev.burooj.cockpitradio.ui.RadioTheme
+import dev.burooj.cockpitradio.ui.UpdateActions
+import dev.burooj.cockpitradio.update.InstallConfirmations
+import dev.burooj.cockpitradio.update.UpdateState
+import dev.burooj.cockpitradio.update.Updates
 import dev.burooj.cockpitradio.ui.SetupScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +127,36 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean, requestedBot: String?,
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose { connectivity.unregisterNetworkCallback(callback) }
     }
+    // The updater (T-235): asks the backend for a newer build when Radio opens, and from the menu.
+    val activity = androidx.compose.ui.platform.LocalContext.current
+    val updater = remember { Updates.get(context) }
+    val updateState by updater.state.collectAsStateWithLifecycle()
+    LaunchedEffect(updater) { updater.check(manual = false) }
+    // Burooj may have just allowed "Install unknown apps" in Settings; the waiting update carries on.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updater.permissionMayHaveChanged() }
+    val updateActions = remember(updater) {
+        UpdateActions(
+            installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?",
+            onCheck = { updater.check(manual = true) },
+            onInstall = updater::install,
+            onOpenSettings = {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+                )
+            },
+            onDismiss = updater::dismiss,
+            onCancel = updater::cancel,
+            onShowConfirmation = { InstallConfirmations.show(activity) },
+        )
+    }
+    // When Android asks Burooj to confirm the update, open its screen from here, while Radio is on screen:
+    // a background receiver can't (Android 14+ blocks it). If Radio is in the background at that moment,
+    // it opens as soon as Radio comes back. The banner's "Show the confirmation" opens it again.
+    val confirming = (updateState as? UpdateState.Installing)?.needsConfirmation == true
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(confirming) {
+        if (confirming) lifecycleOwner.lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { InstallConfirmations.show(activity) }
+    }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
     // Warm the pictures once the bot list is known, so a push with Radio closed already has faces.
     val knownBots by model.bots.collectAsStateWithLifecycle()
@@ -184,6 +223,8 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean, requestedBot: String?,
             model = model,
             hasKey = hasKey,
             onOpen = { openBot = it },
+            updateState = updateState,
+            updates = updateActions,
             showSetupHint = !pushSettings.setupDone,
             onSetup = { showSetup = true },
         )

@@ -1,0 +1,10 @@
+{
+  "contract": "v0",
+  "published_at": "2026-12-13T16:00:00.000Z",
+  "sha": "4ea73ca1b2c3d4e5f60718293a4b5c6d7e8f9012",
+  "sha256": "50123aa7290bd0923428bf5c0cdcb92c2e3a04c6cb2f4940cec7aaaff84d2639",
+  "size": 2800,
+  "summary": "T-232: History keeps a message's kind",
+  "version_code": 238,
+  "version_name": "0.1.238+4ea73ca"
+}

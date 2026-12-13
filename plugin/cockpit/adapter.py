@@ -181,6 +181,8 @@ class CockpitAdapter(BasePlatformAdapter):
         history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
         self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
+        # Radio builds the updater offers (plugin/publish-app.sh fills it), beside the device keys.
+        self.app_dir = Path(extra["app_dir"]) if extra.get("app_dir") else self.keys.path.parent / "app"
         # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
         self._ntfy_base_url = str(extra["ntfy_base_url"]).rstrip("/") if extra.get("ntfy_base_url") else None
         self.push = PushRegistry(_default_device_store().with_name("push.json") if not extra.get("device_store")
@@ -215,7 +217,7 @@ class CockpitAdapter(BasePlatformAdapter):
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
-                         ntfy_base_url=self._ntfy_base_url)
+                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:

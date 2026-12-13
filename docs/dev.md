@@ -68,6 +68,21 @@ $lock plugin/restart-gateway.sh T-207 "load cockpit plugin"
 
 **A new bot needs a route.** Hermes Agent runs a message in a bot's profile only when `gateway.profile_routes` says so. `sync-routes.sh` writes one route per served profile (`cockpit-<bot>`). After adding a profile, run it again and restart the gateway. Until then, Radio gets `503 bot_not_routed` for that bot.
 
+## Publishing the app build (T-235)
+
+After a merge to main is deployed, publish main's debug APK, so Radio's "Check for updates" finds it. On bjslab, in a checkout at the merge commit:
+
+```sh
+export ANDROID_HOME=/home/admin/android-sdk
+cockpit resources run --profile local-small -- app/build.sh assembleDebug
+plugin/publish-app.sh app/app/build/outputs/apk/debug/app-debug.apk
+```
+
+- `publish-app.sh` reads the version out of the APK (`aapt2`), the SHA from `HEAD`, and refuses an APK built from another commit, older than the published one, of another package, or not signed with the shared debug key (`apksigner`; the key's public digest is in the script, `COCKPIT_SIGNER_SHA256` overrides it after a rotation). It copies the APK (named with its checksum, so republishing a version is one atomic swap) and `latest.json` into `~/.hermes/plugin-data/cockpit/app/` (`COCKPIT_APP_DIR` overrides); the running plugin serves from there, so it needs no gateway restart. The plugin code itself (the two routes) still arrives with the usual `plugin/install.sh` and gateway restart.
+- Check it with the device key: `GET /cockpit/v0/app/latest` should show the merge's SHA.
+- **Merge subagents:** run this after deploying, as the last step of every merge to main that changes the app. Build from a full clone of main (`git fetch --unshallow` first if it is shallow: the build refuses a shallow clone, whose count is its depth).
+- **Version numbers (`app/git-version.sh`):** `versionCode` is the number of commits on main the build contains. On a branch it is the count where the branch left `origin/main`, not the branch's own, so a branch build put on the phone for a proof never outranks main's next build (Android refuses a lower `versionCode` over a higher one, and Radio can't be uninstalled without losing its models). `versionName` carries HEAD's short SHA either way. `app/test-git-version.sh` tests the rule. Daytona uploads and other `.git`-less builds pass `-Pcockpit.versionCode=N -Pcockpit.sha=SHA`.
+
 ## Device keys
 
 ```sh

@@ -17,6 +17,28 @@ val debugKeystore = file(
         ?: "${System.getProperty("user.home")}/.cockpit-radio/debug.keystore",
 )
 
+// Version (T-235): versionCode is the number of commits on main the build contains, so every build from a
+// later main commit is a newer version and the updater can tell. A branch build counts where the branch
+// left main (app/git-version.sh says why), so a build installed for a proof never outranks main's next one.
+// versionName carries the short SHA of the commit built, which is what Burooj reads.
+// Builds without a .git (a Daytona upload leaves it out) or from a shallow clone take both from
+// -Pcockpit.versionCode= and -Pcockpit.sha=; without them they get versionCode 1, which no updater offers.
+val versionOverride = (findProperty("cockpit.versionCode") as String?)?.toIntOrNull()
+val shaOverride = findProperty("cockpit.sha") as String?
+val gitVersion: List<String>? = if (versionOverride != null && shaOverride != null) null else {
+    val run = providers.exec {
+        commandLine("bash", "$rootDir/git-version.sh", rootDir.absolutePath)
+        isIgnoreExitValue = true
+    }
+    when (val status = run.result.get().exitValue) {
+        0 -> run.standardOutput.asText.get().trim().split(" ")
+        3 -> throw GradleException(run.standardError.asText.get().trim())
+        else -> { logger.warn("No git version (exit $status): building as versionCode 1 unless -Pcockpit.versionCode= is given."); null }
+    }
+}
+val buildNumber = versionOverride ?: gitVersion?.get(0)?.toIntOrNull() ?: 1
+val buildSha = shaOverride ?: gitVersion?.get(1) ?: "nogit"
+
 android {
     namespace = "dev.burooj.cockpitradio"
     // Compose 1.13 needs 37.1 or later (AGP's minor-API-level syntax).
@@ -30,8 +52,8 @@ android {
         applicationId = "dev.burooj.cockpitradio"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber+$buildSha"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 

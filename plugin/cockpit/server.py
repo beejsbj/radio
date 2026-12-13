@@ -13,7 +13,9 @@ from typing import Any, Optional, Protocol
 
 from aiohttp import web
 
-from . import contract
+from pathlib import Path
+
+from . import appbuild, contract
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -26,6 +28,7 @@ HEARTBEAT_SECONDS = 15.0
 MAX_TEXT_LENGTH = 32_000
 # Same rule as Hermes Agent's runs API for its Idempotency-Key: 1-255 visible ASCII characters.
 MAX_KEY_LENGTH = 255
+APK_MIME = "application/vnd.android.package-archive"
 
 DEVICE_KEY = web.RequestKey("cockpit_device", object) if hasattr(web, "RequestKey") else "cockpit_device"
 
@@ -114,7 +117,8 @@ _HTTP_ERROR_CODES = {
 
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
                heartbeat_seconds: float = HEARTBEAT_SECONDS, push: Optional[PushRegistry] = None,
-               ntfy_base_url: Optional[str] = None) -> web.Application:
+               ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None) -> web.Application:
+    """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none."""
     @web.middleware
     async def errors(request: web.Request, handler):
         """Every error answers with the contract's JSON body, including the ones aiohttp raises
@@ -252,6 +256,22 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         page = await hub.log.page(bot_id, before=before, limit=limit)
         return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, "epoch": hub.epoch, **page})
 
+    def _no_build() -> web.Response:
+        return _json(contract.error_body("no_app_build", "No Radio build has been published here yet."), 404)
+
+    async def app_latest(_request: web.Request) -> web.Response:
+        found = appbuild.servable(app_dir)
+        if found is None:
+            return _no_build()
+        return _json({"contract": contract.CONTRACT_VERSION, **found[0]})
+
+    async def app_apk(_request: web.Request) -> web.StreamResponse:
+        found = appbuild.servable(app_dir)
+        if found is None:
+            return _no_build()
+        return web.FileResponse(found[1], headers={"Content-Type": APK_MIME,
+                                                   "X-Cockpit-Apk-Sha256": found[0]["sha256"]})
+
     async def events(request: web.Request) -> web.StreamResponse:
         bot_id = request.match_info["bot"]
         known = {b["id"] for b in await bridge.list_bots()}
@@ -381,4 +401,6 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_post(f"{base}/bots/{{bot}}/approvals/{{card}}", answer_approval)
     app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
     app.router.add_get(f"{base}/bots/{{bot}}/face", face)
+    app.router.add_get(f"{base}/app/latest", app_latest)
+    app.router.add_get(f"{base}/app/apk", app_apk)
     return app
