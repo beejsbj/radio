@@ -1,0 +1,195 @@
+# Radio-tagged logcat lines from the v18 smoke run (emulator-5554, API 36).
+# Radio does not log message text; the 15 text=/transcript= fields below are the synthetic call phrase and its partials, redacted anyway.
+# The two AndroidRuntime FATAL lines (pids 5198, 5223) are NOT Radio: they are `uiautomator dump`
+# colliding with the automation helper's UiAutomation (my own adb call).
+12-13 16:05:46.344  3917  3917 I CockpitRadioUpdate: updater ready, installed version 18
+12-13 16:05:47.771  3917  3917 W RadioViewModel: Couldn't refresh the bot list
+12-13 16:05:47.771  3917  3917 W RadioViewModel: dev.burooj.cockpitradio.backend.BackendException$NoKey: Radio has no key for the backend yet.
+12-13 16:06:04.214  4482  4482 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-13 16:06:04.242  4482  4482 I AndroidRuntime: Using default boot image
+12-13 16:06:04.243  4482  4482 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:06:04.827  4482  4482 D AndroidRuntime: Calling main entry com.android.commands.am.Am
+12-13 16:06:37.562  3299  3299 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-13 16:06:46.254  4879  4879 I CockpitRadioUpdate: updater ready, installed version 18
+12-13 16:07:16.366  5198  5198 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-13 16:07:16.397  5198  5198 I AndroidRuntime: Using default boot image
+12-13 16:07:16.397  5198  5198 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:07:16.636  5198  5198 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-13 16:07:16.651  5198  5198 D AndroidRuntime: Shutting down VM
+12-13 16:07:16.652  5198  5198 E AndroidRuntime: FATAL EXCEPTION: main
+12-13 16:07:16.652  5198  5198 E AndroidRuntime: PID: 5198
+12-13 16:07:16.652  5198  5198 E AndroidRuntime: java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@a23a4afalready registered!
+12-13 16:07:16.652  5198  5198 E AndroidRuntime: Caused by: android.os.RemoteException: Remote stack trace:
+12-13 16:07:16.652  5198  5198 E AndroidRuntime: 
+12-13 16:07:16.654  5198  5198 E AndroidRuntime: Couldn't report crash. Here's the crash:
+12-13 16:07:16.654  5198  5198 E AndroidRuntime: java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@a23a4afalready registered!
+12-13 16:07:16.654  5198  5198 E AndroidRuntime: Caused by: android.os.RemoteException: Remote stack trace:
+12-13 16:07:16.654  5198  5198 E AndroidRuntime: 
+12-13 16:07:16.654  5198  5198 E AndroidRuntime: Error reporting crash. Here's the error:
+12-13 16:07:16.654  5198  5198 E AndroidRuntime: java.lang.RuntimeException: Bad file descriptor
+12-13 16:07:17.258  5223  5223 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-13 16:07:17.262  5223  5223 I AndroidRuntime: Using default boot image
+12-13 16:07:17.262  5223  5223 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:07:17.354  5223  5223 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-13 16:07:17.361  5223  5223 D AndroidRuntime: Shutting down VM
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: FATAL EXCEPTION: main
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: PID: 5223
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@a23a4afalready registered!
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: Couldn't report crash. Here's the crash:
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@a23a4afalready registered!
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: Error reporting crash. Here's the error:
+12-13 16:07:17.362  5223  5223 E AndroidRuntime: java.lang.RuntimeException: Bad file descriptor
+12-13 16:11:22.640  6561  6561 I CockpitRadioUpdate: updater ready, installed version 18
+12-13 16:11:24.081  6676  6676 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-13 16:11:24.089  6676  6676 I AndroidRuntime: Using default boot image
+12-13 16:11:24.089  6676  6676 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:11:24.248  6676  6676 D AndroidRuntime: Calling main entry com.android.commands.am.Am
+12-13 16:11:24.724  6676  6676 I AndroidRuntime: VM exiting with result code 0.
+12-13 16:11:30.308  6729  6729 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-13 16:11:30.312  6729  6729 I AndroidRuntime: Using default boot image
+12-13 16:11:30.312  6729  6729 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:11:30.450  6729  6729 D AndroidRuntime: Calling main entry com.genymobile.scrcpy.Server
+12-13 16:11:30.537  6742  6742 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-13 16:11:30.541  6742  6742 I AndroidRuntime: Using default boot image
+12-13 16:11:30.541  6742  6742 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:11:30.771  6742  6742 D AndroidRuntime: Calling main entry com.genymobile.scrcpy.CleanUp
+12-13 16:11:36.717  6803  6803 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-13 16:11:36.726  6803  6803 I AndroidRuntime: Using default boot image
+12-13 16:11:36.726  6803  6803 I AndroidRuntime: Leaving lock profiling enabled
+12-13 16:11:36.987  6803  6803 D AndroidRuntime: Calling main entry com.android.commands.am.Am
+12-13 16:11:49.264  6561  6607 I CockpitRadioOutbox: Delivered the queue (attempt 1)
+12-13 16:12:18.411  7145  7145 I CockpitRadioUpdate: updater ready, installed version 18
+12-13 16:12:45.187  7145  7309 I CockpitRadioOutbox: Delivered the queue (attempt 1)
+12-13 16:16:10.176  7145  7197 W RadioVoiceFront: keyword spotter off: no models_kws bundle on the phone
+12-13 16:16:11.859  7145  7308 I RadioVoiceFront: speech started atMs=62544
+12-13 16:16:13.680  7145  7168 I RadioVoiceFront: pause atMs=64064
+12-13 16:16:13.735  7145  7308 I RadioVoiceFront: segment in 353 ms after the pause (stt 53 ms)
+12-13 16:16:13.810  7145  7308 I RadioVoiceFront: turn model p=0.990 in 73 ms
+12-13 16:16:13.812  7145  7308 I RadioTurnTiming: turn-end atMs=64496 chars=28
+12-13 16:16:13.812  7145  7308 I RadioCall: dry run: not sending the turn to otto
+12-13 16:16:13.840  7145  7168 I RadioTurnProof: utterance=01.wav speechEndMs=63917 turnEndMs=64496 latencyMs=579 cutBefore=0 text="<redacted>"
+12-13 16:16:15.344  7145  7168 I RadioTurnProof: done files=1
+12-13 16:16:15.346  7145  7308 W RadioVoiceFront: microphone loop didn't stop; leaving its recorder unreleased
+12-13 16:16:54.389  7145  7306 W RadioVoiceFront: keyword spotter off: no models_kws bundle on the phone
+12-13 16:16:56.064  7145  8496 I RadioVoiceFront: speech started atMs=7789
+12-13 16:16:57.823  7145  8494 I RadioVoiceFront: pause atMs=9248
+12-13 16:16:57.951  7145  8494 I RadioVoiceFront: segment in 428 ms after the pause (stt 127 ms)
+12-13 16:16:58.027  7145  8494 I RadioVoiceFront: turn model p=0.991 in 76 ms
+12-13 16:16:58.028  7145  8494 I RadioTurnTiming: turn-end atMs=9754 chars=28
+12-13 16:16:58.029  7145  8494 I RadioCall: dry run: not sending the turn to otto
+12-13 16:16:58.045  7145  8494 I RadioTurnProof: utterance=01.wav speechEndMs=9166 turnEndMs=9754 latencyMs=588 cutBefore=0 text="<redacted>"
+12-13 16:16:59.711  7145  7308 I RadioVoiceFront: speech started atMs=11436
+12-13 16:17:01.637  7145  7306 I RadioVoiceFront: pause atMs=13063
+12-13 16:17:01.683  7145  8494 I RadioVoiceFront: segment in 345 ms after the pause (stt 51 ms)
+12-13 16:17:01.766  7145  8494 I RadioVoiceFront: turn model p=0.989 in 81 ms
+12-13 16:17:01.767  7145  8494 I RadioTurnTiming: turn-end atMs=13492 chars=28
+12-13 16:17:01.767  7145  8494 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:01.793  7145  8494 I RadioTurnProof: utterance=02.wav speechEndMs=12814 turnEndMs=13492 latencyMs=678 cutBefore=0 text="<redacted>"
+12-13 16:17:03.460  7145  8494 I RadioVoiceFront: speech started atMs=15185
+12-13 16:17:05.213  7145  8494 I RadioVoiceFront: pause atMs=16639
+12-13 16:17:05.309  7145  8496 I RadioVoiceFront: segment in 395 ms after the pause (stt 94 ms)
+12-13 16:17:05.361  7145  8496 I RadioVoiceFront: turn model p=0.991 in 52 ms
+12-13 16:17:05.362  7145  8496 I RadioTurnTiming: turn-end atMs=17087 chars=28
+12-13 16:17:05.362  7145  8496 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:05.374  7145  7306 I RadioTurnProof: utterance=03.wav speechEndMs=16557 turnEndMs=17087 latencyMs=530 cutBefore=0 text="<redacted>"
+12-13 16:17:07.108  7145  7306 I RadioVoiceFront: speech started atMs=18833
+12-13 16:17:09.199  7145  7306 I RadioVoiceFront: pause atMs=20625
+12-13 16:17:09.525  7145  7306 I RadioVoiceFront: segment in 626 ms after the pause (stt 326 ms)
+12-13 16:17:09.588  7145  7197 I RadioVoiceFront: turn model p=0.991 in 62 ms
+12-13 16:17:09.588  7145  7197 I RadioTurnTiming: turn-end atMs=21314 chars=28
+12-13 16:17:09.588  7145  7197 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:09.597  7145  7197 I RadioTurnProof: utterance=04.wav speechEndMs=20152 turnEndMs=21314 latencyMs=1162 cutBefore=0 text="<redacted>"
+12-13 16:17:11.263  7145  7197 I RadioVoiceFront: speech started atMs=22988
+12-13 16:17:13.027  7145  8496 I RadioVoiceFront: pause atMs=24453
+12-13 16:17:13.243  7145  7306 I RadioVoiceFront: segment in 515 ms after the pause (stt 215 ms)
+12-13 16:17:13.358  7145  7306 I RadioVoiceFront: turn model p=0.991 in 115 ms
+12-13 16:17:13.358  7145  7306 I RadioTurnTiming: turn-end atMs=25084 chars=28
+12-13 16:17:13.358  7145  7306 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:13.373  7145  8494 I RadioTurnProof: utterance=05.wav speechEndMs=24370 turnEndMs=25084 latencyMs=714 cutBefore=0 text="<redacted>"
+12-13 16:17:15.044  7145  7306 I RadioVoiceFront: speech started atMs=26769
+12-13 16:17:16.802  7145  8496 I RadioVoiceFront: pause atMs=28227
+12-13 16:17:17.162  7145  8496 I RadioVoiceFront: segment in 661 ms after the pause (stt 359 ms)
+12-13 16:17:17.271  7145  8496 I RadioVoiceFront: turn model p=0.991 in 108 ms
+12-13 16:17:17.273  7145  8496 I RadioTurnTiming: turn-end atMs=28998 chars=28
+12-13 16:17:17.273  7145  8496 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:17.285  7145  7306 I RadioTurnProof: utterance=06.wav speechEndMs=28141 turnEndMs=28998 latencyMs=857 cutBefore=0 text="<redacted>"
+12-13 16:17:18.554  7145  8495 I RadioCall: no answer from otto for c_c727498dc55d-turn-1
+12-13 16:17:19.031  7145  8494 I RadioVoiceFront: speech started atMs=30756
+12-13 16:17:20.781  7145  8494 I RadioVoiceFront: pause atMs=32207
+12-13 16:17:21.518  7145  8494 I RadioVoiceFront: segment in 1036 ms after the pause (stt 736 ms)
+12-13 16:17:21.984  7145  8494 I RadioVoiceFront: turn model p=0.990 in 465 ms
+12-13 16:17:21.998  7145  8494 I RadioTurnTiming: turn-end atMs=33723 chars=28
+12-13 16:17:21.999  7145  8494 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:22.013  7145  8494 I RadioTurnProof: utterance=07.wav speechEndMs=32078 turnEndMs=33723 latencyMs=1645 cutBefore=0 text="<redacted>"
+12-13 16:17:22.574  7145  8494 I RadioCall: no answer from otto for c_c727498dc55d-turn-2
+12-13 16:17:23.679  7145  8496 I RadioVoiceFront: speech started atMs=35404
+12-13 16:17:25.440  7145  7197 I RadioVoiceFront: pause atMs=36866
+12-13 16:17:25.581  7145  7306 I RadioCall: no answer from otto for c_c727498dc55d-turn-3
+12-13 16:17:25.653  7145  7197 I RadioVoiceFront: spoke SpokenTiming(utteranceId=probe-smoke-0-773986, firstAudioMs=8006, renderMs=8007, audioMs=1225, chunks=1, failed=null, underruns=1)
+12-13 16:17:25.662  7145  8494 I RadioVoiceFront: segment in 522 ms after the pause (stt 213 ms)
+12-13 16:17:25.673  7145  7197 I RadioProbe: smoke reply 0: first audio 8006 ms
+12-13 16:17:25.787  7145  8494 I RadioVoiceFront: turn model p=0.991 in 124 ms
+12-13 16:17:25.787  7145  8494 I RadioTurnTiming: turn-end atMs=37513 chars=28
+12-13 16:17:25.787  7145  8494 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:25.789  7145  7197 I RadioTurnProof: utterance=08.wav speechEndMs=36783 turnEndMs=37513 latencyMs=730 cutBefore=0 text="<redacted>"
+12-13 16:17:27.456  7145  7197 I RadioVoiceFront: speech started atMs=39181
+12-13 16:17:29.218  7145  8494 I RadioVoiceFront: pause atMs=40644
+12-13 16:17:29.907  7145  8495 I RadioVoiceFront: segment in 988 ms after the pause (stt 683 ms)
+12-13 16:17:30.129  7145  8495 I RadioVoiceFront: turn model p=0.991 in 221 ms
+12-13 16:17:30.130  7145  8495 I RadioTurnTiming: turn-end atMs=41855 chars=28
+12-13 16:17:30.130  7145  8495 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:30.141  7145  7308 I RadioTurnProof: utterance=09.wav speechEndMs=40558 turnEndMs=41855 latencyMs=1297 cutBefore=0 text="<redacted>"
+12-13 16:17:30.586  7145  7306 I RadioCall: no answer from otto for c_c727498dc55d-turn-4
+12-13 16:17:31.805  7145  8495 I RadioVoiceFront: speech started atMs=43530
+12-13 16:17:33.571  7145  8495 I RadioVoiceFront: pause atMs=44997
+12-13 16:17:33.604  7145  8495 I RadioCall: no answer from otto for c_c727498dc55d-turn-5
+12-13 16:17:34.904  7145  7308 I RadioVoiceFront: segment in 1632 ms after the pause (stt 1326 ms)
+12-13 16:17:35.117  7145  7308 I RadioVoiceFront: turn model p=0.991 in 210 ms
+12-13 16:17:35.120  7145  7308 I RadioTurnTiming: turn-end atMs=46845 chars=28
+12-13 16:17:35.121  7145  7308 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:35.138  7145  8495 I RadioTurnProof: utterance=10.wav speechEndMs=44909 turnEndMs=46845 latencyMs=1936 cutBefore=0 text="<redacted>"
+12-13 16:17:36.862  7145  7308 I RadioVoiceFront: speech started atMs=48587
+12-13 16:17:37.613  7145  8495 I RadioCall: no answer from otto for c_c727498dc55d-turn-6
+12-13 16:17:39.037  7145  7308 I RadioVoiceFront: pause atMs=50462
+12-13 16:17:39.298  7145  8495 I RadioVoiceFront: segment in 561 ms after the pause (stt 262 ms)
+12-13 16:17:39.479  7145  8496 I RadioVoiceFront: turn model p=0.990 in 180 ms
+12-13 16:17:39.479  7145  8496 I RadioTurnTiming: turn-end atMs=51205 chars=28
+12-13 16:17:39.479  7145  8496 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:39.486  7145  8495 I RadioTurnProof: utterance=11.wav speechEndMs=49933 turnEndMs=51205 latencyMs=1272 cutBefore=0 text="<redacted>"
+12-13 16:17:41.190  7145  7306 I RadioVoiceFront: speech started atMs=52916
+12-13 16:17:42.170  7145  7306 I RadioVoiceFront: spoke SpokenTiming(utteranceId=probe-smoke-1-784307, firstAudioMs=4385, renderMs=14065, audioMs=3325, chunks=3, failed=null, underruns=3)
+12-13 16:17:42.180  7145  8496 I RadioProbe: smoke reply 1: first audio 4385 ms
+12-13 16:17:42.625  7145  8496 I RadioCall: no answer from otto for c_c727498dc55d-turn-7
+12-13 16:17:42.910  7145  8496 I RadioVoiceFront: pause atMs=54335
+12-13 16:17:43.060  7145  7197 I RadioVoiceFront: segment in 450 ms after the pause (stt 149 ms)
+12-13 16:17:43.156  7145  7197 I RadioVoiceFront: turn model p=0.991 in 95 ms
+12-13 16:17:43.156  7145  7197 I RadioTurnTiming: turn-end atMs=54881 chars=28
+12-13 16:17:43.156  7145  7197 I RadioCall: dry run: not sending the turn to otto
+12-13 16:17:43.168  7145  7197 I RadioTurnProof: utterance=12.wav speechEndMs=54252 turnEndMs=54881 latencyMs=629 cutBefore=0 text="<redacted>"
+12-13 16:17:44.674  7145  7197 I RadioTurnProof: done files=12
+12-13 16:17:44.676  7145  8496 W RadioVoiceFront: microphone loop didn't stop; leaving its recorder unreleased
+12-13 16:17:46.328  7145  8495 I RadioVoiceFront: spoke SpokenTiming(utteranceId=probe-smoke-2-800808, firstAudioMs=null, renderMs=2129, audioMs=0, chunks=0, failed=null, underruns=null)
+12-13 16:17:46.330  7145  7308 I RadioProbe: smoke reply 2: first audio null ms
+12-13 16:18:27.827  7145  7306 W RadioVoiceFront: keyword spotter off: no models_kws bundle on the phone
+12-13 16:18:29.496  7145  8494 I RadioVoiceFront: speech started atMs=6531
+12-13 16:18:31.327  7145  8495 I RadioVoiceFront: pause atMs=8063
+12-13 16:18:31.378  7145  8494 I RadioVoiceFront: segment in 350 ms after the pause (stt 51 ms)
+12-13 16:18:31.455  7145  8494 I RadioVoiceFront: turn model p=0.990 in 76 ms
+12-13 16:18:31.455  7145  8494 I RadioTurnTiming: turn-end atMs=8491 chars=28
+12-13 16:18:31.455  7145  8494 I RadioCall: dry run: not sending the turn to otto
+12-13 16:18:31.477  7145  8494 I RadioTurnProof: utterance=01.wav speechEndMs=7917 turnEndMs=8491 latencyMs=574 cutBefore=0 text="<redacted>"
+12-13 16:18:33.143  7145  8494 I RadioVoiceFront: speech started atMs=10178
+12-13 16:18:34.904  7145  8495 I RadioVoiceFront: pause atMs=11639
+12-13 16:18:35.006  7145  8495 I RadioVoiceFront: segment in 402 ms after the pause (stt 98 ms)
+12-13 16:18:35.059  7145  8495 I RadioVoiceFront: turn model p=0.991 in 53 ms
+12-13 16:18:35.059  7145  8495 I RadioTurnTiming: turn-end atMs=12095 chars=28
+12-13 16:18:35.059  7145  8495 I RadioCall: dry run: not sending the turn to otto
+12-13 16:18:35.062  7145  8495 I RadioTurnProof: utterance=02.wav speechEndMs=11562 turnEndMs=12095 latencyMs=533 cutBefore=0 text="<redacted>"
+12-13 16:18:36.726  7145  8494 I RadioVoiceFront: speech started atMs=13761
+12-13 16:18:38.487  7145  8494 I RadioVoiceFront: pause atMs=15222
+12-13 16:18:38.633  7145  7306 W RadioVoiceFront: microphone loop didn't stop; leaving its recorder unreleased
+12-13 16:19:14.614  7145  8494 I CockpitRadioOutbox: Can't reach the backend yet, will try again: Can't reach the backend: Failed to connect to /<bjslab tailnet address>:8643
+12-13 16:20:33.060  9611  9611 I CockpitRadioUpdate: updater ready, installed version 18
+12-13 16:21:32.754 10068 10068 I CockpitRadioUpdate: install session 321229947: status 0 INSTALL_SUCCEEDED: Session installed
+12-13 16:21:46.107 10068 10068 I CockpitRadioUpdate: updater ready, installed version 18
+12-13 16:22:12.108 10412 10412 I CockpitRadioUpdate: updater ready, installed version 18
