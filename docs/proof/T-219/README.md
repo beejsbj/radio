@@ -7,7 +7,7 @@ and the rules around them (once per turn, not for another bot's approval, off wh
 
 - Red first, for the stated reason: [red-cues-timeline-test.log](red-cues-timeline-test.log): 10 of 27 fail at 8cd462a, every one
   "no cue was played"; the 17 that already pass are the negative cases (nothing plays when it shouldn't).
-- Green on the final code: [final-call-test.log](final-call-test.log) (27 of 27).
+- Green on the final code (rebased on main at bdd2192; code at b03499b): [final-call-test.log](final-call-test.log) (27 of 27), [final-app-tests.log](final-app-tests.log) (77 of 77), [final-assemble.log](final-assemble.log) (debug APK builds); counts in [test-counts.txt](test-counts.txt).
 - Goes red when a cue is removed: [mutation-done-rule-removed.log](mutation-done-rule-removed.log): with only the Done rule
   removed from `CallEngine`, `working plays once when Otto starts a tool, and done follows…` and `every cue has a
   scenario that plays it` fail (2 of 27).

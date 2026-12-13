@@ -1,0 +1,4 @@
+b03499b T-219: debug settings for bots and the default voice; log the output path and idle gap
+call/build/test-results/test 27 tests 0 failed
+app/build/test-results/testDebugUnitTest 77 tests 0 failed
+-rw-rw-r-- 1 admin admin 74827939 Dec 13 10:42 app/build/outputs/apk/debug/app-debug.apk
