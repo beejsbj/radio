@@ -126,7 +126,7 @@ tests to cues off, which hid it. Now:
 - R1, R2 (the echo's restore undoing his real stretch): fixed by the round-4 change above, "an echo changes no state". Both are tests now; they pass on the fix
   (Opus reproduced them red at 6d67de7; I did not re-run them there).
 - R3 (a leak chains through the bot's "working" cue, ten stray turns): a quiet turn plays no "working" and so no "done" (`SentTurn.quiet`). Red first:
-  [red-round-4b-call.log](red-round-4b-call.log) (`[add milk to the list, you, you, you, you you, …]`). After: his one real turn has its own cues, each leaking once: two stray words, then it stops.
+  [red-round-4b-call.log](red-round-4b-call.log) (`[add milk to the list, you, you, you, you you, …]`). After: his one real turn has its own cues, each leaking once: two stray words, then it stops while the backend answers; with a refused or silent backend it kept chaining through "No signal." until round 5 (below).
   The test pins that, not Opus's "exactly one stray", because his turn's own "heard you" and "working" both leak.
 - R7 (his real follow-up got no "heard you"): a stretch counts as a possible echo only if it began in a cue's window **and** has at most 4 words (the longest cue). Red: `both turns were acknowledged expected [HeardYou, HeardYou] but was [HeardYou]`.
   R4 ("yes" during "Needs a yes or no."): kept and sent; it is short, so it still gets no "heard you" (known limit, T-249).
@@ -134,3 +134,13 @@ tests to cues off, which hid it. Now:
 - Docs: the duplicated interruption paragraph in docs/dev.md is removed, and the "partial echo reaches the bot once" line now says it plays no cue.
 - Green: [green-round-4b.log](green-round-4b.log): call 101 of 101, app 358 of 358, `assembleDebug` in its own run.
 
+### Round 5 (Haiku and Opus on 43c2231; the last authorised round)
+
+Red first: [red-round-5-call.log](red-round-5-call.log), 5 failures on 43c2231's code before the fix (the logged messages are the tests' own).
+
+- **Blocker A (Haiku S3 and S3b, Opus S5).** A quiet turn that was refused or timed out played "No signal.", and its leak was the next quiet turn: 45 cues in 60 s with a refused backend (S3), 26 cues and 28 turns in 5 min with a silent one (S3b), 14 turns with a failing one (S5). A quiet turn now plays no cue at all, "No signal." included (`noAnswer`). Opus's S5b (refused, backend unreachable) takes the same path as S3, so it has no test of its own.
+- **Blocker B (Haiku S4).** A stretch the recogniser wrote nothing for, that began inside a cue's window, is an echo: it no longer clears a waiting "hold on" or moves the pause (`CallEngine.segment`).
+- **Ask-age rule removed (Haiku S8c).** A report stamped 4.5 s late dropped its ask, and slow recognition then let "heard you" echoes start five more turns. No test needed the rule; R6 and T4 stay green.
+- **R6 test.** The spotter's hit moves from 60.5 s to 61.2 s, after the cue's stop report at 60.94 s, so only the stale window of the skipped cue could make it an echo's. Red at 6d67de7's code, green now: see below.
+- **Opus S2d, S2e, S2f (an echo between his transcript and the spotter's hit).** Tried with `holdDuringEcho`: S2d and S2f pass on 43c2231 already (I could not reproduce them from the description); S2e (hit a second late) fails both before and after this round. No fix here, no test added: left for T-249.
+- Docs: `docs/dev.md` now says what an echo can still do. Comment on `MAX_ECHO_WORDS` corrected.

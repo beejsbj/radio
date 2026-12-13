@@ -140,8 +140,6 @@ class CallEngine(private val callId: String) {
         if (event.sounding) {
             // The report is stamped when the runtime's queue reaches it, which under load is after speech
             // the cue caused was stamped: the cue began no later than the engine asked for it.
-            // Only an ask close before the report: an older one was skipped by the player and stands for nothing.
-            askedCues.removeAll { event.at - it.at > CUE_MAX_MS }
             val asked = askedCues.firstOrNull { it.phrase == event.phrase }?.also { askedCues.remove(it) }
             soundedCues += SoundedCue(event.phrase, minOf(event.at, asked?.at ?: event.at))
             while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
@@ -308,11 +306,12 @@ class CallEngine(private val callId: String) {
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()
             val words = withoutCueWords(event)
-            // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace.
-            val echo = words.isBlank() && event.transcript.isNotBlank()
             // Short as well as inside a cue's window: his requests are longer than any cue, so a real
             // follow-up that starts as "heard you" sounds is still acknowledged.
             val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
+            // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace. A stretch
+            // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well.
+            val echo = words.isBlank() && (event.transcript.isNotBlank() || duringCue)
             return apply(event.at, handsFree.segment(event.copy(transcript = words), echo = echo, duringCue = duringCue))
         }
         val opened = windowOpenedAt ?: return emptyList()
@@ -429,10 +428,13 @@ class CallEngine(private val callId: String) {
     }
 
     private fun noAnswer(client: String): List<CallAction> {
+        // A quiet turn (likely a cue's echo) plays no cue at all: its "no signal" would leak back as the next
+        // quiet turn, and so on for as long as the backend keeps failing.
+        val quiet = sentTurns[client]?.quiet == true
         val to = forget(client) ?: return emptyList()
         unanswered = to
         // Burooj hears no signal, unless he already has: the network going is what he was told.
-        return listOf<CallAction>(CallAction.NoAnswer(to, client)) + if (offline) emptyList() else cue(Cue.NoSignal)
+        return listOf<CallAction>(CallAction.NoAnswer(to, client)) + if (offline || quiet) emptyList() else cue(Cue.NoSignal)
     }
 
     /** Stops tracking [client]'s turn; anything that arrives for it later is ignored. */
@@ -487,7 +489,12 @@ class CallEngine(private val callId: String) {
         const val ECHO_TAIL_MS = 600L
         const val RECENT_CUES = 4
 
-        /** The most words the longest cue has: a stretch longer than this is not a cue's echo. */
+        /**
+         * A stretch longer than this is not a cue's echo. The longest cue, "Needs a yes or no.", has five
+         * words, but the limit stays four: five would also take a real five-word request that begins in a
+         * cue window for an echo, and it would get no cues; the whole five-word cue is matched by [CueEcho]
+         * on its own words, whatever this limit is.
+         */
         const val MAX_ECHO_WORDS = 4
     }
 }
