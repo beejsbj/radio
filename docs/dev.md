@@ -122,3 +122,25 @@ A call is push-to-talk in direct mode: tap **Talk**, speak, tap **Send**. The ph
   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
     app/proof/call-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
   ```
+
+## Delivering messages when Radio is closed (T-228)
+
+A message Burooj sends is queued on the phone first (T-210), then delivered by the **outbox**. Two things run it, and never at once:
+
+- **The in-app runner** (`OutboxRunner`, in the view model's scope) delivers while Radio is open, retrying after one to thirty seconds. It stops with the screen.
+- **The background worker** (`OutboxWorker`, WorkManager) delivers when Radio is closed. Sending, retrying a failed message, and stopping the app with something still queued each ask for one pass (`WorkManagerOutboxScheduler`, unique work `outbox-drain`, `NetworkType.CONNECTED`).
+
+How it behaves:
+
+- **One drain at a time.** Both use the one `Outbox` of the process (`RadioGraph`), whose lease (a mutex) lets one drain run; the other waits, then finds the queue empty. A drain cancelled mid-send lets the lease go, and the message, still queued, is sent again under the same id, which the plugin answers as a duplicate.
+- **A network is not the tailnet.** The `CONNECTED` constraint only says the phone has some network. The plugin is on the tailnet, so a pass that can't reach it ends with `Result.retry()`: WorkManager runs it again after a wait that grows by 20 seconds each time (linear, so a long outage doesn't push the next try hours away; Android caps it at five hours). The message stays queued and is never marked not sent. Only a refusal that can never succeed (an unknown bot) marks it, as before.
+- **Logcat.** The worker logs `Delivered the queue` or `Can't reach the backend yet, will try again` under the tag `CockpitRadioOutbox`.
+
+Phone proof, with the phone locked (debug builds have a receiver that queues a message from a shell, because there is no screen to type on):
+
+```sh
+flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+  app/proof/background-send-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
+```
+
+It force-stops Radio, queues "test from Radio's background sender, no reply needed" to Otto, waits for the worker's log line, and asks the plugin's history route (`plugin/proof/history-check.sh`) whether the message is there exactly once.

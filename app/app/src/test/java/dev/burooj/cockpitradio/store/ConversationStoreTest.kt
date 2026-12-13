@@ -49,7 +49,7 @@ class ConversationStoreTest {
         val store = ConversationStore(db, UnconfinedTestDispatcher(scope.testScheduler), clock = { "2026-12-13T10:00:00.000Z" })
         val sync = ConversationSync(backend, store, pageSize)
         val outbox = Outbox(store, backend)
-        val runner = OutboxRunner(outbox, store)
+        val runner = OutboxRunner(outbox)
         fun close() = db.close()
 
         suspend fun messages(bot: String = "otto") = store.conversation(bot).first().messages

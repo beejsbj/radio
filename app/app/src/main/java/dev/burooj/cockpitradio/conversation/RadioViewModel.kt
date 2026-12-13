@@ -10,6 +10,7 @@ import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.ConversationSync
 import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.OutboxRunner
+import dev.burooj.cockpitradio.store.OutboxScheduler
 import dev.burooj.cockpitradio.store.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -31,9 +32,14 @@ sealed interface BotsState {
  * copy, so a screen opens at once and never waits on the backend; [ConversationSync] and the
  * outbox keep that copy current behind it.
  */
-class RadioViewModel(private val backend: Backend, private val store: ConversationStore) : ViewModel() {
+class RadioViewModel(
+    private val backend: Backend,
+    private val store: ConversationStore,
+    outbox: Outbox = Outbox(store, backend),
+    private val scheduler: OutboxScheduler = OutboxScheduler.None,
+) : ViewModel() {
     private val sync = ConversationSync(backend, store)
-    private val outbox = OutboxRunner(Outbox(store, backend), store)
+    private val runner = OutboxRunner(outbox)
 
     private val _bots = MutableStateFlow<BotsState>(BotsState.Loading)
     val bots: StateFlow<BotsState> = _bots.asStateFlow()
@@ -45,9 +51,7 @@ class RadioViewModel(private val backend: Backend, private val store: Conversati
     private var syncBot: String? = null
 
     init {
-        // shortcut: the outbox runs in viewModelScope, so backing out of Radio stops delivery until the next
-        // open. A one-shot WorkManager job with a CONNECTED constraint calling Outbox.drain fixes it (T-228).
-        viewModelScope.launch { outbox.run() }
+        viewModelScope.launch { runner.run() }
         refreshBots()
     }
 
@@ -99,7 +103,9 @@ class RadioViewModel(private val backend: Backend, private val store: Conversati
         val clientMessageId = "c_" + UUID.randomUUID().toString().replace("-", "").take(16)
         viewModelScope.launch {
             store.queueSend(botId, trimmed, clientMessageId)
-            outbox.kick()
+            // The system delivers it even if Radio is closed before the runner does.
+            scheduler.schedule()
+            runner.kick()
         }
     }
 
@@ -107,7 +113,8 @@ class RadioViewModel(private val backend: Backend, private val store: Conversati
     fun retry(botId: String, messageId: String) {
         viewModelScope.launch {
             store.retry(botId, messageId)
-            outbox.kick()
+            scheduler.schedule()
+            runner.kick()
         }
     }
 
@@ -124,7 +131,7 @@ class RadioViewModel(private val backend: Backend, private val store: Conversati
     }
 
     /** Signal came back: try what's queued now instead of at the next retry. */
-    fun networkAvailable() = outbox.kick()
+    fun networkAvailable() = runner.kick()
 
     override fun onCleared() {
         syncJob?.cancel()

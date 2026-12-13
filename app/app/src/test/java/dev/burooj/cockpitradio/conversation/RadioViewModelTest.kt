@@ -7,7 +7,13 @@ import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.HistoryPage
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.backend.StreamCursor
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.CreationExtras
 import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.OutboxScheduler
+import kotlin.reflect.KClass
 import dev.burooj.cockpitradio.store.JdbcSqlDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,10 +68,15 @@ class RadioViewModelTest {
 
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private fun model() = RadioViewModel(
-        backend,
-        ConversationStore(JdbcSqlDatabase(null), UnconfinedTestDispatcher()),
-    )
+    private class CountingScheduler : OutboxScheduler {
+        var scheduled = 0
+        override fun schedule() { scheduled++ }
+    }
+
+    private val scheduler = CountingScheduler()
+    private val store = ConversationStore(JdbcSqlDatabase(null), UnconfinedTestDispatcher())
+
+    private fun model() = RadioViewModel(backend, store, scheduler = scheduler)
 
     @Test fun `a send that can't be delivered shows on its own bot, not on the open one`() {
         val model = model()
@@ -80,6 +91,31 @@ class RadioViewModelTest {
         val rose = runBlocking { model.conversation("rose").first().messages }
         assertEquals(listOf("hello"), rose.map { it.text })
         assertEquals(Delivery.Sending, rose.single().delivery)
+    }
+
+    @Test fun `a message sent just before backing out is handed to the background worker`() {
+        val owner = ViewModelStore()
+        val model = ViewModelProvider.create(owner, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: KClass<T>, extras: CreationExtras): T = model() as T
+        })[RadioViewModel::class]
+
+        model.send("rose", "hello") // Rose is unreachable, so it stays queued
+        owner.clear() // Burooj backs out: the screen's runner stops with the view model
+
+        assertEquals("the worker has been asked to deliver it", 1, scheduler.scheduled)
+        assertEquals("rose", runBlocking { store.botsWithPending() }.single())
+    }
+
+    @Test fun `trying a failed message again also hands it to the background worker`() {
+        val model = model()
+        model.send("rose", "hello")
+        val id = runBlocking { store.nextPending("rose")!!.id }
+        scheduler.scheduled = 0
+
+        model.retry("rose", id)
+
+        assertEquals(1, scheduler.scheduled)
     }
 
     @Test fun `closing the open bot stops its stream, and closing another bot does not`() {

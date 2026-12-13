@@ -11,5 +11,10 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             tools:replace="android:exported" />
+        <!-- T-228's phone proof: queue a message from a shell, with no screen. -->
+        <receiver
+            android:name=".DebugQueueReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>
