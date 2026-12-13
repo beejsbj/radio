@@ -610,4 +610,122 @@ class CuesTimelineTest {
         assertEquals("tell Rose the meeting moved", sent.text)
         assertTrue("sent by send now, not at the turn model's limit (${sent.at})", sent.at < 4_500)
     }
+
+    // -- Opus on 6d67de7 (its cases R1 to R7) -------------------------------------------------------------
+
+    /** A cue that sounds for 0.9 s from [from], and the recogniser hearing [heard] from it. */
+    private fun CallTimeline.cueEcho(phrase: String, from: Long, heard: String, heardFrom: Long, heardTo: Long) {
+        at(from) { CallEvent.CueSounding(it, true, phrase) }
+        at(from + 900) { CallEvent.CueSounding(it, false, phrase) }
+        burooj.stretch(heard, heardFrom, heardTo).forEach { (t, make) -> at(t, make) }
+    }
+
+    @Test
+    fun `R1 an echo that starts while his last stretch is still being transcribed does not stall his turn`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Sure.", afterMs = 30_000)
+            ticks(everyMs = 500, untilMs = 20_000)
+            burooj.says("remind me to call the depot", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            cueEcho("Done.", from = 2_320, heard = "done", heardFrom = 2_400, heardTo = 2_900)
+            run(untilMs = 20_000)
+        }
+
+        assertEquals(listOf("remind me to call the depot"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `R2 a hold on is kept when an echo starts while his hold on stretch is being transcribed`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Sure.", afterMs = 30_000)
+            backend.answers("otto", "Sure.", afterMs = 30_000)
+            ticks(everyMs = 500, untilMs = 20_000)
+            burooj.says("tell Rose the meeting", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            burooj.says("moved, hold on", fromMs = 3_000, toMs = 4_000)
+            at(3_900) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
+            cueEcho("Working on it.", from = 4_320, heard = "working on it", heardFrom = 4_400, heardTo = 4_900)
+            burooj.says("to Thursday at ten", fromMs = 9_000, toMs = 10_000)
+            run(untilMs = 20_000)
+        }
+
+        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+    }
+
+    // A leak that comes back with every cue, and a bot that uses a tool in every turn: the quiet turn
+    // must not play "working" either, or the leak of that comes back as the next turn, at a backend
+    // turn each.
+    @Test
+    fun `R3 a leak does not chain through the bot's working cue`() {
+        val call = handsFreeCall().apply {
+            leak = "you"
+            repeat(10) { backend.answers("otto", "Done that.", afterMs = 2_000) }
+            burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+        }
+        var seen = 0
+        var t = 0L
+        while (t < 60_000) { // Otto starts one tool in every turn it gets
+            t += 50
+            call.run(untilMs = t)
+            if (call.backend.received.size > seen) {
+                seen = call.backend.received.size
+                val turn = "t_$seen"
+                call.at(t + 300) { CallEvent.Run(it, RunEvent.Tool("otto", turn, "tududi_add", finished = false)) }
+            }
+        }
+
+        assertEquals(listOf("add milk to the list", "you"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `R4 his yes during the approval cue is kept and sent`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Done.", afterMs = 20_000)
+            cueEcho("Needs a yes or no.", from = 2_000, heard = "yes", heardFrom = 2_600, heardTo = 3_000)
+            run(untilMs = 20_000)
+        }
+
+        assertEquals(listOf("yes"), call.backend.received.map { it.text })
+    }
+
+    // A skipped cue's ask must not stand for a later cue of the same words.
+    private fun skippedThenAgain(skipped: Boolean) = handsFreeCall().apply {
+        skipCuesBeforeMs = if (skipped) 30_000 else 0
+        backend.answers("otto", "Sure.", afterMs = 100_000)
+        at(1_000) { CallEvent.Connectivity(it, online = false) } // "no signal", skipped (or played)
+        at(2_000) { CallEvent.Connectivity(it, online = true) }
+        at(60_000) { CallEvent.Connectivity(it, online = false) } // "no signal" again: plays, sounding 60.04 s to 60.94 s
+        burooj.says("tell Rose the meeting moved, hold on", fromMs = 59_000, toMs = 60_000, turnModel = TurnModelSays.Complete)
+        // The spotter's hit comes after the stretch ended and while the cue sounds.
+        at(60_500) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
+        burooj.says("to Thursday at ten", fromMs = 65_000, toMs = 66_000, turnModel = TurnModelSays.Complete)
+        run(untilMs = 100_000)
+    }
+
+    @Test
+    fun `R6 a skipped cue long ago does not take his hold on for the next one's voice`() {
+        val call = skippedThenAgain(skipped = true)
+
+        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `R6 control the same without a skipped cue holds`() {
+        val call = skippedThenAgain(skipped = false)
+
+        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+    }
+
+    // A follow-up of his that begins while "heard you" sounds is a real turn: it gets its "heard you".
+    @Test
+    fun `R7 a real follow-up that starts during a cue is acknowledged`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            backend.answers("otto", "Added.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            burooj.says("and remind me to buy milk tomorrow", fromMs = 3_000, toMs = 4_500)
+            run(untilMs = 30_000)
+        }
+
+        assertEquals(listOf("what time is it", "and remind me to buy milk tomorrow"), call.backend.received.map { it.text })
+        assertEquals("both turns were acknowledged", listOf(Cue.HeardYou, Cue.HeardYou), call.cueNames())
+    }
 }
