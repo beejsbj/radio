@@ -1,0 +1,1 @@
+{"provider": "phone-rules", "examples": 92, "right": 87, "accuracy": 0.946, "held_out": 32, "held_out_right": 29, "median_latency_us": 190, "wrong_ids": [43, 48, 59, 77, 80]}

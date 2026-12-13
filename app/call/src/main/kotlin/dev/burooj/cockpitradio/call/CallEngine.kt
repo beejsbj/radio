@@ -24,6 +24,15 @@ package dev.burooj.cockpitradio.call
  * [HandsFreeTurns] decides when each turn ends (the turn model, "send now", "hold on", the pause
  * slider). The talk control then means "send now". An interruption, reported as the control's
  * release, shuts the gate and sends what was heard; the control then opens it again.
+ *
+ * Switching bots by name (T-215): a turn that names another bot of the call's roster waits while
+ * the judge ([CallAction.AskJudge]) says whom Burooj spoke to. "Rose, what's for dinner" moves the
+ * call to Rose ([CallAction.SwitchBot]), and the turn and every one after it go to her
+ * conversation, her replies spoken in her voice; "tell Rose's sister I'm late" stays with the bot
+ * the call is with. If the judge hasn't answered within [JUDGE_TIMEOUT_MS], the phone's own rules
+ * ([AddressingRules]) decide. A turn that names no other bot is sent at once, without asking. Turns
+ * Burooj finishes while the judge is deciding wait behind it, in order. The engine starts the move;
+ * the live voice never does (ADR 0002).
  */
 class CallEngine(private val callId: String) {
     private var active = false
@@ -32,6 +41,16 @@ class CallEngine(private val callId: String) {
     private var mode = CallMode.Direct
     private var settings = CallSettings()
     private val handsFree = HandsFreeTurns(settings)
+
+    /** The bots the call can move to (T-215). */
+    private var roster = emptyList<CallBot>()
+
+    /** A finished turn not sent yet, because it, or one before it, waits for the judge (T-215).
+     *  [questionId] is set while the judge is deciding where it goes, since [askedAt]. */
+    private class HeldTurn(val text: String, var questionId: String? = null, var askedAt: Long = 0)
+
+    private val held = ArrayDeque<HeldTurn>()
+    private var questionCount = 0
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -69,13 +88,13 @@ class CallEngine(private val callId: String) {
             // Hands-free the gate stays open, so listening is what's left when nothing else is on.
             settings.handsFree && gateOpen -> when {
                 playing != null -> CallStatus(speaking = true)
-                sentTurns.isNotEmpty() -> CallStatus(asking = true)
+                sentTurns.isNotEmpty() || held.isNotEmpty() -> CallStatus(asking = true)
                 else -> CallStatus(talking = true)
             }
             gateOpen -> CallStatus(talking = true)
             windowOpenedAt != null -> CallStatus(recognising = true)
             playing != null -> CallStatus(speaking = true)
-            sentTurns.isNotEmpty() -> CallStatus(asking = true)
+            sentTurns.isNotEmpty() || held.isNotEmpty() -> CallStatus(asking = true)
             else -> CallStatus(unanswered = unanswered)
         }
 
@@ -90,17 +109,21 @@ class CallEngine(private val callId: String) {
             is CallEvent.EndOfTurn -> endOfTurn(event.at)
             is CallEvent.Run -> run(event)
             is CallEvent.Playback -> playback(event)
-            is CallEvent.EndRequested -> end(EndReason.Burooj)
+            is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
             is CallEvent.SpeechStarted ->
                 if (listening) apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null)) else emptyList()
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
             is CallEvent.KeywordHit -> if (listening) apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null)) else emptyList()
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
-            is CallEvent.Tick -> tick(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
+            is CallEvent.Tick -> tick(event.at) + judgeTimedOut(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
             is CallEvent.SettingsChanged -> settingsChanged(event)
+            is CallEvent.Roster -> {
+                roster = event.bots
+                emptyList()
+            }
+            is CallEvent.JudgeAnswered -> judgeAnswered(event)
             // Rules for these arrive with later tickets (see CallEvent).
             is CallEvent.LiveVoice,
-            is CallEvent.JudgeAnswered,
             is CallEvent.Connectivity,
             is CallEvent.Credit,
             -> emptyList()
@@ -116,6 +139,7 @@ class CallEngine(private val callId: String) {
         bot = event.bot
         mode = event.mode
         settings = event.settings
+        roster = event.roster
         handsFree.settings = settings
         return if (settings.handsFree) openHandsFreeGate(event.at) else emptyList()
     }
@@ -211,12 +235,83 @@ class CallEngine(private val callId: String) {
         return sendTurn(at, text)
     }
 
-    /** Burooj's turn is over: send what he said to the current bot. */
+    /**
+     * Burooj's turn is over: send what he said to the current bot, unless it names another bot (or
+     * an earlier turn still waits for the judge), in which case it waits its turn (T-215).
+     */
     private fun sendTurn(at: Long, text: String): List<CallAction> {
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
+        if (held.isEmpty() && !AddressingRules.namesAnotherBot(text, to, roster)) return dispatch(at, to, text)
+        held.addLast(HeldTurn(text))
+        return nextHeld(at)
+    }
+
+    /** Send the held turns in order, until one names another bot: ask the judge about that one. */
+    private fun nextHeld(at: Long): List<CallAction> {
+        val actions = mutableListOf<CallAction>()
+        while (held.isNotEmpty()) {
+            val head = held.first()
+            if (head.questionId != null) break
+            val current = bot ?: break
+            if (AddressingRules.namesAnotherBot(head.text, current, roster)) {
+                val questionId = "$callId-judge-${++questionCount}"
+                head.questionId = questionId
+                head.askedAt = at
+                actions += CallAction.AskJudge(questionId, JudgeQuestion.Addressed(head.text, current.id, roster))
+                actions += CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS)
+                break
+            }
+            held.removeFirst()
+            actions += dispatch(at, current, head.text)
+        }
+        return actions
+    }
+
+    private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
+        val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
+        val head = held.firstOrNull()?.takeIf { it.questionId == event.questionId } ?: return emptyList()
+        return decided(event.at, head, answer.botId)
+    }
+
+    /** The judge took too long: the phone's own rules say where the waiting turn goes. */
+    private fun judgeTimedOut(at: Long): List<CallAction> {
+        val head = held.firstOrNull()?.takeIf { it.questionId != null && at - it.askedAt >= JUDGE_TIMEOUT_MS }
+            ?: return emptyList()
+        val current = bot ?: return emptyList()
+        return decided(at, head, AddressingRules.addressed(head.text, current.id, roster).botId)
+    }
+
+    /** [head] was spoken to [botId] (null: to no bot by name). Move the call if that is another bot
+     *  of the roster, send the turn, then the turns held behind it. */
+    private fun decided(at: Long, head: HeldTurn, botId: String?): List<CallAction> {
+        held.removeFirst()
+        val actions = mutableListOf<CallAction>()
+        val to = roster.firstOrNull { it.id == botId }
+        if (to != null && to.id != bot?.id) {
+            bot = to
+            actions += CallAction.SwitchBot(to)
+        }
+        bot?.let { actions += dispatch(at, it, head.text) }
+        return actions + nextHeld(at)
+    }
+
+    /** Send every held turn now, each to the bot the phone's rules say it calls, or else the call's. */
+    private fun sendHeldByTheRules(at: Long): List<CallAction> {
+        val current = bot ?: return emptyList()
+        val actions = mutableListOf<CallAction>()
+        while (held.isNotEmpty()) {
+            val text = held.removeFirst().text
+            val botId = AddressingRules.addressed(text, current.id, roster).botId
+            actions += dispatch(at, roster.firstOrNull { it.id == botId } ?: current, text)
+        }
+        return actions
+    }
+
+    /** Send [text] to [to] as one voice turn. */
+    private fun dispatch(at: Long, to: CallBot, text: String): List<CallAction> {
         val clientTurnId = "$callId-turn-${++turnCount}"
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at)
         return listOf(
@@ -302,8 +397,10 @@ class CallEngine(private val callId: String) {
         return emptyList()
     }
 
-    private fun end(reason: EndReason): List<CallAction> {
-        val actions = mutableListOf<CallAction>()
+    private fun end(at: Long, reason: EndReason): List<CallAction> {
+        // Turns still waiting for the judge are not dropped: each goes where the phone's rules say,
+        // before the call ends, without moving the call (Haiku review 8, PR #25).
+        val actions = sendHeldByTheRules(at).toMutableList()
         if (gateOpen) {
             gateOpen = false
             actions += CallAction.CloseGate
@@ -333,5 +430,9 @@ class CallEngine(private val callId: String) {
         /** How long a started turn may go without any event before it counts as unanswered.
          *  Generous, because a bot can run tools for a while without a message. */
         const val TURN_QUIET_TIMEOUT_MS = 180_000L
+
+        /** How long a turn that names another bot waits for the judge before the phone's rules
+         *  decide where it goes (T-215). */
+        const val JUDGE_TIMEOUT_MS = 4_000L
     }
 }

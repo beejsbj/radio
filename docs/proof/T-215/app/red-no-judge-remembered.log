@@ -1,0 +1,4 @@
+> Task :app:testDebugUnitTest FAILED
+CallJudgeTest > once the backend says it has no judge, the call stops asking it FAILED
+6 tests completed, 1 failed
+BUILD FAILED in 20s

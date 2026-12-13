@@ -181,10 +181,11 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean, requestedBot: String?,
     val call by Calls.current.collectAsStateWithLifecycle()
     val running = call
     if (running != null) {
-        val callBotId = running.state.value.botId
+        // Collected, not read once: the call may move to another bot (T-215).
+        val callState by running.state.collectAsStateWithLifecycle()
         val bots by model.bots.collectAsStateWithLifecycle()
-        val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callBotId }
-            ?: Bot(callBotId, running.state.value.botName, null, null, null, false)
+        val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
+            ?: Bot(callState.botId, callState.botName, null, null, null, false)
         CallScreen(running, bot)
     } else if (showSetup) {
         BackHandler { showSetup = false }

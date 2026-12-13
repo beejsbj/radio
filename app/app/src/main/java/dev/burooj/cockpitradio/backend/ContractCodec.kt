@@ -120,6 +120,21 @@ object ContractCodec {
         )
     }
 
+    /** `POST /judge/addressed` (T-215). */
+    fun encodeJudgeAddressed(transcript: String, currentBotId: String): String =
+        JsonObject(mapOf("transcript" to JsonPrimitive(transcript), "current_bot" to JsonPrimitive(currentBotId))).toString()
+
+    fun decodeJudgeAddressed(body: String): Addressing {
+        val root = json.parseToJsonElement(body).jsonObject
+        val provider = root.string("provider") ?: throw IllegalArgumentException("the judge's answer names no provider")
+        return Addressing(
+            toABot = root.bool("addressed_to_bot") ?: true,
+            botId = root.string("bot"),
+            confidence = (root["confidence"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull(),
+            provider = provider,
+        )
+    }
+
     /** The error code of an error body, or null. */
     fun errorCode(body: String): String? = runCatching {
         json.parseToJsonElement(body).jsonObject["error"]?.jsonObject?.string("code")

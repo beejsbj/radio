@@ -32,7 +32,7 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
-from . import contract, voices
+from . import contract, judge, voices
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -203,6 +203,13 @@ class CockpitAdapter(BasePlatformAdapter):
         for problem in configured.problems:
             logger.warning("cockpit: ignoring a voice in the plugin's configuration: %s", problem)
         self._voices = configured.voices
+        # The judge chain (T-215): off unless ``judge_chain`` names its providers.
+        self.judge, judge_problems = judge.from_config(extra.get("judge_chain"), extra.get("judge_timeout"),
+                                                       extra.get("judge_allow_training_provider", False))
+        for problem in judge_problems:
+            logger.warning("cockpit: ignoring part of the judge's configuration: %s", problem)
+        logger.info("cockpit: the judge chain is %s",
+                    ", ".join(self.judge.names) if self.judge.on else "off; the phone's rules judge every line")
         allow = list(extra.get("allow_from") or [])
         if RADIO_USER_ID not in allow:
             allow.append(RADIO_USER_ID)
@@ -248,7 +255,7 @@ class CockpitAdapter(BasePlatformAdapter):
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
-                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir)
+                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, judge=self.judge)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:

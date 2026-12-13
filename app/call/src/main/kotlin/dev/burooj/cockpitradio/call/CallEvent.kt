@@ -11,13 +11,21 @@ package dev.burooj.cockpitradio.call
 sealed interface CallEvent {
     val at: Long
 
-    /** The call opened with [bot] in [mode], with the Feel [settings]. Always the first event. */
+    /**
+     * The call opened with [bot] in [mode], with the Feel [settings]. Always the first event.
+     * [roster] is every bot the call can move to (T-215), when it is known at the start.
+     */
     data class CallStarted(
         override val at: Long,
         val bot: CallBot,
         val mode: CallMode,
         val settings: CallSettings = CallSettings(),
+        val roster: List<CallBot> = emptyList(),
     ) : CallEvent
+
+    /** The backend's bot list arrived: [bots] are the bots the call can move to from now on, each
+     *  with its voice (T-215). It replaces the roster the call had. */
+    data class Roster(override val at: Long, val bots: List<CallBot>) : CallEvent
 
     /** Burooj tapped the talk control on (pressed) or off (released). The runtime also reports an
      *  interruption (a phone call, another app's audio, a dead microphone) as a release. In a

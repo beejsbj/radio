@@ -1,0 +1,25 @@
+
+cockpit/tests/test_judge.py:287: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+tmp_path = PosixPath('/private/var/folders/z8/tn359nqj58n_kxt4pp_52bsc0000gn/T/pytest-of-burooj/pytest-183/test_the_judge_never_logs_the_0')
+chain = <cockpit.judge.JudgeChain object at 0x10916a390>
+body = {'current_bot': 'otto', 'transcript': 'Rose, remind me that the locker code is 7 3 9 1 zebra'}
+
+    def call_judge(tmp_path, chain, body, *, key: str | None = "valid") -> tuple[int, dict]:
+        keys = DeviceKeyStore(tmp_path / "devices.json")
+        issued = keys.issue("radio-test")
+>       app = create_app(Bridge(), keys, EventHub(clock=fixed_clock, epoch=FIXED_EPOCH), judge=chain)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: create_app() got an unexpected keyword argument 'judge'
+
+cockpit/tests/test_judge.py:212: TypeError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_judge.py::test_the_endpoint_answers_which_bot_was_addressed
+FAILED cockpit/tests/test_judge.py::test_the_endpoint_with_the_chain_off_says_no_judge
+FAILED cockpit/tests/test_judge.py::test_the_endpoint_without_a_chain_at_all_says_no_judge
+FAILED cockpit/tests/test_judge.py::test_the_endpoint_when_every_provider_fails_says_no_judge
+FAILED cockpit/tests/test_judge.py::test_the_judge_needs_the_device_key - Typ...
+FAILED cockpit/tests/test_judge.py::test_the_endpoint_refuses_a_bad_question
+FAILED cockpit/tests/test_judge.py::test_the_judge_never_logs_the_transcript
+7 failed, 18 passed, 147 deselected in 0.57s

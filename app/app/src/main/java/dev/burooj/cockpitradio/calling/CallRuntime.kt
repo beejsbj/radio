@@ -14,6 +14,7 @@ import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /** What the call screen shows. */
@@ -51,6 +53,8 @@ data class CallUiState(
     val handsFree: Boolean = false,
     val lines: List<TranscriptLine> = emptyList(),
     val problem: String? = null,
+    /** Each bot's name by id, for the transcript's bot lines once the call can move (T-215). */
+    val botNames: Map<String, String> = emptyMap(),
 )
 
 sealed interface CallPhase {
@@ -80,6 +84,11 @@ sealed interface CallPhase {
  * [settings] say whether the call is hands-free (T-213, the default) or push-to-talk, and how
  * turns end. [input], for debug proofs only, makes an audio source to use in place of the
  * microphone. With [dryRun] (debug proofs only) turns are timed and logged but never sent to the bot.
+ *
+ * Switching bots (T-215): the call learns the backend's bot list, each bot with its voice for this
+ * [voiceEngine], and the engine may move the call to one of them. [judge] answers the engine's
+ * questions: the plugin's chain, or the phone's rules when that fails. Once the call has moved to a
+ * bot, it follows that bot's stream too, so the bot's replies reach the engine.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallRuntime(
@@ -87,12 +96,17 @@ class CallRuntime(
     private val backend: Backend,
     private val bot: CallBot,
     private val onEnded: () -> Unit,
-    voiceEngine: VoiceEngine = VoiceEngine.Default,
+    private val voiceEngine: VoiceEngine = VoiceEngine.Default,
     private val settings: CallSettings = CallSettings(handsFree = true),
     input: ((clock: () -> Long, endCall: () -> Unit) -> AudioInput)? = null,
     private val dryRun: Boolean = false,
+    private val judge: Judge = callJudge(backend) { Log.i(TAG, it) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Sends Burooj's turns. Ending the call does not cancel it, so a turn sent as the call ends
+     *  (the engine sends held turns on End call) still reaches its bot; the backend's own
+     *  timeouts bound it. */
+    private val sends = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val startedAt = SystemClock.elapsedRealtime()
     private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
@@ -110,6 +124,8 @@ class CallRuntime(
     private var downloadConsent: CompletableDeferred<Boolean>? = null
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
+    // The bots whose streams this call follows: its own, and each one it has moved to.
+    private val followed = mutableSetOf<String>()
 
     private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
@@ -155,7 +171,8 @@ class CallRuntime(
     fun start() {
         post { CallEvent.CallStarted(now(), bot, CallMode.Direct, settings) }
         scope.launch { voice.prepare() }
-        if (!dryRun) scope.launch { followBot() }
+        scope.launch { learnRoster() }
+        if (!dryRun) serially { follow(bot.id) }
         scope.launch {
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
             while (isActive) {
@@ -234,6 +251,23 @@ class CallRuntime(
                 post { CallEvent.Tick(now()) }
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
+            is CallAction.AskJudge -> scope.launch {
+                val answer = try {
+                    judge.answer(action.question)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // No answer at all: the engine's own time limit hands the turn to the phone's rules.
+                    Log.w(TAG, "judge: no answer (${e::class.simpleName})")
+                    null
+                }
+                if (answer != null) post { CallEvent.JudgeAnswered(now(), action.questionId, answer) }
+            }
+            is CallAction.SwitchBot -> {
+                Log.i(TAG, "the call moves to ${action.bot.id}")
+                _state.update { it.copy(botId = action.bot.id, botName = action.bot.name) }
+                if (!dryRun) follow(action.bot.id)
+            }
             CallAction.StopPlayback -> voice.stopPlayback()
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
@@ -257,7 +291,7 @@ class CallRuntime(
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
             return
         }
-        scope.launch {
+        sends.launch {
             try {
                 backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
             } catch (e: CancellationException) {
@@ -282,14 +316,37 @@ class CallRuntime(
         _state.update { it.copy(phase = phase, gateOpen = status.talking && !ended) }
     }
 
-    /** Follow the bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot() {
+    /**
+     * The bots the call can move to, each with its voice for this call's engine, from the backend's
+     * bot list (T-215). Without it the call stays with its bot: the engine moves only to a bot it knows.
+     */
+    private suspend fun learnRoster() {
+        val bots = try {
+            withTimeoutOrNull(ROSTER_TIMEOUT_MS) { backend.listBots() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "no bot list for switching bots: ${e.message}")
+            null
+        } ?: return
+        val roster = bots.map { if (it.id == bot.id) bot else CallBot(it.id, it.name, voiceEngine.voiceFor(it)) }
+        _state.update { state -> state.copy(botNames = roster.associate { it.id to it.name }) }
+        post { CallEvent.Roster(now(), roster) }
+    }
+
+    /** Follow [botId]'s stream from now until the call ends, once per bot. Serial queue only. */
+    private fun follow(botId: String) {
+        if (followed.add(botId)) scope.launch { followBot(botId) }
+    }
+
+    /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
+    private suspend fun followBot(botId: String) {
         var after: StreamCursor? = null
         var epoch: String? = null
         var backoffMs = 1_000L
         while (scope.isActive && !ended) {
             try {
-                backend.events(bot.id, after).collect { event ->
+                backend.events(botId, after).collect { event ->
                     backoffMs = 1_000L
                     if (event is ConversationEvent.StreamOpened) {
                         epoch = event.epoch
@@ -325,6 +382,7 @@ class CallRuntime(
         private const val TAG = "RadioCall"
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
+        private const val ROSTER_TIMEOUT_MS = 10_000L
 
         /**
          * What an interruption (a phone call, another app's audio, a dead microphone) tells the

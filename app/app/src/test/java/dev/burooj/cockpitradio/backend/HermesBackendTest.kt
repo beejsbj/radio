@@ -325,6 +325,30 @@ class HermesBackendTest {
         assertEquals("/cockpit/v0/push", request.url.encodedPath)
     }
 
+    @Test fun `asks the judge whom a line was addressed to, with the line and the call's bot`() = runTest {
+        respond(200, Fixtures.read("judge-addressed.json"))
+
+        val answer = backend.judgeAddressed("Rose, what's for dinner", "otto")
+
+        assertEquals(Addressing(toABot = true, botId = "rose", confidence = 0.81, provider = "jev"), answer)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/cockpit/v0/judge/addressed", request.url.encodedPath)
+        assertEquals("Bearer cpr_test", request.headers["Authorization"])
+        assertEquals("""{"transcript":"Rose, what's for dinner","current_bot":"otto"}""", request.body!!.utf8())
+    }
+
+    @Test fun `a backend whose judge chain is off says there is no judge`() = runTest {
+        respond(503, Fixtures.read("no-judge.json"))
+
+        try {
+            backend.judgeAddressed("Rose, what's for dinner", "otto")
+            fail("expected NoJudge")
+        } catch (e: BackendException.NoJudge) {
+            assertFalse(e.retryable)
+        }
+    }
+
     @Test fun `fetches a bot's face as bytes, and a bot with none as null`() = runTest {
         server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "image/png").body(okio.Buffer().write(byteArrayOf(1, 2, 3))).build())
         respond(404, """{"v":0,"error":{"code":"not_found","message":"no face"}}""")

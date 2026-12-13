@@ -1,0 +1,8 @@
+E       AssertionError: assert ['gemini-paid...'gemini-free'] == ['gemini-paid', 'jev']
+E         
+E         Left contains one more item: 'gemini-free'
+E         Use -v to get more diff
+E       TypeError: from_config() got an unexpected keyword argument 'allow_training'
+FAILED cockpit/tests/test_judge.py::test_the_free_key_is_refused_unless_training_on_burooj_s_words_is_allowed
+FAILED cockpit/tests/test_judge.py::test_with_an_explicit_yes_the_chain_runs_in_the_tickets_order
+2 failed, 1 passed, 174 deselected in 0.27s

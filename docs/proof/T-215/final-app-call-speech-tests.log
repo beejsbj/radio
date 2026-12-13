@@ -1,0 +1,28 @@
+commit fc5309e (plus docs-only changes); ~/.local/bin/radio-mac-gradle <worktree> :call:test :speech:test testDebugUnitTest --continue
+> Task :call:compileTestKotlin UP-TO-DATE
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test UP-TO-DATE
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :speech:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :speech:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugUnitTestJavaRes UP-TO-DATE
+> Task :speech:extractDebugUnitTestJavaRes UP-TO-DATE
+> Task :speech:testDebugUnitTest UP-TO-DATE
+> Task :speech:test UP-TO-DATE
+> Task :app:preDebugUnitTestBuild
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :app:mergeDebugUnitTestManifest
+> Task :app:processDebugUnitTestManifest UP-TO-DATE
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compressDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:extractDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:generateDebugUnitTestConfig
+> Task :app:testDebugUnitTest
+BUILD SUCCESSFUL in 40s
+test cases across app, call and speech: 418, failures 0

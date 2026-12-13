@@ -15,7 +15,8 @@ import kotlinx.coroutines.flow.Flow
  *  - voice messages (transcript only);
  *  - attachment upload;
  *  - memory summaries; appending a call transcript without running a turn;
- *  - the live-voice credential, read tools, the judge, and feedback intake.
+ *  - the live-voice credential, read tools, and feedback intake.
+ * The judge's addressing question arrived with T-215 ([judgeAddressed]).
  */
 interface Backend {
     /** Every bot the backend serves, in display order. */
@@ -85,7 +86,23 @@ interface Backend {
 
     /** [botId]'s face as an image, or null when it has none. */
     suspend fun face(botId: String): ByteArray? = null
+
+    /**
+     * The judge (T-215): was [transcript], said on a call with [currentBotId], meant for a bot, and
+     * which bot did Burooj speak to by name? Fails with [BackendException.NoJudge] when the backend
+     * has no judge to ask (its chain is off, the default, or every provider in it failed), and the
+     * caller then uses the phone's own rules. A backend without a judge says so.
+     */
+    suspend fun judgeAddressed(transcript: String, currentBotId: String): Addressing =
+        throw BackendException.NoJudge("This backend has no judge.")
 }
+
+/**
+ * The judge's answer to "whom is Burooj speaking to?". [botId] is the bot he spoke to by name, or
+ * null when he named none. [toABot] says whether the line was meant for a bot at all. [confidence]
+ * is the answering [provider]'s own, on its own scale.
+ */
+data class Addressing(val toABot: Boolean, val botId: String?, val confidence: Double?, val provider: String)
 
 /**
  * One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start.
@@ -152,6 +169,9 @@ sealed class BackendException(message: String) : Exception(message) {
      * card is still open and the bot's run still waiting, for an answer given where it was asked.
      */
     class NotPermitted(message: String) : BackendException(message) { override val retryable = false }
+    /** The backend has no judge to ask (T-215): its chain is off, or every provider failed. The
+     *  phone's rules decide instead; asking again won't help until the backend's config changes. */
+    class NoJudge(message: String) : BackendException(message) { override val retryable = false }
     class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
 
     /**

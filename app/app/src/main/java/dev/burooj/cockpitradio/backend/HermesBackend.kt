@@ -152,6 +152,15 @@ class HermesBackend(
         exchange(request("push").delete().build(), botId = null) { }
     }
 
+    override suspend fun judgeAddressed(transcript: String, currentBotId: String): Addressing =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeJudgeAddressed(transcript, currentBotId).toRequestBody(JSON)
+            // A call waits on this answer, so it gives up quickly; the phone's rules answer instead.
+            val call = http.newCall(request("judge", "addressed").post(body).build())
+                .apply { timeout().timeout(JUDGE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+            exchange(call, currentBotId) { ContractCodec.decodeJudgeAddressed(it) }
+        }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)
@@ -260,7 +269,10 @@ class HermesBackend(
 
     /** Runs a short request and reads its whole body with [read]. */
     private fun <T> exchange(request: Request, botId: String?, read: (String) -> T): T =
-        checked(http.newCall(request), botId).use {
+        exchange(http.newCall(request), botId, read)
+
+    private fun <T> exchange(call: Call, botId: String?, read: (String) -> T): T =
+        checked(call, botId).use {
             val body = try {
                 it.body.string()
             } catch (e: IOException) {
@@ -293,6 +305,7 @@ class HermesBackend(
             response.code == 401 -> BackendException.Unauthorized()
             code == "unknown_bot" -> BackendException.UnknownBot(botId ?: "?")
             code == "bot_not_routed" -> BackendException.NotRouted(botId ?: "?")
+            code == "no_judge" -> BackendException.NoJudge(ContractCodec.errorMessage(body) ?: "The backend has no judge.")
             code == "not_permitted" -> BackendException.NotPermitted(
                 ContractCodec.errorMessage(body) ?: "Hermes Agent doesn't take this answer from Radio.",
             )
@@ -306,5 +319,8 @@ class HermesBackend(
     private companion object {
         val JSON = "application/json".toMediaType()
         const val EPOCH_HEADER = "X-Cockpit-Epoch"
+
+        /** How long the judge may take, end to end, before the phone's rules decide (T-215). */
+        const val JUDGE_TIMEOUT_MS = 3_000L
     }
 }

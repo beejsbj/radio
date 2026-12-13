@@ -1,0 +1,15 @@
+{
+  "addressed_to_bot": true,
+  "attempts": [
+    {
+      "error": "HTTP_402",
+      "provider": "gemini-paid"
+    }
+  ],
+  "bot": "rose",
+  "confidence": 0.81,
+  "contract": "v0",
+  "ms": 0,
+  "provider": "jev",
+  "question": "addressed"
+}

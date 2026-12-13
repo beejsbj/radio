@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" tests="12" skipped="0" failures="0" errors="0" timestamp="2026-12-13T21:04:12.730Z" hostname="Buroojs-MacBook-Pro.local" time="0.058">
+  <properties/>
+  <testcase name="a second turn spoken while the judge is still thinking waits its turn and keeps its order" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.045"/>
+  <testcase name="a judge that never answers leaves the phone's rules to decide" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.001"/>
+  <testcase name="&quot;tell Rose's sister I'm late&quot; stays with Otto" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.004"/>
+  <testcase name="&quot;Rose, what's for dinner&quot; moves the call to Rose, in her voice and her conversation" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.001"/>
+  <testcase name="hands-free, &quot;Rose, what's for dinner&quot; moves the call to Rose" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.0"/>
+  <testcase name="when the plugin's chain answers, its answer decides over the phone's rules" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.0"/>
+  <testcase name="a bot that is not on the call's roster is never switched to" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.001"/>
+  <testcase name="after a switch, naming Otto moves the call back" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.001"/>
+  <testcase name="a turn that names no other bot goes straight to the bot, without asking the judge" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.0"/>
+  <testcase name="an unreachable plugin falls back to the phone's rules" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.0"/>
+  <testcase name="the roster can arrive after the call starts" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.0"/>
+  <testcase name="naming the bot the call is with keeps the call where it is" classname="dev.burooj.cockpitradio.call.SwitchingBotsTimelineTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

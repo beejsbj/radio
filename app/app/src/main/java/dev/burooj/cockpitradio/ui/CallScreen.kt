@@ -117,7 +117,15 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(16.dp))
-            Lines(state.lines.map { (if (it.speaker == Speaker.Burooj) "You" else bot.name) to it.text }, Modifier.weight(1f))
+            // Each bot line under the name of the bot that said it: a call can move between bots (T-215).
+            Lines(state.lines.map { line ->
+                val who = when (val speaker = line.speaker) {
+                    Speaker.Burooj -> "You"
+                    is Speaker.Bot -> state.botNames[speaker.botId] ?: bot.name
+                    Speaker.Hermes -> "Hermes"
+                }
+                who to line.text
+            }, Modifier.weight(1f))
             Spacer(Modifier.height(16.dp))
             val consent = state.phase as? CallPhase.NeedsDownloadConsent
             if (consent != null) {

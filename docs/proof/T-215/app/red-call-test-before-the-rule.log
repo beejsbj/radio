@@ -1,0 +1,71 @@
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-82a6a174-e729a72e8d13c244: :call:test --continue
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:processResources NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+
+> Task :call:compileTestKotlin
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-82a6a174-e729a72e8d13c244/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:42:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-82a6a174-e729a72e8d13c244/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:65:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-82a6a174-e729a72e8d13c244/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:195:9 Name contains character(s) that can cause problems on Windows: "
+
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+
+> Task :call:test FAILED
+
+AddressingRulesTest > a name in a later sentence still counts FAILED
+    org.junit.ComparisonFailure at AddressingRulesTest.kt:36
+
+SwitchingBotsTimelineTest > a second turn spoken while the judge is still thinking waits its turn and keeps its order FAILED
+    java.lang.AssertionError at SwitchingBotsTimelineTest.kt:219
+
+SwitchingBotsTimelineTest > a judge that never answers leaves the phone's rules to decide FAILED
+    org.junit.ComparisonFailure at SwitchingBotsTimelineTest.kt:101
+
+SwitchingBotsTimelineTest > "Rose, what's for dinner" moves the call to Rose, in her voice and her conversation FAILED
+    java.lang.AssertionError at SwitchingBotsTimelineTest.kt:51
+
+SwitchingBotsTimelineTest > hands-free, "Rose, what's for dinner" moves the call to Rose FAILED
+    java.lang.AssertionError at SwitchingBotsTimelineTest.kt:202
+
+SwitchingBotsTimelineTest > when the plugin's chain answers, its answer decides over the phone's rules FAILED
+    java.util.NoSuchElementException at SwitchingBotsTimelineTest.kt:118
+
+SwitchingBotsTimelineTest > after a switch, naming Otto moves the call back FAILED
+    java.lang.AssertionError at SwitchingBotsTimelineTest.kt:159
+
+SwitchingBotsTimelineTest > an unreachable plugin falls back to the phone's rules FAILED
+    java.lang.AssertionError at SwitchingBotsTimelineTest.kt:85
+
+SwitchingBotsTimelineTest > the roster can arrive after the call starts FAILED
+    java.lang.AssertionError at SwitchingBotsTimelineTest.kt:191
+
+69 tests completed, 9 failed
+
+[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-82a6a174-e729a72e8d13c244/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':call:test'.
+> There were failing tests. See the report at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-82a6a174-e729a72e8d13c244/app/call/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 15s
+4 actionable tasks: 4 executed
+[radio-mac-gradle] exit 1, elapsed 15s

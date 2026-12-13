@@ -1,0 +1,5 @@
+commit fc5309e; bundle cloned to bjslab scratch, cockpit resources run --profile local-small -- plugin/test.sh (Hermes Agent present)
+fc5309e T-215 review: the judge chain answers inside the phone's wait, and off answers first
+....................................                                     [100%]
+180 passed in 36.75s
+cockpit resources: rj-20261213-220542-6db63e: completed (exit 0)

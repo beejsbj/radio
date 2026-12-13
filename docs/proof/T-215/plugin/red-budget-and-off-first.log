@@ -1,0 +1,15 @@
+E       TypeError: JudgeChain.__init__() got an unexpected keyword argument 'budget'
+E       AttributeError: module 'cockpit.judge' has no attribute 'DEFAULT_BUDGET'
+E       AssertionError: assert 1 == 0
+E        +  where 1 = <class 'cockpit.tests.test_judge.test_with_the_chain_off_the_endpoint_does_not_ask_hermes_for_its_bots.<locals>.CountingBridge'>.asked
+FAILED cockpit/tests/test_judge.py::test_the_whole_chain_answers_inside_its_budget_so_the_phone_still_hears_it
+FAILED cockpit/tests/test_judge.py::test_the_chains_budget_is_under_the_phones_wait_for_it
+FAILED cockpit/tests/test_judge.py::test_with_the_chain_off_the_endpoint_does_not_ask_hermes_for_its_bots
+3 failed, 177 deselected in 0.28s
+E       AssertionError: 0.6106137498281896
+E       assert 0.6106137498281896 < 0.45
+WARNING  cockpit.judge:judge.py:215 cockpit: judge provider gemini-paid failed (TIMEOUT) after 201 ms
+WARNING  cockpit.judge:judge.py:215 cockpit: judge provider jev failed (TIMEOUT) after 203 ms
+WARNING  cockpit.judge:judge.py:215 cockpit: judge provider gemini-free failed (TIMEOUT) after 204 ms
+FAILED cockpit/tests/test_judge.py::test_the_whole_chain_answers_inside_its_budget_so_the_phone_still_hears_it
+1 failed, 1 passed, 178 deselected in 0.88s

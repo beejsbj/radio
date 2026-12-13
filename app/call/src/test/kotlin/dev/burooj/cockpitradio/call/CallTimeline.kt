@@ -1,6 +1,9 @@
 package dev.burooj.cockpitradio.call
 
 import java.util.PriorityQueue
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 /**
  * Seam 1 of the spec's Testing Decisions: a scripted call, played through the real [CallEngine].
@@ -25,7 +28,11 @@ class CallTimeline(val engine: CallEngine) {
     val burooj = ScriptedBurooj()
     val backend = ScriptedBackend()
     val speaker = ScriptedSpeaker()
-    val judge = ScriptedJudge()
+    /** The call's judge. A [ScriptedJudge] by default; T-215's tests give it the real
+     *  [FallbackJudge] over a scripted chain. Its answer arrives [judgeLatencyMs] after the question
+     *  (by default the [ScriptedJudge]'s own latency, if there is one, else 400 ms). */
+    var judge: Judge = ScriptedJudge()
+    var judgeLatencyMs: Long? = null
 
     val transcript: List<TranscriptLine>
         get() = actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }
@@ -74,12 +81,26 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
             is CallAction.AskJudge -> {
-                val answer = judge.answerNow(action.question)
-                at(now + judge.latencyMs) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
+                val answer = answerNow(judge, action.question)
+                at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             else -> Unit
         }
+    }
+
+    private fun latencyOf(judge: Judge): Long = judgeLatencyMs
+        ?: (judge as? ScriptedJudge)?.latencyMs
+        ?: ((judge as? FallbackJudge)?.chain as? ScriptedJudge)?.latencyMs
+        ?: 400L
+
+    /** The harness plays the timeline without coroutines: every judge it is given answers without
+     *  suspending, so its answer is there as soon as it is asked. */
+    private fun answerNow(judge: Judge, question: JudgeQuestion): JudgeAnswer {
+        var result: Result<JudgeAnswer>? = null
+        val block: suspend () -> JudgeAnswer = { judge.answer(question) }
+        block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
+        return checkNotNull(result) { "the judge suspended; a timeline judge must answer at once" }.getOrThrow()
     }
 }
 
@@ -267,10 +288,7 @@ class ScriptedJudge(var latencyMs: Long = 400) : Judge {
         answers[question] = answer
     }
 
-    override suspend fun answer(question: JudgeQuestion): JudgeAnswer = answerNow(question)
-
-    /** The harness plays the timeline without coroutines, so it asks synchronously. */
-    internal fun answerNow(question: JudgeQuestion): JudgeAnswer {
+    override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
         asked += question
         return answers[question.javaClass] ?: error("The judge was asked $question, which the test did not script")
     }

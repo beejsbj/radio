@@ -15,7 +15,7 @@ from aiohttp import web
 
 from pathlib import Path
 
-from . import appbuild, contract
+from . import appbuild, contract, judge as judging
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -117,8 +117,10 @@ _HTTP_ERROR_CODES = {
 
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
                heartbeat_seconds: float = HEARTBEAT_SECONDS, push: Optional[PushRegistry] = None,
-               ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None) -> web.Application:
-    """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none."""
+               ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None,
+               judge: Optional[judging.JudgeChain] = None) -> web.Application:
+    """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none.
+    ``judge`` is the judge chain (T-215); None, or a chain that is off, answers ``no_judge``."""
     @web.middleware
     async def errors(request: web.Request, handler):
         """Every error answers with the contract's JSON body, including the ones aiohttp raises
@@ -396,6 +398,38 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         push.unregister(request[DEVICE_KEY].device_id)
         return _json({"registered": False})
 
+    async def judge_addressed(request: web.Request) -> web.Response:
+        """Was this line meant for a bot, and which one (T-215)? The transcript is never logged."""
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
+        if not isinstance(body, dict):
+            return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
+        transcript = body.get("transcript")
+        current = body.get("current_bot")
+        if not isinstance(transcript, str) or not transcript.strip():
+            return _json(contract.error_body("bad_request", "transcript must be a non-empty string."), 400)
+        if len(transcript) > judging.MAX_TRANSCRIPT:
+            return _json(contract.error_body("too_long", f"transcript is over {judging.MAX_TRANSCRIPT} characters."), 413)
+        if not isinstance(current, str) or not current:
+            return _json(contract.error_body("bad_request", "current_bot must be a bot id."), 400)
+        # The chain off answers before any work, Hermes Agent's bot list included (Haiku review 4).
+        if judge is None or not judge.on:
+            return _json(contract.error_body("no_judge", "The judge chain is off here: judge on the phone."), 503)
+        bots = await bridge.list_bots()
+        if current not in {b["id"] for b in bots}:
+            return _json(contract.error_body("unknown_bot", f"No bot {current!r} here."), 404)
+        try:
+            verdict = await judge.addressed(transcript.strip(), current, bots)
+        except judging.NoJudge:
+            return _json(contract.error_body("no_judge", "Every judge provider failed: judge on the phone."), 503)
+        return _json({"contract": contract.CONTRACT_VERSION, "question": "addressed",
+                      "addressed_to_bot": verdict.addressed_to_bot, "bot": verdict.bot,
+                      "confidence": verdict.confidence, "provider": verdict.provider, "ms": verdict.ms,
+                      "attempts": verdict.attempts})
+
+    app.router.add_post(f"{base}/judge/addressed", judge_addressed)
     app.router.add_put(f"{base}/push", register_push)
     app.router.add_delete(f"{base}/push", unregister_push)
     app.router.add_get(f"{base}", info)

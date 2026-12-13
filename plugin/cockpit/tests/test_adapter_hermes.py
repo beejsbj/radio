@@ -239,6 +239,23 @@ def test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list(test_home
     assert by_id["otto"]["voice"] == voices.PROVISIONAL["otto"]
 
 
+def test_the_gateways_judge_chain_is_off_unless_its_config_names_providers(test_home, tmp_path):
+    # T-215: out of the box the plugin asks no provider, so nothing bills and no line leaves bjslab;
+    # one config line turns the chain on, in the order it is written.
+    for name in ("off", "on", "training"):
+        (tmp_path / name).mkdir()
+    off = _build_adapter(test_home, tmp_path / "off")
+    assert not off.judge.on
+    # The free key trains on what it is sent, so it is refused without an explicit yes.
+    on = _build_adapter(test_home, tmp_path / "on", judge_chain=["gemini-paid", "jev", "gemini-free"])
+    assert on.judge.names == ["gemini-paid", "jev"]
+    training = _build_adapter(test_home, tmp_path / "training", judge_chain=["gemini-paid", "jev", "gemini-free"],
+                              judge_allow_training_provider=True)
+    assert training.judge.names == ["gemini-paid", "jev", "gemini-free"]
+    for a in (off, on, training):
+        a.hub.log.close()
+
+
 def test_a_message_runs_in_the_named_bots_profile(adapter):
     key = adapter.keys.issue("radio-test")
 
