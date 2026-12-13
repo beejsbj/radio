@@ -468,4 +468,74 @@ class CuesTimelineTest {
         assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
         assertTrue("held until he carried on", call.backend.received.single().at > 7_000)
     }
+
+    // -- an echo leaves no trace (Opus on efd7d1f) ----------------------------------------------------
+
+    // The echo of a cue is a finished sentence, so the turn model calls it complete: it must not end
+    // a turn Burooj has only paused.
+    @Test
+    fun `an echo that is all the cue's words does not end a turn Burooj has only paused`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Added it.", afterMs = 20_000)
+            burooj.says("remind me to call", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            // "done" from an earlier job sounds from 2.8 s to 3.7 s, and the microphone hears it.
+            at(2_800) { CallEvent.CueSounding(it, true, "Done.") }
+            at(3_700) { CallEvent.CueSounding(it, false, "Done.") }
+            burooj.says("done", fromMs = 2_900, toMs = 3_300, turnModel = TurnModelSays.Complete)
+            burooj.says("the depot at five", fromMs = 4_200, toMs = 5_200, turnModel = TurnModelSays.Complete)
+            run()
+        }
+
+        assertEquals(listOf("remind me to call the depot at five"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `an echo that is all the cue's words does not undo a hold on`() {
+        val call = handsFreeCall().apply {
+            burooj.says("tell Rose the meeting moved, hold on", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
+            at(2_700) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
+            // Otto's "working on it" sounds at 5.9 s and the microphone hears it, 6.0 s to 6.6 s.
+            at(5_900) { CallEvent.CueSounding(it, true, "Working on it.") }
+            at(6_800) { CallEvent.CueSounding(it, false, "Working on it.") }
+            burooj.says("working on it", fromMs = 6_000, toMs = 6_600, turnModel = TurnModelSays.Complete)
+            burooj.says("to Thursday at ten", fromMs = 12_000, toMs = 13_000, turnModel = TurnModelSays.Complete)
+            run()
+        }
+
+        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+    }
+
+    // A leak the recogniser only half catches ("you") is still a stretch of speech to the bot, once.
+    // It must not make the phone say "heard you" again, which would be heard again, and so on.
+    @Test
+    fun `a leak that comes back with every cue does not make the cues chain`() {
+        val call = handsFreeCall().apply {
+            leak = "you"
+            backend.answers("otto", "It's twenty past three.", afterMs = 1_500)
+            backend.answers("otto", "I'm not sure what you mean.", afterMs = 1_500)
+            backend.answers("otto", "Again?", afterMs = 1_500)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            run(untilMs = 60_000)
+        }
+
+        assertEquals("one cue, for the one turn Burooj said", listOf(Cue.HeardYou), call.cueNames())
+        assertEquals("the stray word went to the bot once", listOf("what time is it", "you"), call.backend.received.map { it.text })
+    }
+
+    // The runtime stamps "a cue sounds" when its queue gets to it, which under load is later than the
+    // speech detector stamps the cue's echo. The engine takes the earlier of when it asked and when
+    // the report is stamped.
+    @Test
+    fun `an echo is still taken out when the cue's report is stamped late`() {
+        val call = handsFreeCall().apply {
+            cueReportDelayMs = 700
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            burooj.says("heard you", fromMs = 2_700, toMs = 3_300)
+            run()
+        }
+
+        assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
+        assertEquals(listOf(Cue.HeardYou), call.cueNames())
+    }
 }

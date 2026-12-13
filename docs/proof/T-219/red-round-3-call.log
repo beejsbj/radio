@@ -1,0 +1,13 @@
+# :call:test before the round-3 fixes (test code only changed; harness got a delayed report and a leak). 87 tests, 6 failed. Failure messages:
+CueEchoTest > words that sound like the cue at the edge of his speech stay
+    org.junit.ComparisonFailure: expected:<a[re you a]lso checking the dep...> but was:<a[]lso checking the dep...>
+CueEchoTest > a one-word cue takes only itself
+    org.junit.ComparisonFailure: expected:<[don't]> but was:<[]>
+CuesTimelineTest > an echo that is all the cue's words does not undo a hold on
+    java.lang.AssertionError: expected:<[tell Rose the meeting moved to Thursday at ten]> but was:<[tell Rose the meeting moved, to Thursday at ten]>
+CuesTimelineTest > an echo that is all the cue's words does not end a turn Burooj has only paused
+    java.lang.AssertionError: expected:<[remind me to call the depot at five]> but was:<[remind me to call, the depot at five]>
+CuesTimelineTest > an echo is still taken out when the cue's report is stamped late
+    java.lang.AssertionError: expected:<[what time is it]> but was:<[what time is it, heard you]>
+CuesTimelineTest > a leak that comes back with every cue does not make the cues chain
+    java.lang.AssertionError: one cue, for the one turn Burooj said expected:<[HeardYou]> but was:<[HeardYou, HeardYou, HeardYou]>

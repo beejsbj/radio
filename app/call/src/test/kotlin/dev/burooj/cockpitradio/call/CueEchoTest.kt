@@ -31,4 +31,17 @@ class CueEchoTest {
     }
 
     @Test fun `nothing heard`() = assertEquals("", CueEcho.strip("", heardYou))
+
+    // At the edges of a stretch only the cue's own words are taken, not words that merely sound like them.
+    @Test fun `words that sound like the cue at the edge of his speech stay`() {
+        assertEquals("are you also checking the depot", CueEcho.strip("are you also checking the depot", heardYou))
+        assertEquals("here you go the address is ten", CueEcho.strip("here you go the address is ten", heardYou))
+        assertEquals("the depot, hear you", CueEcho.strip("the depot, hear you", heardYou))
+    }
+
+    @Test fun `a one-word cue takes only itself`() {
+        assertEquals("don't", CueEcho.strip("don't", "Done."))
+        assertEquals("none", CueEcho.strip("none", "Done."))
+        assertEquals("", CueEcho.strip("done", "Done."))
+    }
 }
