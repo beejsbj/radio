@@ -8,6 +8,7 @@ offline (or never connected) can draw a conversation. The send route honours the
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -439,13 +440,13 @@ def test_a_duplicate_waiting_on_a_failed_first_copy_gets_its_own_attempt(tmp_pat
 
 def _slow_log_reads(rig: Rig, delay: float = 0.03) -> None:
     """Make the log's idempotency lookup yield to the event loop, as a real disk read does."""
-    real = rig.hub.log.user_text
+    real = rig.hub.log.user_message
 
     async def slow(bot, client_message_id):
         await asyncio.sleep(delay)
         return await real(bot, client_message_id)
 
-    rig.hub.log.user_text = slow
+    rig.hub.log.user_message = slow
 
 
 def test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once(tmp_path):
@@ -632,3 +633,110 @@ def test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it(tmp_path):
             await client.close()
 
     assert [(m["text"], m["complete"]) for m in run(go())["messages"]] == [("hi", True), ("You have", True)]
+
+
+# Kind (T-232) --------------------------------------------------------------------------------
+
+# T-210's table, verbatim from plugin/cockpit/history.py at bdd2192, before T-232 added ``kind``.
+T210_SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages (
+    position   INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot        TEXT    NOT NULL,
+    message_id TEXT    NOT NULL,
+    role       TEXT    NOT NULL,
+    text       TEXT    NOT NULL,
+    complete   INTEGER NOT NULL,
+    created_at TEXT    NOT NULL,
+    UNIQUE (bot, message_id)
+);
+CREATE INDEX IF NOT EXISTS messages_by_position ON messages (bot, position);
+"""
+
+
+def _row_count(path) -> int:
+    with sqlite3.connect(str(path)) as db:
+        return db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+
+
+def test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages(tmp_path):
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute(
+            "INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+            "('otto', 'c1', 'user', 'what time is it', 1, '2026-12-13T08:00:00.000Z'), "
+            "('otto', 'm1', 'assistant', 'Half past nine.', 1, '2026-12-13T08:00:01.000Z')")
+    rows_before = _row_count(path)
+
+    log = MessageLog(path)
+    log.close()
+    log = MessageLog(path)  # a second start runs the migration again: it must change nothing
+    log.close()
+
+    with sqlite3.connect(str(path)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    assert "kind" in columns, "history.db has no kind column after a start"
+    assert _row_count(path) == rows_before == 2, "the migration lost or added rows"
+
+    log = MessageLog(path)
+    log.record(contract.envelope(3, contract.MESSAGE_USER, "otto",
+                                 {"message_id": "c2", "client_message_id": "c2", "text": "and now",
+                                  "kind": "voice_turn"}, at="2026-12-13T08:01:00.000Z"))
+    page = run(log.page("otto"))
+    log.close()
+    # The two rows from before the migration read back as plain messages; the new voice turn keeps its kind.
+    assert [(m["text"], m["kind"]) for m in page["messages"]] == [
+        ("what time is it", "text"), ("Half past nine.", "text"), ("and now", "voice_turn")]
+
+
+def test_history_pages_return_each_messages_kind_as_the_stream_sends_it(tmp_path):
+    rig = Rig(tmp_path)
+    rig.hub.publish("otto", contract.MESSAGE_USER, {
+        "message_id": "c1", "client_message_id": "c1", "text": "what time is it", "kind": "voice_turn"})
+    rig.reply("otto", "m1", "Half past nine.")
+    rig.hub.publish("otto", contract.MESSAGE_USER, {
+        "message_id": "c2", "client_message_id": "c2", "text": "thanks", "kind": "text"})
+    rig.restart()  # the kind is stored, not just held in memory
+
+    async def go():
+        client = await rig.client()
+        try:
+            return (await _get(client, rig, "otto/history"))[1]
+        finally:
+            await client.close()
+
+    page = run(go())
+    assert [(m["text"], m["kind"]) for m in page["messages"]] == [
+        ("what time is it", "voice_turn"), ("Half past nine.", "text"), ("thanks", "text")]
+
+
+def test_a_duplicate_echoes_the_originals_kind_not_the_retrys(tmp_path):
+    rig = Rig(tmp_path)
+
+    async def send(client, text, cid, kind=None):
+        body = {"text": text, "client_message_id": cid}
+        if kind is not None:
+            body["kind"] = kind
+        resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(rig.key), json=body)
+        return resp.status, await resp.json()
+
+    async def go():
+        client = await rig.client()
+        try:
+            voice = await send(client, "what time is it", "v1", "voice_turn")
+            voice_retry = await send(client, "what time is it", "v1")  # the retry leaves kind out
+            typed = await send(client, "thanks", "t1")
+            typed_retry = await send(client, "thanks", "t1", "voice_turn")
+            return voice, voice_retry, typed, typed_retry
+        finally:
+            await client.close()
+
+    voice, voice_retry, typed, typed_retry = run(go())
+    assert voice[0] == 202 and voice[1]["kind"] == "voice_turn" and "duplicate" not in voice[1]
+    assert voice_retry[0] == 202 and voice_retry[1]["duplicate"] is True
+    assert voice_retry[1]["kind"] == "voice_turn", "the duplicate echoed the retry's kind, not the original's"
+    assert typed[0] == 202 and typed[1]["kind"] == "text"
+    assert typed_retry[0] == 202 and typed_retry[1]["duplicate"] is True
+    assert typed_retry[1]["kind"] == "text", "the duplicate echoed the retry's kind, not the original's"
+    # Each message reached the bot once, whatever kind its retry claimed.
+    assert [(t, c) for _b, t, c in rig.bridge.sent] == [("what time is it", "v1"), ("thanks", "t1")]

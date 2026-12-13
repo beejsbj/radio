@@ -1,0 +1,9 @@
+RadioViewModelCancelTest > a message stored just before the screen is cancelled is still handed to the system FAILED
+OutboxWorkerTest > a new send replaces the waiting pass, so it does not sit behind the old pass's backoff FAILED
+OutboxWorkerTest > a key the backend refuses stops the retries and the message says why in plain words FAILED
+OutboxWorkerTest > a phone with no key yet does not retry either FAILED
+OutboxWorkerTest > a pass that throws asks to be run again instead of ending the chain FAILED
+OutboxWorkerTest > the worker is expedited, so Doze does not hold a reply typed in a notification until a maintenance window FAILED
+80 tests completed, 6 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 34s

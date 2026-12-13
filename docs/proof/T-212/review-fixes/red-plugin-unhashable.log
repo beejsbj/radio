@@ -1,0 +1,39 @@
+.....F..                                                                 [100%]
+=================================== FAILURES ===================================
+_ test_configuration_with_a_list_or_mapping_for_a_voice_is_reported_not_a_crash _
+
+    def test_configuration_with_a_list_or_mapping_for_a_voice_is_reported_not_a_crash():
+        # YAML lets someone write `kokoro: [af_bella]` or `kokoro: {voice: af_bella}`; an unhashable value
+        # used to raise TypeError out of the adapter's constructor and stop the gateway starting.
+>       configured = voices.parse_config({"rose": {"kokoro": ["af_bella"], "supertonic": {"voice": "F3"}}, "otto": {"kokoro": None}})
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+cockpit/tests/test_voices.py:58: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+raw = {'otto': {'kokoro': None}, 'rose': {'kokoro': ['af_bella'], 'supertonic': {'voice': 'F3'}}}
+
+    def parse_config(raw: Any) -> ConfiguredVoices:
+        """Check the ``voices`` mapping from the plugin's configuration."""
+        out = ConfiguredVoices()
+        if raw is None:
+            return out
+        if not isinstance(raw, dict):
+            out.problems.append(f"voices must be a mapping of bot to voices, not {type(raw).__name__}")
+            return out
+        for bot_id, per_engine in raw.items():
+            if not isinstance(per_engine, dict):
+                out.problems.append(f"voices.{bot_id} must name a voice per engine, e.g. {{kokoro: af_bella}}")
+                continue
+            for engine, voice in per_engine.items():
+                catalogue = _CATALOGUE.get(str(engine))
+                if catalogue is None:
+                    out.problems.append(f"voices.{bot_id}: unknown engine {engine!r} (use {', '.join(ENGINES)})")
+>               elif voice not in catalogue:
+                     ^^^^^^^^^^^^^^^^^^^^^^
+E               TypeError: unhashable type: 'list'
+
+cockpit/voices.py:89: TypeError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_voices.py::test_configuration_with_a_list_or_mapping_for_a_voice_is_reported_not_a_crash
+1 failed, 7 passed in 0.10s

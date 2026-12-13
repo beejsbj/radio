@@ -1,0 +1,22 @@
+=== green: full plugin suite, real wiring ===
+........................................................................ [ 62%]
+...........................................                              [100%]
+115 passed in 10.54s
+=== red A: is_active always False (adapter.py:132 broken) ===
+168:                is_active=lambda *_: False)
+E         Use -v to get more diff
+
+cockpit/tests/test_adapter_hermes.py:651: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_adapter_hermes.py::test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registered_phone
+1 failed, 114 deselected in 0.87s
+=== red B: notifier never subscribed to the hub ===
+E         Use -v to get more diff
+
+cockpit/tests/test_adapter_hermes.py:651: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_adapter_hermes.py::test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registered_phone
+1 failed, 114 deselected in 1.40s
+=== green again after restoring ===
+.                                                                        [100%]
+1 passed, 114 deselected in 1.23s

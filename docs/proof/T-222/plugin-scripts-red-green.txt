@@ -1,0 +1,31 @@
+# Red: test_scripts.py against main's uninstall.sh (no 'config unset display.platforms.cockpit')
+0
+=================================== FAILURES ===================================
+____ test_uninstall_removes_the_cockpit_routes_and_keeps_every_other_route _____
+
+tmp_path = PosixPath('/tmp/pytest-of-admin/pytest-6/test_uninstall_removes_the_coc0')
+
+    def test_uninstall_removes_the_cockpit_routes_and_keeps_every_other_route(tmp_path):
+        home = _home_with_install(tmp_path)
+    
+        result = _run("uninstall.sh", home)
+    
+        assert result.returncode == 0, result.stderr
+        config = yaml.safe_load((home / "config.yaml").read_text())
+        assert config["gateway"]["profile_routes"] == [OTHER_ROUTE]
+        assert config["platforms"]["cockpit"]["enabled"] is False
+        assert not (home / "plugins" / "cockpit").exists()
+        calls = [json.loads(line) for line in (home / "hermes-calls.log").read_text().splitlines()]
+        assert ["plugins", "disable", "cockpit"] in calls
+>       assert ["config", "unset", "display.platforms.cockpit"] in calls  # install's display overrides go too
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert ['config', 'unset', 'display.platforms.cockpit'] in [['config', 'set', 'platforms.cockpit.enabled', 'false'], ['plugins', 'disable', 'cockpit'], ['config', 'set', 'gateway.profile_routes', '[{"name": "family-group", "platform": "telegram", "chat_id": "-100123", "profile": "rose"}]']]
+
+cockpit/tests/test_scripts.py:97: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_scripts.py::test_uninstall_removes_the_cockpit_routes_and_keeps_every_other_route
+1 failed, 1 passed in 1.49s
+
+# Green: the same test with this branch's uninstall.sh
+..                                                                       [100%]
+2 passed in 1.93s

@@ -1,0 +1,55 @@
+# T-222 app red run (bjslab job rj-20261213-144632-ca3a1c, 2026-12-13)
+
+The branch's code (a577dcb's tests) with four deliberate breakages, in a scratch copy:
+1. The store ignores T-222's events and stores no kind (ConversationStore/Outbox from before the
+   T-222 store work, plus `else -> Unit` so it compiles).
+2. The codec drops `kind` on the stream and on history pages (`kind = TEXT`).
+3. The screen shows a reply's raw Markdown (Markdown() renders one plain paragraph).
+4. Card taps do nothing (`{ onAnswer(...) }` -> `{ }`), and the parser lacks the fix that keeps a
+   lone list marker in its list.
+
+Command: app/build.sh :app:testDebugUnitTest --tests ConversationItemsTest --tests MarkdownParserTest
+         --tests ConversationScreenshotTest
+Result: 21 tests, 15 failed, each for its stated reason. The 6 MarkdownParserTest tests that pass
+were written after the parser, as characterisations; only its streaming-prefix test has a red
+(breakage 4: the list split at 315 characters).
+
+Two earlier attempts did not compile, so they were not reds: the first used a store stub whose
+`when` was not exhaustive over the new events; the second had a type error in breakage 3.
+
+FAILED  ConversationItemsTest > cards and tool lines keep their place among the messages after a restart of the app
+        java.lang.AssertionError: expected:<[Approval, Tool]> but was:<[]>
+FAILED  ConversationItemsTest > a card that expired before the tap arrived says so instead of retrying for ever
+        java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAILED  ConversationItemsTest > a second tap on a card already answered sends nothing
+        java.lang.AssertionError: expected:<[(otto, a1, deny)]> but was:<[]>
+FAILED  ConversationItemsTest > a turn that ends closes a tool line the bot never finished
+        java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAILED  ConversationItemsTest > a tap on the card sends the approval through the outbox, once, even across lost signal
+        java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAILED  ConversationItemsTest > an approval that expires closes its card
+        java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAILED  ConversationItemsTest > a voice turn is kept as one, from the stream or a history page
+        java.lang.AssertionError: expected:<VoiceTurn> but was:<Text>
+FAILED  ConversationItemsTest > an approval request becomes a card offering the bot's choices
+        java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAILED  ConversationItemsTest > kind comes through the codec on the stream and on history pages, and a missing kind is text
+        org.junit.ComparisonFailure: expected:<[voice_turn]> but was:<[text]>
+FAILED  ConversationItemsTest > a question becomes a card with its choices unanswered
+        java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAILED  ConversationItemsTest > tool start and finish become one working line naming what the tool does
+        java.lang.AssertionError: expected:<1> but was:<0>
+PASSED  MarkdownParserTest > stars and underscores inside words and sums stay as written
+PASSED  MarkdownParserTest > unclosed bold and code style the rest of the text while it streams
+FAILED  MarkdownParserTest > as a reply streams in, the blocks above the last one never change
+        java.lang.AssertionError: after 315 characters expected:<[Heading(level=2, text=[Span(text=Deploy checklist, bold=false, italic=false, strike=false, code=false, link=null)]), Paragraph(text=[Span(text=Otto checked the , bold=false, italic=false, strike=false, code=false, link=null), Span(text=stagin
+PASSED  MarkdownParserTest > a table's header row is a table before its separator arrives
+PASSED  MarkdownParserTest > a reply with a heading, a code block and a table becomes those blocks
+PASSED  MarkdownParserTest > a code fence that hasn't closed yet is already code
+PASSED  MarkdownParserTest > lists, quotes and links
+FAILED  ConversationScreenshotTest > a tap on an approval card answers that card with the choice tapped
+        java.lang.AssertionError: expected:<[(a1, once), (q1, us-east)]> but was:<[]>
+FAILED  ConversationScreenshotTest > light palette
+        java.lang.AssertionError: Failed: assertExists.
+FAILED  ConversationScreenshotTest > dark palette
+        java.lang.AssertionError: Failed: assertExists.

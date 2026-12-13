@@ -1,0 +1,8 @@
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :speech:testDebugUnitTest UP-TO-DATE
+> Task :speech:assembleDebug
+> Task :app:testDebugUnitTest
+> Task :app:assembleDebug
+BUILD SUCCESSFUL in 40s
+call 64/64, app 334/334, assembleDebug OK (radio-mac-gradle, merge of origin/main 2bc0404)

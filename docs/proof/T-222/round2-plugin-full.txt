@@ -1,0 +1,6 @@
+T-222 review round 2: plugin suite on c0b6651, bjslab scratch clone, cockpit resources run --profile local-small -- plugin/test.sh
+cockpit resources: queued as rj-20261213-190828-465c3e (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-190828-465c3e.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-190828-465c3e
+92 passed in 10.41s
+cockpit resources: rj-20261213-190828-465c3e: completed (exit 0)
+EXIT 0

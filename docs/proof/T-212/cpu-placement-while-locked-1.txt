@@ -1,0 +1,93 @@
+isKeyguardShowing=true
+Starting service: Intent { act=dev.burooj.cockpitradio.action.RUN_BENCHMARK cmp=dev.burooj.cockpitradio/.voice.VoiceBenchmarkService (has extras) }
+== t+25 pid=16866
+Threads:	30
+Cpus_allowed_list:	0-2
+5:freezer:/
+4:cpuset:/moderate
+3:cpuacct:/
+2:cpu:/background
+1:blkio:/low
+/moderate
+      4 DefaultDispatch S 1 0
+      3 DefaultDispatch S 2 0
+      2 DefaultDispatch S 0 0
+      1 perfetto_hprof_ S 2 -20
+      1 oj.cockpitradio S 2 0
+      1 binder:16866_4 S 1 0
+      1 binder:16866_3 S 0 0
+      1 binder:16866_2 S 2 0
+      1 binder:16866_1 S 1 0
+      1 WM.task-4 S 2 0
+      1 WM.task-3 S 0 0
+      1 WM.task-2 S 2 0
+Threads: 30 total,   1 running,  29 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  6968280K used,   274136K free,     1252K buffers
+ Swap: 12582908K total,  5119380K used,  7463528K free,  1580204K cached
+800%cpu 136%user   0%nice  39%sys 611%idle   4%iow   7%irq   4%sirq   0%host
+  TID USER         PR  NI VIRT  RES  SHR S[%CPU] %MEM     TIME+ THREAD          PROCESS
+16915 u0_a434      20   0 7.9G 615M  58M R 92.8   8.6   0:31.50 DefaultDispatch dev.burooj.cockpitradio
+17522 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17520 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17519 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.04 DefaultDispatch dev.burooj.cockpitradio
+17511 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17510 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17509 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17508 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.04 DefaultDispatch dev.burooj.cockpitradio
+16934 u0_a434      20   0 7.9G 615M  58M S  0.0   8.6   0:00.00 OkHttp TaskRunn dev.burooj.cockpitradio
+2016000 2016000 2016000 614400 614400 614400 614400 864000 
+0-7
+  Native Heap   588721   588624       84     2879   589328   648608   630884    17723
+        TOTAL   628368   597136    15480    11611   668148   676277   633977    42299
+         Native Heap:   588624                         589328
+some avg10=0.12 avg60=0.34 avg300=0.41 total=2870502083
+full avg10=0.07 avg60=0.31 avg300=0.35 total=2412275887
+some avg10=3.42 avg60=5.39 avg300=12.49 total=48846363693
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+== t+40 pid=16866
+Threads:	30
+Cpus_allowed_list:	0-2
+5:freezer:/
+4:cpuset:/moderate
+3:cpuacct:/
+2:cpu:/background
+1:blkio:/low
+/moderate
+      3 DefaultDispatch S 1 0
+      2 DefaultDispatch S 2 0
+      2 DefaultDispatch R 2 0
+      1 perfetto_hprof_ S 2 -20
+      1 oj.cockpitradio S 2 0
+      1 binder:16866_4 S 0 0
+      1 binder:16866_3 S 0 0
+      1 binder:16866_2 S 2 0
+      1 binder:16866_1 S 1 0
+      1 WM.task-4 S 2 0
+      1 WM.task-3 S 0 0
+      1 WM.task-2 S 2 0
+Threads: 30 total,   4 running,  26 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7104888K used,   137528K free,     1272K buffers
+ Swap: 12582908K total,  5081676K used,  7501232K free,  1612776K cached
+800%cpu 307%user   0%nice  41%sys 437%idle   0%iow  15%irq   0%sirq   0%host
+  TID USER         PR  NI VIRT  RES  SHR S[%CPU] %MEM     TIME+ THREAD          PROCESS
+17522 u0_a434      20   0 7.9G 685M  61M R 96.2   9.6   0:07.50 DefaultDispatch dev.burooj.cockpitradio
+17519 u0_a434      20   0 7.9G 685M  61M R 81.4   9.6   0:07.84 DefaultDispatch dev.burooj.cockpitradio
+16915 u0_a434      20   0 7.9G 685M  61M R 70.3   9.6   0:41.07 DefaultDispatch dev.burooj.cockpitradio
+17520 u0_a434      20   0 7.9G 685M  61M R 44.4   9.6   0:07.08 DefaultDispatch dev.burooj.cockpitradio
+17511 u0_a434      20   0 7.9G 685M  61M S  0.0   9.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17510 u0_a434      20   0 7.9G 685M  61M S  0.0   9.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17509 u0_a434      20   0 7.9G 685M  61M S  0.0   9.6   0:00.03 DefaultDispatch dev.burooj.cockpitradio
+17508 u0_a434      20   0 7.9G 685M  61M S  0.0   9.6   0:00.04 DefaultDispatch dev.burooj.cockpitradio
+16934 u0_a434      20   0 7.9G 685M  61M S  0.0   9.6   0:00.00 OkHttp TaskRunn dev.burooj.cockpitradio
+2016000 2016000 2016000 2707200 2707200 2707200 2707200 3360000 
+0-7
+  Native Heap   585538   585296      228     5183   586148   639440   628196    11243
+        TOTAL   636661   593804    25584    12206   677836   666917   631097    35819
+         Native Heap:   585296                         586148
+some avg10=0.77 avg60=0.58 avg300=0.47 total=2870663227
+full avg10=0.42 avg60=0.42 avg300=0.37 total=2412369989
+some avg10=35.97 avg60=14.90 avg300=14.34 total=48853388752
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+{"engine":"kokoro","round":1,"reply":1,"first_audio_ms":10241.331975,"total_ms":30480.203009,"audio_ms":4275,"chunks":3,"sample_rate":24000}
+
+[exited with code 0]

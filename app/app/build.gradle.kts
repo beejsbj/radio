@@ -7,6 +7,38 @@ plugins {
 // Where the debug build finds the cockpit plugin. Tailnet only; see docs/contract/v0.md.
 val backendUrl = (findProperty("cockpit.backendUrl") as String?) ?: "http://<bjslab tailnet address>:8643/cockpit/v0"
 
+// The debug signing key lives outside the repository (T-233): a key in a repo that may go public lets
+// anyone sign an APK Android accepts as an update to Radio, with Radio's data and device key. Every
+// build host keeps the one file at the same path, so every debug build is signed alike and installs over
+// any other. Override the path with -Pradio.debugKeystore=... or RADIO_DEBUG_KEYSTORE; see docs/dev.md.
+val debugKeystore = file(
+    (findProperty("radio.debugKeystore") as String?)
+        ?: System.getenv("RADIO_DEBUG_KEYSTORE")
+        ?: "${System.getProperty("user.home")}/.cockpit-radio/debug.keystore",
+)
+
+// Version (T-235): versionCode is the number of commits on main the build contains, so every build from a
+// later main commit is a newer version and the updater can tell. A branch build counts where the branch
+// left main (app/git-version.sh says why), so a build installed for a proof never outranks main's next one.
+// versionName carries the short SHA of the commit built, which is what Burooj reads.
+// Builds without a .git (a Daytona upload leaves it out) or from a shallow clone take both from
+// -Pcockpit.versionCode= and -Pcockpit.sha=; without them they get versionCode 1, which no updater offers.
+val versionOverride = (findProperty("cockpit.versionCode") as String?)?.toIntOrNull()
+val shaOverride = findProperty("cockpit.sha") as String?
+val gitVersion: List<String>? = if (versionOverride != null && shaOverride != null) null else {
+    val run = providers.exec {
+        commandLine("bash", "$rootDir/git-version.sh", rootDir.absolutePath)
+        isIgnoreExitValue = true
+    }
+    when (val status = run.result.get().exitValue) {
+        0 -> run.standardOutput.asText.get().trim().split(" ")
+        3 -> throw GradleException(run.standardError.asText.get().trim())
+        else -> { logger.warn("No git version (exit $status): building as versionCode 1 unless -Pcockpit.versionCode= is given."); null }
+    }
+}
+val buildNumber = versionOverride ?: gitVersion?.get(0)?.toIntOrNull() ?: 1
+val buildSha = shaOverride ?: gitVersion?.get(1) ?: "nogit"
+
 android {
     namespace = "dev.burooj.cockpitradio"
     // Compose 1.13 needs 37.1 or later (AGP's minor-API-level syntax).
@@ -20,9 +52,32 @@ android {
         applicationId = "dev.burooj.cockpitradio"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber+$buildSha"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
+        // Radio runs on one arm64 phone, and soniqo's native libraries are arm64 only.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    // soniqo's AAR and ONNX Runtime's both carry ONNX Runtime 1.27.0's libonnxruntime.so (the
+    // same release; the two files differ only in 347 bytes of trailing metadata, checked
+    // 2026-12-13). The app needs one copy: soniqo's native code and the Java API share it.
+    packaging {
+        jniLibs {
+            pickFirsts += "**/libonnxruntime.so"
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = debugKeystore
+            storeType = "pkcs12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildFeatures {
@@ -49,6 +104,40 @@ android {
     }
 }
 
+// Signing a debug APK needs the shared key; say where to get it instead of failing in AGP's own words.
+val checkDebugKeystore by tasks.registering {
+    val keystore = debugKeystore
+    doLast {
+        if (!keystore.isFile) {
+            throw GradleException(
+                "No debug signing key at $keystore.\n" +
+                    "Radio's debug builds all use one key kept outside the repo. Copy it from bjslab:\n" +
+                    "  mkdir -p ~/.cockpit-radio && ssh bjslab 'cat ~/.android/debug.keystore' > ~/.cockpit-radio/debug.keystore && chmod 600 ~/.cockpit-radio/debug.keystore\n" +
+                    "or point -Pradio.debugKeystore=PATH (or RADIO_DEBUG_KEYSTORE) at it. See docs/dev.md.",
+            )
+        }
+    }
+}
+tasks.matching { it.name.startsWith("validateSigning") }.configureEach { dependsOn(checkDebugKeystore) }
+
+// A signing key must never be committed. Fails every build while git tracks one (skipped where there is no
+// git, such as a Daytona upload). The rule is app/check-tracked-keys.sh, which has its own test.
+val checkNoTrackedKeys by tasks.registering {
+    val repoDir = rootDir
+    doLast {
+        val run = providers.exec {
+            commandLine("bash", "$repoDir/check-tracked-keys.sh", repoDir.absolutePath)
+            isIgnoreExitValue = true
+        }
+        val status = run.result.get().exitValue
+        if (status != 0) {
+            val said = run.standardError.asText.get().trim()
+            throw GradleException(said.ifEmpty { "app/check-tracked-keys.sh failed (exit $status) without saying why. Run it by hand: bash app/check-tracked-keys.sh" })
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(checkNoTrackedKeys) }
+
 // The test JVM shares bjslab's 2 GiB job slot with Gradle's own. 512 MiB is enough for the
 // Robolectric Compose test (the job peaked at 1.6 GB of the slot on 2026-12-13).
 tasks.withType<Test>().configureEach {
@@ -69,6 +158,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.onnxruntime.android)
+    implementation(libs.unifiedpush.connector)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 
@@ -78,6 +170,7 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.work.testing)
     // Real SQLite on the JVM for the conversation store's tests (the app itself uses Android's).
     testImplementation(libs.sqlite.jdbc)
 }

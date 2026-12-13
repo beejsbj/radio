@@ -1,0 +1,116 @@
+7bb3596 T-213: record phone run 5 and app unit tests at 64ee810
+cockpit resources: queued as rj-20261213-130420-709db4 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-130420-709db4.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-130420-709db4
+=================== SWITCH: criterion 1: an unfinished verdict no longer holds the turn
+== diff
+81c81
+<         if (event.complete) completeAt = event.pausedAt
+---
+>         completeAt = event.pausedAt
+gradle exit 1
+<testcase name="a mid-thought pause does not end the turn while the turn model says the speech is incomplete"
+message="java.lang.AssertionError: Otto received one turn holding the whole thought expected:&lt;[I need you to add eggs and oat milk to my list]&gt; but was:&lt;[I need you to add]&gt;"
+== restored, same tests again
+gradle exit 0
+<testcase name="a mid-thought pause does not end the turn while the turn model says the speech is incomplete"
+=================== SWITCH: criterion 2a, spotter: its send now does nothing
+== diff
+90c90
+<                 sendNow = true
+---
+>                 return Step()
+gradle exit 1
+<testcase name="the spotter's send now ends the turn even when the transcript misses the phrase"
+message="java.lang.AssertionError: the turn ended as soon as its transcript was in expected:&lt;3550&gt; but was:&lt;6000&gt;"
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+== restored, same tests again
+gradle exit 0
+<testcase name="the spotter's send now ends the turn even when the transcript misses the phrase"
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+=================== SWITCH: criterion 2a, transcript: a trailing send now in it does nothing
+== diff
+66c66
+<             TRAILING_SEND_NOW.containsMatchIn(text) -> {
+---
+>             false -> {
+gradle exit 1
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+<testcase name="send now is left out of a turn that ended before the spotter reported it"
+message="java.lang.AssertionError: Otto received the turn without the command phrase expected:&lt;[add oat milk to my list]&gt; but was:&lt;[add oat milk to my list, send now]&gt;"
+== restored, same tests again
+gradle exit 0
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+<testcase name="send now is left out of a turn that ended before the spotter reported it"
+=================== SWITCH: criterion 2a, both off
+== diff
+66c66
+<             TRAILING_SEND_NOW.containsMatchIn(text) -> {
+---
+>             false -> {
+90c90
+<                 sendNow = true
+---
+>                 return Step()
+gradle exit 1
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+message="java.lang.AssertionError: Otto received the turn without the command phrase expected:&lt;[add eggs to my list]&gt; but was:&lt;[add eggs to my list send now]&gt;"
+== restored, same tests again
+gradle exit 0
+<testcase name="send now ends the turn at once, even while the turn model says the speech is incomplete"
+=================== SWITCH: criterion 2b, spotter: its hold on does nothing
+== diff
+95c95
+<                 holding = true
+---
+>                 return Step()
+gradle exit 1
+<testcase name="the spotter's hold on keeps the turn open even when the transcript misses the phrase"
+message="java.lang.AssertionError: one turn, holding both parts expected:&lt;[add to my list oat milk and eggs]&gt; but was:&lt;[add to my list, oat milk and eggs]&gt;"
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+== restored, same tests again
+gradle exit 0
+<testcase name="the spotter's hold on keeps the turn open even when the transcript misses the phrase"
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+=================== SWITCH: criterion 2b, transcript: a trailing hold on in it does nothing
+== diff
+71c71
+<             TRAILING_HOLD_ON.containsMatchIn(text) -> {
+---
+>             false -> {
+gradle exit 1
+<testcase name="hold on at the end of the transcript keeps the turn open, before the spotter reports it"
+message="java.lang.AssertionError: one turn, holding both parts, without the command phrase expected:&lt;[tell Rose the meeting moved to Thursday at ten]&gt; but was:&lt;[tell Rose the meeting moved, hold on, to Thursday at ten]&gt;"
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+== restored, same tests again
+gradle exit 0
+<testcase name="hold on at the end of the transcript keeps the turn open, before the spotter reports it"
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+=================== SWITCH: criterion 2b, both off
+== diff
+71c71
+<             TRAILING_HOLD_ON.containsMatchIn(text) -> {
+---
+>             false -> {
+95c95
+<                 holding = true
+---
+>                 return Step()
+gradle exit 1
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+message="java.lang.AssertionError: one turn, holding both parts, without the command phrase expected:&lt;[add to my list oat milk and eggs]&gt; but was:&lt;[add to my list, hold on, oat milk and eggs]&gt;"
+== restored, same tests again
+gradle exit 0
+<testcase name="hold on keeps the turn open past a pause until Burooj carries on"
+=================== SWITCH: criterion 3: the pause slider is ignored
+== diff
+133c133
+<             settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
+---
+> 
+gradle exit 1
+<testcase name="with the pause slider the turn ends once the pause reaches the set length"
+message="java.lang.AssertionError: the turn ended 1.5 s into the pause expected:&lt;5100&gt; but was:&lt;6600&gt;"
+== restored, same tests again
+gradle exit 0
+<testcase name="with the pause slider the turn ends once the pause reaches the set length"
+cockpit resources: rj-20261213-130420-709db4: completed (exit 0)

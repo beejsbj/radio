@@ -12,6 +12,24 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The in-app updater (T-235): install an APK through PackageInstaller (Burooj allows "Install
+         unknown apps" for Radio once), and, as the installer of record, do it with no confirmation
+         screen where Android allows. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <!-- Pushes (T-221): to open the settings screens the setup screen links to, and the ntfy app's
+         page. Android 11+ hides apps and screens from an app unless it asks to see them. -->
+    <queries>
+        <package android:name="io.heckel.ntfy" />
+        <intent><action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" /><data android:scheme="package" /></intent>
+        <intent><action android:name="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.BATTERY_SAVER_SETTINGS" /></intent>
+        <intent><action android:name="com.samsung.android.sm.ACTION_START_APP_POWER_MANAGEMENT_SETTING" /></intent>
+        <intent><action android:name="com.samsung.android.sm.ACTION_BATTERY" /></intent>
+        <!-- The distributors that can deliver pushes (UnifiedPush). -->
+        <intent><action android:name="org.unifiedpush.android.distributor.REGISTER" /></intent>
+    </queries>
 
     <!-- allowBackup is off so the device key's ciphertext never leaves the phone. -->
     <application
@@ -31,6 +49,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Pushes (T-221): the ntfy app (a UnifiedPush distributor) hands Radio what it received
+             here, even with Radio closed. Not exported: the connector library delivers to it. -->
+        <service
+            android:name=".push.RadioPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- What Burooj types in a notification's Reply box. Only the notification's own intent reaches it. -->
+        <receiver
+            android:name=".push.ReplyReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
         <service
             android:name=".calling.CallService"
             android:exported="false"

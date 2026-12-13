@@ -58,7 +58,7 @@ MUTATIONS = [
     {
         "name": "the same id with different text is no longer refused",
         "file": PKG / "server.py",
-        "old": "if earlier != text:",
+        "old": 'if earlier["text"] != text:',
         "new": "if False:",
         "must_fail": ["test_the_same_id_with_different_text_is_a_conflict"],
     },
@@ -72,7 +72,7 @@ MUTATIONS = [
     {
         "name": "the duplicate check ignores what the durable log holds",
         "file": PKG / "server.py",
-        "old": "earlier = await hub.log.user_text(bot_id, client_message_id)",
+        "old": "earlier = await hub.log.user_message(bot_id, client_message_id)",
         "new": "earlier = None",
         "must_fail": ["test_sending_the_same_message_twice_reaches_the_bot_once",
                       "test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once"],
@@ -129,6 +129,37 @@ MUTATIONS = [
         "old": "        except RuntimeError:\n            # close() ran",
         "new": "        except KeyError:\n            # close() ran",
         "must_fail": ["test_recording_while_the_log_is_closing_never_raises_into_the_event_stream"],
+    },
+    # T-232
+    {
+        "name": "a T-210 database is not migrated, so it has no kind column",
+        "file": PKG / "history.py",
+        "old": 'if "kind" not in columns:',
+        "new": "if False:",
+        "must_fail": ["test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages"],
+    },
+    {
+        "name": "history pages report every message as plain text",
+        "file": PKG / "history.py",
+        "old": '"kind": kind,',
+        "new": '"kind": "text",',
+        "must_fail": ["test_history_pages_return_each_messages_kind_as_the_stream_sends_it",
+                      "test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages"],
+    },
+    {
+        "name": "a voice turn is stored without its kind",
+        "file": PKG / "history.py",
+        "old": 'str(data.get("kind") or contract.DEFAULT_MESSAGE_KIND)',
+        "new": "contract.DEFAULT_MESSAGE_KIND",
+        "must_fail": ["test_history_pages_return_each_messages_kind_as_the_stream_sends_it",
+                      "test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages"],
+    },
+    {
+        "name": "a duplicate echoes the retry's kind, not the original's",
+        "file": PKG / "server.py",
+        "old": '"kind": earlier["kind"], "duplicate": True,',
+        "new": '"kind": kind, "duplicate": True,',
+        "must_fail": ["test_a_duplicate_echoes_the_originals_kind_not_the_retrys"],
     },
     {
         "name": "the log keeps the first complete copy again, so a later page sets the phone back",

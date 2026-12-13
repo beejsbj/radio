@@ -1,0 +1,164 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: /mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin
+plugins: anyio-4.12.1
+collected 68 items
+
+cockpit/tests/test_adapter_hermes.py ...............                     [ 22%]
+cockpit/tests/test_contract.py ...........                               [ 38%]
+cockpit/tests/test_history.py ...........................                [ 77%]
+cockpit/tests/test_keys.py ......                                        [ 86%]
+cockpit/tests/test_scripts.py ..                                         [ 89%]
+cockpit/tests/test_toolsets.py .......                                   [100%]
+
+==================================== PASSES ====================================
+_____ test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway ______
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.adapter:adapter.py:232 cockpit: bot cook has no profile route for the cockpit platform
+_ test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot _
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.adapter:adapter.py:250 cockpit: the gateway did not take a message for bot otto
+__________ test_a_message_the_gateway_fails_on_is_not_recorded_either __________
+------------------------------ Captured log call -------------------------------
+ERROR    cockpit.server:server.py:100 cockpit: POST /cockpit/v0/bots/otto/messages failed
+Traceback (most recent call last):
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/server.py", line 91, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/server.py", line 111, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/server.py", line 184, in post_message
+    accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/adapter.py", line 245, in send_text
+    await self.handle_message(event)
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/tests/test_adapter_hermes.py", line 361, in broken
+    raise RuntimeError("the gateway fell over")
+RuntimeError: the gateway fell over
+____________ test_every_route_refuses_a_request_without_a_valid_key ____________
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (POST /cockpit/v0/bots/otto/messages)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (POST /cockpit/v0/bots/otto/messages)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (POST /cockpit/v0/bots/otto/messages)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots/otto/events)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots/otto/events)
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots/otto/events)
+________________________ test_a_revoked_key_is_refused _________________________
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots)
+_________________ test_revoking_a_key_closes_its_open_streams __________________
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.server:server.py:243 cockpit: closed a otto stream whose device key was revoked
+__________ test_errors_aiohttp_raises_itself_keep_the_contracts_shape __________
+------------------------------ Captured log call -------------------------------
+ERROR    cockpit.server:server.py:100 cockpit: GET /cockpit/v0/bots failed
+Traceback (most recent call last):
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/server.py", line 91, in errors
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/server.py", line 111, in auth
+    return await handler(request)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/server.py", line 131, in list_bots
+    bots = await bridge.list_bots()
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/tests/test_contract.py", line 138, in broken_list_bots
+    raise RuntimeError("the bridge broke")
+RuntimeError: the bridge broke
+_______ test_bad_history_requests_are_refused_and_the_route_needs_a_key ________
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.server:server.py:107 cockpit: refused a request without a valid device key (GET /cockpit/v0/bots/otto/history)
+__ test_recording_while_the_log_is_closing_never_raises_into_the_event_stream __
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.history:history.py:104 cockpit: history closed while recording; dropped a message.user event
+______________ test_cli_refuses_to_overwrite_an_existing_key_file ______________
+----------------------------- Captured stderr call -----------------------------
+/mnt/server-ssd/t3-test-tmp/run.rj-20261213-165937-0635e0/pytest-of-admin/pytest-1/test_cli_refuses_to_overwrite_0/radio.key already exists; refusing to overwrite
+_ test_when_the_telegram_toolsets_cannot_be_worked_out_the_turn_falls_back_and_says_why _
+------------------------------ Captured log call -------------------------------
+WARNING  cockpit.adapter:adapter.py:188 cockpit: could not mirror the telegram toolsets for profile 'otto'; using the platform default
+Traceback (most recent call last):
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/adapter.py", line 186, in toolsets_for_source
+    return mirrored_toolsets(getattr(source, "profile", None))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236/plugin/cockpit/tests/test_toolsets.py", line 105, in broken
+    raise RuntimeError("config unreadable")
+RuntimeError: config unreadable
+=========================== short test summary info ============================
+PASSED cockpit/tests/test_adapter_hermes.py::test_discovery_registers_the_cockpit_platform
+PASSED cockpit/tests/test_adapter_hermes.py::test_bot_list_is_every_profile_the_gateway_serves
+PASSED cockpit/tests/test_adapter_hermes.py::test_listing_bots_does_not_block_the_gateways_event_loop
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_message_runs_in_the_named_bots_profile
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_streamed_reply_grows_in_place_on_the_bot_stream
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_send_outside_any_turn_is_complete_at_once
+PASSED cockpit/tests/test_adapter_hermes.py::test_an_edit_that_rewrites_earlier_text_has_no_delta
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_conversation_with_the_real_adapter_is_in_history_and_a_retry_does_not_rerun_the_bot
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_message_the_gateway_fails_on_is_not_recorded_either
+PASSED cockpit/tests/test_adapter_hermes.py::test_a_voice_turn_reaches_hermes_as_a_voice_message_holding_only_its_transcript
+PASSED cockpit/tests/test_adapter_hermes.py::test_typed_text_still_arrives_as_text
+PASSED cockpit/tests/test_adapter_hermes.py::test_ottos_spoken_style_hook_fires_for_a_voice_turn_and_not_for_typing
+PASSED cockpit/tests/test_adapter_hermes.py::test_the_server_never_speaks_radios_replies
+PASSED cockpit/tests/test_contract.py::test_every_route_refuses_a_request_without_a_valid_key
+PASSED cockpit/tests/test_contract.py::test_a_revoked_key_is_refused
+PASSED cockpit/tests/test_contract.py::test_revoking_a_key_closes_its_open_streams
+PASSED cockpit/tests/test_contract.py::test_the_info_route_names_the_contract_and_the_backend
+PASSED cockpit/tests/test_contract.py::test_errors_aiohttp_raises_itself_keep_the_contracts_shape
+PASSED cockpit/tests/test_contract.py::test_list_bots_returns_the_bridge_list
+PASSED cockpit/tests/test_contract.py::test_sending_text_is_accepted_and_echoed_on_the_stream
+PASSED cockpit/tests/test_contract.py::test_a_voice_turn_is_accepted_as_its_own_kind
+PASSED cockpit/tests/test_contract.py::test_bad_sends_are_refused_with_reasons
+PASSED cockpit/tests/test_contract.py::test_a_reconnecting_client_gets_what_it_missed_and_heartbeats_keep_the_stream_open
+PASSED cockpit/tests/test_contract.py::test_streams_captured_from_the_live_plugin_keep_the_contract
+PASSED cockpit/tests/test_history.py::test_history_pages_walk_back_through_one_bots_conversation
+PASSED cockpit/tests/test_history.py::test_a_message_still_streaming_is_in_history_as_incomplete_and_completes_in_place
+PASSED cockpit/tests/test_history.py::test_a_late_partial_does_not_reopen_a_completed_message
+PASSED cockpit/tests/test_history.py::test_a_later_complete_copy_replaces_an_earlier_one_as_it_does_on_the_phone
+PASSED cockpit/tests/test_history.py::test_a_deleted_message_leaves_history
+PASSED cockpit/tests/test_history.py::test_history_survives_a_gateway_restart
+PASSED cockpit/tests/test_history.py::test_bad_history_requests_are_refused_and_the_route_needs_a_key
+PASSED cockpit/tests/test_history.py::test_sending_the_same_message_twice_reaches_the_bot_once
+PASSED cockpit/tests/test_history.py::test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once
+PASSED cockpit/tests/test_history.py::test_two_requests_in_flight_together_reach_the_bot_once
+PASSED cockpit/tests/test_history.py::test_the_same_id_with_different_text_is_a_conflict
+PASSED cockpit/tests/test_history.py::test_the_same_id_for_another_bot_is_a_different_message
+PASSED cockpit/tests/test_history.py::test_a_failed_send_can_be_retried
+PASSED cockpit/tests/test_history.py::test_an_idempotency_key_must_be_visible_ascii_of_sane_length
+PASSED cockpit/tests/test_history.py::test_a_duplicate_arriving_while_the_first_copy_fails_is_not_told_it_was_accepted
+PASSED cockpit/tests/test_history.py::test_a_duplicate_waiting_on_a_failed_first_copy_gets_its_own_attempt
+PASSED cockpit/tests/test_history.py::test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once
+PASSED cockpit/tests/test_history.py::test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read
+PASSED cockpit/tests/test_history.py::test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once
+PASSED cockpit/tests/test_history.py::test_recording_while_the_log_is_closing_never_raises_into_the_event_stream
+PASSED cockpit/tests/test_history.py::test_writing_and_reading_the_log_leave_the_event_loop_free
+PASSED cockpit/tests/test_history.py::test_a_history_page_never_misses_a_write_queued_before_it
+PASSED cockpit/tests/test_history.py::test_before_must_be_a_position_that_can_exist
+PASSED cockpit/tests/test_history.py::test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it
+PASSED cockpit/tests/test_history.py::test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages
+PASSED cockpit/tests/test_history.py::test_history_pages_return_each_messages_kind_as_the_stream_sends_it
+PASSED cockpit/tests/test_history.py::test_a_duplicate_echoes_the_originals_kind_not_the_retrys
+PASSED cockpit/tests/test_keys.py::test_issued_key_verifies_and_only_its_hash_is_stored
+PASSED cockpit/tests/test_keys.py::test_wrong_missing_and_malformed_keys_are_refused
+PASSED cockpit/tests/test_keys.py::test_revoked_key_is_refused_by_a_store_that_already_loaded_it
+PASSED cockpit/tests/test_keys.py::test_reissuing_a_device_revokes_its_earlier_key
+PASSED cockpit/tests/test_keys.py::test_cli_issue_writes_the_key_to_a_private_file_and_never_prints_it
+PASSED cockpit/tests/test_keys.py::test_cli_refuses_to_overwrite_an_existing_key_file
+PASSED cockpit/tests/test_scripts.py::test_uninstall_removes_the_cockpit_routes_and_keeps_every_other_route
+PASSED cockpit/tests/test_scripts.py::test_uninstall_twice_changes_nothing_more
+PASSED cockpit/tests/test_toolsets.py::test_a_named_bot_over_radio_has_its_telegram_toolsets
+PASSED cockpit/tests/test_toolsets.py::test_a_bot_with_no_telegram_row_gets_telegrams_default_over_radio
+PASSED cockpit/tests/test_toolsets.py::test_the_disabled_toolsets_of_a_profile_apply_over_radio_as_on_telegram
+PASSED cockpit/tests/test_toolsets.py::test_the_default_profile_over_radio_matches_its_telegram
+PASSED cockpit/tests/test_toolsets.py::test_a_profile_that_configures_cockpit_itself_keeps_its_own_row
+PASSED cockpit/tests/test_toolsets.py::test_a_bot_made_after_the_plugin_gets_parity_without_any_config_edit
+PASSED cockpit/tests/test_toolsets.py::test_when_the_telegram_toolsets_cannot_be_worked_out_the_turn_falls_back_and_says_why
+============================= 68 passed in 11.15s ==============================
+green exit 0

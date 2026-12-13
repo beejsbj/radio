@@ -41,6 +41,16 @@ class CuePlayer(
     /** Cues whose first frame was written to a track (a test reads it). */
     internal val started = AtomicInteger(0)
 
+    /**
+     * Told when a cue starts to sound (true, once its first frame is written) and when it stops (false,
+     * whatever ends it: the end of the clip, [stop], a failure). The call engine uses it to know the
+     * microphone may be hearing a cue (hands-free). Set once, before the first cue.
+     */
+    @Volatile var onSounding: ((Boolean) -> Unit)? = null
+
+    /** Nothing plays while held: another app has the audio (a phone call, an interruption). See [hold]. */
+    @Volatile private var held = false
+
     private class Request(val key: String, val label: String, val eventNs: Long)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,12 +90,31 @@ class CuePlayer(
      * synthesized now.
      */
     fun play(key: String, label: String, eventNs: Long) {
+        if (held) {
+            Log.i(TAG, "cue_skipped label=$label reason=held")
+            return
+        }
         if (key !in clips) {
             Log.i(TAG, "cue_skipped label=$label reason=not_rendered")
             return
         }
         pending.incrementAndGet()
         if (!requests.trySend(Request(key, label, eventNs)).isSuccess) pending.decrementAndGet()
+    }
+
+    /**
+     * An interruption (a phone call, another app's audio): cut the cue that is playing and play no
+     * more, so a cue is never laid over someone else's audio, until [release]. Cues that fall due
+     * meanwhile are dropped, not saved up.
+     */
+    fun hold() {
+        held = true
+        stop()
+    }
+
+    /** The call has the audio again (the gate opened): cues play. */
+    fun release() {
+        held = false
     }
 
     /** Cut the cue that is playing and drop those waiting. */
@@ -112,6 +141,7 @@ class CuePlayer(
         val startNs = System.nanoTime()
         var focus: AudioFocusRequest? = null
         var t: AudioTrack? = null
+        var sounding = false
         // Everything taken from here on is given back in the finally, whatever fails or stops us.
         try {
             focus = if (busyElsewhere()) null else requestFocus()
@@ -128,6 +158,8 @@ class CuePlayer(
             // The whole clip fits the track's buffer, so this returns once it has been copied.
             val written = t.write(clip.samples, 0, clip.samples.size)
             started.incrementAndGet()
+            sounding = true
+            onSounding?.invoke(true)
             val writtenNs = System.nanoTime()
             Log.i(
                 TAG,
@@ -156,6 +188,8 @@ class CuePlayer(
                 it.release()
             }
             focus?.let { audio.abandonAudioFocusRequest(it) }
+            // Last, so "stopped" is only said once the audio really has been.
+            if (sounding) runCatching { onSounding?.invoke(false) }
         }
     }
 

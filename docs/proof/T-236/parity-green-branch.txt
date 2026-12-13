@@ -1,0 +1,14 @@
+default      same     19 toolsets, 43 tools
+accountant   same     15 toolsets, 37 tools
+burooj-inc   same     16 toolsets, 41 tools
+coach        same     15 toolsets, 37 tools
+cook         same     16 toolsets, 41 tools
+klaw         same     16 toolsets, 37 tools
+librarian    same     16 toolsets, 41 tools
+otto         same     22 toolsets, 45 tools
+rose         same     21 toolsets, 48 tools
+9/9 profiles match
+exit=0
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, computer_use, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+0/9 profiles match; 9 differ
+installed-main exit=0

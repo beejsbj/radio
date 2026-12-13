@@ -1,0 +1,53 @@
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164: :call:test :app:compileDebugKotlin
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin UP-TO-DATE
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar UP-TO-DATE
+> Task :call:compileTestKotlin UP-TO-DATE
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test UP-TO-DATE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:javaPreCompileDebug
+> Task :speech:parseDebugLocalResources
+> Task :app:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :app:generateDebugRFile
+
+> Task :speech:compileDebugKotlin
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibCompileToJarDebug
+> Task :app:compileDebugKotlin
+
+[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-128f53a0-5d00b71582eb3164/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 26s
+19 actionable tasks: 15 executed, 4 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 26s
+testsuite name="dev.burooj.cockpitradio.call.HandsFreeTurnsTimelineTest" tests="23" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.call.PushToTalkTimelineTest" tests="14" skipped="0" failures="0" errors="0"

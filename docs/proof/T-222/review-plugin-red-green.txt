@@ -1,0 +1,24 @@
+# Review fixes, plugin side: red against ed16be3's plugin, then green (focused runs on bjslab, test_cards.py + test_adapter_hermes.py)
+
+## Red
+E       assert (409 == 403)
+E       assert [200, 400, 400, 400] == [400, 400, 400, 400]
+E         
+E         At index 0 diff: 200 != 400
+E         Use -v to get more diff
+E       AssertionError: assert None == 'off'
+E        +  where None = <built-in method get of dict object at 0x780121b8b900>('tool_progress')
+E        +    where <built-in method get of dict object at 0x780121b8b900> = {}.get
+E        +      where {} = PlatformEntry(name='cockpit', label='Cockpit Radio', adapter_factory=<function register.<locals>.<lambda> at 0x780121b... env_enable_credentials=(), credential_exclusive=True, binds_port_fn=None, thread_reply_anchor=False, opus_voice=False).display_overrides
+E        +        where PlatformEntry(name='cockpit', label='Cockpit Radio', adapter_factory=<function register.<locals>.<lambda> at 0x780121b... env_enable_credentials=(), credential_exclusive=True, binds_port_fn=None, thread_reply_anchor=False, opus_voice=False) = get('cockpit')
+E        +          where get = <gateway.platform_registry.PlatformRegistry object at 0x78012395ba50>.get
+FAILED cockpit/tests/test_cards.py::test_a_tap_the_gate_refuses_leaves_the_card_open_and_says_so
+FAILED cockpit/tests/test_cards.py::test_a_multi_select_question_takes_several_choices_in_one_answer
+FAILED cockpit/tests/test_adapter_hermes.py::test_tool_progress_messages_are_off_for_radio_in_every_profile
+3 failed, 25 passed in 5.25s
+
+## Green (recording fixtures, then not)
+............................                                             [100%]
+28 passed in 4.21s
+28 passed in 4.76s
+18

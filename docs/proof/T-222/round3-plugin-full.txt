@@ -1,0 +1,8 @@
+T-222 round 3: plugin suite on 4dde619 (bjslab, cockpit resources run --profile local-small -- plugin/test.sh)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-192934-24a363.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-192934-24a363
+130 passed in 13.42s
+cockpit resources: rj-20261213-192934-24a363: completed (exit 0)
+EXIT 0
+
+Focused, Mac (plugin/test.sh -k test_scripts) after the fix:
+4 passed, 126 deselected in 3.41s

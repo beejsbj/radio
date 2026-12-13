@@ -1,0 +1,105 @@
+
+== 2026-12-13T12:21:15Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+Wi-Fi networks connected: 1
+  AC powered: false
+  USB powered: false
+  status: 3
+  level: 62
+  temperature: 288
+
+== 2026-12-13T12:21:15Z  media volume to 0
+volume is 0
+
+== 2026-12-13T12:21:15Z  install, clear the last run, hand over the sample list
+Performing Streamed Install
+Success
+/home/admin/cockpit-radio-proof/T-212/samples.json: 1 file pushed, 0 skipped. 3.3 MB/s (2901 bytes in 0.001s)
+
+== 2026-12-13T12:21:32Z  start the benchmark by intent (phone stays locked)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.RUN_BENCHMARK cmp=dev.burooj.cockpitradio/.voice.VoiceBenchmarkService (has extras) }
+isKeyguardShowing=true
+  * ServiceRecord{71c1498 u0 dev.burooj.cockpitradio/.voice.VoiceBenchmarkService c:com.android.shell}
+    isForeground=true foregroundId=22 types=0x40000000 foregroundNoti=Notification(channel=benchmark shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE color=0x00000000 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+
+== 2026-12-13T12:21:37Z  waiting for it to finish (status changes only)
+12:21:37 samples: preparing kokoro results.json samples samples.json status.txt 
+12:21:52 samples: kokoro accountant results.json samples samples.json status.txt 
+12:22:08 samples: kokoro burooj-inc results.json samples samples.json status.txt 
+12:22:38 samples: kokoro coach results.json samples samples.json status.txt 
+12:23:23 samples: kokoro cook results.json samples samples.json status.txt 
+12:24:24 samples: kokoro hermes results.json samples samples.json status.txt 
+12:25:09 samples: kokoro klaw results.json samples samples.json status.txt 
+12:25:55 samples: kokoro librarian results.json samples samples.json status.txt 
+12:26:40 samples: kokoro otto results.json samples samples.json status.txt 
+12:27:26 samples: preparing supertonic results.json samples samples.json status.txt 
+12:27:41 samples: supertonic accountant results.json samples samples.json status.txt 
+12:28:11 samples: supertonic burooj-inc results.json samples samples.json status.txt 
+12:28:26 samples: supertonic coach results.json samples samples.json status.txt 
+12:28:57 samples: supertonic cook results.json samples samples.json status.txt 
+12:29:27 samples: supertonic hermes results.json samples samples.json status.txt 
+12:29:42 samples: supertonic klaw results.json samples samples.json status.txt 
+12:30:13 samples: supertonic librarian results.json samples samples.json status.txt 
+12:30:58 samples: supertonic otto results.json samples samples.json status.txt 
+12:31:13 samples: supertonic rose results.json samples samples.json status.txt 
+12:31:29 done done results.json samples samples.json status.txt 
+
+== 2026-12-13T12:31:29Z  bring the results back
+/home/admin/cockpit-radio-proof/T-212/samples-run:
+total 24
+-rw-rw-r-- 1 admin admin 2855 Dec 13 07:31 bakeoff-proof.log
+-rw------- 1 admin admin   14 Dec 13 07:31 done
+-rw------- 1 admin admin  275 Dec 13 07:21 results.json
+drwx------ 2 admin admin 4096 Dec 13 07:31 samples
+-rw-rw-r-- 1 admin admin 2901 Dec 13 07:21 samples.json
+-rw------- 1 admin admin   15 Dec 13 07:31 status.txt
+
+/home/admin/cockpit-radio-proof/T-212/samples-run/samples:
+total 6512
+-rw------- 1 admin admin 200444 Dec 13 07:21 kokoro-accountant-bf_emma.wav
+-rw------- 1 admin admin 304844 Dec 13 07:21 kokoro-burooj-inc-af_alloy.wav
+-rw------- 1 admin admin 242444 Dec 13 07:22 kokoro-coach-am_adam.wav
+-rw------- 1 admin admin 219644 Dec 13 07:23 kokoro-cook-af_bella.wav
+-rw------- 1 admin admin 372044 Dec 13 07:24 kokoro-hermes-af_heart.wav
+-rw------- 1 admin admin 260444 Dec 13 07:24 kokoro-klaw-bm_george.wav
+-rw------- 1 admin admin 273644 Dec 13 07:25 kokoro-librarian-af_sky.wav
+-rw------- 1 admin admin 294044 Dec 13 07:26 kokoro-otto-am_michael.wav
+-rw------- 1 admin admin 220844 Dec 13 07:27 kokoro-rose-af_nicole.wav
+-rw------- 1 admin admin 327642 Dec 13 07:27 supertonic-accountant-F4.wav
+-rw------- 1 admin admin 486768 Dec 13 07:27 supertonic-burooj-inc-M4.wav
+-rw------- 1 admin admin 535470 Dec 13 07:28 supertonic-coach-M2.wav
+-rw------- 1 admin admin 498870 Dec 13 07:28 supertonic-cook-F3.wav
+-rw------- 1 admin admin 481750 Dec 13 07:29 supertonic-hermes-F1.wav
+-rw------- 1 admin admin 411390 Dec 13 07:29 supertonic-klaw-M3.wav
+-rw------- 1 admin admin 441746 Dec 13 07:30 supertonic-librarian-F5.wav
+-rw------- 1 admin admin 648096 Dec 13 07:30 supertonic-otto-M1.wav
+-rw------- 1 admin admin 425888 Dec 13 07:31 supertonic-rose-F2.wav
+volume is 0
+isKeyguardShowing=true  (the phone was never woken or unlocked)
+
+== 2026-12-13T12:31:30Z  Radio's log
+--------- beginning of main
+12-13 07:21:32.495 I/RadioBench(24661): starting: engines=kokoro, supertonic rounds=0 replies=1
+12-13 07:21:32.502 I/RadioBench(24661): samples: preparing kokoro
+12-13 07:21:41.941 I/RadioBench(24661): samples: kokoro accountant
+12-13 07:21:54.774 I/RadioBench(24661): samples: kokoro burooj-inc
+12-13 07:22:35.772 I/RadioBench(24661): samples: kokoro coach
+12-13 07:23:16.366 I/RadioBench(24661): samples: kokoro cook
+12-13 07:24:18.432 I/RadioBench(24661): samples: kokoro hermes
+12-13 07:24:59.643 I/RadioBench(24661): samples: kokoro klaw
+12-13 07:25:40.339 I/RadioBench(24661): samples: kokoro librarian
+12-13 07:26:31.128 I/RadioBench(24661): samples: kokoro otto
+12-13 07:27:12.198 I/RadioBench(24661): samples: kokoro rose
+12-13 07:27:12.594 I/RadioBench(24661): samples: preparing supertonic
+12-13 07:27:30.760 I/RadioBench(24661): samples: supertonic accountant
+12-13 07:27:56.866 I/RadioBench(24661): samples: supertonic burooj-inc
+12-13 07:28:22.935 I/RadioBench(24661): samples: supertonic coach
+12-13 07:28:49.006 I/RadioBench(24661): samples: supertonic cook
+12-13 07:29:15.062 I/RadioBench(24661): samples: supertonic hermes
+12-13 07:29:41.112 I/RadioBench(24661): samples: supertonic klaw
+12-13 07:30:07.203 I/RadioBench(24661): samples: supertonic librarian
+12-13 07:30:46.525 I/RadioBench(24661): samples: supertonic otto
+12-13 07:31:13.658 I/RadioBench(24661): samples: supertonic rose
+12-13 07:31:14.024 I/RadioBench(24661): done

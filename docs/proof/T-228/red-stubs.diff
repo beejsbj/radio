@@ -1,0 +1,101 @@
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt	2026-12-13 08:34:50
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/conversation/RadioViewModel.kt	2026-12-13 08:35:01
+@@ -104,7 +104,6 @@
+         viewModelScope.launch {
+             store.queueSend(botId, trimmed, clientMessageId)
+             // The system delivers it even if Radio is closed before the runner does.
+-            scheduler.schedule()
+             runner.kick()
+         }
+     }
+@@ -113,7 +112,6 @@
+     fun retry(botId: String, messageId: String) {
+         viewModelScope.launch {
+             store.retry(botId, messageId)
+-            scheduler.schedule()
+             runner.kick()
+         }
+     }
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/store/Outbox.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/store/Outbox.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/store/Outbox.kt	2026-12-13 08:33:19
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/store/Outbox.kt	2026-12-13 08:35:01
+@@ -34,7 +34,7 @@
+     private val lease = Mutex()
+ 
+     /** Delivers what is queued for every bot, taking the lease once for the whole pass. */
+-    suspend fun drainAll(): Drain = lease.withLock {
++    suspend fun drainAll(): Drain = run {
+         var retry: Drain.WillRetry? = null
+         for (bot in store.botsWithPending()) {
+             val result = drainLeased(bot)
+@@ -43,7 +43,7 @@
+         retry ?: Drain.Done
+     }
+ 
+-    suspend fun drain(botId: String): Drain = lease.withLock { drainLeased(botId) }
++    suspend fun drain(botId: String): Drain = drainLeased(botId)
+ 
+     private suspend fun drainLeased(botId: String): Drain {
+         while (true) {
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/store/OutboxScheduler.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/store/OutboxScheduler.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/store/OutboxScheduler.kt	2026-12-13 08:33:19
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/store/OutboxScheduler.kt	2026-12-13 08:35:01
+@@ -16,5 +16,4 @@
+ 
+ /** Schedules a delivery only when something is waiting, so stopping the app with an empty queue costs nothing. */
+ suspend fun OutboxScheduler.scheduleIfPending(store: ConversationStore) {
+-    if (store.botsWithPending().isNotEmpty()) schedule()
+ }
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/work/OutboxWorker.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/work/OutboxWorker.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/work/OutboxWorker.kt	2026-12-13 08:33:19
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/work/OutboxWorker.kt	2026-12-13 08:35:01
+@@ -1,36 +1,9 @@
+ package dev.burooj.cockpitradio.work
+ 
+ import android.content.Context
+-import android.util.Log
+ import androidx.work.CoroutineWorker
+ import androidx.work.WorkerParameters
+-import dev.burooj.cockpitradio.RadioGraph
+-import dev.burooj.cockpitradio.store.Drain
+ 
+-/**
+- * Delivers the outbox when Radio isn't open (T-228). WorkManager starts it once the phone has a
+- * network, but a network is not the same as the backend: the plugin is on the tailnet, and a phone
+- * on Wi-Fi with the tailnet down has one without the other. So "couldn't reach it" is not a
+- * failure: the messages stay queued and the worker asks WorkManager to try again after a longer
+- * wait each time. It never gives up on a message; only the backend refusing one for good
+- * (an unknown bot) marks it not sent, which the outbox does itself.
+- */
+ class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+-    override suspend fun doWork(): Result {
+-        val outbox = RadioGraph.get(applicationContext).outbox
+-        return when (val drained = outbox.drainAll()) {
+-            Drain.Done -> {
+-                Log.i(TAG, "Delivered the queue (attempt ${runAttemptCount + 1})")
+-                Result.success()
+-            }
+-            is Drain.WillRetry -> {
+-                Log.i(TAG, "Can't reach the backend yet, will try again: ${drained.reason}")
+-                Result.retry()
+-            }
+-        }
+-    }
+-
+-    private companion object {
+-        const val TAG = "CockpitRadioOutbox"
+-    }
++    override suspend fun doWork(): Result = Result.success()
+ }
+diff -ru app/app/src/main/java/dev/burooj/cockpitradio/work/WorkManagerOutboxScheduler.kt /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/work/WorkManagerOutboxScheduler.kt
+--- app/app/src/main/java/dev/burooj/cockpitradio/work/WorkManagerOutboxScheduler.kt	2026-12-13 08:33:19
++++ /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-068313d5-fab0882c0347eb03/78198eca-71d0-4d20-a521-f9419cbe89eb/scratchpad/redtree/app/app/src/main/java/dev/burooj/cockpitradio/work/WorkManagerOutboxScheduler.kt	2026-12-13 08:35:01
+@@ -21,7 +21,6 @@
+ class WorkManagerOutboxScheduler(private val context: Context) : OutboxScheduler {
+     override fun schedule() {
+         val request = OneTimeWorkRequestBuilder<OutboxWorker>()
+-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+             // A retry means the backend couldn't be reached. Linear, so that a long tailnet outage
+             // doesn't push the next try hours away the way doubling would (Android caps it at 5 hours).
+             .setBackoffCriteria(BackoffPolicy.LINEAR, BACKOFF_SECONDS, TimeUnit.SECONDS)

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Fake adb for checking turn-latency-proof.sh's stop paths. Never talks to a device.
+#   FAKE_LOCKED=false     keyguard not showing
+#   FAKE_SCREEN=Dozing    wakefulness while the screen is off (default Asleep)
+#   FAKE_WAKE_AT=N        from the Nth wakefulness read on, the screen is Awake
+#   FAKE_OFFLINE=1        get-state fails
+#   FAKE_LIST_FAIL=1      the cleanup's run-as delete-and-list fails
+#   FAKE_DONE=1           the proof call reports done at once
+st=$FAKE_STATE
+echo "adb $*" >> "$st/calls"
+shift 2  # -s SERIAL
+case "$*" in
+  get-state) [[ ${FAKE_OFFLINE:-0} == 1 ]] && { echo "error: device offline" >&2; exit 1; }; echo device ;;
+  "shell dumpsys window") echo "isKeyguardShowing=${FAKE_LOCKED:-true}" ;;
+  "shell dumpsys power")
+    n=$(( $(cat "$st/power" 2>/dev/null || echo 0) + 1 )); echo $n > "$st/power"
+    if (( n >= ${FAKE_WAKE_AT:-9999} )); then echo "mWakefulness=Awake"; else echo "mWakefulness=${FAKE_SCREEN:-Asleep}"; fi ;;
+  "shell dumpsys connectivity") echo "NetworkAgentInfo{ ni{WIFI CONNECTED} }" ;;
+  *"volume --stream 3 --get"*) echo "volume is $(cat "$st/vol" 2>/dev/null || echo 7) in range [0..15]" ;;
+  *"volume --stream 3 --set"*) echo "${@: -1}" > "$st/vol" ;;
+  *"logcat -d -s RadioTurnProof"*) [[ ${FAKE_DONE:-0} == 1 ]] && echo "I/RadioTurnProof: done files=5" ;;
+  *"find files -type f"*) [[ ${FAKE_LIST_FAIL:-0} == 1 ]] && { echo "run-as: unknown package" >&2; exit 1; }; echo "files/bench/samples/supertonic-otto-M1.wav"; echo "files/models/vad.onnx" ;;
+  *) : ;;
+esac

@@ -1,0 +1,172 @@
+
+== 2026-12-13T11:28:26Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+Wi-Fi networks connected: 1
+
+== 2026-12-13T11:28:26Z  media volume to 0
+volume is 0
+
+== 2026-12-13T11:28:26Z  install
+Performing Streamed Install
+Success
+    versionName=0.1.0
+
+== 2026-12-13T11:28:46Z  keyword-spotting bundle and synthetic proof audio into Radio's private files
+total 13596
+-rw-rw-rw- 1 u0_a434 u0_a434      726 2026-12-13 06:28 SOURCE-README.md
+-rw-rw-rw- 1 u0_a434 u0_a434     3722 2026-12-13 06:28 config.json
+-rw-rw-rw- 1 u0_a434 u0_a434  1063187 2026-12-13 06:28 decoder.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434 12174610 2026-12-13 06:28 encoder.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434   642461 2026-12-13 06:28 joiner.onnx
+-rw-rw-rw- 1 u0_a434 u0_a434      338 2026-12-13 06:28 keywords.json
+-rw-rw-rw- 1 u0_a434 u0_a434     5006 2026-12-13 06:28 tokens.txt
+bench
+models
+models-int8-parakeet_eou-onnx-supertonic
+models_kws
+profileInstalled
+turnproof_keywords
+turnproof_latency
+13600	files/models_kws
+
+== 2026-12-13T11:28:48Z  call with proof audio files/turnproof_latency (hands-free, dry run: nothing is sent to a bot)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.START_CALL cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }
+  60s: 8 utterances so far; isKeyguardShowing=true
+  120s: 17 utterances so far; isKeyguardShowing=true
+
+== 2026-12-13T11:31:17Z  PROOF: turnproof_latency
+--------- beginning of main
+12-13 06:28:59.172 I/RadioTurnProof(15455): utterance=u01.wav speechEndMs=9059 turnEndMs=9773 latencyMs=714 cutBefore=0 text="what's on my list for today"
+12-13 06:29:06.340 I/RadioTurnProof(15455): utterance=u02.wav speechEndMs=13928 turnEndMs=16950 latencyMs=3022 cutBefore=0 text="add oat milk to the shopping list"
+12-13 06:29:12.422 I/RadioTurnProof(15455): utterance=u03.wav speechEndMs=20494 turnEndMs=23004 latencyMs=2510 cutBefore=0 text="how long until my next stop"
+12-13 06:29:19.289 I/RadioTurnProof(15455): utterance=u04.wav speechEndMs=26970 turnEndMs=29875 latencyMs=2905 cutBefore=0 text="remind me to call the depot at five"
+12-13 06:29:25.830 I/RadioTurnProof(15455): utterance=u05.wav speechEndMs=33822 turnEndMs=36424 latencyMs=2602 cutBefore=0 text="what's the weather looking like this afternoon"
+12-13 06:29:32.457 I/RadioTurnProof(15455): utterance=u06.wav speechEndMs=40233 turnEndMs=43067 latencyMs=2834 cutBefore=0 text="tell rose i'll be home by seven"
+12-13 06:29:38.515 I/RadioTurnProof(15455): utterance=u07.wav speechEndMs=46609 turnEndMs=49095 latencyMs=2486 cutBefore=0 text="did claw finish the build"
+12-13 06:29:45.094 I/RadioTurnProof(15455): utterance=u08.wav speechEndMs=52897 turnEndMs=55687 latencyMs=2790 cutBefore=0 text="read me my last message from cook"
+12-13 06:29:52.995 I/RadioTurnProof(15455): utterance=u09.wav speechEndMs=60319 turnEndMs=63606 latencyMs=3287 cutBefore=0 text="put gas in the car on my list for tomorrow"
+12-13 06:29:59.020 I/RadioTurnProof(15455): utterance=u10.wav speechEndMs=67132 turnEndMs=69633 latencyMs=2501 cutBefore=0 text="what did coach say about my run"
+12-13 06:30:06.340 I/RadioTurnProof(15455): utterance=u11.wav speechEndMs=73700 turnEndMs=76954 latencyMs=3254 cutBefore=0 text="how much did i spend on food this week"
+12-13 06:30:14.975 I/RadioTurnProof(15455): utterance=u12.wav speechEndMs=82025 turnEndMs=85552 latencyMs=3527 cutBefore=0 text="schedule a dentist appointment for next tuesday"
+12-13 06:30:21.867 I/RadioTurnProof(15455): utterance=u13.wav speechEndMs=89507 turnEndMs=92443 latencyMs=2936 cutBefore=0 text="is there anything urgent in my email"
+12-13 06:30:29.795 I/RadioTurnProof(15455): utterance=u14.wav speechEndMs=97079 turnEndMs=100401 latencyMs=3322 cutBefore=0 text="ask the librarian for a book about kesh"
+12-13 06:30:35.843 I/RadioTurnProof(15455): utterance=u15.wav speechEndMs=103944 turnEndMs=106443 latencyMs=2499 cutBefore=0 text="what time does the farmy close"
+12-13 06:30:42.495 I/RadioTurnProof(15455): utterance=u16.wav speechEndMs=110280 turnEndMs=113047 latencyMs=2767 cutBefore=0 text="remind me to stretch when i get home"
+12-13 06:30:50.597 I/RadioTurnProof(15455): utterance=u17.wav speechEndMs=117698 turnEndMs=121201 latencyMs=3503 cutBefore=0 text="send auto a note to plan the weekend"
+12-13 06:30:57.316 I/RadioTurnProof(15455): utterance=u18.wav speechEndMs=125132 turnEndMs=127922 latencyMs=2790 cutBefore=0 text="how many packages are left on the route"
+12-13 06:31:05.732 I/RadioTurnProof(15455): utterance=u19.wav speechEndMs=132450 turnEndMs=136341 latencyMs=3891 cutBefore=0 text="turn this into a task for tomorrow morning"
+12-13 06:31:11.271 I/RadioTurnProof(15455): utterance=u20.wav speechEndMs=139596 turnEndMs=141864 latencyMs=2268 cutBefore=0 text="thanks that's all for now"
+12-13 06:31:12.851 I/RadioTurnProof(15455): done files=20
+
+== 2026-12-13T11:31:17Z  turn ends, turn-model verdicts and keyword hits
+--------- beginning of main
+12-13 06:28:58.930 I/RadioVoiceFront(15455): turn model p=0.989 in 103 ms
+12-13 06:28:59.159 I/RadioTurnTiming(15455): turn-end atMs=9773 chars=27
+12-13 06:28:59.159 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:04.328 I/RadioVoiceFront(15455): turn model p=0.963 in 538 ms
+12-13 06:29:06.335 I/RadioTurnTiming(15455): turn-end atMs=16950 chars=33
+12-13 06:29:06.336 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:10.799 I/RadioVoiceFront(15455): turn model p=0.989 in 537 ms
+12-13 06:29:12.390 I/RadioTurnTiming(15455): turn-end atMs=23004 chars=27
+12-13 06:29:12.390 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:17.233 I/RadioVoiceFront(15455): turn model p=0.990 in 457 ms
+12-13 06:29:19.261 I/RadioTurnTiming(15455): turn-end atMs=29875 chars=35
+12-13 06:29:19.261 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:24.129 I/RadioVoiceFront(15455): turn model p=0.989 in 571 ms
+12-13 06:29:25.810 I/RadioTurnTiming(15455): turn-end atMs=36424 chars=46
+12-13 06:29:25.810 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:30.488 I/RadioVoiceFront(15455): turn model p=0.990 in 452 ms
+12-13 06:29:32.452 I/RadioTurnTiming(15455): turn-end atMs=43067 chars=31
+12-13 06:29:32.453 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:37.049 I/RadioVoiceFront(15455): turn model p=0.985 in 690 ms
+12-13 06:29:38.481 I/RadioTurnTiming(15455): turn-end atMs=49095 chars=25
+12-13 06:29:38.481 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:43.188 I/RadioVoiceFront(15455): turn model p=0.990 in 510 ms
+12-13 06:29:45.073 I/RadioTurnTiming(15455): turn-end atMs=55687 chars=33
+12-13 06:29:45.073 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:50.543 I/RadioVoiceFront(15455): turn model p=0.980 in 457 ms
+12-13 06:29:52.991 I/RadioTurnTiming(15455): turn-end atMs=63606 chars=42
+12-13 06:29:52.991 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:29:57.422 I/RadioVoiceFront(15455): turn model p=0.990 in 538 ms
+12-13 06:29:59.019 I/RadioTurnTiming(15455): turn-end atMs=69633 chars=31
+12-13 06:29:59.019 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:04.023 I/RadioVoiceFront(15455): turn model p=0.988 in 450 ms
+12-13 06:30:06.339 I/RadioTurnTiming(15455): turn-end atMs=76954 chars=38
+12-13 06:30:06.340 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:12.191 I/RadioVoiceFront(15455): turn model p=0.971 in 442 ms
+12-13 06:30:14.938 I/RadioTurnTiming(15455): turn-end atMs=85552 chars=47
+12-13 06:30:14.938 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:19.810 I/RadioVoiceFront(15455): turn model p=0.991 in 585 ms
+12-13 06:30:21.828 I/RadioTurnTiming(15455): turn-end atMs=92443 chars=36
+12-13 06:30:21.828 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:27.597 I/RadioVoiceFront(15455): turn model p=0.988 in 740 ms
+12-13 06:30:29.786 I/RadioTurnTiming(15455): turn-end atMs=100401 chars=39
+12-13 06:30:29.786 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:34.318 I/RadioVoiceFront(15455): turn model p=0.990 in 592 ms
+12-13 06:30:35.828 I/RadioTurnTiming(15455): turn-end atMs=106443 chars=30
+12-13 06:30:35.828 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:40.535 I/RadioVoiceFront(15455): turn model p=0.976 in 455 ms
+12-13 06:30:42.432 I/RadioTurnTiming(15455): turn-end atMs=113047 chars=36
+12-13 06:30:42.432 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:47.985 I/RadioVoiceFront(15455): turn model p=0.934 in 515 ms
+12-13 06:30:50.587 I/RadioTurnTiming(15455): turn-end atMs=121201 chars=36
+12-13 06:30:50.587 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:30:55.526 I/RadioVoiceFront(15455): turn model p=0.991 in 583 ms
+12-13 06:30:57.307 I/RadioTurnTiming(15455): turn-end atMs=127922 chars=39
+12-13 06:30:57.308 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:31:03.010 I/RadioVoiceFront(15455): turn model p=0.990 in 782 ms
+12-13 06:31:05.727 I/RadioTurnTiming(15455): turn-end atMs=136341 chars=42
+12-13 06:31:05.727 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:31:09.912 I/RadioVoiceFront(15455): turn model p=0.990 in 607 ms
+12-13 06:31:11.250 I/RadioTurnTiming(15455): turn-end atMs=141864 chars=25
+12-13 06:31:11.250 I/RadioCall(15455): dry run: not sending the turn to otto
+(no services: call ended)
+
+== 2026-12-13T11:31:20Z  call with proof audio files/turnproof_keywords (hands-free, dry run: nothing is sent to a bot)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.START_CALL cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }
+
+== 2026-12-13T11:32:14Z  PROOF: turnproof_keywords
+--------- beginning of main
+12-13 06:31:30.000 I/RadioTurnProof(15455): utterance=k01.wav speechEndMs=8414 turnEndMs=9177 latencyMs=763 cutBefore=0 text="add oat milk to my list"
+12-13 06:31:35.184 I/RadioTurnProof(15455): utterance=k02.wav speechEndMs=13525 turnEndMs=14377 latencyMs=852 cutBefore=0 text="remind me to call the depot"
+12-13 06:31:39.924 I/RadioTurnProof(15455): utterance=k03.wav speechEndMs=18333 turnEndMs=19095 latencyMs=762 cutBefore=0 text="tell rose the meeting moved"
+12-13 06:31:51.964 I/RadioTurnProof(15455): utterance=k04.wav speechEndMs=28877 turnEndMs=31123 latencyMs=2246 cutBefore=0 text="tell rose the meeting moved to thursday at"
+12-13 06:32:02.180 I/RadioTurnProof(15455): utterance=k05.wav speechEndMs=38798 turnEndMs=41299 latencyMs=2501 cutBefore=0 text="what's the weather tomorrow"
+12-13 06:32:03.695 I/RadioTurnProof(15455): done files=5
+
+== 2026-12-13T11:32:14Z  turn ends, turn-model verdicts and keyword hits
+--------- beginning of main
+12-13 06:31:29.646 I/RadioVoiceFront(15455): turn model p=0.989 in 82 ms
+12-13 06:31:29.867 I/RadioVoiceFront(15455): keyword SendNow
+12-13 06:31:29.980 I/RadioTurnTiming(15455): turn-end atMs=9177 chars=23
+12-13 06:31:29.981 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:31:34.670 I/RadioVoiceFront(15455): keyword SendNow
+12-13 06:31:34.742 I/RadioVoiceFront(15455): turn model p=0.978 in 69 ms
+12-13 06:31:35.180 I/RadioTurnTiming(15455): turn-end atMs=14377 chars=27
+12-13 06:31:35.182 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:31:39.471 I/RadioVoiceFront(15455): keyword SendNow
+12-13 06:31:39.565 I/RadioVoiceFront(15455): turn model p=0.991 in 89 ms
+12-13 06:31:39.899 I/RadioTurnTiming(15455): turn-end atMs=19095 chars=27
+12-13 06:31:39.899 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:31:44.645 I/RadioVoiceFront(15455): keyword HoldOn
+12-13 06:31:45.042 I/RadioVoiceFront(15455): turn model p=0.990 in 576 ms
+12-13 06:31:50.532 I/RadioVoiceFront(15455): turn model p=0.969 in 440 ms
+12-13 06:31:51.926 I/RadioTurnTiming(15455): turn-end atMs=31123 chars=42
+12-13 06:31:51.927 I/RadioCall(15455): dry run: not sending the turn to otto
+12-13 06:31:54.820 I/RadioVoiceFront(15455): keyword HoldOn
+12-13 06:31:55.398 I/RadioVoiceFront(15455): turn model p=0.739 in 423 ms
+12-13 06:32:00.467 I/RadioVoiceFront(15455): turn model p=0.966 in 527 ms
+12-13 06:32:02.102 I/RadioTurnTiming(15455): turn-end atMs=41299 chars=27
+12-13 06:32:02.102 I/RadioCall(15455): dry run: not sending the turn to otto
+(no services: call ended)
+
+== 2026-12-13T11:32:18Z  delete the proof audio; Radio keeps no audio
+no audio files
+
+== 2026-12-13T11:32:18Z  phone left locked, screen as it was
+isKeyguardShowing=true
+  mWakefulness=Dozing
+volume is 0
+== script exit 0

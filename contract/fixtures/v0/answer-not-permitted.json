@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "not_permitted",
+    "message": "Hermes Agent doesn't take answers to this approval from Radio. It is still waiting."
+  }
+}

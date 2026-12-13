@@ -23,3 +23,16 @@ Models are not part of this repository. The app downloads them from Hugging Face
   - Parakeet realtime EOU 120M (soniqo/Parakeet-EOU-120M-ONNX-INT8, from
     nvidia/parakeet_realtime_eou_120m-v1): CC-BY-4.0, NVIDIA Corporation
   - Kokoro 82M (soniqo/Kokoro-82M-ONNX, from hexgrad/Kokoro-82M): Apache-2.0
+  - Supertonic 3 (soniqo/Supertonic-3-LiteRT, from Supertone/supertonic-3), downloaded only when a
+    call is set to speak with Supertonic: code MIT; model weights BigScience Open RAIL-M, which allows
+    commercial use and redistribution and carries use-based restrictions that must be passed on.
+    See docs/research/2026-12-13-voice-bakeoff.md.
+
+Hands-free calls (T-213) also use, outside this directory:
+  - Smart Turn v3.2 (soniqo/Smart-Turn-v3.2-ONNX at b48fdbe20772bcec1fef02f4a1a355236ef6359e, from
+    pipecat-ai/smart-turn-v3): BSD-2-Clause, Copyright (c) 2024-2025, Daily. Downloaded by
+    ModelManager on the phone.
+  - sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (k2-fsa/sherpa-onnx, from k2-fsa/icefall):
+    Apache-2.0. Graph inputs and outputs renamed and batch size fixed at 1 by
+    app/models/kws/build_bundle.py; weights unchanged. Pushed to the phone, not committed.
+  - ONNX Runtime 1.27.0 Java API (com.microsoft.onnxruntime:onnxruntime-android): MIT.

@@ -1,0 +1,46 @@
+T-222 review round 2, green run on c0b6651 (merge of origin/main c472582)
+Mac lane: radio-mac-gradle <worktree> testDebugUnitTest :call:test --continue
+
+## app/app/build/test-results/testDebugUnitTest
+== ContractCodecVoiceTest: 6 tests, 0 failed, 0 errors, 0 skipped, 0.033 s
+== FakeBackendTest: 1 tests, 0 failed, 0 errors, 0 skipped, 0.055 s
+== HermesBackendTest: 18 tests, 0 failed, 0 errors, 0 skipped, 0.671 s
+== CallServiceTest: 5 tests, 0 failed, 0 errors, 0 skipped, 1.726 s
+== CallVoiceTest: 8 tests, 0 failed, 0 errors, 0 skipped, 0.01 s
+== RunEventsTest: 2 tests, 0 failed, 0 errors, 0 skipped, 0.002 s
+== RadioViewModelCancelTest: 1 tests, 0 failed, 0 errors, 0 skipped, 0.349 s
+== RadioViewModelTest: 4 tests, 0 failed, 0 errors, 0 skipped, 0.025 s
+== TranscriptTest: 9 tests, 0 failed, 0 errors, 0 skipped, 0.011 s
+== ProvisionedKeyTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.005 s
+== ConversationItemsTest: 18 tests, 0 failed, 0 errors, 0 skipped, 0.146 s
+== ConversationStoreTest: 29 tests, 0 failed, 0 errors, 0 skipped, 0.216 s
+== OutboxLeaseTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.006 s
+== ConversationReviewTest: 10 tests, 0 failed, 0 errors, 0 skipped, 2.45 s
+== ConversationScreenTest: 2 tests, 0 failed, 0 errors, 0 skipped, 0.683 s
+== ConversationScreenshotTest: 3 tests, 0 failed, 0 errors, 0 skipped, 2.728 s
+== MarkdownParserTest: 15 tests, 0 failed, 0 errors, 0 skipped, 0.391 s
+== DownloadsTest: 5 tests, 0 failed, 0 errors, 0 skipped, 0.008 s
+== TimingStatsTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.006 s
+== VoiceAssetsTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.057 s
+== VoiceChoiceTest: 8 tests, 0 failed, 0 errors, 0 skipped, 0.004 s
+== VoiceEngineTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.005 s
+== OutboxWorkerTest: 8 tests, 0 failed, 0 errors, 0 skipped, 0.288 s
+## app/call/build/test-results/test
+== PushToTalkTimelineTest: 14 tests, 0 failed, 0 errors, 0 skipped, 0.056 s
+## app/speech/build/test-results/testDebugUnitTest
+== ModelResumeTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.368 s
+== SupertonicDownloadTest: 9 tests, 0 failed, 0 errors, 0 skipped, 0.096 s
+
+## round-2 tests
+  pass a refused card that later expires closed without an answer (0.01 s) 
+  pass a refused card that a backend restart closes is closed without an answer (0.009 s) 
+  pass a reply that grows doesn't pull Burooj back down once they have scrolled up (1.677 s) 
+  pass sending a message while scrolled up goes back to the end (0.073 s) 
+  pass a reply growing past the in-place limit keeps its blocks while the long parse runs (0.046 s) 
+  pass a link can be opened, shows where it goes, and only for web and mail addresses (0.069 s) 
+  pass a message the backend refused for good says why, in plain words, and can be tried again (0.518 s) 
+  pass list markers padded with spaces before a stray line separator (0.03 s) 
+
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 37s
+EXIT 0

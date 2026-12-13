@@ -10,6 +10,7 @@ import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.conversation.Author
 import dev.burooj.cockpitradio.conversation.Delivery
+import dev.burooj.cockpitradio.conversation.MessageKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -49,7 +50,7 @@ class ConversationStoreTest {
         val store = ConversationStore(db, UnconfinedTestDispatcher(scope.testScheduler), clock = { "2026-12-13T10:00:00.000Z" })
         val sync = ConversationSync(backend, store, pageSize)
         val outbox = Outbox(store, backend)
-        val runner = OutboxRunner(outbox, store)
+        val runner = OutboxRunner(outbox)
         fun close() = db.close()
 
         suspend fun messages(bot: String = "otto") = store.conversation(bot).first().messages
@@ -517,6 +518,44 @@ class ConversationStoreTest {
     @Test fun `the database carries a schema version for the first migration to start from`() = runTest {
         val phone = phone(backend())
 
-        assertEquals(1L, phone.db.query("PRAGMA user_version").single().values.single())
+        // T-222's columns were that first migration: 1 became 2.
+        assertEquals(2L, phone.db.query("PRAGMA user_version").single().values.single())
+    }
+
+    @Test fun `a version 1 database gains T-222's columns and keeps every message`() = runTest {
+        val backend = backend()
+        val first = phone(backend)
+        first.sync.catchUp("otto")
+        // Make it the database T-210 shipped: none of T-222's columns, version 1.
+        listOf("kind", "card", "answer", "answer_state").forEach { first.db.execute("ALTER TABLE message DROP COLUMN $it") }
+        first.db.execute("PRAGMA user_version = 1")
+        first.close()
+
+        val upgraded = phone(backend)
+
+        assertEquals(2L, upgraded.db.query("PRAGMA user_version").single().values.single())
+        assertEquals(past, upgraded.messages().map { it.text })
+        assertTrue(upgraded.messages().all { it.kind == MessageKind.Text && it.card == null })
+    }
+
+    @Test fun `opening an upgraded database again changes nothing`() = runTest {
+        val backend = backend()
+        val first = phone(backend)
+        first.sync.catchUp("otto")
+        listOf("kind", "card", "answer", "answer_state").forEach { first.db.execute("ALTER TABLE message DROP COLUMN $it") }
+        first.db.execute("PRAGMA user_version = 1")
+        first.close()
+        val upgraded = phone(backend)
+        val columns = upgraded.db.query("PRAGMA table_info(message)").map { it["name"] }
+        val rows = upgraded.db.query("SELECT * FROM message ORDER BY rowid")
+        upgraded.close()
+
+        // The second start finds version 2 and must not try to add the columns again.
+        val again = phone(backend)
+
+        assertEquals(2L, again.db.query("PRAGMA user_version").single().values.single())
+        assertEquals(columns, again.db.query("PRAGMA table_info(message)").map { it["name"] })
+        assertEquals(rows, again.db.query("SELECT * FROM message ORDER BY rowid"))
+        assertEquals(past, again.messages().map { it.text })
     }
 }

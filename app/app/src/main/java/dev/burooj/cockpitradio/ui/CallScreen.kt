@@ -58,8 +58,10 @@ import dev.burooj.cockpitradio.calling.CallService
  * large face, who is speaking, a transcript where only the newest line stands out, and End call as
  * the dominant control, full width at the bottom.
  *
- * There is no mute: with push-to-talk the microphone is only on while Talk is on. Mute arrives
- * with hands-free turns (T-213), set apart from End call.
+ * Hands-free (T-213, the default): the microphone is on for the whole call and turns end by
+ * themselves; the round control sends the turn at once, as saying "send now" does. Push-to-talk:
+ * the microphone is only on while Talk is on. shortcut: no mute yet in hands-free calls; add it
+ * with the Feel page (T-214), set apart from End call.
  */
 @Composable
 fun CallScreen(runtime: CallRuntime, bot: Bot) {
@@ -79,6 +81,11 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
             }
             askMic.launch(wanted.toTypedArray())
         }
+    }
+    // Hands-free: the microphone is wanted from the start, so ask at once rather than at a tap.
+    LaunchedEffect(state.handsFree) {
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (state.handsFree && !hasMic) talk()
     }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -101,7 +108,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
             Spacer(Modifier.height(16.dp))
             Text(bot.name, style = MaterialTheme.typography.headlineMedium)
             Text(
-                statusLine(state.phase, bot.name),
+                statusLine(state.phase, bot.name, state.handsFree),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -120,7 +127,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
                     Text("Download about ${consent.megabytes} MB", style = MaterialTheme.typography.titleMedium)
                 }
             } else {
-                TalkButton(state.gateOpen, enabled = canTalk(state.phase), onClick = { talk() })
+                TalkButton(state.gateOpen, state.handsFree, enabled = canTalk(state.phase), onClick = { talk() })
             }
             Spacer(Modifier.height(24.dp))
             Button(
@@ -147,31 +154,37 @@ private fun canTalk(phase: CallPhase): Boolean = when (phase) {
 }
 
 @Composable
-private fun TalkButton(gateOpen: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun TalkButton(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    // Hands-free (T-213), the microphone is on through the call and the control sends the turn now.
+    val label = when {
+        handsFree -> "Send now"
+        gateOpen -> "Send"
+        else -> "Talk"
+    }
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(120.dp).semantics { contentDescription = if (gateOpen) "Send" else "Talk" },
+        modifier = Modifier.size(120.dp).semantics { contentDescription = label },
         shape = CircleShape,
         colors = if (gateOpen) ButtonDefaults.filledTonalButtonColors(containerColor = StateColors.green()) else ButtonDefaults.filledTonalButtonColors(),
         contentPadding = PaddingValues(0.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(painterResource(if (gateOpen) R.drawable.ic_send else R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(36.dp))
-            Text(if (gateOpen) "Send" else "Talk", style = MaterialTheme.typography.labelLarge)
+            Text(label, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
 
-internal fun statusLine(phase: CallPhase, name: String): String = when (phase) {
+internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = false): String = when (phase) {
     is CallPhase.Preparing ->
         (if (phase.percent > 0) "Getting voice ready… ${phase.percent}%" else "Getting voice ready…") +
             "\nThe download carries on if you end the call."
     is CallPhase.NeedsDownloadConsent ->
         "Download about ${phase.megabytes} MB ${if (phase.mobile) "on mobile data" else "on this metered network"}?"
     CallPhase.Connecting -> "Connecting to $name…"
-    CallPhase.Ready -> "Tap Talk to speak"
-    CallPhase.Listening -> "Listening… tap Send when done"
+    CallPhase.Ready -> if (handsFree) "Tap Send now to start the microphone" else "Tap Talk to speak"
+    CallPhase.Listening -> if (handsFree) "Listening… say \"hold on\" to think, \"send now\" to send" else "Listening… tap Send when done"
     CallPhase.Recognising -> "Hearing you…"
     CallPhase.Waiting -> "Asking $name…"
     CallPhase.Speaking -> "$name is speaking"

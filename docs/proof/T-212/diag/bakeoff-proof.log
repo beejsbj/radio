@@ -1,0 +1,79 @@
+
+== 2026-12-13T11:34:51Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+Wi-Fi networks connected: 1
+  AC powered: false
+  USB powered: false
+  status: 3
+  level: 69
+  temperature: 271
+
+== 2026-12-13T11:34:52Z  media volume to 0
+volume is 0
+
+== 2026-12-13T11:34:52Z  install, clear the last run, hand over the sample list
+Performing Streamed Install
+Success
+/home/admin/cockpit-radio-proof/T-212/empty.json: 1 file pushed, 0 skipped. 0.0 MB/s (3 bytes in 0.000s)
+
+== 2026-12-13T11:35:09Z  start the benchmark by intent (phone stays locked)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.RUN_BENCHMARK cmp=dev.burooj.cockpitradio/.voice.VoiceBenchmarkService (has extras) }
+isKeyguardShowing=true
+  * ServiceRecord{30d93d1 u0 dev.burooj.cockpitradio/.voice.VoiceBenchmarkService c:com.android.shell}
+    isForeground=true foregroundId=22 types=0x40000000 foregroundNoti=Notification(channel=benchmark shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE color=0x00000000 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+
+== 2026-12-13T11:35:14Z  waiting for it to finish (status changes only)
+11:35:14 round 1/1 kokoro: preparing samples.json status.txt 
+11:35:30 round 1/1 kokoro: reply 1/3 loads.jsonl samples.json status.txt 
+11:35:45 round 1/1 kokoro: reply 2/3 loads.jsonl samples.json samples.jsonl status.txt 
+11:36:45 round 1/1 kokoro: reply 3/3 loads.jsonl samples.json samples.jsonl status.txt 
+11:38:01 round 1/1 supertonic: preparing loads.jsonl samples.json samples.jsonl status.txt 
+11:38:16 round 1/1 supertonic: reply 1/3 loads.jsonl samples.json samples.jsonl status.txt 
+11:38:32 round 1/1 supertonic: reply 2/3 loads.jsonl samples.json samples.jsonl status.txt 
+11:39:02 round 1/1 supertonic: reply 3/3 loads.jsonl samples.json samples.jsonl status.txt 
+11:39:48 samples: preparing kokoro loads.jsonl results.json samples samples.json samples.jsonl status.txt 
+11:40:03 done done loads.jsonl results.json samples samples.json samples.jsonl status.txt 
+
+== 2026-12-13T11:40:03Z  bring the results back
+/home/admin/cockpit-radio-proof/T-212/diag:
+total 32
+-rw-rw-r-- 1 admin admin 2129 Dec 13 06:40 bakeoff-proof.log
+-rw------- 1 admin admin   14 Dec 13 06:39 done
+-rw------- 1 admin admin  195 Dec 13 06:38 loads.jsonl
+-rw------- 1 admin admin 1888 Dec 13 06:39 results.json
+drwx------ 2 admin admin 4096 Dec 13 06:39 samples
+-rw-rw-r-- 1 admin admin    3 Dec 13 06:35 samples.json
+-rw------- 1 admin admin  881 Dec 13 06:39 samples.jsonl
+-rw------- 1 admin admin   15 Dec 13 06:39 status.txt
+
+/home/admin/cockpit-radio-proof/T-212/diag/samples:
+total 0
+volume is 0
+isKeyguardShowing=true  (the phone was never woken or unlocked)
+
+== 2026-12-13T11:40:03Z  Radio's log
+--------- beginning of main
+12-13 06:35:09.743 I/RadioBench(16866): starting: engines=kokoro, supertonic rounds=1 replies=3
+12-13 06:35:09.748 I/RadioBench(16866): round 1/1 kokoro: preparing
+12-13 06:35:17.844 I/RadioBench(16866): load {"round":1,"engine":"kokoro","load_ms":4178.292863,"first_request_ms":1674.550051,"thermal":0}
+12-13 06:35:17.844 I/RadioBench(16866): round 1/1 kokoro: reply 1/3
+12-13 06:35:34.180 I/RadioBench(16866): sample {"engine":"kokoro","round":1,"reply":1,"first_audio_ms":1628.996719,"total_ms":16332.931869,"audio_ms":4375,"chunks":3,"sample_rate":24000}
+12-13 06:35:34.180 I/RadioBench(16866): round 1/1 kokoro: reply 2/3
+12-13 06:36:35.731 I/RadioBench(16866): sample {"engine":"kokoro","round":1,"reply":2,"first_audio_ms":9957.564736,"total_ms":61548.963049,"audio_ms":9275,"chunks":5,"sample_rate":24000}
+12-13 06:36:35.731 I/RadioBench(16866): round 1/1 kokoro: reply 3/3
+12-13 06:37:47.303 I/RadioBench(16866): sample {"engine":"kokoro","round":1,"reply":3,"first_audio_ms":20556.887024,"total_ms":71567.740858,"audio_ms":7425,"chunks":5,"sample_rate":24000}
+12-13 06:37:47.681 I/RadioBench(16866): round 1 kokoro done (load 4178 ms)
+12-13 06:37:47.681 I/RadioBench(16866): round 1/1 supertonic: preparing
+12-13 06:38:06.036 I/RadioBench(16866): load {"round":1,"engine":"supertonic","load_ms":5022.890935,"first_request_ms":13295.651192,"thermal":0}
+12-13 06:38:06.037 I/RadioBench(16866): round 1/1 supertonic: reply 1/3
+12-13 06:38:23.574 I/RadioBench(16866): sample {"engine":"supertonic","round":1,"reply":1,"first_audio_ms":17530.389785,"total_ms":17530.429004,"audio_ms":2970,"chunks":1,"sample_rate":44100}
+12-13 06:38:23.574 I/RadioBench(16866): round 1/1 supertonic: reply 2/3
+12-13 06:38:58.234 I/RadioBench(16866): sample {"engine":"supertonic","round":1,"reply":2,"first_audio_ms":17568.058639,"total_ms":34653.906862,"audio_ms":6904.671201814059,"chunks":2,"sample_rate":44100}
+12-13 06:38:58.235 I/RadioBench(16866): round 1/1 supertonic: reply 3/3
+12-13 06:39:33.280 I/RadioBench(16866): sample {"engine":"supertonic","round":1,"reply":3,"first_audio_ms":17608.34666,"total_ms":35039.028424,"audio_ms":5154.240362811791,"chunks":2,"sample_rate":44100}
+12-13 06:39:33.492 I/RadioBench(16866): round 1 supertonic done (load 5023 ms)
+12-13 06:39:33.506 I/RadioBench(16866): samples: preparing kokoro
+12-13 06:39:49.058 I/RadioBench(16866): samples: preparing supertonic
+12-13 06:39:53.500 I/RadioBench(16866): done

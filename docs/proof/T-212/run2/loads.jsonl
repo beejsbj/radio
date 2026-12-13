@@ -1,0 +1,4 @@
+{"round":1,"engine":"kokoro","load_ms":3861.327134,"first_request_ms":1610.608541,"thermal":0}
+{"round":1,"engine":"supertonic","load_ms":5679.792238,"first_request_ms":17953.846243,"thermal":0}
+{"round":2,"engine":"kokoro","load_ms":15346.548484,"first_request_ms":10423.778381,"thermal":0}
+{"round":2,"engine":"supertonic","load_ms":5948.101456,"first_request_ms":14469.450463,"thermal":0}

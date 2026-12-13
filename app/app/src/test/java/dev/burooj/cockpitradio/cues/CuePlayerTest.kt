@@ -60,4 +60,86 @@ class CuePlayerTest {
         assertNotNull("focus was still given back", shadowOf(audio).lastAbandonedAudioFocusRequest)
         player.close()
     }
+
+    @Test
+    fun `a cue reports when it starts to sound and when it stops`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val player = CuePlayer(audio, { false }) { c -> realTrack(c) }
+        player.onSounding = { seen += it }
+        player.setClips(mapOf("done" to clip))
+
+        player.play("done", "cue", System.nanoTime())
+        player.awaitIdle(3_000)
+
+        assertEquals(listOf(true, false), seen.toList())
+        player.close()
+    }
+
+    @Test
+    fun `a cue that fails before it sounds reports nothing`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val player = CuePlayer(audio, { false }) { error("no audio output") }
+        player.onSounding = { seen += it }
+        player.setClips(mapOf("done" to clip))
+
+        player.play("done", "cue", System.nanoTime())
+        player.awaitIdle(2_000)
+
+        assertEquals(emptyList<Boolean>(), seen.toList())
+        player.close()
+    }
+
+    @Test
+    fun `a cue cut short still reports that it stopped`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val long = Clip(48_000, ShortArray(48_000 * 3))
+        val player = CuePlayer(audio, { false }) { c -> realTrack(c) }
+        player.onSounding = { seen += it }
+        player.setClips(mapOf("long" to long))
+
+        player.play("long", "cue", System.nanoTime())
+        val until = System.nanoTime() + 3_000_000_000L
+        while (player.started.get() == 0 && System.nanoTime() < until) Thread.sleep(5)
+        player.stop()
+        player.awaitIdle(3_000)
+
+        assertEquals(listOf(true, false), seen.toList())
+        player.close()
+    }
+
+    @Test
+    fun `while held no cue plays and none asks for audio focus, and releasing lets them play again`() {
+        val player = CuePlayer(audio, { false }) { c -> realTrack(c) }
+        player.setClips(mapOf("done" to clip))
+
+        player.hold()
+        player.play("done", "held", System.nanoTime())
+        player.awaitIdle(2_000)
+        assertEquals("nothing played over the interruption", 0, player.started.get())
+        assertNull("no focus was asked for", shadowOf(audio).lastAudioFocusRequest)
+
+        player.release()
+        player.play("done", "released", System.nanoTime())
+        player.awaitIdle(3_000)
+        assertEquals(1, player.started.get())
+        player.close()
+    }
+
+    @Test
+    fun `holding cuts a cue that is sounding`() {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val long = Clip(48_000, ShortArray(48_000 * 3))
+        val player = CuePlayer(audio, { false }) { c -> realTrack(c) }
+        player.onSounding = { seen += it }
+        player.setClips(mapOf("long" to long))
+
+        player.play("long", "cue", System.nanoTime())
+        val until = System.nanoTime() + 3_000_000_000L
+        while (player.started.get() == 0 && System.nanoTime() < until) Thread.sleep(5)
+        player.hold()
+        player.awaitIdle(3_000)
+
+        assertEquals(listOf(true, false), seen.toList())
+        player.close()
+    }
 }

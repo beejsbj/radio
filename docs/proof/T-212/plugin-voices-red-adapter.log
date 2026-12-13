@@ -1,0 +1,41 @@
+cockpit resources: queued as rj-20261213-103559-bfeab8 (local-small); nothing has started
+cockpit resources: waiting (position 2, 2 s): local slot held by rj-20261213-103237-a51e04 (cockpit-radio-review-pr5, started 2026-12-13T10:35:36Z)
+cockpit resources: waiting (position 2, 19 s): local slot held by rj-20261213-103237-a51e04 (cockpit-radio-review-pr5, started 2026-12-13T10:35:36Z)
+cockpit resources: waiting (position 2, 36 s): local slot held by rj-20261213-103237-a51e04 (cockpit-radio-review-pr5, started 2026-12-13T10:35:36Z)
+cockpit resources: waiting (position 2, 51 s): local slot held by rj-20261213-103237-a51e04 (cockpit-radio-review-pr5, started 2026-12-13T10:35:36Z)
+cockpit resources: waiting (position 2, 67 s): local slot held by rj-20261213-103237-a51e04 (cockpit-radio-review-pr5, started 2026-12-13T10:35:36Z)
+cockpit resources: waiting (position 1, 84 s): local slot held by rj-20261213-103237-a51e04 (cockpit-radio-review-pr5, started 2026-12-13T10:35:36Z)
+cockpit resources: waiting (position 1, 90 s): local slot held by rj-20261213-103426-8502d5 (cockpit-radio-rereview-pr3, started 2026-12-13T10:37:26Z)
+cockpit resources: waiting (position 1, 107 s): local slot held by rj-20261213-103426-8502d5 (cockpit-radio-rereview-pr3, started 2026-12-13T10:37:26Z)
+cockpit resources: waiting (position 1, 122 s): local slot held by rj-20261213-103426-8502d5 (cockpit-radio-rereview-pr3, started 2026-12-13T10:37:26Z)
+cockpit resources: waiting (position 1, 140 s): local slot held by rj-20261213-103426-8502d5 (cockpit-radio-rereview-pr3, started 2026-12-13T10:37:26Z)
+cockpit resources: waiting (position 1, 159 s): local slot held by rj-20261213-103426-8502d5 (cockpit-radio-rereview-pr3, started 2026-12-13T10:37:26Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-103559-bfeab8.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-103559-bfeab8
+..FF......................                                               [100%]
+=================================== FAILURES ===================================
+__________________ test_the_bot_list_delivers_each_bots_voice __________________
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7db9f780f990>
+
+    def test_the_bot_list_delivers_each_bots_voice(adapter):
+>       from cockpit import voices
+E       ImportError: cannot import name 'voices' from 'cockpit' (/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-212/repo/plugin/cockpit/__init__.py)
+
+cockpit/tests/test_adapter_hermes.py:143: ImportError
+______ test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list ______
+
+test_home = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-103559-bfeab8/cockpit-test-hermes-home-l_l8f5sj')
+tmp_path = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-103559-bfeab8/pytest-of-admin/pytest-0/test_a_voice_set_in_the_plugin0')
+
+    def test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list(test_home, tmp_path):
+        from gateway.config import PlatformConfig
+        from cockpit.adapter import CockpitAdapter
+>       from cockpit import voices
+E       ImportError: cannot import name 'voices' from 'cockpit' (/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-212/repo/plugin/cockpit/__init__.py)
+
+cockpit/tests/test_adapter_hermes.py:154: ImportError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_adapter_hermes.py::test_the_bot_list_delivers_each_bots_voice
+FAILED cockpit/tests/test_adapter_hermes.py::test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list
+2 failed, 24 passed in 2.45s
+cockpit resources: rj-20261213-103559-bfeab8: command-failed (exit 1): command exit 1

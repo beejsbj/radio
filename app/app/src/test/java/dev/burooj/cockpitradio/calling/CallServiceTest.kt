@@ -1,6 +1,9 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Intent
+import org.robolectric.RuntimeEnvironment
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,5 +35,25 @@ class CallServiceTest {
 
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertTrue(shadowOf(service).isForegroundStopped)
+    }
+
+    private val context get() = RuntimeEnvironment.getApplication()
+
+    @Test fun `the call button hands the bot's voice to the service so the call needn't wait for the bot list`() {
+        val intent = CallService.startIntent(context, "otto", "Otto", "am_michael")
+
+        assertEquals(CallService.ACTION_START, intent.action)
+        assertEquals("am_michael", intent.getStringExtra(CallService.EXTRA_VOICE))
+    }
+
+    @Test fun `a bot with no voice is handed over as the engine default, not looked up again`() {
+        val intent = CallService.startIntent(context, "a-new-bot", "A new bot", "")
+
+        assertTrue(intent.hasExtra(CallService.EXTRA_VOICE))
+        assertEquals("", intent.getStringExtra(CallService.EXTRA_VOICE))
+    }
+
+    @Test fun `a start with no voice (adb, proofs) leaves the voice to be looked up`() {
+        assertFalse(CallService.startIntent(context, "otto", "Otto", null).hasExtra(CallService.EXTRA_VOICE))
     }
 }

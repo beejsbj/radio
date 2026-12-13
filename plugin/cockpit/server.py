@@ -13,10 +13,14 @@ from typing import Any, Optional, Protocol
 
 from aiohttp import web
 
-from . import contract
+from pathlib import Path
+
+from . import appbuild, contract
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
+from . import webpush
+from .push import InvalidEndpoint, PushRegistry, validate_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +28,7 @@ HEARTBEAT_SECONDS = 15.0
 MAX_TEXT_LENGTH = 32_000
 # Same rule as Hermes Agent's runs API for its Idempotency-Key: 1-255 visible ASCII characters.
 MAX_KEY_LENGTH = 255
+APK_MIME = "application/vnd.android.package-archive"
 
 DEVICE_KEY = web.RequestKey("cockpit_device", object) if hasattr(web, "RequestKey") else "cockpit_device"
 
@@ -42,6 +47,25 @@ class NotAccepted(RuntimeError):
     was recorded, so the same message can be sent again."""
 
 
+class UnknownCard(LookupError):
+    """No approval or question with that id is known for that bot (never asked, or asked before the
+    backend last started)."""
+
+
+class CardClosed(RuntimeError):
+    """The card can no longer take this answer: it was answered differently, timed out, or its run
+    went away."""
+
+
+class BadAnswer(ValueError):
+    """The answer is not one the card offered."""
+
+
+class NotPermitted(PermissionError):
+    """Hermes Agent did not let Radio answer this card (the profile narrows who may answer). The card
+    is still waiting, for an answer from someone it does allow."""
+
+
 class Bridge(Protocol):
     async def list_bots(self) -> list[dict[str, Any]]: ...
 
@@ -52,6 +76,16 @@ class Bridge(Protocol):
         everything the bot does next arrives on the event stream. Raises BotNotRouted or
         NotAccepted when the gateway did not take it. The message is recorded (and echoed on the
         stream) only once the gateway has taken it, so a failure here leaves nothing behind."""
+        ...
+
+    async def answer_approval(self, bot_id: str, approval_id: str, choice: str) -> dict[str, Any]:
+        """Answer an approval card (T-222). Returns the body to send; ``duplicate: True`` when the
+        same answer was already given. Raises UnknownCard, CardClosed, BadAnswer or NotPermitted."""
+        ...
+
+    async def answer_question(self, bot_id: str, question_id: str, answer: str | list[str]) -> dict[str, Any]:
+        """Answer a question card (T-222), like ``answer_approval``; a multi-select question takes a
+        list of its choices."""
         ...
 
 
@@ -82,7 +116,9 @@ _HTTP_ERROR_CODES = {
 
 
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
-               heartbeat_seconds: float = HEARTBEAT_SECONDS) -> web.Application:
+               heartbeat_seconds: float = HEARTBEAT_SECONDS, push: Optional[PushRegistry] = None,
+               ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None) -> web.Application:
+    """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none."""
     @web.middleware
     async def errors(request: web.Request, handler):
         """Every error answers with the contract's JSON body, including the ones aiohttp raises
@@ -131,6 +167,15 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         bots = await bridge.list_bots()
         return _json({"contract": contract.CONTRACT_VERSION, "bots": bots})
 
+    async def face(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        load = getattr(bridge, "face", None)
+        found = await load(bot_id) if load is not None else None
+        if found is None:
+            return _json(contract.error_body("not_found", f"No face for {bot_id!r}."), 404)
+        body, content_type = found
+        return web.Response(body=body, content_type=content_type, headers={"Cache-Control": "private, max-age=3600"})
+
     async def post_message(request: web.Request) -> web.Response:
         bot_id = request.match_info["bot"]
         try:
@@ -174,11 +219,12 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         in_flight[key] = (text, done)
         try:
             if supplied_key:
-                earlier = await hub.log.user_text(bot_id, client_message_id)
+                earlier = await hub.log.user_message(bot_id, client_message_id)
                 if earlier is not None:
-                    if earlier != text:
+                    if earlier["text"] != text:
                         return _conflict()
-                    return _json({"accepted": True, "bot": bot_id, "kind": kind, "duplicate": True,
+                    # The duplicate answers as the original was accepted, kind included: the retry's kind is not used.
+                    return _json({"accepted": True, "bot": bot_id, "kind": earlier["kind"], "duplicate": True,
                                   "client_message_id": client_message_id, "message_id": client_message_id}, 202)
             accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
         except UnknownBot:
@@ -209,6 +255,22 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             return _json(contract.error_body("bad_request", "before and limit must be positive integers."), 400)
         page = await hub.log.page(bot_id, before=before, limit=limit)
         return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, "epoch": hub.epoch, **page})
+
+    def _no_build() -> web.Response:
+        return _json(contract.error_body("no_app_build", "No Radio build has been published here yet."), 404)
+
+    async def app_latest(_request: web.Request) -> web.Response:
+        found = appbuild.servable(app_dir)
+        if found is None:
+            return _no_build()
+        return _json({"contract": contract.CONTRACT_VERSION, **found[0]})
+
+    async def app_apk(_request: web.Request) -> web.StreamResponse:
+        found = appbuild.servable(app_dir)
+        if found is None:
+            return _no_build()
+        return web.FileResponse(found[1], headers={"Content-Type": APK_MIME,
+                                                   "X-Cockpit-Apk-Sha256": found[0]["sha256"]})
 
     async def events(request: web.Request) -> web.StreamResponse:
         bot_id = request.match_info["bot"]
@@ -258,9 +320,87 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 logger.exception("cockpit: the %s stream failed", bot_id)
         return response
 
+    async def answer_card(request: web.Request, kind: str) -> web.Response:
+        bot_id = request.match_info["bot"]
+        card_id = request.match_info["card"]
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
+        field = "choice" if kind == "approval" else "answer"
+        value: Any = body.get(field) if isinstance(body, dict) else None
+        if kind == "question" and isinstance(body, dict) and "answers" in body:
+            # A multi-select question's answer: several of its choices at once.
+            field, value = "answers", body["answers"]
+            if (not isinstance(value, list) or not value or len(value) > 100
+                    or not all(isinstance(v, str) and v.strip() and len(v) <= MAX_TEXT_LENGTH for v in value)):
+                return _json(contract.error_body("bad_request", "answers must be a non-empty list of strings."), 400)
+        elif not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT_LENGTH:
+            return _json(contract.error_body("bad_request", f"{field} must be a non-empty string."), 400)
+        try:
+            if kind == "approval":
+                answered = await bridge.answer_approval(bot_id, card_id, value)
+            else:
+                answered = await bridge.answer_question(bot_id, card_id, value)
+        except UnknownCard:
+            return _json(contract.error_body("unknown_card", f"No {kind} {card_id!r} is waiting here."), 404)
+        except CardClosed:
+            return _json(contract.error_body(
+                "card_closed", f"That {kind} was already answered, or it has expired."), 409)
+        except BadAnswer:
+            return _json(contract.error_body("bad_request", f"That {field} isn't one the {kind} offered."), 400)
+        except NotPermitted:
+            return _json(contract.error_body(
+                "not_permitted", f"Hermes Agent doesn't take answers to this {kind} from Radio. It is still waiting."), 403)
+        return _json({"answered": True, "bot": bot_id, **answered})
+
+    async def answer_approval(request: web.Request) -> web.Response:
+        return await answer_card(request, "approval")
+
+    async def answer_question(request: web.Request) -> web.Response:
+        return await answer_card(request, "question")
+
+    async def register_push(request: web.Request) -> web.Response:
+        if push is None or not ntfy_base_url:
+            return _json(contract.error_body("not_found", "This backend does not publish pushes."), 404)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
+        if not isinstance(body, dict):
+            return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
+        try:
+            endpoint = validate_endpoint(body.get("endpoint"), ntfy_base_url)
+            webpush.check_keys(body.get("p256dh"), body.get("auth"))
+        except (InvalidEndpoint, webpush.InvalidKeys) as exc:
+            return _json(contract.error_body("bad_request", str(exc)), 400)
+        device = request[DEVICE_KEY]
+        # The key was checked when the request arrived, but the body can take its time. If the key
+        # was revoked or replaced meanwhile, this is the old phone: it must not write over the new
+        # one's registration.
+        if not keys.key_active(device.device_id, device.key_sha256):
+            logger.warning("cockpit: refused a push registration from a key that was revoked while the request was in flight (%s)",
+                           device.device_id)
+            return _json(contract.error_body("unauthorized", "A valid device key is required."), 401)
+        push.register(device.device_id, endpoint, body["p256dh"], body["auth"], device.key_sha256)
+        return _json({"registered": True})
+
+    async def unregister_push(request: web.Request) -> web.Response:
+        if push is None:
+            return _json(contract.error_body("not_found", "This backend does not publish pushes."), 404)
+        push.unregister(request[DEVICE_KEY].device_id)
+        return _json({"registered": False})
+
+    app.router.add_put(f"{base}/push", register_push)
+    app.router.add_delete(f"{base}/push", unregister_push)
     app.router.add_get(f"{base}", info)
     app.router.add_get(f"{base}/bots", list_bots)
     app.router.add_post(f"{base}/bots/{{bot}}/messages", post_message)
     app.router.add_get(f"{base}/bots/{{bot}}/events", events)
     app.router.add_get(f"{base}/bots/{{bot}}/history", history)
+    app.router.add_post(f"{base}/bots/{{bot}}/approvals/{{card}}", answer_approval)
+    app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
+    app.router.add_get(f"{base}/bots/{{bot}}/face", face)
+    app.router.add_get(f"{base}/app/latest", app_latest)
+    app.router.add_get(f"{base}/app/apk", app_apk)
     return app

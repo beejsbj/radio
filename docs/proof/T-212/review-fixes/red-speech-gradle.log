@@ -1,0 +1,195 @@
+cockpit resources: queued as rj-20261213-132347-a9fe85 (local-small); nothing has started
+cockpit resources: waiting (position 4, 8 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:52Z)
+cockpit resources: waiting (position 4, 20 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 39 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 58 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 78 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 100 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 120 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 139 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 161 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 180 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 4, 200 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 3, 219 s): local slot held by rj-20261213-131903-daebcd (cockpit-radio-review-pr6-opus-main, started 2026-12-13T13:23:59Z)
+cockpit resources: waiting (position 3, 230 s): local slot held by rj-20261213-132135-33c46e (koffee-kahwa, started 2026-12-13T13:27:37Z)
+cockpit resources: waiting (position 3, 239 s): 2 older request(s) ahead in FIFO order (oldest rj-20261213-132150-54c700)
+cockpit resources: waiting (position 2, 247 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 265 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 283 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 301 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 317 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 332 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 352 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 367 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 385 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 2, 407 s): local slot held by rj-20261213-132150-54c700 (cockpit-radio-review-pr6-opus, started 2026-12-13T13:27:56Z)
+cockpit resources: waiting (position 1, 430 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:53Z)
+cockpit resources: waiting (position 1, 443 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 458 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 474 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 489 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 505 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 523 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 539 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 554 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 571 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 593 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 615 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 637 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: waiting (position 1, 657 s): local slot held by rj-20261213-132306-ec3e42 (cockpit-radio-t231, started 2026-12-13T13:30:59Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-132347-a9fe85.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-132347-a9fe85
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:processDebugNavigationResources
+> Task :speech:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :speech:compileDebugKotlin
+w: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+
+> Task :speech:javaPreCompileDebug
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile
+> Task :speech:compileDebugUnitTestKotlin
+> Task :speech:javaPreCompileDebugUnitTest
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugJavaRes
+> Task :speech:compressDebugUnitTestJavaRes
+> Task :speech:extractDebugUnitTestJavaRes
+
+> Task :speech:testDebugUnitTest
+
+SupertonicDownloadTest > a Supertonic file that doesn't match its hash fails the download and is deleted FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:109
+
+SupertonicDownloadTest > a Supertonic graph below its floor isn't a complete download FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:136
+
+SupertonicDownloadTest > the metered-network prompt for a Supertonic call states about 555 MB, not about 159 MB FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:91
+
+SupertonicDownloadTest > every Supertonic file has its published size, so the prompt isn't left to a 256 KB guess FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:81
+
+SupertonicDownloadTest > every Supertonic file has a SHA-256 to check it against FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:73
+
+SupertonicDownloadTest > a Supertonic file is fetched from the pinned commit FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:105
+
+SupertonicDownloadTest > all sixteen Supertonic files are pinned to one commit, not main FAILED
+    java.lang.AssertionError at SupertonicDownloadTest.kt:65
+
+12 tests completed, 7 failed
+
+> Task :speech:testDebugUnitTest FAILED
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:processDebugNavigationResources
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :app:compileDebugKotlin
+> Task :app:javaPreCompileDebug
+> Task :app:compileDebugJavaWithJavac
+> Task :speech:writeDebugAarMetadata
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :speech:extractDeepLinksDebug
+
+> Task :speech:processDebugManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
+
+> Task :app:processDebugMainManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/app/src/debug/AndroidManifest.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :speech:mapDebugSourceSetPaths
+> Task :speech:compileDebugLibraryResources
+> Task :app:processDebugResources
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+
+> Task :app:compileDebugUnitTestKotlin
+e: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/app/src/test/java/dev/burooj/cockpitradio/calling/CallVoiceTest.kt:78:110 Unresolved reference 'currentTime'.
+
+> Task :app:compileDebugUnitTestKotlin FAILED
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:compressDebugJavaRes
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets
+> Task :app:mergeDebugAssets
+> Task :app:packageDebugUnitTestForUnitTest
+
+> Task :app:mergeDebugUnitTestManifest
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest11564910094914461265.xml:39:9-44:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest11564910094914461265.xml:39 to replace other declarations but no other declaration present
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest11564910094914461265.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest11564910094914461265.xml:0 to replace other declarations but no other declaration present
+
+> Task :app:processDebugUnitTestManifest
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/build/reports/problems/problems-report.html
+
+FAILURE: Build completed with 2 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':speech:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/speech/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':app:compileDebugUnitTestKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: UNRESOLVED_REFERENCE
+       Kotlin compiler error
+         Unresolved reference 'currentTime'.
+         Location: /mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-fix/app/app/src/test/java/dev/burooj/cockpitradio/calling/CallVoiceTest.kt line 78
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 25s
+52 actionable tasks: 52 executed
+cockpit resources: rj-20261213-132347-a9fe85: command-failed (exit 1): command exit 1
+exit 1

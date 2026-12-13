@@ -1,0 +1,10 @@
+cockpit resources: queued as rj-20261213-104322-410286 (local-small); nothing has started
+cockpit resources: waiting (position 3, 3 s): local slot held by rj-20261213-103948-7e5e86 (cockpit-radio-review-pr5, started 2026-12-13T10:43:03Z)
+cockpit resources: waiting (position 3, 21 s): local slot held by rj-20261213-103948-7e5e86 (cockpit-radio-review-pr5, started 2026-12-13T10:43:03Z)
+cockpit resources: waiting (position 2, 39 s): 1 older request(s) ahead in FIFO order (oldest rj-20261213-104015-1c2ea0)
+cockpit resources: waiting (position 2, 45 s): local slot held by rj-20261213-104015-1c2ea0 (cockpit-radio-t210-fix, started 2026-12-13T10:44:05Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-104322-410286.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-104322-410286
+.................................                                        [100%]
+33 passed in 2.40s
+cockpit resources: rj-20261213-104322-410286: completed (exit 0)
+exit 0

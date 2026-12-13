@@ -1,13 +1,18 @@
 package dev.burooj.cockpitradio.store
 
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.backend.CardChoice
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.HistoryMessage
 import dev.burooj.cockpitradio.backend.HistoryPage
 import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.conversation.Author
+import dev.burooj.cockpitradio.conversation.Card
+import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.Delivery
+import dev.burooj.cockpitradio.conversation.MessageKind
 import dev.burooj.cockpitradio.conversation.Transcript
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,6 +25,15 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -29,6 +43,12 @@ data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOl
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
 data class PendingSend(val botId: String, val id: String, val text: String)
+
+/**
+ * A tap on a card that the backend hasn't taken yet: [answer] to the approval (or question) [id], or
+ * for a multi-select question its [answers].
+ */
+data class PendingAnswer(val botId: String, val id: String, val approval: Boolean, val answer: String, val answers: List<String>? = null)
 
 /**
  * How far a bot's conversation has been synced from history pages.
@@ -72,6 +92,10 @@ class ConversationStore(
                 position   INTEGER,                    -- the backend's history position, once a page has covered it
                 error      TEXT,
                 turn       TEXT,                       -- the turn a bot message belongs to, so a turn ending closes only its own
+                kind       TEXT,                       -- null or 'text', 'voice_turn', 'tool', 'approval', 'question' (T-222)
+                card       TEXT,                       -- a card's choices and command, as JSON
+                answer     TEXT,                       -- the choice Burooj (or another client) gave a card
+                answer_state TEXT,                     -- a card: null while open, then 'sending', 'sent', 'closed' or 'refused'
                 PRIMARY KEY (bot, id)
             )""",
         )
@@ -96,9 +120,11 @@ class ConversationStore(
     }
 
     /**
-     * The schema is version 1. A database a development build of T-210 created (before the turn and
-     * stream-cursor columns existed) has no version; it is brought up to 1 in place. The next schema
-     * change adds a step here keyed on the version, rather than dropping what is stored.
+     * The schema is version 2. A database a development build of T-210 created (before the turn and
+     * stream-cursor columns existed) has no version; it is brought up to 1 in place. Version 2 (T-222)
+     * adds what a row is (`kind`) and a card's choices and answer; existing rows read as plain
+     * messages. The next schema change adds a step here keyed on the version, rather than dropping
+     * what is stored.
      */
     private fun migrate() {
         val version = db.query("PRAGMA user_version").single().values.single() as Long
@@ -107,6 +133,10 @@ class ConversationStore(
         addColumnIfMissing("sync_state", "stream_epoch", "TEXT")
         addColumnIfMissing("sync_state", "stream_seq", "INTEGER")
         addColumnIfMissing("sync_state", "working", "INTEGER")
+        addColumnIfMissing("message", "kind", "TEXT")
+        addColumnIfMissing("message", "card", "TEXT")
+        addColumnIfMissing("message", "answer", "TEXT")
+        addColumnIfMissing("message", "answer_state", "TEXT")
         db.execute("PRAGMA user_version = $SCHEMA_VERSION")
     }
 
@@ -150,7 +180,7 @@ class ConversationStore(
 
     private suspend fun load(botId: String): Conversation = withContext(io) {
         val rows = db.query(
-            """SELECT id, author, text, complete, delivery FROM message WHERE bot = ?
+            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
                         CASE WHEN author = 'burooj' AND delivery <> 'sent' THEN '' ELSE created_at END,
                         COALESCE(position, 9223372036854775807), rowid""",
@@ -171,6 +201,15 @@ class ConversationStore(
                     "failed" -> Delivery.Failed
                     else -> Delivery.Sent
                 },
+                kind = when (row["kind"]) {
+                    KIND_VOICE_TURN -> MessageKind.VoiceTurn
+                    KIND_TOOL -> MessageKind.Tool
+                    KIND_APPROVAL -> MessageKind.Approval
+                    KIND_QUESTION -> MessageKind.Question
+                    else -> MessageKind.Text
+                },
+                card = (row["card"] as String?)?.let { decodeCard(it, row["answer"] as String?, row["answer_state"] as String?) },
+                problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
             )
         }
         val state = readState(botId)
@@ -201,8 +240,11 @@ class ConversationStore(
         ).firstOrNull()?.let { PendingSend(botId, it["id"] as String, it["text"] as String) }
     }
 
+    /** Bots with something waiting to be delivered: a message, or a tap on a card. */
     suspend fun botsWithPending(): List<String> = withContext(io) {
-        db.query("SELECT DISTINCT bot FROM message WHERE author = 'burooj' AND delivery = 'sending'").map { it["bot"] as String }
+        db.query(
+            "SELECT DISTINCT bot FROM message WHERE (author = 'burooj' AND delivery = 'sending') OR answer_state = 'sending'",
+        ).map { it["bot"] as String }
     }
 
     /** The backend has the message. A no-op if something else (the stream's echo) already said so. */
@@ -224,6 +266,65 @@ class ConversationStore(
             "UPDATE message SET delivery = 'sending', error = NULL WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'failed'",
             botId, id,
         )
+    }
+
+    // Cards (T-222) -------------------------------------------------------------------------------
+
+    /**
+     * Burooj tapped [choice] on the approval or question card [id]. The card shows it at once, as
+     * sending, and the outbox delivers it. Only an open card takes a tap: a second tap, or one on a
+     * card that has closed, changes nothing.
+     */
+    suspend fun answer(botId: String, id: String, choice: String) = write {
+        db.execute(
+            """UPDATE message SET answer = ?, answer_state = 'sending'
+               WHERE bot = ? AND id = ? AND kind IN ('approval', 'question') AND answer_state IS NULL
+               AND (card IS NULL OR card NOT LIKE '$MULTI_SELECT_LIKE')""",
+            choice, botId, id,
+        )
+    }
+
+    /**
+     * Burooj chose [choices] on the multi-select question [id] and sent them, as one answer. Like
+     * [answer]: only an open multi-select question of [botId]'s takes it.
+     */
+    suspend fun answerChoices(botId: String, id: String, choices: List<String>) = write {
+        if (choices.isEmpty()) return@write
+        db.execute(
+            """UPDATE message SET answer = ?, answer_state = 'sending'
+               WHERE bot = ? AND id = ? AND kind = 'question' AND answer_state IS NULL AND card LIKE '$MULTI_SELECT_LIKE'""",
+            encodeAnswers(choices), botId, id,
+        )
+    }
+
+    /** The oldest tap on [botId]'s cards still waiting to reach the backend, or null. */
+    suspend fun nextPendingAnswer(botId: String): PendingAnswer? = withContext(io) {
+        db.query(
+            "SELECT id, kind, card, answer FROM message WHERE bot = ? AND answer_state = 'sending' ORDER BY rowid LIMIT 1",
+            botId,
+        ).firstOrNull()?.let {
+            val answer = it["answer"] as String
+            val multi = (it["card"] as String?)?.let { card -> isMultiSelect(card) } == true
+            PendingAnswer(
+                botId, it["id"] as String, approval = it["kind"] == "approval",
+                answer = answer, answers = if (multi) decodeAnswers(answer) else null,
+            )
+        }
+    }
+
+    /** The bot's run has the answer. A no-op if the stream already said so. */
+    suspend fun markAnswerSent(botId: String, id: String) = write {
+        db.execute("UPDATE message SET answer_state = 'sent' WHERE bot = ? AND id = ? AND answer_state = 'sending'", botId, id)
+    }
+
+    /** Hermes Agent wouldn't take the answer from Radio: the card stays open, for an answer given elsewhere. */
+    suspend fun markAnswerRefused(botId: String, id: String) = write {
+        db.execute("UPDATE message SET answer_state = 'refused' WHERE bot = ? AND id = ? AND answer_state = 'sending'", botId, id)
+    }
+
+    /** The card closed before the answer arrived (it expired, or was answered otherwise): no retry can help. */
+    suspend fun markAnswerClosed(botId: String, id: String) = write {
+        db.execute("UPDATE message SET answer_state = 'closed' WHERE bot = ? AND id = ? AND answer_state = 'sending'", botId, id)
     }
 
     // Merging -------------------------------------------------------------------------------------
@@ -249,14 +350,15 @@ class ConversationStore(
             is ConversationEvent.UserMessage -> {
                 val id = event.clientMessageId ?: event.messageId
                 val at = event.at.ifEmpty { clock() }
+                val kind = userKind(event.kind)
                 if (exists(event.botId, id)) {
                     // The backend has it: adopt its time, and stop treating it as pending.
                     db.execute(
-                        "UPDATE message SET delivery = 'sent', error = NULL, created_at = ? WHERE bot = ? AND id = ? AND author = 'burooj'",
-                        at, event.botId, id,
+                        "UPDATE message SET delivery = 'sent', error = NULL, created_at = ?, kind = COALESCE(kind, ?) WHERE bot = ? AND id = ? AND author = 'burooj'",
+                        at, kind, event.botId, id,
                     )
                 } else {
-                    insert(event.botId, id, "burooj", event.text, complete = true, createdAt = at, position = null)
+                    insert(event.botId, id, "burooj", event.text, complete = true, createdAt = at, position = null, kind = kind)
                 }
             }
             is ConversationEvent.BotText -> {
@@ -298,7 +400,49 @@ class ConversationStore(
                 }
                 if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() })
             }
+            // The "working" line: one row per tool, still working until the tool (or its turn) ends.
+            is ConversationEvent.ToolStarted -> if (!exists(event.botId, event.toolId)) {
+                insert(event.botId, event.toolId, "bot", event.label, complete = false, createdAt = event.at.ifEmpty { clock() },
+                    position = null, turn = event.turnId, kind = KIND_TOOL)
+            }
+            is ConversationEvent.ToolCompleted ->
+                db.execute("UPDATE message SET complete = 1 WHERE bot = ? AND id = ? AND kind = '$KIND_TOOL'", event.botId, event.toolId)
+            is ConversationEvent.ApprovalRequested -> if (!exists(event.botId, event.approvalId)) {
+                insert(event.botId, event.approvalId, "bot", event.text, complete = true, createdAt = event.at.ifEmpty { clock() },
+                    position = null, turn = event.turnId, kind = KIND_APPROVAL, card = encodeCard(event.choices, event.command))
+            }
+            is ConversationEvent.ApprovalResolved -> resolveCard(event.botId, event.approvalId, event.choice, event.outcome)
+            is ConversationEvent.QuestionAsked -> if (!exists(event.botId, event.questionId)) {
+                insert(event.botId, event.questionId, "bot", event.text, complete = true, createdAt = event.at.ifEmpty { clock() },
+                    position = null, turn = event.turnId, kind = KIND_QUESTION,
+                    card = encodeCard(event.choices.map { CardChoice(it, it) }, null, multiSelect = event.multiSelect))
+            }
+            is ConversationEvent.QuestionAnswered ->
+                resolveCard(event.botId, event.questionId, event.answers?.let { encodeAnswers(it) } ?: event.answer, event.outcome)
             is ConversationEvent.StreamOpened, is ConversationEvent.Unknown -> Unit
+        }
+    }
+
+    /**
+     * A card closed: answered (with [answer], or by another client without saying which), or not
+     * ([outcome]). Answered without saying which keeps Burooj's answer only if the run took it; a tap
+     * still on its way when someone else answered was not the answer.
+     */
+    private fun resolveCard(botId: String, id: String, answer: String?, outcome: String) {
+        if (outcome == "answered") {
+            db.execute(
+                """UPDATE message SET answer = CASE WHEN ? IS NOT NULL THEN ? WHEN answer_state = 'sent' THEN answer ELSE NULL END,
+                   answer_state = 'sent' WHERE bot = ? AND id = ? AND kind IN ('approval', 'question')""",
+                answer, answer, botId, id,
+            )
+        } else {
+            // Expired or withdrawn: a tap still on its way can't help any more. An answer that landed stays.
+            // A refused answer never left, so the card closed without one (T-222 review).
+            db.execute(
+                """UPDATE message SET answer = CASE WHEN answer_state = 'refused' THEN NULL ELSE answer END, answer_state = 'closed'
+                   WHERE bot = ? AND id = ? AND kind IN ('approval', 'question') AND (answer_state IS NULL OR answer_state <> 'sent')""",
+                botId, id,
+            )
         }
     }
 
@@ -314,6 +458,11 @@ class ConversationStore(
                 "SELECT 1 AS one FROM message WHERE bot = ? AND author = 'bot' AND complete = 0", event.botId,
             ).isNotEmpty()
             db.execute("UPDATE message SET complete = 1 WHERE bot = ? AND author = 'bot' AND complete = 0", event.botId)
+            // The runs waiting on open cards ended with the old process; a tap would find nothing to answer.
+            db.execute(
+                "UPDATE message SET answer = NULL, answer_state = 'closed' WHERE bot = ? AND kind IN ('approval', 'question') AND (answer_state IS NULL OR answer_state = 'refused')",
+                event.botId,
+            )
             if (unfinished || readWorking(event.botId)) {
                 addNotice(event.botId, "restart:${event.epoch}", "The backend restarted, so this reply was cut off.", clock())
             }
@@ -342,13 +491,15 @@ class ConversationStore(
     }
 
     private fun merge(botId: String, m: HistoryMessage) {
+        val kind = if (m.fromBurooj) userKind(m.kind) else null
         if (!exists(botId, m.messageId)) {
-            insert(botId, m.messageId, if (m.fromBurooj) "burooj" else "bot", if (m.fromBurooj) m.text else cleaned(m.text), m.complete, m.createdAt, m.position)
+            insert(botId, m.messageId, if (m.fromBurooj) "burooj" else "bot", if (m.fromBurooj) m.text else cleaned(m.text), m.complete, m.createdAt, m.position,
+                kind = kind)
             return
         }
         db.execute(
-            "UPDATE message SET position = ?, created_at = CASE WHEN created_at = '' THEN ? ELSE created_at END WHERE bot = ? AND id = ?",
-            m.position, m.createdAt, botId, m.messageId,
+            "UPDATE message SET position = ?, created_at = CASE WHEN created_at = '' THEN ? ELSE created_at END, kind = COALESCE(kind, ?) WHERE bot = ? AND id = ?",
+            m.position, m.createdAt, kind, botId, m.messageId,
         )
         if (m.fromBurooj) {
             db.execute(
@@ -371,11 +522,11 @@ class ConversationStore(
 
     private fun insert(
         botId: String, id: String, author: String, text: String, complete: Boolean, createdAt: String, position: Long?,
-        turn: String? = null,
+        turn: String? = null, kind: String? = null, card: String? = null,
     ) {
         db.execute(
-            "INSERT INTO message (bot, id, author, text, complete, delivery, created_at, position, turn) VALUES (?, ?, ?, ?, ?, 'sent', ?, ?, ?)",
-            botId, id, author, text, if (complete) 1 else 0, createdAt, position, turn,
+            "INSERT INTO message (bot, id, author, text, complete, delivery, created_at, position, turn, kind, card) VALUES (?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)",
+            botId, id, author, text, if (complete) 1 else 0, createdAt, position, turn, kind, card,
         )
     }
 
@@ -422,7 +573,58 @@ class ConversationStore(
     }
 
     companion object {
-        private const val SCHEMA_VERSION = 1
+        private const val KIND_VOICE_TURN = "voice_turn"
+        private const val KIND_TOOL = "tool"
+        private const val KIND_APPROVAL = "approval"
+        private const val KIND_QUESTION = "question"
+
+        /** What a message from Burooj is: null for plain text, so rows from before T-222 read the same. */
+        private fun userKind(kind: String): String? = if (kind == ContractCodec.VOICE_TURN) KIND_VOICE_TURN else null
+
+        private fun encodeCard(choices: List<CardChoice>, command: String?, multiSelect: Boolean = false): String = buildJsonObject {
+            put("choices", JsonArray(choices.map { c ->
+                buildJsonObject { put("choice", c.choice); put("label", c.label); put("style", c.style) }
+            }))
+            if (command != null) put("command", command)
+            if (multiSelect) put("multi_select", true)
+        }.toString()
+
+        /** How a multi-select card's JSON reads in SQL (encodeCard writes it compactly, so this is exact). */
+        private const val MULTI_SELECT_LIKE = "%\"multi_select\":true%"
+
+        private fun isMultiSelect(cardJson: String): Boolean =
+            Json.parseToJsonElement(cardJson).jsonObject["multi_select"]?.jsonPrimitive?.booleanOrNull == true
+
+        /** A multi-select answer as stored: a JSON array of the chosen labels, as Hermes Agent's clarify tool reads it. */
+        private fun encodeAnswers(answers: List<String>): String = JsonArray(answers.map { JsonPrimitive(it) }).toString()
+
+        private fun decodeAnswers(stored: String): List<String> =
+            runCatching { Json.parseToJsonElement(stored).jsonArray.map { it.jsonPrimitive.content } }.getOrElse { listOf(stored) }
+
+        private fun decodeCard(json: String, answer: String?, answerState: String?): Card {
+            val o = Json.parseToJsonElement(json).jsonObject
+            val multi = o["multi_select"]?.jsonPrimitive?.booleanOrNull == true
+            val answers = if (multi && answer != null) decodeAnswers(answer) else emptyList()
+            return Card(
+                choices = o["choices"]?.jsonArray.orEmpty().map { c ->
+                    val e = c.jsonObject
+                    CardChoice(e["choice"]!!.jsonPrimitive.content, e["label"]?.jsonPrimitive?.content ?: "", e["style"]?.jsonPrimitive?.content ?: "")
+                },
+                state = when (answerState) {
+                    "sending" -> CardState.Sending
+                    "sent" -> CardState.Answered
+                    "closed" -> CardState.Closed
+                    "refused" -> CardState.Refused
+                    else -> CardState.Open
+                },
+                answer = if (multi && answer != null) answers.joinToString(", ") else answer,
+                command = o["command"]?.jsonPrimitive?.content,
+                multiSelect = multi,
+                answers = answers,
+            )
+        }
+
+        private const val SCHEMA_VERSION = 2
         private val FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
         /** The contract's time format: ISO 8601, UTC, always milliseconds, so it sorts as text. */

@@ -105,6 +105,14 @@ class DeviceKeyStore:
                 match = device
         return match
 
+    def key_active(self, device_id: str, key_sha256: Optional[str]) -> bool:
+        """Whether the key with this hash, issued to ``device_id``, is still active. Not whether the
+        device id has *some* active key: a replacement key under the same id is a different phone."""
+        if not key_sha256:
+            return False
+        return any(d.device_id == device_id and d.active and hmac.compare_digest(d.key_sha256, key_sha256)
+                   for d in self.devices())
+
     # Writing ---------------------------------------------------------------------------------
 
     def _save(self, devices: list[Device]) -> None:

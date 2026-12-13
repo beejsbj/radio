@@ -14,9 +14,7 @@ import kotlinx.coroutines.flow.Flow
  * this order:
  *  - voice messages (transcript only);
  *  - attachment upload;
- *  - answering approvals and questions;
  *  - memory summaries; appending a call transcript without running a turn;
- *  - push registration (ntfy / UnifiedPush);
  *  - the live-voice credential, read tools, the judge, and feedback intake.
  */
 interface Backend {
@@ -54,6 +52,39 @@ interface Backend {
      * older than position [before] (the newest of all when null), oldest first.
      */
     suspend fun history(botId: String, before: Long? = null, limit: Int = 50): HistoryPage
+
+    /**
+     * Answer [botId]'s approval card [approvalId] with [choice] (one the card offered). Repeating the
+     * same answer is harmless. A card that already closed (answered otherwise, expired, or from before
+     * the backend restarted) fails with [BackendException.Http] 409 or 404, which retrying won't fix.
+     */
+    suspend fun answerApproval(botId: String, approvalId: String, choice: String)
+
+    /** Answer [botId]'s question card [questionId] with [answer], like [answerApproval]. */
+    suspend fun answerQuestion(botId: String, questionId: String, answer: String)
+
+    /**
+     * Answer [botId]'s multi-select question [questionId] with several of its choices at once, like
+     * [answerApproval]. Hermes Agent's gate may refuse who is answering, on any card:
+     * [BackendException.NotPermitted], with the card still waiting for an answer given elsewhere.
+     */
+    suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>)
+
+    /**
+     * Tell the backend where to push this device's new replies: [endpoint] is the UnifiedPush
+     * address the ntfy app made for Radio, and [p256dh] and [auth] are the public key and auth secret
+     * the UnifiedPush connector made for it (base64url): the backend encrypts every push to them
+     * (RFC 8291), so nothing between it and the phone can read a reply. The backend keeps one
+     * registration per device, so a second call replaces the first. A backend that publishes no
+     * pushes ignores it.
+     */
+    suspend fun registerPush(endpoint: String, p256dh: String, auth: String) {}
+
+    /** Stop pushes to this device. */
+    suspend fun unregisterPush() {}
+
+    /** [botId]'s face as an image, or null when it has none. */
+    suspend fun face(botId: String): ByteArray? = null
 }
 
 /** One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start. */
@@ -68,6 +99,8 @@ data class HistoryMessage(
     /** False while a bot message is still being written. */
     val complete: Boolean,
     val createdAt: String,
+    /** `text`, or `voice_turn` for one of Burooj's call turns. */
+    val kind: String = ContractCodec.TEXT,
 )
 
 /**
@@ -83,6 +116,12 @@ data class Bot(
     val color: String?,
     val faceUrl: String?,
     val isDefault: Boolean,
+    /**
+     * The bot's voice for each speech engine, by engine id (`"kokoro"` to `"af_bella"`, `"supertonic"`
+     * to `"F3"`), as the backend delivers it. Empty when the backend names none: the app then speaks
+     * the bot in the engine's default voice.
+     */
+    val voice: Map<String, String> = emptyMap(),
 )
 
 data class SendReceipt(val botId: String, val clientMessageId: String, val messageId: String)
@@ -95,13 +134,20 @@ sealed class BackendException(message: String) : Exception(message) {
      */
     abstract val retryable: Boolean
 
-    class Unauthorized : BackendException("The backend refused Radio's key.") { override val retryable = true }
-    class NoKey : BackendException("Radio has no device key yet.") { override val retryable = true }
+    // Neither is retried: asking again with the same key is refused again, so the message is marked
+    // not sent, in plain words, and Burooj can try again once the key is sorted out (T-238 F6).
+    class Unauthorized : BackendException("The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.") { override val retryable = false }
+    class NoKey : BackendException("Radio has no key for the backend yet.") { override val retryable = false }
     class UnknownBot(botId: String) : BackendException("No bot \"$botId\" on the backend.") { override val retryable = false }
     class NotRouted(botId: String) : BackendException("\"$botId\" isn't routed for Radio yet.") { override val retryable = true }
     class Http(val status: Int, message: String) : BackendException(message) {
         override val retryable get() = status >= 500 || status == 408 || status == 429
     }
+    /**
+     * Hermes Agent's gate won't take this answer from Radio (the contract's 403 `not_permitted`). The
+     * card is still open and the bot's run still waiting, for an answer given where it was asked.
+     */
+    class NotPermitted(message: String) : BackendException(message) { override val retryable = false }
     class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
 
     /**

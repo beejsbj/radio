@@ -1,0 +1,17 @@
+
+== 2026-12-13T11:25:08Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+Wi-Fi networks connected: 1
+
+== 2026-12-13T11:25:09Z  media volume to 0
+volume is 0
+
+== 2026-12-13T11:25:09Z  install
+Performing Streamed Install
+Success
+    versionName=0.1.0
+
+== 2026-12-13T11:25:28Z  keyword-spotting bundle and synthetic proof audio into Radio's private files
+rm: Needs 1 argument (see "rm --help")

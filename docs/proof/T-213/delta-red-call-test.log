@@ -1,0 +1,11 @@
+# :call:test at ae0d40d plus the delta check's three new timelines (before the fix), Mac lane
+> Task :call:test FAILED
+HandsFreeTurnsTimelineTest > hold on said on its own does not take hold on off the stretch before it, spotter first FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:387
+HandsFreeTurnsTimelineTest > a hit well into the next stretch is that stretch's, even while the last one's phrase waits FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:405
+HandsFreeTurnsTimelineTest > a later stretch ends the wait for the spotter on the one before FAILED
+    java.lang.AssertionError at HandsFreeTurnsTimelineTest.kt:421
+44 tests completed, 3 failed
+BUILD FAILED in 10s
+[radio-mac-gradle] exit 1, elapsed 11s

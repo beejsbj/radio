@@ -26,6 +26,31 @@ object ModelManager {
     private const val MODEL_ORGANIZATION = "soniqo"
     private const val POCKET_TTS_REVISION = "v1.0.0"
     private const val POCKET_TTS_DIR = "pocket_tts"
+    // Cockpit Radio change (UPSTREAM.md): upstream fetches Supertonic from `main` with no hashes. A
+    // re-export there would reach an installed app unannounced, and a truncated or tampered graph
+    // would load as is, so the set is pinned to the commit it was measured at (T-212's bake-off) and
+    // each file is checked against its SHA-256 once downloaded.
+    internal const val SUPERTONIC_REVISION = "5bca7922d0fe6dc4f0bcf523b222c6ae78308e5a"
+    internal val SUPERTONIC_SHA256 = mapOf(
+        "duration_predictor.tflite" to "e84bc6bc90fb24015eba76d57dbf595308cbeafe7421051fed3314495a8b5bb4",
+        "text_encoder.tflite" to "0ad85abb7145091a46beee886c9692050a894352b65e673b4e8c46c954274fd0",
+        "vector_estimator.tflite" to "0c5ac14eb5f701db1f59dced2370ed55aa529d0dc55d409b1c660d728ae3d1db",
+        "vocoder.tflite" to "a575208858a77a8ae25fa1a631b58e128df2549605b4ea3348f251efeda98959",
+        "vector_estimator_L128.tflite" to "bdfc4dcd604bf26b306949e80a32612ed60dd83e5ee784fd190f4f4fceb11fd1",
+        "vocoder_L128.tflite" to "a942d6bddda4ae8ad2415ffb04911d0bcee9788af4a5b3d1bd65c2ffe561f3c5",
+        "tts.json" to "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+        "unicode_indexer.json" to "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f",
+        "voice_styles/F1.json" to "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
+        "voice_styles/F2.json" to "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6",
+        "voice_styles/F3.json" to "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab",
+        "voice_styles/F4.json" to "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b",
+        "voice_styles/F5.json" to "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d",
+        "voice_styles/M1.json" to "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b",
+        "voice_styles/M2.json" to "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50",
+        "voice_styles/M3.json" to "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b",
+        "voice_styles/M4.json" to "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303",
+        "voice_styles/M5.json" to "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2",
+    )
     // Canary publishes no tags, so this is the commit that the bundle in the
     // README model table was measured against. Pinned rather than tracking
     // main: the wrapper reads its decode prompt, cache dimensions and input
@@ -309,7 +334,7 @@ object ModelManager {
             "voice_styles/M1.json", "voice_styles/M2.json", "voice_styles/M3.json",
             "voice_styles/M4.json", "voice_styles/M5.json",
         ) + if (supertonicLatentBuckets) SUPERTONIC_LATENT_BUCKET_FILES else emptyList())
-            .map { ModelFile("Supertonic-3-LiteRT", it) }
+            .map { ModelFile("Supertonic-3-LiteRT", it, SUPERTONIC_REVISION, sha256 = SUPERTONIC_SHA256.getValue(it)) }
         TtsModel.POCKET -> listOf(
             // Runtime files from the immutable public fixed-Alba bundle. Keep
             // them below pocket_tts/: Parakeet and Pocket both ship vocab.json.
@@ -357,6 +382,11 @@ object ModelManager {
         val revision: String = "main",
         /** Cache-relative path. May differ to avoid cross-model collisions. */
         val localFilename: String = filename,
+        /**
+         * Cockpit Radio change (UPSTREAM.md): the file's lowercase hex SHA-256, checked once the
+         * download finishes, or null for files upstream leaves unchecked.
+         */
+        val sha256: String? = null,
     )
 
     data class Progress(
@@ -1044,6 +1074,9 @@ object ModelManager {
                     totalBytes = totalBytes,
                 ))
             }
+            // Cockpit Radio change (UPSTREAM.md): a file with a published hash is checked now; a
+            // mismatch deletes it and fails the download, so the next attempt fetches it afresh.
+            model.sha256?.let { verifyModelChecksums(dir, mapOf(model.localFilename to it)) }
             // Prefer the observed byte count; fall back to the estimate when the
             // server advertised no length, so the running total still advances.
             priorBytes += maxOf(fileBytes, expected)
@@ -1518,12 +1551,33 @@ object ModelManager {
         "joint.onnx.data" to 18_911_296L,
         "sortformer-default.onnx" to 474_630_246L,
         "ReDimNet2B6.onnx" to 51_223_453L,
+        // Supertonic 3 (Cockpit Radio change, UPSTREAM.md): the sizes at SUPERTONIC_REVISION, so the
+        // metered-network prompt says about 555 MB for a Supertonic call and not 159 MB.
+        "duration_predictor.tflite" to 3_613_952L,
+        "text_encoder.tflite" to 35_767_224L,
+        "vector_estimator.tflite" to 255_903_568L,
+        "vocoder.tflite" to 101_475_936L,
+        "vector_estimator_L128.tflite" to 255_848_272L,
+        "vocoder_L128.tflite" to 101_469_692L,
+        "tts.json" to 8_253L,
+        "unicode_indexer.json" to 277_676L,
+        "voice_styles/F1.json" to 292_046L,
+        "voice_styles/F2.json" to 292_423L,
+        "voice_styles/F3.json" to 290_794L,
+        "voice_styles/F4.json" to 291_808L,
+        "voice_styles/F5.json" to 291_479L,
+        "voice_styles/M1.json" to 291_748L,
+        "voice_styles/M2.json" to 292_055L,
+        "voice_styles/M3.json" to 290_198L,
+        "voice_styles/M4.json" to 291_522L,
+        "voice_styles/M5.json" to 291_469L,
     )
 
     /** Assumed size of a model file with no [EXPECTED_SIZES] entry. */
     private const val DEFAULT_EXPECTED_BYTES = 256_000L
 
-    private fun expectedBytes(model: ModelFile): Long =
+    @VisibleForTesting
+    internal fun expectedBytes(model: ModelFile): Long =
         EXPECTED_SIZES[model.filename] ?: DEFAULT_EXPECTED_BYTES
 
     private data class ContentRange(
@@ -1583,7 +1637,16 @@ object ModelManager {
         "nemotron-multilingual-joint.tflite" to 30_000_000L,    // ~38 MB
         "sortformer-default.onnx" to 400_000_000L,       // ~475 MB
         "ReDimNet2B6.onnx" to 45_000_000L,
-    )
+        // Supertonic 3 (Cockpit Radio change, UPSTREAM.md): about 90% of each published size.
+        "duration_predictor.tflite" to 3_000_000L,        // ~3.6 MB
+        "text_encoder.tflite" to 30_000_000L,             // ~35.8 MB
+        "vector_estimator.tflite" to 200_000_000L,        // ~255.9 MB
+        "vocoder.tflite" to 90_000_000L,                  // ~101.5 MB
+        "vector_estimator_L128.tflite" to 200_000_000L,   // ~255.8 MB
+        "vocoder_L128.tflite" to 90_000_000L,             // ~101.5 MB
+        "tts.json" to 7_000L,
+        "unicode_indexer.json" to 250_000L,
+    ) + (listOf("F", "M").flatMap { g -> (1..5).map { "voice_styles/$g$it.json" } }).associateWith { 250_000L } // ~291 KB
 
     /**
      * Floors that depend on the bundle a file comes from. The LiteRT FP16

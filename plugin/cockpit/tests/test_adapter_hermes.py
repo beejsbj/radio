@@ -54,6 +54,14 @@ def _write_profiles(home: Path) -> None:
 
 @pytest.fixture
 def adapter(test_home, tmp_path):
+    return _build_adapter(test_home, tmp_path)
+
+
+def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
+    """The adapter as the gateway builds it, with the gateway's side played by a stub. ``fixed_hub``
+    swaps in a hub with a fixed clock for the recorded fixtures, which discards whatever
+    ``CockpitAdapter.__init__`` attached to its own hub (the push notifier); pass False to keep
+    the adapter's own wiring."""
     from gateway.config import PlatformConfig
     from cockpit.adapter import CockpitAdapter
     from cockpit.history import MessageLog
@@ -62,10 +70,11 @@ def adapter(test_home, tmp_path):
     _write_profiles(test_home)
     a = CockpitAdapter(PlatformConfig(enabled=True, extra={
         "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json"),
-        "history_store": str(tmp_path / "history.db")}))
+        "history_store": str(tmp_path / "history.db"), **extra}))
     a.gateway_runner = StubRunner()
-    a.hub.log.close()
-    a.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(tmp_path / "history.db"))
+    if fixed_hub:
+        a.hub.log.close()
+        a.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(tmp_path / "history.db"))
     a.received = []
 
     async def run_turn(event):
@@ -108,8 +117,26 @@ def test_discovery_registers_the_cockpit_platform(discovered_plugin):
     from gateway.platform_registry import platform_registry
     entry = platform_registry.get("cockpit")
     assert entry is not None and entry.source == "plugin" and entry.plugin_name == "cockpit"
-    assert entry.display_tier == "high"  # streaming and tool progress follow the global settings
+    assert entry.display_tier == "high"  # streaming follows the global settings
     assert Platform("cockpit").value == "cockpit"
+
+
+def test_tool_progress_messages_are_off_for_radio_in_every_profile(discovered_plugin):
+    """Radio draws its own working line from live status (T-222), so Hermes Agent's tool-progress
+    messages would show each tool twice. A turn routed to a profile reads that profile's config, which
+    sets no display options, so the platform's own default decides: the plugin declares it off."""
+    from gateway.display_config import resolve_tool_progress
+    from gateway.platform_registry import platform_registry
+    assert platform_registry.get("cockpit").display_overrides.get("tool_progress") == "off"
+    assert resolve_tool_progress({}, "cockpit")[0] == "off"  # a routed profile (otto, rose, ...)
+    profile = {"display": {"platforms": {"telegram": {"tool_progress": "all"}}}}  # otto's and rose's shape
+    assert resolve_tool_progress(profile, "cockpit")[0] == "off"
+    # The default profile sets display.tool_progress: all, which outranks a platform's default; there
+    # install.sh's display.platforms.cockpit override is what turns it off.
+    root = {"display": {"tool_progress": "all"}}
+    assert resolve_tool_progress(root, "cockpit")[0] == "all"
+    root["display"]["platforms"] = {"cockpit": {"tool_progress": False}}  # `hermes config set ... off`
+    assert resolve_tool_progress(root, "cockpit")[0] == "off"
 
 
 def test_bot_list_is_every_profile_the_gateway_serves(adapter):
@@ -170,6 +197,46 @@ def test_listing_bots_does_not_block_the_gateways_event_loop(adapter, monkeypatc
     ticks, bots = run(go())
     assert {b["id"] for b in bots} >= {"otto", "rose"}
     assert ticks >= 10, f"the event loop ran only {ticks} times while the bot list was read"
+
+
+def _bots_through(adapter):
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            resp = await client.get("/cockpit/v0/bots", headers={"Authorization": f"Bearer {key}"})
+            return {b["id"]: b for b in (await resp.json())["bots"]}
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+def test_the_bot_list_delivers_each_bots_voice(adapter):
+    from cockpit import voices
+    by_id = _bots_through(adapter)
+    assert {"hermes", "otto", "rose", "cook"} <= set(by_id)
+    for bot_id, bot in by_id.items():
+        assert bot["voice"] == voices.PROVISIONAL[bot_id], bot_id
+    assert by_id["otto"]["voice"] != by_id["rose"]["voice"]
+
+
+def test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list(test_home, tmp_path):
+    from gateway.config import PlatformConfig
+    from cockpit.adapter import CockpitAdapter
+    from cockpit import voices
+
+    _write_profiles(test_home)
+    a = CockpitAdapter(PlatformConfig(enabled=True, extra={
+        "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json"),
+        "voices": {"rose": {"kokoro": "bf_emma", "supertonic": "F5"}, "otto": {"kokoro": "af_nonexistent"}}}))
+    a.gateway_runner = StubRunner()
+    by_id = _bots_through(a)
+    assert by_id["rose"]["voice"] == {"kokoro": "bf_emma", "supertonic": "F5"}
+    # A voice the app cannot render is left out, not delivered: Otto keeps his provisional pick.
+    assert by_id["otto"]["voice"] == voices.PROVISIONAL["otto"]
 
 
 def test_a_message_runs_in_the_named_bots_profile(adapter):
@@ -476,3 +543,131 @@ def test_the_server_never_speaks_radios_replies(adapter):
     voice.auto_tts is on, or a voice turn would also buy audio nobody hears."""
     adapter._auto_tts_default = True
     assert adapter._should_auto_tts_for_chat("otto") is False
+
+
+def test_a_bot_with_an_avatar_has_a_face_and_the_face_is_served(adapter, test_home):
+    (test_home / "profiles" / "otto" / "assets").mkdir(parents=True)
+    (test_home / "profiles" / "otto" / "assets" / "avatar.png").write_bytes(b"\x89PNG-otto")
+    key = adapter.keys.issue("radio-test")
+    headers = {"Authorization": f"Bearer {key}"}
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            bots = {b["id"]: b for b in (await (await client.get("/cockpit/v0/bots", headers=headers)).json())["bots"]}
+            face = await client.get("/cockpit/v0/bots/otto/face", headers=headers)
+            no_face = await client.get("/cockpit/v0/bots/rose/face", headers=headers)
+            return bots, face.status, face.headers["Content-Type"], await face.read(), no_face.status
+        finally:
+            await client.close()
+
+    bots, status, content_type, body, no_face_status = run(go())
+    assert bots["otto"]["face_url"] == "/cockpit/v0/bots/otto/face"
+    assert bots["rose"]["face_url"] is None
+    assert (status, content_type, body) == (200, "image/png", b"\x89PNG-otto")
+    assert no_face_status == 404
+
+
+def test_a_reply_from_the_real_adapter_is_pushed_to_the_registered_device(adapter, tmp_path):
+    """End to end inside the plugin: a send, the bot's streamed reply, and one push when it completes."""
+    import json
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from cockpit.ntfy import NtfyPublisher, NtfyToken, PushNotifier
+    from cockpit.push import PushRegistry
+    from .test_push import Phone
+
+    phone = Phone()
+    adapter.keys.issue("radio-test")
+    posts = []
+
+    async def ntfy_handler(request):
+        posts.append((request.path, request.headers.get("Authorization"), json.loads(phone.decrypt(await request.read()))))
+        return web.json_response({})
+
+    async def go():
+        app = web.Application()
+        app.router.add_post("/{topic}", ntfy_handler)
+        ntfy = TestServer(app)
+        await ntfy.start_server()
+        try:
+            base = f"http://127.0.0.1:{ntfy.port}"
+            adapter.push = PushRegistry(tmp_path / "push.json")
+            adapter.push.register("radio-test", f"{base}/upAbCd1234xyz?up=1", phone.p256dh_b64, phone.auth_b64, [d for d in adapter.keys.devices() if d.device_id == "radio-test" and d.active][-1].key_sha256)
+            adapter.notifier = PushNotifier(
+                adapter.push, NtfyPublisher(base, NtfyToken(env={"COCKPIT_NTFY_TOKEN": "tk_test"})),
+                is_active=adapter.keys.key_active)
+            adapter.hub.add_listener(adapter.notifier.on_event)
+            await adapter.send_text("otto", "hello", "c1")
+            await asyncio.gather(*adapter.turns)
+            await adapter.notifier.drain()
+        finally:
+            await ntfy.close()
+
+    import asyncio
+    run(go())
+    assert [(p[0], p[1], p[2]["kind"], p[2]["bot"], p[2]["text"]) for p in posts] == \
+        [("/upAbCd1234xyz", "Bearer tk_test", "reply", "otto", "Hi there, Burooj!")]
+
+
+def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registered_phone(test_home, tmp_path, monkeypatch):
+    """The adapter's own construction path, with nothing swapped in: ``ntfy_base_url`` in its config
+    must give a notifier that listens to its hub and publishes only while the registering key is
+    active. If that wiring breaks, every push fails into a log line and the other push tests, which
+    build their own notifier, stay green; this one does not."""
+    import asyncio
+    import json
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from .test_push import Phone, register
+
+    monkeypatch.setenv("COCKPIT_NTFY_TOKEN", "tk_wired")
+    phone, lost_phone = Phone(), Phone()
+    posts = []
+
+    async def ntfy_handler(request):
+        body = await request.read()
+        posts.append((request.path, request.headers.get("Authorization"), body))
+        return web.json_response({})
+
+    async def go():
+        app = web.Application()
+        app.router.add_post("/{topic}", ntfy_handler)
+        ntfy = TestServer(app)
+        await ntfy.start_server()
+        try:
+            base = f"http://127.0.0.1:{ntfy.port}"
+            a = _build_adapter(test_home, tmp_path, fixed_hub=False, ntfy_base_url=base)
+            assert a.notifier is not None, "ntfy_base_url in the config builds the notifier"
+            a.keys.issue("radio-lost")
+            register(a.push, a.keys, "radio-lost", f"{base}/upLostPhone1111", lost_phone)
+            a.keys.revoke("radio-lost")  # a revoked key's registration must stay silent
+            a.keys.issue("radio-test")
+            register(a.push, a.keys, "radio-test", f"{base}/upWiredPhone222", phone)
+
+            async def turn(event):
+                from gateway.platforms.event import ProcessingOutcome
+                chat = event.source.chat_id
+                await a.on_processing_start(event)
+                await a.send(chat, "Wired and delivered.")
+                await a.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+
+            async def gateway(event):
+                event._gateway_accepted = True
+                a.turns.append(asyncio.ensure_future(turn(event)))
+
+            a.turns = []
+            a.handle_message = gateway
+            await a.send_text("otto", "hello", "c1")
+            await asyncio.gather(*a.turns)
+            await a.notifier.drain()
+        finally:
+            await ntfy.close()
+
+    run(go())
+    assert [p[0] for p in posts] == ["/upWiredPhone222"], "exactly one push, to the active key's phone"
+    [(path, authorization, body)] = posts
+    assert authorization == "Bearer tk_wired"
+    message = json.loads(phone.decrypt(body))
+    assert (message["kind"], message["bot"], message["text"]) == ("reply", "otto", "Wired and delivered.")

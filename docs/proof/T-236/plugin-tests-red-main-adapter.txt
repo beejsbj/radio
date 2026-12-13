@@ -1,0 +1,115 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: /mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236-red/plugin
+plugins: anyio-4.12.1
+collected 7 items
+
+cockpit/tests/test_toolsets.py FFFF.FF                                   [100%]
+
+=================================== FAILURES ===================================
+____________ test_a_named_bot_over_radio_has_its_telegram_toolsets _____________
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7cbd34ca0e90>
+test_home = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-165937-0635e0/cockpit-test-hermes-home-x6j3b7h8')
+
+    def test_a_named_bot_over_radio_has_its_telegram_toolsets(adapter, test_home):
+        home = _write_profile(test_home, "otto", "platform_toolsets:\n  telegram: [terminal, file, web, memory]\n")
+        over_radio = _gateway_toolsets(adapter, "otto", home)
+>       assert set(TELEGRAM_FOR_OTTO) <= set(over_radio)
+E       AssertionError: assert {'file', 'mem...minal', 'web'} <= {'hermes-cockpit'}
+E         
+E         Extra items in the left set:
+E         'terminal'
+E         'file'
+E         'memory'
+E         'web'
+
+cockpit/tests/test_toolsets.py:64: AssertionError
+______ test_a_bot_with_no_telegram_row_gets_telegrams_default_over_radio _______
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7cbd2f337650>
+test_home = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-165937-0635e0/cockpit-test-hermes-home-x6j3b7h8')
+
+    def test_a_bot_with_no_telegram_row_gets_telegrams_default_over_radio(adapter, test_home):
+        home = _write_profile(test_home, "cook", "agent:\n  disabled_toolsets: [code_execution, computer_use]\n")
+        over_radio = _gateway_toolsets(adapter, "cook", home)
+>       assert "terminal" in over_radio
+E       AssertionError: assert 'terminal' in ['hermes-cockpit']
+
+cockpit/tests/test_toolsets.py:71: AssertionError
+___ test_the_disabled_toolsets_of_a_profile_apply_over_radio_as_on_telegram ____
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7cbd2f2ce690>
+test_home = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-165937-0635e0/cockpit-test-hermes-home-x6j3b7h8')
+
+    def test_the_disabled_toolsets_of_a_profile_apply_over_radio_as_on_telegram(adapter, test_home):
+        home = _write_profile(test_home, "coach", "agent:\n  disabled_toolsets: [browser]\n")
+        over_radio = _gateway_toolsets(adapter, "coach", home)
+        assert "browser" not in over_radio
+>       assert over_radio == _telegram_toolsets(home)
+E       AssertionError: assert ['hermes-cockpit'] == ['clarify', '...egation', ...]
+E         
+E         At index 0 diff: 'hermes-cockpit' != 'clarify'
+E         Right contains 15 more items, first extra item: 'code_execution'
+E         Use -v to get more diff
+
+cockpit/tests/test_toolsets.py:79: AssertionError
+___________ test_the_default_profile_over_radio_matches_its_telegram ___________
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7cbd2f160d90>
+test_home = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-165937-0635e0/cockpit-test-hermes-home-x6j3b7h8')
+
+    def test_the_default_profile_over_radio_matches_its_telegram(adapter, test_home):
+        (test_home / "config.yaml").write_text("plugins:\n  enabled:\n    - cockpit\nplatform_toolsets:\n  telegram: [hermes-telegram]\n")
+        over_radio = _gateway_toolsets(adapter, None, test_home)
+        assert "terminal" in over_radio
+>       assert over_radio == _telegram_toolsets(test_home)
+E       AssertionError: assert ['browser', '...cronjob', ...] == ['browser', '...cronjob', ...]
+E         
+E         At index 8 diff: 'hermes-cockpit' != 'image_gen'
+E         Left contains one more item: 'web'
+E         Use -v to get more diff
+
+cockpit/tests/test_toolsets.py:86: AssertionError
+_____ test_a_bot_made_after_the_plugin_gets_parity_without_any_config_edit _____
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7cbd2f12e3d0>
+test_home = PosixPath('/mnt/server-ssd/t3-test-tmp/run.rj-20261213-165937-0635e0/cockpit-test-hermes-home-x6j3b7h8')
+
+    def test_a_bot_made_after_the_plugin_gets_parity_without_any_config_edit(adapter, test_home):
+        home = _write_profile(test_home, "newcomer", "platform_toolsets:\n  telegram: [file, web]\n")
+>       assert _gateway_toolsets(adapter, "newcomer", home) == _telegram_toolsets(home)
+E       AssertionError: assert ['hermes-cockpit'] == ['file', 'web']
+E         
+E         At index 0 diff: 'hermes-cockpit' != 'file'
+E         Right contains one more item: 'web'
+E         Use -v to get more diff
+
+cockpit/tests/test_toolsets.py:98: AssertionError
+_ test_when_the_telegram_toolsets_cannot_be_worked_out_the_turn_falls_back_and_says_why _
+
+adapter = <cockpit.adapter.CockpitAdapter object at 0x7cbd2f049450>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7cbd2f069290>
+caplog = <_pytest.logging.LogCaptureFixture object at 0x7cbd2f2eca10>
+
+    def test_when_the_telegram_toolsets_cannot_be_worked_out_the_turn_falls_back_and_says_why(adapter, monkeypatch, caplog):
+        import cockpit.adapter as adapter_module
+    
+        def broken(_profile):
+            raise RuntimeError("config unreadable")
+    
+>       monkeypatch.setattr(adapter_module, "mirrored_toolsets", broken)
+E       AttributeError: <module 'cockpit.adapter' from '/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t236-red/plugin/cockpit/adapter.py'> has no attribute 'mirrored_toolsets'
+
+cockpit/tests/test_toolsets.py:107: AttributeError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED cockpit/tests/test_toolsets.py::test_a_profile_that_configures_cockpit_itself_keeps_its_own_row
+FAILED cockpit/tests/test_toolsets.py::test_a_named_bot_over_radio_has_its_telegram_toolsets
+FAILED cockpit/tests/test_toolsets.py::test_a_bot_with_no_telegram_row_gets_telegrams_default_over_radio
+FAILED cockpit/tests/test_toolsets.py::test_the_disabled_toolsets_of_a_profile_apply_over_radio_as_on_telegram
+FAILED cockpit/tests/test_toolsets.py::test_the_default_profile_over_radio_matches_its_telegram
+FAILED cockpit/tests/test_toolsets.py::test_a_bot_made_after_the_plugin_gets_parity_without_any_config_edit
+FAILED cockpit/tests/test_toolsets.py::test_when_the_telegram_toolsets_cannot_be_worked_out_the_turn_falls_back_and_says_why
+========================= 6 failed, 1 passed in 4.09s ==========================
+red exit 1

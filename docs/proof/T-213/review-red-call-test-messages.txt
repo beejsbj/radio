@@ -1,0 +1,14 @@
+after an interruption the talk control starts listening again 
+    java.lang.AssertionError: expected:<CallStatus(talking=false, recognising=false, speaking=false, asking=false, unanswered=null)> but was:<CallStatus(talking=true, recognising=false, speaking=false, asking=false, unanswered=null)>
+a late hold on from the last turn does not hold the next one 
+    java.lang.AssertionError: the second turn ended at its own pause expected:<3950> but was:<33400>
+send now at the end of the transcript waits for the spotter, and is left out once it confirms 
+    java.lang.AssertionError: the turn ended when the spotter confirmed the phrase expected:<3700> but was:<3550>
+hold on at the end of what Burooj says stays in the turn when the spotter does not confirm it 
+    java.lang.AssertionError: Otto received every word expected:<[tell Rose to hold on]> but was:<[tell Rose to]>
+an interruption stops listening in a hands-free call, and what was heard still goes 
+    java.lang.AssertionError: the gate shut at the interruption expected:<[Timed(at=2800, value=CloseGate)]> but was:<[]>
+a late send now from the last turn does not cut the next one short 
+    java.lang.AssertionError: expected:<[what time is it, remind me to call the depot]> but was:<[what time is it, remind me, to call the depot]>
+send now at the end of what Burooj says stays in the turn when the spotter does not confirm it 
+    java.lang.AssertionError: Otto received every word expected:<[ask Rose if she can send now]> but was:<[ask Rose if she can]>

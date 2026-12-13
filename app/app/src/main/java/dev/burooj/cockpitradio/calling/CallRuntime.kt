@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
@@ -22,6 +23,9 @@ import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.settings.RadioSettings
+import dev.burooj.cockpitradio.voice.AudioInput
+import dev.burooj.cockpitradio.voice.TurnModel
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.voice.VoiceFront
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -49,6 +53,7 @@ data class CallUiState(
     val mode: CallMode = CallMode.Direct,
     val phase: CallPhase = CallPhase.Preparing(0),
     val gateOpen: Boolean = false,
+    val handsFree: Boolean = false,
     val lines: List<TranscriptLine> = emptyList(),
     val problem: String? = null,
 )
@@ -76,6 +81,10 @@ sealed interface CallPhase {
  * a time on one serial queue; the engine's actions go to the audio front, the backend and the
  * screen. The screen's phase is derived from [CallEngine.status] after every event, so it can't
  * drift from what the engine believes.
+ *
+ * [settings] say whether the call is hands-free (T-213, the default) or push-to-talk, and how
+ * turns end. [input], for debug proofs only, makes an audio source to use in place of the
+ * microphone. With [dryRun] (debug proofs only) turns are timed and logged but never sent to the bot.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallRuntime(
@@ -83,8 +92,15 @@ class CallRuntime(
     private val backend: Backend,
     private val bot: CallBot,
     private val onEnded: () -> Unit,
+    voiceEngine: VoiceEngine = VoiceEngine.Default,
+    private val settings: CallSettings = CallSettings(handsFree = true),
+    input: ((clock: () -> Long, endCall: () -> Unit) -> AudioInput)? = null,
+    private val dryRun: Boolean = false,
 ) {
-    private val settings = RadioSettings.of(context)
+    private val radio = RadioSettings.of(context)
+
+    /** The settings the engine has now: [settings] with the cues switch as it stands. Serial queue only. */
+    private var callSettings = settings.copy(cues = radio.cuesEnabled.value)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val serial = Dispatchers.Default.limitedParallelism(1)
@@ -93,7 +109,7 @@ class CallRuntime(
 
     private val engine = CallEngine("c_" + UUID.randomUUID().toString().replace("-", "").take(12))
 
-    private val _state = MutableStateFlow(CallUiState(bot.id, bot.name))
+    private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
     val state: StateFlow<CallUiState> = _state.asStateFlow()
 
     // Touched only on the serial queue.
@@ -102,6 +118,10 @@ class CallRuntime(
     private var streamOpen = false
     private var preparing: CallPhase = CallPhase.Preparing(0)
     private var downloadConsent: CompletableDeferred<Boolean>? = null
+    // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
+    private var gateWanted = false
+
+    private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
     /** Bumped when the speech models arrive, so the cues are prepared again. */
     private val cuesRefresh = MutableStateFlow(0)
@@ -121,8 +141,9 @@ class CallRuntime(
             return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
         }
 
-        override fun onReady() {
-            serially { voiceReady = true }
+        override fun onReady() = serially {
+            voiceReady = true
+            if (gateWanted) openVoiceGate()
             // The models are here now: render any cue that was waiting for them.
             cuesRefresh.update { it + 1 }
         }
@@ -139,22 +160,35 @@ class CallRuntime(
         }
         override fun onInterrupted(reason: String) {
             _state.update { it.copy(problem = reason) }
-            // Shut the gate if it is open; what was heard so far still goes as the turn.
-            post { if (engine.status.talking) CallEvent.TalkReleased(now()) else null }
+            post { interruption(settings.handsFree, engine.status, now()) }
         }
         override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
-    })
+        override fun onSpeechStarted(at: Long) = post { CallEvent.SpeechStarted(at) }
+        override fun onTurnModel(pausedAt: Long, probability: Float) = post {
+            CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
+        }
+        override fun onKeyword(at: Long, keyword: Keyword) = post { CallEvent.KeywordHit(at, keyword) }
+        override fun onCueSounding(sounding: Boolean) = post { CallEvent.CueSounding(now(), sounding) }
+    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput)
 
     fun start() {
-        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, CallSettings(cues = settings.cuesEnabled.value), roster = cueBots().map { CallBot(it.id, it.name) }) }
+        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, callSettings, roster = cueBots().map { CallBot(it.id, it.name) }) }
         scope.launch { voice.prepare() }
         // Cues are prepared at the start, again when the voice or the backend's bot list changes, and
         // when the models arrive; the voice is the one that came with the change, never a stale read.
         scope.launch {
-            combine(settings.cueVoice, settings.bots, cuesRefresh) { cueVoice, _, _ -> cueVoice }.collectLatest { prepareCues(it) }
+            combine(radio.cueVoice, radio.bots, cuesRefresh) { cueVoice, _, _ -> cueVoice }.collectLatest { prepareCues(it) }
         }
-        scope.launch { settings.cuesEnabled.drop(1).collect { on -> post { CallEvent.SettingsChanged(now(), CallSettings(cues = on)) } } }
-        scope.launch { followBot() }
+        scope.launch {
+            radio.cuesEnabled.drop(1).collect { on ->
+                post {
+                    // The whole settings, with only the cues switch changed: hands-free and the rest stay as they were.
+                    callSettings = callSettings.copy(cues = on)
+                    CallEvent.SettingsChanged(now(), callSettings)
+                }
+            }
+        }
+        if (!dryRun) scope.launch { followBot() }
         scope.launch {
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
             while (isActive) {
@@ -164,8 +198,19 @@ class CallRuntime(
         }
     }
 
-    /** The talk control: off if it is on, on if it is off. Decided on the queue, from the engine. */
-    fun talk() = post { if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now()) }
+    /**
+     * The talk control, decided on the queue. Push-to-talk: off if it is on, on if it is off, from
+     * the engine. Hands-free: send the turn now, or, if the microphone isn't running (permission
+     * came after the call started), start it again. After an interruption the engine has shut
+     * the gate, and the press opens it again.
+     */
+    fun talk() = post {
+        when {
+            !settings.handsFree -> if (engine.status.talking) CallEvent.TalkReleased(now()) else CallEvent.TalkPressed(now())
+            voiceReady && gateWanted && !voice.isListening -> null.also { openVoiceGate() }
+            else -> CallEvent.TalkPressed(now())
+        }
+    }
 
     /** Burooj agreed to download the models on a metered network. */
     fun allowDownload() = serially { downloadConsent?.complete(true) }
@@ -174,7 +219,7 @@ class CallRuntime(
 
     /** The bots whose switching cues to have: those last seen on the backend's list, and this call's own. */
     private fun cueBots(): List<CueCatalog.Named> =
-        (settings.knownBots() + CueCatalog.Named(bot.id, bot.name)).distinctBy { it.id }
+        (radio.knownBots() + CueCatalog.Named(bot.id, bot.name)).distinctBy { it.id }
 
     /**
      * Have the cues for [voice] in memory: those already rendered at once, then whatever was
@@ -201,7 +246,7 @@ class CallRuntime(
      */
     fun fireDebugCue(name: String, to: CallBot, receivedNs: Long) {
         scope.launch(serial) {
-            val script = DebugCueEvents.script(name, bot, to, CallSettings(cues = settings.cuesEnabled.value))
+            val script = DebugCueEvents.script(name, bot, to, CallSettings(cues = radio.cuesEnabled.value))
             if (script == null) {
                 Log.w(TAG, "debug_cue event=$name result=unknown_event")
                 return@launch
@@ -244,20 +289,24 @@ class CallRuntime(
         when (action) {
             CallAction.OpenGate -> {
                 _state.update { it.copy(problem = null) }
-                // The front couldn't open (no mic, still flushing, not ready): shut the window again.
-                if (!voice.openGate()) post { CallEvent.TalkReleased(now()) }
-            }
-            CallAction.CloseGate -> voice.closeGate()
-            is CallAction.SendVoiceTurn -> scope.launch {
-                try {
-                    backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    _state.update { it.copy(problem = "Not sent: ${e.message}") }
-                    // The turn ends here as a failure, so the engine says no answer and moves on.
-                    post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
+                gateWanted = true
+                when {
+                    // Hands-free calls open the gate as they start, before the voice is ready.
+                    settings.handsFree && !voiceReady -> Unit
+                    settings.handsFree -> openVoiceGate()
+                    // The front couldn't open (no mic, still flushing, not ready): shut the window again.
+                    !voice.openGate() -> post { CallEvent.TalkReleased(now()) }
                 }
+            }
+            CallAction.CloseGate -> {
+                gateWanted = false
+                voice.closeGate()
+            }
+            is CallAction.SendVoiceTurn -> sendVoiceTurn(action)
+            is CallAction.ScheduleTick -> scope.launch {
+                val wait = action.at - now()
+                if (wait > 0) delay(wait)
+                post { CallEvent.Tick(now()) }
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
             CallAction.StopPlayback -> voice.stopPlayback()
@@ -267,6 +316,33 @@ class CallRuntime(
             is CallAction.EndCall -> finish()
             // Not emitted by any rule yet (see CallAction).
             else -> Log.w(TAG, "no adapter for $action yet")
+        }
+    }
+
+    /** Hands-free: start the microphone. If it can't (no permission yet), the talk control retries. */
+    private fun openVoiceGate() {
+        if (!voice.openGate()) Log.w(TAG, "hands-free: the microphone didn't start")
+    }
+
+    private fun sendVoiceTurn(action: CallAction.SendVoiceTurn) {
+        val at = now()
+        // The end of the turn, for the Feel page's timings (T-214) and T-213's proof.
+        Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length}")
+        voice.turnEnded(at, action.text)
+        if (dryRun) {
+            Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
+            return
+        }
+        scope.launch {
+            try {
+                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(problem = "Not sent: ${e.message}") }
+                // The turn ends here as a failure, so the engine says no answer and moves on.
+                post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
+            }
         }
     }
 
@@ -323,7 +399,17 @@ class CallRuntime(
 
     companion object {
         private const val TAG = "RadioCall"
+        private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
+
+        /**
+         * What an interruption (a phone call, another app's audio, a dead microphone) tells the
+         * engine: the talk control's release, to shut the gate; what was heard so far still goes as
+         * the turn. Push-to-talk only while talking. Hands-free the gate stays open while a reply
+         * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
+         */
+        fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
+            if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
 
         /** The screen's phase for the engine's [status], once the voice and the stream are up. */
         fun phaseOf(status: CallStatus): CallPhase = when {

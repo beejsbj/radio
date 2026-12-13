@@ -1,0 +1,22 @@
+isKeyguardShowing=true
+Starting service: Intent { act=dev.burooj.cockpitradio.action.RUN_BENCHMARK cmp=dev.burooj.cockpitradio/.voice.VoiceBenchmarkService (has extras) }
+Error: Not found; no service started.
+    lastActivityTime=-10s446ms    startUpTime=-1m1s447ms    startElapsedTime=-1m1s447ms
+    procStateMemTracker: best=1 (1=1 1.5x) / pending state=4 highest=1 1.0x
+t+11: Cpus_allowed_list:	0-2 /background 556800 556800 556800 614400 614400 614400 614400 864000 
+t+16: Cpus_allowed_list:	0-2 /background 556800 556800 556800 2803200 2803200 2803200 2803200 864000 
+t+21: Cpus_allowed_list:	0-2 /background 556800 556800 556800 2803200 2803200 2803200 2803200 864000 
+t+26: Cpus_allowed_list:	0-2 /background 2016000 2016000 2016000 614400 614400 614400 614400 864000 
+t+31: Cpus_allowed_list:	0-2 /background 1344000 1344000 1344000 614400 614400 614400 614400 864000 
+t+36: Cpus_allowed_list:	0-2 /background 556800 556800 556800 2803200 2803200 2803200 2803200 864000 
+t+41: Cpus_allowed_list:	0-2 /background 2016000 2016000 2016000 614400 614400 614400 614400 864000 
+t+46: Cpus_allowed_list:	0-2 /background 1228800 1228800 1228800 614400 614400 614400 614400 864000 
+t+51: Cpus_allowed_list:	0-2 /background 2016000 2016000 2016000 614400 614400 614400 614400 864000 
+t+56: Cpus_allowed_list:	0-2 /background 2016000 2016000 1555200 2803200 2803200 2803200 2803200 864000 
+t+61: Cpus_allowed_list:	0-2 /background 2016000 2016000 2016000 614400 614400 614400 614400 864000 
+t+66: Cpus_allowed_list:	0-2 /background 1344000 1344000 672000 2803200 2803200 2803200 2803200 864000 
+t+71: Cpus_allowed_list:	0-2 /background 2016000 2016000 2016000 614400 614400 614400 614400 864000 
+t+76: Cpus_allowed_list:	0-2 /background 2016000 2016000 2016000 2707200 2707200 2707200 2707200 864000 
+cat: files/bench/samples.jsonl: No such file or directory
+
+[exited with code 0]

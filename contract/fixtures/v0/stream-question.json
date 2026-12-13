@@ -1,0 +1,43 @@
+[
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "client_message_id": "c1",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 1,
+    "type": "turn.started",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "choices": [
+        "Afternoon 12-5",
+        "Evening 5-9",
+        "Full day"
+      ],
+      "multi_select": false,
+      "question_id": "q_0000000000000001",
+      "text": "Which shift should I log today?",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 2,
+    "type": "question.asked",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "answer": "Evening 5-9",
+      "outcome": "answered",
+      "question_id": "q_0000000000000001"
+    },
+    "seq": 3,
+    "type": "question.answered",
+    "v": 0
+  }
+]

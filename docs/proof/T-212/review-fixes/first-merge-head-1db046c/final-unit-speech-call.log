@@ -1,0 +1,100 @@
+code head 1db046ca9560b0207c299f3706cdca47212cfa73
+cockpit resources: queued as rj-20261213-153142-55022a (local-small); nothing has started
+cockpit resources: waiting (position 9, 10 s): local slot held by rj-20261213-150544-b56cc0 (koffee-kahwa, started 2026-12-13T15:31:50Z)
+cockpit resources: waiting (position 9, 32 s): 8 older request(s) ahead in FIFO order (oldest rj-20261213-151302-1d3615)
+cockpit resources: waiting (position 8, 52 s): local slot held by rj-20261213-151302-1d3615 (cockpit-radio-t231, started 2026-12-13T15:32:29Z)
+cockpit resources: waiting (position 8, 72 s): local slot held by rj-20261213-151302-1d3615 (cockpit-radio-t231, started 2026-12-13T15:32:38Z)
+cockpit resources: waiting (position 8, 95 s): local slot held by rj-20261213-151302-1d3615 (cockpit-radio-t231, started 2026-12-13T15:32:38Z)
+cockpit resources: waiting (position 8, 118 s): local slot held by rj-20261213-151302-1d3615 (cockpit-radio-t231, started 2026-12-13T15:32:38Z)
+cockpit resources: waiting (position 7, 140 s): 7 older request(s) ahead in FIFO order (oldest rj-20261213-151403-581a33)
+cockpit resources: waiting (position 7, 161 s): local slot held by rj-20261213-151403-581a33 (cockpit-radio-review-pr9, started 2026-12-13T15:34:15Z)
+cockpit resources: waiting (position 7, 179 s): 6 older request(s) ahead in FIFO order (oldest rj-20261213-151505-fd4009)
+cockpit resources: waiting (position 6, 200 s): local slot held by rj-20261213-151505-fd4009 (repo, started 2026-12-13T15:34:51Z)
+cockpit resources: waiting (position 6, 219 s): local slot held by rj-20261213-151505-fd4009 (repo, started 2026-12-13T15:35:02Z)
+cockpit resources: waiting (position 6, 240 s): local slot held by rj-20261213-151505-fd4009 (repo, started 2026-12-13T15:35:02Z)
+cockpit resources: waiting (position 4, 260 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:35:57Z)
+cockpit resources: waiting (position 4, 276 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 294 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 313 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 331 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 349 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 368 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 387 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 405 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 423 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 444 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 463 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 481 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 4, 502 s): local slot held by rj-20261213-151815-81608f (cockpit-radio-review-pr10, started 2026-12-13T15:36:07Z)
+cockpit resources: waiting (position 3, 521 s): 3 older request(s) ahead in FIFO order (oldest rj-20261213-152423-d24add)
+cockpit resources: waiting (position 3, 539 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 558 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 577 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 597 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 616 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 634 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 651 s): local slot held by rj-20261213-152423-d24add (repo, started 2026-12-13T15:40:38Z)
+cockpit resources: waiting (position 3, 668 s): 2 older request(s) ahead in FIFO order (oldest rj-20261213-152744-26d06a)
+cockpit resources: waiting (position 2, 684 s): local slot held by rj-20261213-152744-26d06a (repo, started 2026-12-13T15:43:04Z)
+cockpit resources: waiting (position 2, 699 s): local slot held by rj-20261213-152744-26d06a (repo, started 2026-12-13T15:43:11Z)
+cockpit resources: waiting (position 2, 714 s): local slot held by rj-20261213-152744-26d06a (repo, started 2026-12-13T15:43:11Z)
+cockpit resources: waiting (position 2, 730 s): local slot held by rj-20261213-152744-26d06a (repo, started 2026-12-13T15:43:11Z)
+cockpit resources: waiting (position 2, 747 s): local slot held by rj-20261213-152744-26d06a (repo, started 2026-12-13T15:43:11Z)
+cockpit resources: waiting (position 2, 763 s): local slot held by rj-20261213-152744-26d06a (repo, started 2026-12-13T15:43:11Z)
+cockpit resources: waiting (position 1, 777 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:38Z)
+cockpit resources: waiting (position 1, 789 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: waiting (position 1, 806 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: waiting (position 1, 825 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: waiting (position 1, 842 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: waiting (position 1, 860 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: waiting (position 1, 882 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: waiting (position 1, 898 s): local slot held by rj-20261213-152941-7d3e9b (cockpit-radio-review-pr7, started 2026-12-13T15:44:44Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-153142-55022a.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-153142-55022a
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources UP-TO-DATE
+> Task :speech:packageDebugResources UP-TO-DATE
+> Task :speech:processDebugNavigationResources UP-TO-DATE
+> Task :speech:parseDebugLocalResources UP-TO-DATE
+> Task :speech:generateDebugRFile UP-TO-DATE
+> Task :speech:compileDebugKotlin UP-TO-DATE
+> Task :speech:javaPreCompileDebug UP-TO-DATE
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :speech:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :speech:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :speech:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugJavaRes UP-TO-DATE
+> Task :speech:compressDebugUnitTestJavaRes UP-TO-DATE
+> Task :speech:extractDebugUnitTestJavaRes UP-TO-DATE
+> Task :speech:testDebugUnitTest UP-TO-DATE
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin UP-TO-DATE
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar UP-TO-DATE
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t212-final/app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 47s
+20 actionable tasks: 2 executed, 18 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+cockpit resources: rj-20261213-153142-55022a: completed (exit 0)
+exit 0

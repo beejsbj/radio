@@ -1,6 +1,8 @@
 package dev.burooj.cockpitradio.backend
 
+import dev.burooj.cockpitradio.update.AppBuild
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,6 +31,10 @@ object ContractCodec {
                 color = bot.string("color"),
                 faceUrl = bot.string("face_url"),
                 isDefault = bot.bool("is_default") ?: false,
+                voice = (bot["voice"] as? JsonObject)
+                    ?.mapNotNull { (engine, voice) -> (voice as? JsonPrimitive)?.contentOrNull?.let { engine to it } }
+                    ?.toMap()
+                    .orEmpty(),
             )
         }
     }
@@ -55,6 +61,20 @@ object ContractCodec {
             },
         ).toString()
 
+    /** The body answering an approval card (`POST /bots/{bot}/approvals/{id}`). */
+    fun encodeApprovalAnswer(choice: String): String = JsonObject(mapOf("choice" to JsonPrimitive(choice))).toString()
+
+    /** The body answering a question card (`POST /bots/{bot}/questions/{id}`). */
+    fun encodeQuestionAnswer(answer: String): String = JsonObject(mapOf("answer" to JsonPrimitive(answer))).toString()
+
+    /** The body answering a multi-select question card with several of its choices. */
+    fun encodeQuestionAnswers(answers: List<String>): String =
+        JsonObject(mapOf("answers" to JsonArray(answers.map { JsonPrimitive(it) }))).toString()
+
+    /** The body of `PUT /push`. */
+    fun encodePushRegistration(endpoint: String, p256dh: String, auth: String): String =
+        JsonObject(mapOf("endpoint" to JsonPrimitive(endpoint), "p256dh" to JsonPrimitive(p256dh), "auth" to JsonPrimitive(auth))).toString()
+
     /** One `GET /bots/{bot}/history` page. */
     fun decodeHistory(body: String): HistoryPage {
         val root = json.parseToJsonElement(body).jsonObject
@@ -67,12 +87,34 @@ object ContractCodec {
                 text = m.string("text") ?: "",
                 complete = m.bool("complete") ?: true,
                 createdAt = m.string("created_at") ?: "",
+                // T-232 adds it; a page from before then has none, and its messages are plain text.
+                kind = m.string("kind") ?: TEXT,
             )
         }
         return HistoryPage(
             botId = root.string("bot")!!,
             messages = messages,
             nextBefore = (root["next_before"] as? JsonPrimitive)?.longOrNull,
+        )
+    }
+
+    /** `GET /app/latest` (T-235). */
+    fun decodeBuild(body: String): AppBuild {
+        val root = try {
+            json.parseToJsonElement(body).jsonObject
+        } catch (e: Exception) {
+            throw BackendException.BadAnswer(e)
+        }
+        fun missing(name: String): Nothing =
+            throw BackendException.BadAnswer(IllegalArgumentException("the build is missing \"$name\""))
+        fun number(name: String): Long = (root[name] as? JsonPrimitive)?.longOrNull ?: missing(name)
+        return AppBuild(
+            versionCode = number("version_code"),
+            versionName = root.string("version_name") ?: missing("version_name"),
+            sha = root.string("sha") ?: missing("sha"),
+            sha256 = (root.string("sha256") ?: missing("sha256")).lowercase(),
+            size = number("size"),
+            summary = root.string("summary") ?: "",
         )
     }
 
@@ -97,6 +139,7 @@ object ContractCodec {
         return when (type) {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
+                kind = d.string("kind") ?: TEXT,
             )
             "turn.started" -> ConversationEvent.TurnStarted(
                 seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"), at,
@@ -111,6 +154,32 @@ object ContractCodec {
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
                 seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at,
+            )
+            "tool.started" -> ConversationEvent.ToolStarted(
+                seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,
+            )
+            "tool.completed" -> ConversationEvent.ToolCompleted(seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), at)
+            "approval.requested" -> ConversationEvent.ApprovalRequested(
+                seq, bot, d.string("approval_id") ?: "", d.string("turn_id"), d.string("text") ?: "",
+                d.string("command") ?: "", d.string("description") ?: "",
+                (d["choices"] as? JsonArray).orEmpty().mapNotNull { c ->
+                    val o = c as? JsonObject ?: return@mapNotNull null
+                    val choice = o.string("choice") ?: return@mapNotNull null
+                    CardChoice(choice, o.string("label") ?: choice, o.string("style") ?: "")
+                },
+                at,
+            )
+            "approval.resolved" -> ConversationEvent.ApprovalResolved(
+                seq, bot, d.string("approval_id") ?: "", d.string("choice"), d.string("outcome") ?: "answered", at,
+            )
+            "question.asked" -> ConversationEvent.QuestionAsked(
+                seq, bot, d.string("question_id") ?: "", d.string("turn_id"), d.string("text") ?: "",
+                (d["choices"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                d.bool("multi_select") ?: false, at,
+            )
+            "question.answered" -> ConversationEvent.QuestionAnswered(
+                seq, bot, d.string("question_id") ?: "", d.string("answer"), d.string("outcome") ?: "answered", at,
+                answers = (d["answers"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
             )
             else -> ConversationEvent.Unknown(seq, bot, type, at)
         }

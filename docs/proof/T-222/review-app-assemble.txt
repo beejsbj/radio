@@ -1,0 +1,7 @@
+T-222 review fixes: assembleDebug on ddc7167 (Mac, radio-mac-gradle :app:assembleDebug, its own run), 2026-12-13T16:39:23Z
+UP-TO-DATE: the app's main code is unchanged since 983c6dc, whose assembleDebug ran in full:
+  983c6dc: BUILD SUCCESSFUL in 32s
+  ddc7167: [radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-f06eadba-15d37a221a343ac3: :app:assembleDebug
+  ddc7167: > Task :app:assembleDebug UP-TO-DATE
+  ddc7167: BUILD SUCCESSFUL in 7s
+The APK is signed with the Mac's debug key, so it isn't for the phone.

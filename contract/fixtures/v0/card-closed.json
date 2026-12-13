@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "card_closed",
+    "message": "That approval was already answered, or it has expired."
+  }
+}

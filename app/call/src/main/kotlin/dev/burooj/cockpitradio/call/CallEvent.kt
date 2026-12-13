@@ -23,7 +23,9 @@ sealed interface CallEvent {
         val roster: List<CallBot> = emptyList(),
     ) : CallEvent
 
-    /** Burooj tapped the talk control on (pressed) or off (released). */
+    /** Burooj tapped the talk control on (pressed) or off (released). The runtime also reports an
+     *  interruption (a phone call, another app's audio, a dead microphone) as a release. In a
+     *  hands-free call only an interruption releases it, and a press then starts listening again. */
     data class TalkPressed(override val at: Long) : CallEvent
     data class TalkReleased(override val at: Long) : CallEvent
 
@@ -43,9 +45,27 @@ sealed interface CallEvent {
         val ownVoice: OwnVoice = OwnVoice.Unchecked,
     ) : CallEvent
 
-    /** The audio front's sign that Burooj's turn is over: the talk control was released and the
-     *  last segment is transcribed (T-211), or Smart Turn heard the end (T-213). */
+    /** Push-to-talk: the talk control was released and the last segment is transcribed (T-211).
+     *  Hands-free calls end turns by the engine's own rules instead (T-213). */
     data class EndOfTurn(override val at: Long) : CallEvent
+
+    /**
+     * Hands-free (T-213): the voice activity detector heard speech begin. The stretch it starts
+     * ends with a [SpeechSegment], whose `endedAt` is where the pause after it began.
+     */
+    data class SpeechStarted(override val at: Long) : CallEvent
+
+    /**
+     * Hands-free (T-213): the turn model's verdict (Smart Turn v3) on the turn so far, judged from
+     * how the speech sounds, for the pause that began at [pausedAt]. [complete] says Burooj
+     * sounds finished; [probability] is the model's own score, kept for timings.
+     */
+    data class TurnModelVerdict(
+        override val at: Long,
+        val pausedAt: Long,
+        val complete: Boolean,
+        val probability: Float = if (complete) 1f else 0f,
+    ) : CallEvent
 
     /** A wake phrase or command phrase was heard (T-213, T-220). */
     data class KeywordHit(override val at: Long, val keyword: Keyword) : CallEvent
@@ -68,10 +88,19 @@ sealed interface CallEvent {
     /** Live mode became available or ran out of credit (T-225). */
     data class Credit(override val at: Long, val liveAvailable: Boolean) : CallEvent
 
+    /**
+     * A cue started to sound ([sounding]) or stopped (T-219): the runtime reports it from the cue
+     * player, once for each, including a cue that was cut short. The microphone is open while it
+     * plays, so the engine treats it as it treats a reply: speech that starts then, and command
+     * phrases heard then, are the phone's own voice coming back, not Burooj's.
+     */
+    data class CueSounding(override val at: Long, val sounding: Boolean) : CallEvent
+
     /** Burooj changed a Feel setting during the call (T-214). */
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent
 
-    /** Time passed with nothing else happening, so timed rules (the idle end) can fire. */
+    /** Time passed with nothing else happening, so timed rules (the idle end, the end of a
+     *  pause) can fire. The engine asks for one with [CallAction.ScheduleTick]. */
     data class Tick(override val at: Long) : CallEvent
 }
 
@@ -125,7 +154,26 @@ sealed interface RunEvent {
 sealed interface LiveVoiceEvent
 
 /**
- * The Feel settings a call runs with (T-214 grows this). [cues] is the cues switch: off, the
- * engine emits no [CallAction.PlayCue].
+ * The Feel settings a call runs with. T-213 adds how turns end; the Feel page (T-214) exposes them.
+ *
+ * - [cues] (T-219): the cues switch. Off, the engine emits no [CallAction.PlayCue].
+ * - [handsFree]: the gate opens when the call starts and the engine decides when each turn ends.
+ *   Off, the call is push-to-talk (T-211).
+ * - [endOfTurn]: how a hands-free turn ends. [EndOfTurnMethod.TurnModel] listens to how the
+ *   speech sounds (Smart Turn v3); [EndOfTurnMethod.Pause] is the fallback, a fixed pause of
+ *   [pauseMs] (the pause slider).
+ * - [turnModelMaxPauseMs]: with the turn model, the longest pause it may keep a turn open for by
+ *   saying the speech sounds unfinished. Past it the turn ends anyway, so a wrong "unfinished"
+ *   never leaves Burooj waiting.
+ * - [holdOnMaxMs]: after "hold on", the longest silence the turn stays open through.
  */
-data class CallSettings(val cues: Boolean = true)
+data class CallSettings(
+    val cues: Boolean = true,
+    val handsFree: Boolean = false,
+    val endOfTurn: EndOfTurnMethod = EndOfTurnMethod.TurnModel,
+    val pauseMs: Long = 1_200,
+    val turnModelMaxPauseMs: Long = 3_000,
+    val holdOnMaxMs: Long = 30_000,
+)
+
+enum class EndOfTurnMethod { TurnModel, Pause }

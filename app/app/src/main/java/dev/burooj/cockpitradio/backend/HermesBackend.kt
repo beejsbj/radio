@@ -1,8 +1,12 @@
 package dev.burooj.cockpitradio.backend
 
+import dev.burooj.cockpitradio.update.AppBuild
+import dev.burooj.cockpitradio.update.UpdateSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
@@ -15,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -31,7 +36,7 @@ class HermesBackend(
     private val deviceKey: () -> String?,
     client: OkHttpClient = OkHttpClient(),
     private val log: (String) -> Unit = {},
-) : Backend {
+) : Backend, UpdateSource {
     private val http = client.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -55,6 +60,24 @@ class HermesBackend(
             exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
         }
 
+    override suspend fun answerApproval(botId: String, approvalId: String, choice: String) =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeApprovalAnswer(choice).toRequestBody(JSON)
+            exchange(request("bots", botId, "approvals", approvalId).post(body).build(), botId) { }
+        }
+
+    override suspend fun answerQuestion(botId: String, questionId: String, answer: String) =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeQuestionAnswer(answer).toRequestBody(JSON)
+            exchange(request("bots", botId, "questions", questionId).post(body).build(), botId) { }
+        }
+
+    override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>) =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeQuestionAnswers(answers).toRequestBody(JSON)
+            exchange(request("bots", botId, "questions", questionId).post(body).build(), botId) { }
+        }
+
     override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage =
         withContext(Dispatchers.IO) {
             val url = url("bots", botId, "history").newBuilder()
@@ -63,6 +86,87 @@ class HermesBackend(
                 .build()
             exchange(request(url).get().build(), botId) { ContractCodec.decodeHistory(it) }
         }
+
+    /** The newest published Radio build; null when the plugin has none (404 `no_app_build`). */
+    override suspend fun latestBuild(): AppBuild? = withContext(Dispatchers.IO) {
+        try {
+            exchange(request("app", "latest").get().build(), botId = null) { ContractCodec.decodeBuild(it) }
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) null else throw e
+        }
+    }
+
+    override suspend fun downloadApk(build: AppBuild, into: File, onProgress: (Long) -> Unit): Unit =
+        withContext(Dispatchers.IO) {
+            val call = http.newCall(request("app", "apk").get().build())
+            coroutineScope {
+                // A blocking read doesn't see a coroutine's cancellation, and a server that keeps sending would
+                // keep it going for the whole transfer. This watcher is cancelled with the download, and cuts the
+                // connection when it is: the read then fails at once and the loop below ends.
+                val watcher = launch {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        call.cancel()
+                    }
+                }
+                try {
+                    checked(call, botId = null).use { response ->
+                        val source = response.body.source()
+                        val buffer = ByteArray(1 shl 16)
+                        var total = 0L
+                        // Past the published size is already wrong, so stop one byte over rather than let a
+                        // misbehaving server fill the phone; the caller sees the size is wrong and says so.
+                        val limit = build.size + 1
+                        // A failed read is the network (BackendException); a failed write is the phone's
+                        // storage, and surfaces as the IOException it is, for the caller to say so.
+                        into.outputStream().use { out ->
+                            while (total < limit) {
+                                ensureActive()
+                                val n = try {
+                                    source.read(buffer, 0, minOf(buffer.size.toLong(), limit - total).toInt())
+                                } catch (e: IOException) {
+                                    // Cancelling the call to stop the download fails its read; that is not an error.
+                                    ensureActive()
+                                    throw BackendException.Unreachable(e)
+                                }
+                                if (n < 0) break
+                                out.write(buffer, 0, n)
+                                total += n
+                                onProgress(total)
+                            }
+                        }
+                    }
+                } finally {
+                    watcher.cancel()
+                }
+            }
+        }
+
+    override suspend fun registerPush(endpoint: String, p256dh: String, auth: String) = withContext(Dispatchers.IO) {
+        val body = ContractCodec.encodePushRegistration(endpoint, p256dh, auth).toRequestBody(JSON)
+        exchange(request("push").put(body).build(), botId = null) { }
+    }
+
+    override suspend fun unregisterPush() = withContext(Dispatchers.IO) {
+        exchange(request("push").delete().build(), botId = null) { }
+    }
+
+    override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val response = try {
+            checked(http.newCall(request("bots", botId, "face").get().build()), botId)
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) return@withContext null // this bot has no face
+            throw e
+        }
+        response.use {
+            try {
+                it.body.bytes()
+            } catch (e: IOException) {
+                throw BackendException.Unreachable(e)
+            }
+        }
+    }
 
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
@@ -189,6 +293,9 @@ class HermesBackend(
             response.code == 401 -> BackendException.Unauthorized()
             code == "unknown_bot" -> BackendException.UnknownBot(botId ?: "?")
             code == "bot_not_routed" -> BackendException.NotRouted(botId ?: "?")
+            code == "not_permitted" -> BackendException.NotPermitted(
+                ContractCodec.errorMessage(body) ?: "Hermes Agent doesn't take this answer from Radio.",
+            )
             else -> BackendException.Http(
                 response.code,
                 ContractCodec.errorMessage(body) ?: "The backend answered ${response.code} ${code ?: ""}".trim(),

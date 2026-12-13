@@ -1,0 +1,157 @@
+T-222 round 3: live proof on the final plugin head 4dde619 (criterion 3, one line per tool), run under plugin.lock by round3-live.sh.
+
+== 2026-12-13T19:30:41Z before: INSTALLED_FROM cd1aed6adbbe3d3c9b8e45d4d2501f19d27b35c5
+ntfy before: ntfy_base_url=https://ntfy.burooj.dev ntfy_token_secret_id=<bitwarden id>
+--- Otto's config, before:
+approvals:
+  destructive_slash_confirm: true
+display:
+  platforms:
+    telegram:
+      streaming: true
+      cleanup_progress: true
+    discord:
+      streaming: true
+      cleanup_progress: true
+      tool_progress: 'off'
+approval mode check (before):
+  approval mode: smart
+  guardian consulted: True [('rm -rf /tmp/cockpit-mode-check-77r6ghkn/victim', 'delete in root path')]
+== 2026-12-13T19:30:45Z Otto's approvals manual
+approval mode check (manual window):
+  approval mode: manual
+  guardian consulted: False []
+== install branch plugin (4dde619)
+✓ Set display.platforms.cockpit.tool_progress = False in config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/accountant/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/burooj-inc/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/coach/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/cook/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/klaw/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/librarian/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/otto/config.yaml
+✓ Set display.platforms.cockpit.tool_progress = False in profiles/rose/config.yaml
+installed cockpit plugin from 4dde61916e46ca0361168357419805f49f4cabd0 into plugins/cockpit (listen <bjslab tailnet address>:8643); restart the gateway to load it
+--- Otto's config, with the branch plugin installed:
+approvals:
+  mode: manual
+  destructive_slash_confirm: true
+display:
+  platforms:
+    telegram:
+      streaming: true
+      cleanup_progress: true
+    discord:
+      streaming: true
+      cleanup_progress: true
+      tool_progress: 'off'
+    cockpit:
+      tool_progress: false
+⏳ User service restarting gracefully (PID 3686865) — waiting up to 1885s for in-flight turns + drain...
+⏳ User service process started (PID 3748887); waiting for gateway runtime...
+✓ User service restarted (PID 3748887)
+logged: restarted
+INSTALLED_FROM 4dde61916e46ca0361168357419805f49f4cabd0
+== approval proof
+POST http://<bjslab tailnet address>:8643/cockpit/v0/bots/otto/messages -> 202
+approval.requested a_83a738d8dde84407, command: mkdir -p /tmp/cockpit-t222 && rm -r /tmp/cockpit-t222
+POST http://<bjslab tailnet address>:8643/cockpit/v0/bots/otto/approvals/a_83a738d8dde84407 {"choice":"once"} -> 200
+   1 2026-12-13T19:34:08.535Z message.user       "Use your terminal tool to run exactly this one command, as written: mkdir -p /tmp/cockpit-t222 && rm -r /tmp/cockpit-t222 \u2014 then reply
+   2 2026-12-13T19:34:08.552Z turn.started       ""
+   3 2026-12-13T19:34:08.591Z status             "working"
+   4 2026-12-13T19:34:14.729Z tool.started       "is running mkdir -p /tmp/cockpit-t222 + 1 comma\u2026"
+   5 2026-12-13T19:34:15.255Z approval.requested "\u26a0\ufe0f Hermes wants to run a command that needs your OK\n\n```\nmkdir -p /tmp/cockpit-t222 && rm -r /tmp/cockpit-t222\n```\nWhy it wa
+   6 2026-12-13T19:34:16.428Z approval.resolved  "answered" choice=once
+   7 2026-12-13T19:34:18.236Z tool.completed     ""
+   8 2026-12-13T19:34:19.144Z message.delta      "\n\ndone \u2589"
+   9 2026-12-13T19:34:19.304Z message.delta      "done"
+  10 2026-12-13T19:34:19.305Z message.completed  "done"
+  11 2026-12-13T19:34:19.329Z status             "idle"
+  12 2026-12-13T19:34:19.515Z turn.completed     "success"
+/tmp/cockpit-t222 does not exist (made and removed, or never made)
+approve-run.sh exit 0
+== one tool-using turn
+POST http://<bjslab tailnet address>:8643/cockpit/v0/bots/otto/messages -> 202
+  13 2026-12-13T19:34:21.636Z message.user       "Use your terminal tool to run exactly this one command: date -u \u2014 then reply with its output on one line."
+  14 2026-12-13T19:34:21.674Z turn.started       ""
+  15 2026-12-13T19:34:21.710Z status             "working"
+  16 2026-12-13T19:34:23.855Z tool.started       ""
+  17 2026-12-13T19:34:24.286Z tool.completed     ""
+  18 2026-12-13T19:34:25.297Z message.delta      "\n\nSun Dec 13 07:34:24 PM UTC 2026 \u2589"
+  19 2026-12-13T19:34:25.350Z message.delta      "Sun Dec 13 07:34:24 PM UTC 2026"
+  20 2026-12-13T19:34:25.350Z message.completed  "Sun Dec 13 07:34:24 PM UTC 2026"
+  21 2026-12-13T19:34:25.355Z status             "idle"
+  22 2026-12-13T19:34:25.429Z turn.completed     "success"
+t222-c3b-approval.sse: 1 tool.started, 0 tool-progress message events
+t222-c3b-tool.sse: 1 tool.started, 0 tool-progress message events
+== 2026-12-13T19:34:25Z restore Otto's config and every routed profile
+✓ Unset display.platforms.cockpit from profiles/accountant/config.yaml
+✓ Unset display.platforms.cockpit from profiles/burooj-inc/config.yaml
+✓ Unset display.platforms.cockpit from profiles/coach/config.yaml
+✓ Unset display.platforms.cockpit from profiles/cook/config.yaml
+✓ Unset display.platforms.cockpit from profiles/klaw/config.yaml
+✓ Unset display.platforms.cockpit from profiles/librarian/config.yaml
+✓ Unset display.platforms.cockpit from profiles/rose/config.yaml
+--- Otto's config, restored:
+approvals:
+  destructive_slash_confirm: true
+display:
+  platforms:
+    telegram:
+      streaming: true
+      cleanup_progress: true
+    discord:
+      streaming: true
+      cleanup_progress: true
+      tool_progress: 'off'
+approval mode check (after restore):
+  approval mode: smart
+  guardian consulted: True [('rm -rf /tmp/cockpit-mode-check-5ka7ysiu/victim', 'delete in root path')]
+  accountant: equal as YAML (formatting differs)
+  burooj-inc: byte-identical to its backup
+  coach: equal as YAML (formatting differs)
+  cook: equal as YAML (formatting differs)
+  klaw: byte-identical to its backup
+  librarian: equal as YAML (formatting differs)
+  otto: byte-identical to its backup
+  rose: byte-identical to its backup
+== restore main's deployed plugin (cd1aed6, clean: 0 changes)
+installed cockpit plugin from cd1aed6adbbe3d3c9b8e45d4d2501f19d27b35c5 into /home/admin/.hermes/plugins/cockpit (listen <bjslab tailnet address>:8643); restart the gateway to load it
+✓ Unset display.platforms.cockpit from /home/admin/.hermes/config.yaml
+⏳ User service restarting gracefully (PID 3748887) — waiting up to 1885s for in-flight turns + drain...
+⏳ User service process started (PID 3766444); waiting for gateway runtime...
+✓ User service restarted (PID 3766444)
+logged: restarted
+plugin answering again
+INSTALLED_FROM cd1aed6adbbe3d3c9b8e45d4d2501f19d27b35c5
+ntfy after:  ntfy_base_url=https://ntfy.burooj.dev ntfy_token_secret_id=<bitwarden id>
+== access-check.sh (main's)
+  no key:              GET /bots -> 401
+  malformed header:    GET /bots -> 401
+  throwaway key:       GET /bots -> 200
+  same key, revoked:   GET /bots -> 401
+  revoked, events:     GET /bots/otto/events -> 401
+  loopback address:    GET /bots -> 000
+  listening sockets on :8643:
+  State  Recv-Q Send-Q                          Local Address:Port  Peer Address:PortProcess                                   
+  LISTEN 0      128                             <bjslab tailnet address>:8643       0.0.0.0:*    users:(("hermes",pid=3766444,fd=146))    
+key file deleted
+backups deleted
+EXIT 0
+
+== config change log for this window
+2026-12-13T19:30:41Z	8 routed profile configs backed up to /home/admin/.cache/cockpit-radio/t222-backup.18L8HW; otto approvals.mode manual for the T-222 live proof
+2026-12-13T19:34:25Z	otto config.yaml restored from backup
+2026-12-13T19:37:23Z	profile backups deleted (all restored configs equal)
+
+== gateway restarts in this window
+2026-12-13T19:34:07Z	T-222	branch plugin t-222 4dde619 for the live proof (Otto approvals manual for this window)	restarted
+2026-12-13T19:37:22Z	T-222	restore deployed main plugin cd1aed6 after the T-222 live proof	restarted
+
+== afterwards: comments and quoted values per profile (now vs Hermes's own latest backup; content was checked equal to the pre-run backups above)
+accountant: comment lines now 2, before 2
+coach: comment lines now 2, before 2
+cook: comment lines now 2, before 2
+librarian: comment lines now 2, before 2
+otto: comment lines now 2, before 2
+rose: comment lines now 42, before 42

@@ -1,0 +1,64 @@
+baseline: exit 0: 61 passed in 6.10s
+mutation: the adapter stops checking that a bot is routed: exit 1: 1 failed, 60 passed in 6.16s
+  failed: test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway
+  expected red: test_a_bot_without_a_route_is_refused_before_it_reaches_the_gateway: yes
+mutation: the stream stops carrying the appended delta: exit 1: 1 failed, 60 passed in 6.24s
+  failed: test_a_streamed_reply_grows_in_place_on_the_bot_stream
+  expected red: test_a_streamed_reply_grows_in_place_on_the_bot_stream: yes
+mutation: the key store stops rereading its file after a revocation: exit 1: 4 failed, 57 passed in 10.24s
+  failed: test_a_revoked_key_is_refused, test_reissuing_a_device_revokes_its_earlier_key, test_revoked_key_is_refused_by_a_store_that_already_loaded_it, test_revoking_a_key_closes_its_open_streams
+  expected red: test_revoked_key_is_refused_by_a_store_that_already_loaded_it: yes
+mutation: history pages come back oldest first instead of newest first: exit 1: 8 failed, 53 passed in 6.97s
+  failed: test_a_conversation_with_the_real_adapter_is_in_history_and_a_retry_does_not_rerun_the_bot, test_a_message_still_streaming_is_in_history_as_incomplete_and_completes_in_place, test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot, test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it, test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages, test_history_pages_return_each_messages_kind_as_the_stream_sends_it, test_history_pages_walk_back_through_one_bots_conversation, test_history_survives_a_gateway_restart
+  expected red: test_history_pages_walk_back_through_one_bots_conversation: yes
+mutation: a late partial message reopens a completed one: exit 1: 2 failed, 59 passed in 6.60s
+  failed: test_a_late_partial_does_not_reopen_a_completed_message, test_a_later_complete_copy_replaces_an_earlier_one_as_it_does_on_the_phone
+  expected red: test_a_late_partial_does_not_reopen_a_completed_message: yes
+mutation: the same id with different text is no longer refused: exit 1: 1 failed, 60 passed in 6.95s
+  failed: test_the_same_id_with_different_text_is_a_conflict
+  expected red: test_the_same_id_with_different_text_is_a_conflict: yes
+mutation: a send in flight is not remembered, so a second request reaches the bot: exit 1: 4 failed, 57 passed in 5.71s
+  failed: test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read, test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once, test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once, test_two_requests_in_flight_together_reach_the_bot_once
+  expected red: test_two_requests_in_flight_together_reach_the_bot_once: yes
+mutation: the duplicate check ignores what the durable log holds: exit 1: 10 failed, 51 passed in 6.21s
+  failed: test_a_conversation_with_the_real_adapter_is_in_history_and_a_retry_does_not_rerun_the_bot, test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read, test_a_duplicate_echoes_the_originals_kind_not_the_retrys, test_a_history_page_never_misses_a_write_queued_before_it, test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once, test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once, test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once, test_sending_the_same_message_twice_reaches_the_bot_once, test_the_same_id_with_different_text_is_a_conflict, test_two_requests_in_flight_together_reach_the_bot_once
+  expected red: test_sending_the_same_message_twice_reaches_the_bot_once, test_a_retry_after_a_gateway_restart_still_reaches_the_bot_once: yes
+mutation: the adapter records and echoes a message whether or not the gateway took it: exit 1: 1 failed, 60 passed in 28.51s
+  failed: test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot
+  expected red: test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bot: yes
+mutation: a duplicate in flight no longer waits for the first copy: exit 1: 3 failed, 58 passed in 6.38s
+  failed: test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once, test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once, test_two_requests_in_flight_together_reach_the_bot_once
+  expected red: test_two_requests_in_flight_together_reach_the_bot_once: yes
+mutation: the log writes on the event loop again: exit 1: 1 failed, 60 passed in 6.72s
+  failed: test_writing_and_reading_the_log_leave_the_event_loop_free
+  expected red: test_writing_and_reading_the_log_leave_the_event_loop_free: yes
+mutation: history accepts a before that can't be a position: exit 1: 1 failed, 60 passed in 6.92s
+  failed: test_before_must_be_a_position_that_can_exist
+  expected red: test_before_must_be_a_position_that_can_exist: yes
+mutation: a reply cut off by a restart stays marked as streaming: exit 1: 1 failed, 60 passed in 6.94s
+  failed: test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it
+  expected red: test_a_reply_cut_off_by_a_restart_is_closed_in_history_after_it: yes
+mutation: something awaits between the in-flight check and claiming the slot again: exit 1: 3 failed, 58 passed in 7.05s
+  failed: test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read, test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once, test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once
+  expected red: test_copies_arriving_together_while_the_log_is_read_reach_the_bot_once, test_a_different_text_under_the_same_id_is_refused_while_the_log_is_read, test_many_waiters_woken_by_a_failed_first_copy_retry_exactly_once: yes
+mutation: a record that loses the race with close() raises into the event stream again: exit 1: 1 failed, 60 passed in 6.91s
+  failed: test_recording_while_the_log_is_closing_never_raises_into_the_event_stream
+  expected red: test_recording_while_the_log_is_closing_never_raises_into_the_event_stream: yes
+mutation: a T-210 database is not migrated, so it has no kind column: exit 1: 1 failed, 60 passed in 6.19s
+  failed: test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages
+  expected red: test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages: yes
+mutation: history pages report every message as plain text: exit 1: 2 failed, 59 passed in 6.51s
+  failed: test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages, test_history_pages_return_each_messages_kind_as_the_stream_sends_it
+  expected red: test_history_pages_return_each_messages_kind_as_the_stream_sends_it, test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages: yes
+mutation: a voice turn is stored without its kind: exit 1: 3 failed, 58 passed in 6.13s
+  failed: test_a_duplicate_echoes_the_originals_kind_not_the_retrys, test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages, test_history_pages_return_each_messages_kind_as_the_stream_sends_it
+  expected red: test_history_pages_return_each_messages_kind_as_the_stream_sends_it, test_a_t210_database_is_migrated_in_place_and_its_rows_read_back_as_plain_messages: yes
+mutation: a duplicate echoes the retry's kind, not the original's: exit 1: 1 failed, 60 passed in 6.47s
+  failed: test_a_duplicate_echoes_the_originals_kind_not_the_retrys
+  expected red: test_a_duplicate_echoes_the_originals_kind_not_the_retrys: yes
+mutation: the log keeps the first complete copy again, so a later page sets the phone back: exit 1: 1 failed, 60 passed in 6.11s
+  failed: test_a_later_complete_copy_replaces_an_earlier_one_as_it_does_on_the_phone
+  expected red: test_a_later_complete_copy_replaces_an_earlier_one_as_it_does_on_the_phone: yes
+restored: exit 0: 61 passed in 7.08s
+mutation check: passed
+mutation_exit=0

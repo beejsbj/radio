@@ -1,0 +1,35 @@
+cockpit resources: queued as rj-20261213-103150-f07904 (local-small); nothing has started
+cockpit resources: waiting (position 3, 3 s): local slot held by rj-20261213-102919-8f355d (cockpit-radio-review-pr5, started 2026-12-13T10:30:34Z)
+cockpit resources: waiting (position 3, 22 s): local slot held by rj-20261213-102919-8f355d (cockpit-radio-review-pr5, started 2026-12-13T10:30:34Z)
+cockpit resources: waiting (position 3, 37 s): local slot held by rj-20261213-102919-8f355d (cockpit-radio-review-pr5, started 2026-12-13T10:30:34Z)
+cockpit resources: waiting (position 2, 49 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:37Z)
+cockpit resources: waiting (position 2, 56 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:39Z)
+cockpit resources: waiting (position 2, 74 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:39Z)
+cockpit resources: waiting (position 2, 92 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:39Z)
+cockpit resources: waiting (position 2, 110 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:39Z)
+cockpit resources: waiting (position 2, 128 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:39Z)
+cockpit resources: waiting (position 2, 143 s): local slot held by rj-20261213-103035-9ce217 (cockpit-radio-rereview-pr3, started 2026-12-13T10:32:39Z)
+cockpit resources: waiting (position 1, 158 s): local slot held by rj-20261213-103053-4307db (cockpit-radio-review-pr4, started 2026-12-13T10:34:24Z)
+cockpit resources: waiting (position 1, 165 s): local slot held by rj-20261213-103053-4307db (cockpit-radio-review-pr4, started 2026-12-13T10:34:27Z)
+cockpit resources: waiting (position 1, 183 s): local slot held by rj-20261213-103053-4307db (cockpit-radio-review-pr4, started 2026-12-13T10:34:27Z)
+cockpit resources: waiting (position 1, 200 s): local slot held by rj-20261213-103053-4307db (cockpit-radio-review-pr4, started 2026-12-13T10:34:27Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-103150-f07904.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-103150-f07904
+
+==================================== ERRORS ====================================
+________________ ERROR collecting cockpit/tests/test_voices.py _________________
+ImportError while importing test module '/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-212/repo/plugin/cockpit/tests/test_voices.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/home/admin/.local/share/uv/python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+cockpit/tests/test_voices.py:9: in <module>
+    from cockpit import contract, voices
+E   ImportError: cannot import name 'voices' from 'cockpit' (/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-T-212/repo/plugin/cockpit/__init__.py)
+=========================== short test summary info ============================
+ERROR cockpit/tests/test_voices.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.70s
+cockpit resources: rj-20261213-103150-f07904: command-failed (exit 2): command exit 2
+
+[exited with code 0]

@@ -6,12 +6,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -23,6 +27,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,15 +39,53 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
+import dev.burooj.cockpitradio.update.UpdateState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BotListScreen(model: RadioViewModel, hasKey: Boolean, onOpen: (String) -> Unit, onFeel: () -> Unit = {}) {
+fun BotListScreen(
+    model: RadioViewModel,
+    hasKey: Boolean,
+    onOpen: (String) -> Unit,
+    updateState: UpdateState = UpdateState.Idle,
+    updates: UpdateActions? = null,
+    showSetupHint: Boolean = false,
+    onSetup: () -> Unit = {},
+    onFeel: () -> Unit = {},
+) {
     val state by model.bots.collectAsStateWithLifecycle()
+    var menuOpen by remember { mutableStateOf(false) }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Radio") }, actions = { TextButton(onClick = onFeel) { Text("Feel") } })
+        TopAppBar(
+            title = { Text("Radio") },
+            actions = {
+                TextButton(onClick = onFeel) { Text("Feel") }
+                TextButton(onClick = onSetup) { Text("Notifications") }
+                if (updates != null) {
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Check for updates") },
+                                onClick = {
+                                    menuOpen = false
+                                    updates.onCheck()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Radio ${updates.installedVersion}", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                enabled = false,
+                                onClick = {},
+                            )
+                        }
+                    }
+                }
+            },
+        )
     }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (updates != null) UpdateBanner(updateState, updates)
+        Box(Modifier.fillMaxWidth().weight(1f)) {
             when (val s = state) {
                 BotsState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is BotsState.Failed -> Problem(
@@ -48,12 +93,23 @@ fun BotListScreen(model: RadioViewModel, hasKey: Boolean, onOpen: (String) -> Un
                     onRetry = model::refreshBots,
                 )
                 is BotsState.Loaded -> LazyColumn(Modifier.fillMaxSize()) {
+                    if (showSetupHint) {
+                        item(key = "setup-hint") {
+                            ListItem(
+                                modifier = Modifier.clickable(onClick = onSetup),
+                                headlineContent = { Text("Get replies when Radio is closed") },
+                                supportingContent = { Text("Set up notifications and the battery settings that keep them coming.") },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
                     items(s.bots, key = { it.id }) { bot ->
                         BotRow(bot, onClick = { onOpen(bot.id) })
                         HorizontalDivider()
                     }
                 }
             }
+        }
         }
     }
 }
@@ -73,17 +129,6 @@ private fun BotRow(bot: Bot, onClick: () -> Unit) {
         },
     ) {
         Text(bot.name)
-    }
-}
-
-@Composable
-fun BotFace(bot: Bot, size: Int = 40) {
-    val color = parseBotColor(bot.color) ?: MaterialTheme.colorScheme.secondaryContainer
-    Box(
-        Modifier.size(size.dp).clip(CircleShape).background(color),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(bot.name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
     }
 }
 

@@ -13,6 +13,10 @@ from pathlib import Path
 _TEST_HOME = Path(tempfile.mkdtemp(prefix="cockpit-test-hermes-home-"))
 os.environ["HERMES_HOME"] = str(_TEST_HOME)
 os.environ.pop("HERMES_PROFILE", None)
+# Importing gateway.run runs Hermes Agent's launch check (hermes_bootstrap), which may sync or relaunch
+# the install under its managed interpreter, where pytest and aiohttp are missing: the run then dies
+# without a word. Tests must change nothing and never relaunch.
+os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
 
 PLUGIN_PARENT = Path(__file__).resolve().parents[2]  # .../plugin
 REPO_ROOT = PLUGIN_PARENT.parent

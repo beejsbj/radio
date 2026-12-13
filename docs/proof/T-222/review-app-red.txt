@@ -1,0 +1,103 @@
+T-222 review fixes: app red run (Mac, radio-mac-gradle), 2026-12-13T16:35:44Z
+Tests: the final tests (as in 983c6dc plus the parser-size change committed with this file).
+Main code: the branch before the fixes (632bb2e's app code) plus a no-behaviour API skeleton so the
+tests compile: CardState.Refused, Card.multiSelect/answers, store.answerChoices and markAnswerRefused
+as no-ops, Backend.answerQuestionChoices, ConversationContent(onAnswerChoices) ignored,
+LocalMarkdownDispatcher declared but unused. FakeBackend (test double) already followed the plugin's rules.
+
+Run 1: --tests MarkdownParserTest ConversationReviewTest ConversationItemsTest ConversationStoreTest
+66 tests completed, 14 failed
+BUILD FAILED in 1m 22s
+== ConversationItemsTest: 15 tests, 3 failed, 0 errors, 0 skipped, 0.519 s
+  FAIL a multi-select question takes several choices and sends them as one answer through the outbox (0.375 s) java.lang.AssertionError
+  pass cards and tool lines keep their place among the messages after a restart of the app (0.012 s) 
+  pass a card that expired before the tap arrived says so instead of retrying for ever (0.013 s) 
+  FAIL a tap Hermes Agent refuses says so, and the card waits for an answer given elsewhere (0.016 s) java.lang.AssertionError: refused, not closed or expired: the run is still waiting expected:<Refused> but was:<Closed>
+  pass a card belongs to its bot - a tap from another bot's conversation changes nothing (0.007 s) 
+  FAIL a card answered elsewhere while a tap is on its way doesn't claim the tap (0.007 s) java.lang.AssertionError: the tap never landed, so the card doesn't say it was the answer expected null, but was:<once>
+  pass a second tap on a card already answered sends nothing (0.016 s) 
+  pass a turn that ends closes a tool line the bot never finished (0.008 s) 
+  pass a tap on the card sends the approval through the outbox, once, even across lost signal (0.015 s) 
+  pass an approval that expires closes its card (0.008 s) 
+  pass a voice turn is kept as one, from the stream or a history page (0.006 s) 
+  pass an approval request becomes a card offering the bot's choices (0.007 s) 
+  pass kind comes through the codec on the stream and on history pages, and a missing kind is text (0.007 s) 
+  pass a question becomes a card with its choices unanswered (0.009 s) 
+  pass tool start and finish become one working line naming what the tool does (0.01 s) 
+== ConversationStoreTest: 29 tests, 0 failed, 0 errors, 0 skipped, 0.413 s
+  pass after a backend restart with nothing to replay, the stream still shows as connected (0.012 s) 
+  pass an event older than the stream cursor is not applied again, so it cannot resurrect a deleted message (0.006 s) 
+  pass live deltas and a later history page merge without duplicates (0.016 s) 
+  pass catching up after an absence longer than any page limit leaves no hole (0.039 s) 
+  pass a backend restart ends the reply in progress and says it was cut off (0.025 s) 
+  pass the database carries a schema version for the first migration to start from (0.007 s) 
+  pass opening an upgraded database again changes nothing (0.014 s) 
+  pass a reconnect resumes from the last event seen, not from the start (0.01 s) 
+  pass the bot list is kept on the phone, so the first screen opens offline too (0.007 s) 
+  pass a queued message survives the app being closed and is delivered after the next start (0.009 s) 
+  pass a message sent offline shows as pending and is delivered exactly once when signal returns (0.012 s) 
+  pass a message finished early is corrected by a later history page holding the whole text (0.006 s) 
+  pass a message the backend can never accept is marked not sent and does not block the next (0.01 s) 
+  pass replaying the stream after a reconnect changes nothing (0.012 s) 
+  pass a quiet bot shows as connected as soon as its stream opens (0.01 s) 
+  pass older pages slot in before the newest ones, in order, even when every message has the same time (0.025 s) 
+  pass a conversation opens from the phone's copy while the backend is unreachable (0.012 s) 
+  pass a response that breaks apart does not stop the outbox (0.029 s) 
+  pass a send whose answer was lost on the way back is not delivered twice (0.009 s) 
+  pass a message finished early is corrected by its own message completed event (0.009 s) 
+  pass a version 1 database gains T-222's columns and keeps every message (0.015 s) 
+  pass a failed or cancelled turn is shown plainly, once, even when its event is replayed (0.013 s) 
+  pass a turn ending finishes only that turn's messages (0.009 s) 
+  pass a partial reply that first arrives in a history page has no streaming cursor in its text (0.012 s) 
+  pass messages are delivered in the order they were sent (0.016 s) 
+  pass a reply half streamed when the conversation is reopened is finished by the rest of it (0.034 s) 
+  pass a stale history page never undoes a message the stream already completed (0.006 s) 
+  pass catching up after a long absence fills the gap without touching what is already stored (0.013 s) 
+  pass after the app restarts the stream resumes from where the last run stopped (0.011 s) 
+== ConversationReviewTest: 8 tests, 7 failed, 0 errors, 0 skipped, 5.378 s
+  FAIL a reply that grows doesn't pull Burooj back down once they have scrolled up (4.324 s) java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'message 1' (ignoreCase: false) is not displayed!
+  FAIL always allow asks once more before it answers (0.276 s) java.lang.AssertionError: one tap on Always Allow sends nothing expected:<[]> but was:<[(a1, always)]>
+  FAIL a streaming reply that ends in a quote shows one caret (0.089 s) java.lang.AssertionError: Failed to assert count of nodes.
+  FAIL a multi-select question takes several choices and sends them with Send (0.07 s) java.lang.AssertionError: Failed to assert the following: (is not enabled)
+  FAIL a long reply is parsed off the main thread, its text showing until the blocks are ready (0.039 s) java.lang.AssertionError: Failed: assertExists.
+  FAIL a refused tap says Radio may not answer it, and that the run is still waiting (0.057 s) java.lang.AssertionError: Failed: assertExists.
+  FAIL a link can be opened, shows where it goes, and only for web and mail addresses (0.054 s) java.lang.AssertionError: expected:<[https://example.com/guide]> but was:<[]>
+  pass at the end, a reply that grows stays in view (0.157 s) 
+== MarkdownParserTest: 14 tests, 4 failed, 0 errors, 0 skipped, 9.154 s
+  pass stars and underscores inside words and sums stay as written (0.002 s) 
+  FAIL a table row padded with spaces that isn't a separator (2.01 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  pass unclosed bold and code style the rest of the text while it streams (0.0 s) 
+  pass as a reply streams in, the blocks above the last one never change (0.021 s) 
+  pass a table's header row is a table before its separator arrives (0.0 s) 
+  pass emphasis markers that open and close around nothing (0.421 s) 
+  pass a reply with a heading, a code block and a table becomes those blocks (0.0 s) 
+  pass many code spans (0.227 s) 
+  pass a list item that carries on for many lines (0.447 s) 
+  pass a code fence that hasn't closed yet is already code (0.0 s) 
+  FAIL brackets that never become a link (2.002 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  pass lists, quotes and links (0.001 s) 
+  FAIL a fence line padded with spaces that isn't a fence (2.014 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  FAIL a heading padded with spaces (2.009 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+
+Three parser inputs (code spans, emphasis, list continuation) were quadratic but ran under the 2 s
+bound on the Mac's JVM, so they could not go red; their sizes were raised 5x. Run 2, parser only:
+14 tests completed, 7 failed
+BUILD FAILED in 26s
+== MarkdownParserTest: 14 tests, 7 failed, 0 errors, 0 skipped, 14.151 s
+  pass stars and underscores inside words and sums stay as written (0.016 s) 
+  FAIL a table row padded with spaces that isn't a separator (2.006 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  pass unclosed bold and code style the rest of the text while it streams (0.001 s) 
+  pass as a reply streams in, the blocks above the last one never change (0.056 s) 
+  pass a table's header row is a table before its separator arrives (0.004 s) 
+  FAIL emphasis markers that open and close around nothing (2.017 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  pass a reply with a heading, a code block and a table becomes those blocks (0.012 s) 
+  FAIL many code spans (2.01 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  FAIL a list item that carries on for many lines (2.004 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  pass a code fence that hasn't closed yet is already code (0.0 s) 
+  FAIL brackets that never become a link (2.005 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  pass lists, quotes and links (0.002 s) 
+  FAIL a fence line padded with spaces that isn't a fence (2.011 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+  FAIL a heading padded with spaces (2.005 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+
+Passing in red, by design (they pin behaviour that was already right): 'a card belongs to its bot',
+'opening an upgraded database again changes nothing', 'at the end, a reply that grows stays in view'.

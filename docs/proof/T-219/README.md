@@ -74,3 +74,22 @@ every one for the stated reason; the tests compiled against seams that changed n
 up to date from the first green run). One old assertion in `CueCacheTest` ("the old voice has nothing left to play") was
 replaced, because it contradicts finding 1 on purpose: a cue now plays from its newest file until the new voice has rendered it.
 Device proofs on this commit stay `not run: no ADB (phone off Wi-Fi)`; recipe in section 2.
+
+## 5. Merge of origin/main (2bc0404) and hands-free cues
+
+Merged `origin/main` into `t-219-cues` (no rebase, no force-push). Conflicts in eight files, resolved keeping both sides:
+`CallEvent.kt` (T-213's hands-free settings, plus the `cues` switch and `roster`), `CallEngine.kt`, `CallRuntime.kt` (T-213's hands-free
+gate and settings, plus cue preparation; my `RadioSettings` handle renamed `radio` because main's runtime already has a `settings`),
+`CallService.kt`, `VoiceFront.kt`, `BotListScreen.kt` ("Feel" beside "Notifications"), `MainActivity.kt` (the updater and the setup screen, plus the Feel page), `docs/dev.md`.
+`cue_voice_reset_1` still runs once (`RadioSettingsTest`).
+
+New from the interaction check (hands-free: the gate and microphone stay open while a cue sounds):
+
+- A cue could be heard by the recogniser as Burooj, become a turn, and cause another "heard you", and so on. Fix: the cue player reports when a cue
+  sounds (`CallEvent.CueSounding`), and the engine ignores speech that starts then and command phrases heard then, as it does for a reply.
+  Red first: [red-hands-free-cues-call.log](red-hands-free-cues-call.log) (the turn "heard you" is sent; the keyword in the cue ends the turn); goes red when the keyword rule is removed:
+  [mutation-keyword-ignored-while-cue-sounds.log](mutation-keyword-ignored-while-cue-sounds.log).
+- A cue could play during an interruption. Fix: `CuePlayer.hold()` on an interruption, `release()` when the gate opens; red first: [red-hands-free-cues-app.log](red-hands-free-cues-app.log).
+- Green: [green-after-merge-2bc0404.log](green-after-merge-2bc0404.log): call 64 of 64, app 334 of 334, `assembleDebug` OK.
+- Two T-213 tests (`a late hold on…`, `a late send now…`) have Burooj speak 50 ms after his turn went, which is now inside "heard you"; they run with cues off, because they test the spotter's lateness.
+- Not run: `no ADB (phone off Wi-Fi)`, the proof that the S23+ microphone hears a cue at all (echo canceller).

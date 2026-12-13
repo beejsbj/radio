@@ -1,0 +1,42 @@
+baseline: exit 0: 37 tests, all passed
+break: the engine never sends the voice turn (stub out SendVoiceTurn): exit 1: 37 tests completed, 32 failed
+  failed: a failed or cancelled turn says Otto did not answer, and the call carries on; a hands-free call's status follows the turn, not only the open gate; a late hold on from the last turn does not hold the next one; a late send now from the last turn does not cut the next one short; a mid-thought pause does not end the turn while the turn model says the speech is incomplete; a pause the turn model keeps calling unfinished still ends the turn at its limit; a reply that arrives before its turn-started is still spoken; a turn whose send fails says Otto did not answer; after an interruption the talk control starts listening again; an interruption stops listening in a hands-free call, and what was heard still goes; ending the call while Otto speaks stops him; hold on at the end of the transcript holds the turn once the spotter confirms it; hold on at the end of what Burooj says stays in the turn when the spotter does not confirm it; hold on keeps the turn open past a pause until Burooj carries on; hold on lets go after its own limit; hold on said on its own after a pause holds the turn without the spotter; if the audio front never signals the end of the turn, what was heard is still sent; in a hands-free call the talk control sends the turn now; one push-to-talk turn reaches Otto as a voice turn and his reply is spoken; pressing talk while Otto speaks stops him and the next turn is sent; pressing talk while the last turn is still being recognised does not lose it; send now at the end of the transcript waits for the spotter, and is left out once it confirms; send now at the end of what Burooj says stays in the turn when the spotter does not confirm it; send now ends the turn at once, even while the turn model says the speech is incomplete; send now said on its own after a pause ends the turn without the spotter; speech while Otto's reply plays is not taken as a turn; speech while the talk control is off never reaches Otto; the call's status follows the turn; the spotter's hold on keeps the turn open even when the transcript misses the phrase; the spotter's send now ends the turn even when the transcript misses the phrase; when the turn model says the speech is complete the turn ends at once; with the pause slider the turn ends once the pause reaches the set length
+  expected red: yes
+break: the engine accepts every segment (val inWindow = true; the review's mutation): exit 1: 37 tests completed, 1 failed
+  failed: speech while the talk control is off never reaches Otto
+  expected red: yes
+break: a press while the last turn is being recognised reopens the window: exit 1: 37 tests completed, 1 failed
+  failed: pressing talk while the last turn is still being recognised does not lose it
+  expected red: yes
+break: a failed or cancelled turn ends silently instead of in NoAnswer: exit 1: 37 tests completed, 2 failed
+  failed: a failed or cancelled turn says Otto did not answer, and the call carries on; a turn whose send fails says Otto did not answer
+  expected red: yes
+break: T-213 criterion 1: every turn-model verdict counts as complete: exit 1: 37 tests completed, 7 failed
+  failed: a late send now from the last turn does not cut the next one short; a mid-thought pause does not end the turn while the turn model says the speech is incomplete; a pause the turn model keeps calling unfinished still ends the turn at its limit; an interruption stops listening in a hands-free call, and what was heard still goes; hold on said on its own after a pause holds the turn without the spotter; in a hands-free call the talk control sends the turn now; send now said on its own after a pause ends the turn without the spotter
+  expected red: yes
+break: T-213 criterion 2, send now: the spotter's hit does nothing: exit 1: 37 tests completed, 3 failed
+  failed: send now at the end of the transcript waits for the spotter, and is left out once it confirms; send now ends the turn at once, even while the turn model says the speech is incomplete; the spotter's send now ends the turn even when the transcript misses the phrase
+  expected red: yes
+break: T-213 criterion 2, send now: said on its own, it is not a command: exit 1: 37 tests completed, 1 failed
+  failed: send now said on its own after a pause ends the turn without the spotter
+  expected red: yes
+break: T-213 criterion 2, hold on: the spotter's hit does nothing: exit 1: 37 tests completed, 4 failed
+  failed: hold on at the end of the transcript holds the turn once the spotter confirms it; hold on keeps the turn open past a pause until Burooj carries on; hold on lets go after its own limit; the spotter's hold on keeps the turn open even when the transcript misses the phrase
+  expected red: yes
+break: T-213 criterion 2, hold on: said on its own, it is not a command: exit 1: 37 tests completed, 1 failed
+  failed: hold on said on its own after a pause holds the turn without the spotter
+  expected red: yes
+break: T-213 criterion 3: the pause slider is ignored: exit 1: 37 tests completed, 1 failed
+  failed: with the pause slider the turn ends once the pause reaches the set length
+  expected red: yes
+break: T-213 review: a transcript that ends in a command phrase counts without the spotter: exit 1: 37 tests completed, 3 failed
+  failed: hold on at the end of what Burooj says stays in the turn when the spotter does not confirm it; send now at the end of the transcript waits for the spotter, and is left out once it confirms; send now at the end of what Burooj says stays in the turn when the spotter does not confirm it
+  expected red: yes
+break: T-213 review: a late spotter hit reaches into the next turn: exit 1: 37 tests completed, 2 failed
+  failed: a late hold on from the last turn does not hold the next one; a late send now from the last turn does not cut the next one short
+  expected red: yes
+break: T-213 review: an interruption leaves a hands-free call listening: exit 1: 37 tests completed, 2 failed
+  failed: after an interruption the talk control starts listening again; an interruption stops listening in a hands-free call, and what was heard still goes
+  expected red: yes
+restored: exit 0: 37 tests, all passed
+switch-off check: passed

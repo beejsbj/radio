@@ -5,8 +5,8 @@ package dev.burooj.cockpitradio.call
  * decides; adapters act: the audio front, the speaker, the backend client, the live-voice client,
  * the judge client and the transcript.
  *
- * Rules emit the push-to-talk subset today (T-211); the rest are named so later tickets add rules,
- * not types.
+ * Rules emit the push-to-talk subset (T-211) and hands-free turns (T-213) today; the rest are named
+ * so later tickets add rules, not types.
  */
 sealed interface CallAction {
     /** Let Burooj's speech through to the call, or stop letting it through. With push-to-talk the
@@ -69,6 +69,10 @@ sealed interface CallAction {
     data class AppendTranscript(val line: TranscriptLine) : CallAction
 
     data class EndCall(val reason: EndReason) : CallAction
+
+    /** Feed the engine a [CallEvent.Tick] at [at] (call time), so a timed rule can fire then
+     *  (T-213: the end of a pause). An earlier event may make it moot; the engine ignores those. */
+    data class ScheduleTick(val at: Long) : CallAction
 }
 
 data class TranscriptLine(val at: Long, val speaker: Speaker, val text: String)

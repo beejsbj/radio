@@ -20,6 +20,13 @@ MESSAGE_COMPLETED = "message.completed"
 MESSAGE_DELETED = "message.deleted"
 STATUS = "status"
 TURN_COMPLETED = "turn.completed"
+# T-222: what a bot is doing, and what it needs from Burooj. Additive: v0 clients ignore them.
+TOOL_STARTED = "tool.started"
+TOOL_COMPLETED = "tool.completed"
+APPROVAL_REQUESTED = "approval.requested"
+APPROVAL_RESOLVED = "approval.resolved"
+QUESTION_ASKED = "question.asked"
+QUESTION_ANSWERED = "question.answered"
 
 EVENT_TYPES = (
     TURN_STARTED,
@@ -29,7 +36,17 @@ EVENT_TYPES = (
     MESSAGE_DELETED,
     STATUS,
     TURN_COMPLETED,
+    TOOL_STARTED,
+    TOOL_COMPLETED,
+    APPROVAL_REQUESTED,
+    APPROVAL_RESOLVED,
+    QUESTION_ASKED,
+    QUESTION_ANSWERED,
 )
+
+# How a card closed: Burooj (or another client) answered it, nobody did in time, or the bot's run
+# went away first (interrupted, session reset).
+CARD_OUTCOMES = ("answered", "expired", "withdrawn")
 
 TURN_OUTCOMES = ("success", "failure", "cancelled")
 
@@ -53,16 +70,21 @@ def bot(
     *,
     description: Optional[str] = None,
     color: Optional[str] = None,
+    face_url: Optional[str] = None,
     is_default: bool = False,
+    voice: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
-    """One entry of ``GET /bots``. ``face_url`` and ``voice`` are reserved for later versions."""
+    """One entry of ``GET /bots``. ``face_url`` is the path of the bot's face on this same host
+    (``/cockpit/v0/bots/<id>/face``), or None when it has none. ``voice`` names the bot's voice per
+    speech engine (``{"kokoro": "af_bella", "supertonic": "F3"}``), or is None."""
     return {
         "id": bot_id,
         "name": name,
         "description": description,
         "color": color,
-        "face_url": None,
+        "face_url": face_url,
         "is_default": is_default,
+        "voice": dict(voice) if voice else None,
     }
 
 

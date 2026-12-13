@@ -1,0 +1,28 @@
+T-222 review round 2, red run: the new tests against the unfixed code
+Code: e92f698 (pushed head) with only the round-2 test files changed; Mac lane (radio-mac-gradle :app:testDebugUnitTest --continue)
+Expected red: H3 x2 (refused then expired/restarted keeps 'once'), H2 (blocks lost past PARSE_IN_PLACE_LIMIT), S2 (own message off screen), S1 (timeout).
+Expected green already: S6 (openableLink already lowercases the scheme; the test widens coverage).
+
+== FakeBackendTest: 1 tests, 0 failed, 0 errors, 0 skipped, 0.09 s
+== HermesBackendTest: 18 tests, 0 failed, 0 errors, 0 skipped, 0.575 s
+== CallServiceTest: 2 tests, 0 failed, 0 errors, 0 skipped, 1.632 s
+== RunEventsTest: 2 tests, 0 failed, 0 errors, 0 skipped, 0.002 s
+== RadioViewModelTest: 2 tests, 0 failed, 0 errors, 0 skipped, 0.375 s
+== TranscriptTest: 9 tests, 0 failed, 0 errors, 0 skipped, 0.015 s
+== ProvisionedKeyTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.005 s
+== ConversationItemsTest: 18 tests, 2 failed, 0 errors, 0 skipped, 0.168 s
+  FAIL a refused card that later expires closed without an answer (0.02 s) java.lang.AssertionError: Radio's tap was never taken, so it wasn't a late answer either expected null, but was:<once>
+  FAIL a refused card that a backend restart closes is closed without an answer (0.012 s) java.lang.AssertionError: Radio's tap was never taken, so it wasn't a late answer either expected null, but was:<once>
+== ConversationStoreTest: 29 tests, 0 failed, 0 errors, 0 skipped, 0.224 s
+== ConversationReviewTest: 10 tests, 2 failed, 0 errors, 0 skipped, 2.334 s
+  FAIL sending a message while scrolled up goes back to the end (0.068 s) java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'and one more thing' (ignoreCase: false) is not displayed!
+  FAIL a reply growing past the in-place limit keeps its blocks while the long parse runs (0.041 s) java.lang.AssertionError: Failed: assertExists.
+  pass a link can be opened, shows where it goes, and only for web and mail addresses (0.066 s) 
+== ConversationScreenTest: 1 tests, 0 failed, 0 errors, 0 skipped, 0.597 s
+== ConversationScreenshotTest: 3 tests, 0 failed, 0 errors, 0 skipped, 2.875 s
+== MarkdownParserTest: 15 tests, 1 failed, 0 errors, 0 skipped, 2.487 s
+  FAIL list markers padded with spaces before a stray line separator (2.011 s) org.junit.runners.model.TestTimedOutException: test timed out after 2000 milliseconds
+
+50 actionable tasks: 50 executed
+[radio-mac-gradle] exit 1, elapsed 42s
+EXIT 1

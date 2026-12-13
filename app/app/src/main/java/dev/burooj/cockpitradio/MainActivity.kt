@@ -1,51 +1,84 @@
 package dev.burooj.cockpitradio
 
+import android.Manifest
+import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
+import android.provider.Settings
 import android.net.Network
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.withStateAtLeast
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.backend.Bot
-import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.calling.CallService
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.conversation.RadioViewModel
+import dev.burooj.cockpitradio.push.PushFollowUpWork
+import dev.burooj.cockpitradio.push.PushSettings
+import dev.burooj.cockpitradio.push.ReplyNotifier
+import dev.burooj.cockpitradio.push.PushSetup
+import dev.burooj.cockpitradio.push.SetupController
 import dev.burooj.cockpitradio.security.DeviceKeyVault
-import dev.burooj.cockpitradio.store.AndroidSqlDatabase
-import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.scheduleIfPending
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.ui.RadioTheme
+import dev.burooj.cockpitradio.ui.UpdateActions
+import dev.burooj.cockpitradio.update.InstallConfirmations
+import dev.burooj.cockpitradio.update.UpdateState
+import dev.burooj.cockpitradio.update.Updates
+import dev.burooj.cockpitradio.ui.SetupScreen
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    /** The bot a notification asked to open; read once by [Radio]. */
+    private val requestedBot = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        requestedBot.value = intent.getStringExtra(EXTRA_BOT)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val vault = DeviceKeyVault(applicationContext)
+        // Ask the push service for Radio's address again and tell the backend afresh (disk and binder work).
+        lifecycleScope.launch(Dispatchers.IO) { PushSetup.onAppStart(applicationContext) }
+        requestedBot.value = intent?.getStringExtra(EXTRA_BOT)
         setContent {
             RadioTheme {
                 // The key drop and the keystore are disk and binder work, so they run off the main
@@ -59,21 +92,35 @@ class MainActivity : ComponentActivity() {
                 }
                 when (val keyed = hasKey) {
                     null -> Surface(Modifier.fillMaxSize()) {}
-                    else -> Radio(vault, keyed)
+                    else -> Radio(vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null })
                 }
             }
         }
     }
+
+    override fun onStop() {
+        super.onStop()
+        // Backing out must not strand what's queued: hand it to the system now, in case the app is
+        // killed before the in-app runner finishes (T-228).
+        // From the process's own scope, not the activity's: onDestroy cancels the activity's within
+        // moments, and a cancelled check would leave a queued message for the next app open (T-238 F3).
+        val graph = RadioGraph.get(this)
+        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store) }
+    }
+
+    companion object {
+        /** The bot a notification opens Radio on. */
+        const val EXTRA_BOT = "dev.burooj.cockpitradio.extra.BOT"
+    }
 }
 
 @Composable
-private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
+private fun Radio(vault: DeviceKeyVault, hasKey: Boolean, requestedBot: String?, onRequestedBotHandled: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    // The same store, backend and outbox the background worker uses (RadioGraph), so the two share one lease.
     val model: RadioViewModel = viewModel {
-        RadioViewModel(
-            HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key, log = { Log.w("CockpitRadio", it) }),
-            ConversationStore(AndroidSqlDatabase.open(context)),
-        )
+        val graph = RadioGraph.get(context)
+        RadioViewModel(graph.backend, graph.store, graph.outbox, graph.scheduler)
     }
     DisposableEffect(model) {
         // When signal returns, deliver what was queued without waiting for the next retry.
@@ -85,15 +132,63 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
         onDispose { connectivity.unregisterNetworkCallback(callback) }
     }
     // Have Hermes's cues rendered ahead of any call, for the bots on the list and the current voice.
-    val settings = remember { RadioSettings.of(context) }
+    val radio = remember { RadioSettings.of(context) }
     val listed by model.bots.collectAsStateWithLifecycle()
-    val cueVoice by settings.cueVoice.collectAsStateWithLifecycle()
+    val cueVoice by radio.cueVoice.collectAsStateWithLifecycle()
     LaunchedEffect(listed, cueVoice) {
-        (listed as? BotsState.Loaded)?.let { loaded -> settings.rememberBots(loaded.bots.map { CueCatalog.Named(it.id, it.name) }) }
-        CueLibrary.ensureRendered(context, cueVoice, settings.knownBots())
+        (listed as? BotsState.Loaded)?.let { loaded -> radio.rememberBots(loaded.bots.map { CueCatalog.Named(it.id, it.name) }) }
+        CueLibrary.ensureRendered(context, cueVoice, radio.knownBots())
+    }
+    var showFeel by rememberSaveable { mutableStateOf(false) }
+    // The updater (T-235): asks the backend for a newer build when Radio opens, and from the menu.
+    val activity = androidx.compose.ui.platform.LocalContext.current
+    val updater = remember { Updates.get(context) }
+    val updateState by updater.state.collectAsStateWithLifecycle()
+    LaunchedEffect(updater) { updater.check(manual = false) }
+    // Burooj may have just allowed "Install unknown apps" in Settings; the waiting update carries on.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updater.permissionMayHaveChanged() }
+    val updateActions = remember(updater) {
+        UpdateActions(
+            installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?",
+            onCheck = { updater.check(manual = true) },
+            onInstall = updater::install,
+            onOpenSettings = {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+                )
+            },
+            onDismiss = updater::dismiss,
+            onCancel = updater::cancel,
+            onShowConfirmation = { InstallConfirmations.show(activity) },
+        )
+    }
+    // When Android asks Burooj to confirm the update, open its screen from here, while Radio is on screen:
+    // a background receiver can't (Android 14+ blocks it). If Radio is in the background at that moment,
+    // it opens as soon as Radio comes back. The banner's "Show the confirmation" opens it again.
+    val confirming = (updateState as? UpdateState.Installing)?.needsConfirmation == true
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(confirming) {
+        if (confirming) lifecycleOwner.lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { InstallConfirmations.show(activity) }
     }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
-    var showFeel by rememberSaveable { mutableStateOf(false) }
+    // Warm the pictures once the bot list is known, so a push with Radio closed already has faces.
+    val knownBots by model.bots.collectAsStateWithLifecycle()
+    LaunchedEffect(knownBots) {
+        if (knownBots is BotsState.Loaded) PushFollowUpWork.prefetchFaces(context)
+    }
+    // Reading a conversation answers its notification: take it down when it opens.
+    LaunchedEffect(openBot) {
+        openBot?.let { ReplyNotifier(context).cancel(it) }
+    }
+    var showSetup by rememberSaveable { mutableStateOf(false) }
+    // A tap on a reply's notification opens that bot's conversation.
+    LaunchedEffect(requestedBot) {
+        if (requestedBot != null) {
+            openBot = requestedBot
+            showSetup = false
+            onRequestedBotHandled()
+        }
+    }
     val botId = openBot
     // A running call takes the whole screen until it ends.
     val call by Calls.current.collectAsStateWithLifecycle()
@@ -106,16 +201,57 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
         CallScreen(running, bot)
     } else if (showFeel) {
         BackHandler { showFeel = false }
-        FeelScreen(settings, onBack = { showFeel = false })
+        FeelScreen(radio, onBack = { showFeel = false })
+    } else if (showSetup) {
+        BackHandler { showSetup = false }
+        val scope = rememberCoroutineScope()
+        var version by remember { mutableStateOf(0) }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { version++ }
+        // Coming back from a settings screen or the ntfy app: read the state again.
+        LifecycleResumeEffect(Unit) {
+            version++
+            onPauseOrDispose {}
+        }
+        // shortcut: this redraw wiring is tested at PushSettings.watch (RadioPushServiceTest), not through MainActivity; upgrade with a full-activity compose test.
+        // The ntfy app answers a moment after "Use ntfy" (then the backend a moment later), with
+        // nobody pressing anything: redraw when Radio's own record of it changes.
+        DisposableEffect(Unit) {
+            val settings = PushSettings(context)
+            val listener = settings.watch { version++ }
+            onDispose { settings.stopWatching(listener) }
+        }
+        val setupState = remember(version) { PushSetup.state(context) }
+        val bots by model.bots.collectAsStateWithLifecycle()
+        val controller = remember {
+            SetupController(
+                context = context,
+                scope = scope,
+                requestPermission = { permission.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                changed = { version++ },
+                finished = { showSetup = false },
+                firstBot = { (bots as? BotsState.Loaded)?.bots?.firstOrNull() },
+            )
+        }
+        SetupScreen(setupState, controller)
     } else if (botId == null) {
-        BotListScreen(model = model, hasKey = hasKey, onOpen = { openBot = it }, onFeel = { showFeel = true })
+        val pushSettings = remember { PushSettings(context) }
+        BotListScreen(
+            model = model,
+            hasKey = hasKey,
+            onOpen = { openBot = it },
+            updateState = updateState,
+            updates = updateActions,
+            showSetupHint = !pushSettings.setupDone,
+            onSetup = { showSetup = true },
+            onFeel = { showFeel = true },
+        )
     } else {
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).
         BackHandler { openBot = null }
         ConversationScreen(
             model = model,
             botId = botId,
-            onCall = { bot -> CallService.start(context, bot.id, bot.name) },
+            onCall = { bot -> CallService.start(context, bot.id, bot.name, VoiceEngine.Default.voiceFor(bot)) },
             onBack = { openBot = null },
         )
     }

@@ -1,0 +1,121 @@
+
+== 2026-12-13T11:44:41Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+Wi-Fi networks connected: 1
+  AC powered: false
+  USB powered: false
+  status: 3
+  level: 68
+  temperature: 271
+
+== 2026-12-13T11:44:42Z  media volume to 0
+volume is 0
+
+== 2026-12-13T11:44:42Z  install, clear the last run, hand over the sample list
+Performing Streamed Install
+Success
+/home/admin/cockpit-radio-proof/T-212/empty.json: 1 file pushed, 0 skipped. 0.0 MB/s (3 bytes in 0.000s)
+
+== 2026-12-13T11:45:00Z  start the benchmark by intent (phone stays locked)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.RUN_BENCHMARK cmp=dev.burooj.cockpitradio/.voice.VoiceBenchmarkService (has extras) }
+isKeyguardShowing=true
+  * ServiceRecord{2d07c85 u0 dev.burooj.cockpitradio/.voice.VoiceBenchmarkService c:com.android.shell}
+    isForeground=true foregroundId=22 types=0x40000000 foregroundNoti=Notification(channel=benchmark shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE color=0x00000000 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+
+== 2026-12-13T11:45:05Z  waiting for it to finish (status changes only)
+11:45:05 round 1/2 kokoro: preparing samples.json status.txt 
+11:45:20 round 1/2 kokoro: reply 2/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:46:21 round 1/2 kokoro: reply 3/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:47:21 round 1/2 kokoro: reply 4/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:48:07 round 1/2 kokoro: reply 5/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:48:52 round 1/2 kokoro: reply 6/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:49:22 round 1/2 kokoro: reply 7/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:50:38 round 1/2 kokoro: reply 8/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:51:23 round 1/2 kokoro: reply 9/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:52:39 round 1/2 kokoro: reply 10/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:54:11 round 1/2 supertonic: preparing loads.jsonl samples.json samples.jsonl status.txt 
+11:54:26 round 1/2 supertonic: reply 1/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:54:41 round 1/2 supertonic: reply 2/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:55:11 round 1/2 supertonic: reply 3/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:55:42 round 1/2 supertonic: reply 4/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:56:12 round 1/2 supertonic: reply 5/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:56:42 round 1/2 supertonic: reply 6/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:57:28 round 1/2 supertonic: reply 7/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:57:58 round 1/2 supertonic: reply 8/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:58:44 round 1/2 supertonic: reply 9/10 loads.jsonl samples.json samples.jsonl status.txt 
+11:59:44 round 1/2 supertonic: reply 10/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:00:30 round 2/2 kokoro: preparing loads.jsonl samples.json samples.jsonl status.txt 
+12:01:00 round 2/2 kokoro: reply 1/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:01:30 round 2/2 kokoro: reply 2/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:02:31 round 2/2 kokoro: reply 3/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:03:47 round 2/2 kokoro: reply 4/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:04:32 round 2/2 kokoro: reply 5/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:05:02 round 2/2 kokoro: reply 6/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:05:33 round 2/2 kokoro: reply 7/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:07:04 round 2/2 kokoro: reply 8/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:08:04 round 2/2 kokoro: reply 9/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:09:05 round 2/2 kokoro: reply 10/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:10:36 round 2/2 supertonic: preparing loads.jsonl samples.json samples.jsonl status.txt 
+12:11:06 round 2/2 supertonic: reply 2/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:11:36 round 2/2 supertonic: reply 3/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:12:21 round 2/2 supertonic: reply 4/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:12:52 round 2/2 supertonic: reply 5/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:13:22 round 2/2 supertonic: reply 6/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:13:53 round 2/2 supertonic: reply 7/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:14:38 round 2/2 supertonic: reply 8/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:15:24 round 2/2 supertonic: reply 9/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:16:24 round 2/2 supertonic: reply 10/10 loads.jsonl samples.json samples.jsonl status.txt 
+12:16:55 samples: preparing kokoro loads.jsonl results.json samples samples.json samples.jsonl status.txt 
+12:17:10 samples: preparing supertonic loads.jsonl results.json samples samples.json samples.jsonl status.txt 
+12:17:25 done done loads.jsonl results.json samples samples.json samples.jsonl status.txt 
+
+== 2026-12-13T12:17:25Z  bring the results back
+/home/admin/cockpit-radio-proof/T-212/run2:
+total 48
+-rw-rw-r-- 1 admin admin 5356 Dec 13 07:17 bakeoff-proof.log
+-rw------- 1 admin admin   14 Dec 13 07:17 done
+-rw------- 1 admin admin  392 Dec 13 07:10 loads.jsonl
+-rw------- 1 admin admin 9521 Dec 13 07:16 results.json
+drwx------ 2 admin admin 4096 Dec 13 07:16 samples
+-rw-rw-r-- 1 admin admin    3 Dec 13 06:44 samples.json
+-rw------- 1 admin admin 5950 Dec 13 07:16 samples.jsonl
+-rw------- 1 admin admin   15 Dec 13 07:17 status.txt
+
+/home/admin/cockpit-radio-proof/T-212/run2/samples:
+total 0
+volume is 0
+isKeyguardShowing=true  (the phone was never woken or unlocked)
+
+== 2026-12-13T12:17:26Z  Radio's log
+12-13 07:09:01.122 I/RadioBench(18885): sample {"engine":"kokoro","round":2,"reply":9,"first_audio_ms":10239.298277,"total_ms":71726.387473,"audio_ms":9425,"chunks":6,"sample_rate":24000}
+12-13 07:09:01.122 I/RadioBench(18885): round 2/2 kokoro: reply 10/10
+12-13 07:10:29.508 I/RadioBench(18885): sample {"engine":"kokoro","round":2,"reply":10,"first_audio_ms":11364.833641,"total_ms":88380.552935,"audio_ms":13800,"chunks":8,"sample_rate":24000}
+12-13 07:10:30.529 I/RadioBench(18885): round 2 kokoro done (load 15347 ms)
+12-13 07:10:30.529 I/RadioBench(18885): round 2/2 supertonic: preparing
+12-13 07:10:51.054 I/RadioBench(18885): load {"round":2,"engine":"supertonic","load_ms":5948.101456,"first_request_ms":14469.450463,"thermal":0}
+12-13 07:10:51.055 I/RadioBench(18885): round 2/2 supertonic: reply 1/10
+12-13 07:11:05.296 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":1,"first_audio_ms":14238.558953,"total_ms":14238.589422,"audio_ms":2970,"chunks":1,"sample_rate":44100}
+12-13 07:11:05.296 I/RadioBench(18885): round 2/2 supertonic: reply 2/10
+12-13 07:11:33.174 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":2,"first_audio_ms":14024.446818,"total_ms":27871.654208,"audio_ms":7011.56462585034,"chunks":2,"sample_rate":44100}
+12-13 07:11:33.174 I/RadioBench(18885): round 2/2 supertonic: reply 3/10
+12-13 07:12:07.311 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":3,"first_audio_ms":17897.417754,"total_ms":34129.961862,"audio_ms":5234.444444444444,"chunks":2,"sample_rate":44100}
+12-13 07:12:07.311 I/RadioBench(18885): round 2/2 supertonic: reply 4/10
+12-13 07:12:42.669 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":4,"first_audio_ms":17813.533378,"total_ms":35354.831392,"audio_ms":6323.832199546486,"chunks":3,"sample_rate":44100}
+12-13 07:12:42.670 I/RadioBench(18885): round 2/2 supertonic: reply 5/10
+12-13 07:13:17.876 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":5,"first_audio_ms":17508.757441,"total_ms":35199.516497,"audio_ms":5643.854875283447,"chunks":3,"sample_rate":44100}
+12-13 07:13:17.877 I/RadioBench(18885): round 2/2 supertonic: reply 6/10
+12-13 07:13:52.943 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":6,"first_audio_ms":17558.670149,"total_ms":35063.643007,"audio_ms":5948.0952380952385,"chunks":3,"sample_rate":44100}
+12-13 07:13:52.943 I/RadioBench(18885): round 2/2 supertonic: reply 7/10
+12-13 07:14:27.982 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":7,"first_audio_ms":17544.553847,"total_ms":35036.104413,"audio_ms":6185.32879818594,"chunks":3,"sample_rate":44100}
+12-13 07:14:27.982 I/RadioBench(18885): round 2/2 supertonic: reply 8/10
+12-13 07:15:20.470 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":8,"first_audio_ms":17478.739472,"total_ms":52481.733417,"audio_ms":7257.95918367347,"chunks":4,"sample_rate":44100}
+12-13 07:15:20.470 I/RadioBench(18885): round 2/2 supertonic: reply 9/10
+12-13 07:16:10.056 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":9,"first_audio_ms":17493.46041,"total_ms":49582.138054,"audio_ms":6785.170068027211,"chunks":4,"sample_rate":44100}
+12-13 07:16:10.056 I/RadioBench(18885): round 2/2 supertonic: reply 10/10
+12-13 07:16:49.222 I/RadioBench(18885): sample {"engine":"supertonic","round":2,"reply":10,"first_audio_ms":13084.514475,"total_ms":39163.265038,"audio_ms":10107.528344671202,"chunks":4,"sample_rate":44100}
+12-13 07:16:49.602 I/RadioBench(18885): round 2 supertonic done (load 5948 ms)
+12-13 07:16:49.628 I/RadioBench(18885): samples: preparing kokoro
+12-13 07:17:05.445 I/RadioBench(18885): samples: preparing supertonic
+12-13 07:17:10.780 I/RadioBench(18885): done

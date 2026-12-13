@@ -1,0 +1,36 @@
+[
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "client_message_id": "c1",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 1,
+    "type": "turn.started",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "label": "is running touch /tmp/cockpit-t222\u2026",
+      "tool_id": "tool_0000000000000001",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 2,
+    "type": "tool.started",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "tool_id": "tool_0000000000000001",
+      "turn_id": "t_0000000000000001"
+    },
+    "seq": 3,
+    "type": "tool.completed",
+    "v": 0
+  }
+]

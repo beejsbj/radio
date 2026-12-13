@@ -1,0 +1,10 @@
+# Full plugin suite on f463bdd (bjslab job rj-20261213-145135-16f82c), with Hermes Agent present. Plugin code is unchanged after f463bdd.
+
+cockpit resources: waiting (position 1, 1633 s): local slot held by rj-20261213-145047-0f0c45 (cockpit-radio-t222-plugin, started 2026-12-13T15:16:32Z)
+cockpit resources: waiting (position 1, 1659 s): local slot held by rj-20261213-145047-0f0c45 (cockpit-radio-t222-plugin, started 2026-12-13T15:16:32Z)
+cockpit resources: waiting (position 1, 1683 s): local slot held by rj-20261213-145047-0f0c45 (cockpit-radio-t222-plugin, started 2026-12-13T15:16:32Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261213-145135-16f82c.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-145135-16f82c
+...................................................................      [100%]
+67 passed in 7.17s
+cockpit resources: rj-20261213-145135-16f82c: completed (exit 0)
+exit 0

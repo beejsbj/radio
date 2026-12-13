@@ -1,0 +1,9 @@
+T-222 review fixes: full plugin suite, bjslab, cockpit resources run --profile local-small -- plugin/test.sh
+Plugin and contract files identical to db11e4b (checked with rsync --checksum before the run); 2026-12-13T16:50:52Z
+
+cockpit resources: queued as rj-20261213-163913-4e19de (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-163913-4e19de.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-163913-4e19de
+.......................................................................  [100%]
+71 passed in 8.54s
+cockpit resources: rj-20261213-163913-4e19de: completed (exit 0)
+EXIT 0
