@@ -36,7 +36,28 @@ bot's own config on every turn. So:
 No Hermes Agent file is edited and no profile config is touched.
 
 **To make a bot differ on Radio on purpose**, give its profile a `platform_toolsets.cockpit` row. The
-adapter steps aside for that profile and Hermes Agent uses the row.
+adapter steps aside for that profile and Hermes Agent uses the row. Only a value Hermes Agent reads as a
+list counts: a list, or a string holding a list literal such as `'["web"]'`. Anything else (a `cockpit:` key
+with no value, `{}`, a number, text like `'[terminal]'`) is "no row" to Hermes Agent, which would then give the
+platform default (more tools than Telegram's row may have), so the adapter mirrors Telegram instead. The row is
+checked before the Hermes-internal helpers the mirror needs are imported, so a Hermes Agent update that
+renames one of them leaves a profile's own row standing.
+
+**Edge cases (T-245).** Radio never gives a bot more tools than Telegram does:
+
+- **MCP servers.** Hermes Agent lists the MCP servers a Telegram row selects by name, and drops the `no_mcp`
+  sentinel. A list naming no server, used as Radio's row, means "every enabled server". So when Telegram
+  gets no MCP server (the row has `no_mcp`, or names only switched-off servers), the adapter adds `no_mcp`
+  to its answer. A row that names a server still gets just that server.
+- **When the mirror fails** (the profile's config can't be read, say), the turn runs with **no tools at all**
+  and `agent.log` says "could not mirror" at ERROR. The likeliest cause is a Hermes Agent update that renamed
+  a private helper, which strips every bot on Radio at once, so `GET /cockpit/v0` also lists the affected bots
+  in `tools_mirror_failing` (empty when all is well; it clears on the bot's next good turn). The platform default is not a safe fallback: on the default
+  profile it adds the `kanban_*` tools, and it adds everything when Telegram's row is narrower than the
+  default. This also applies to a profile with its own `platform_toolsets.cockpit` row, which the failed
+  mirror cannot see. Fewer tools is the safe way to be wrong.
+- Proof: `test_toolsets.py` (each case red first), and `plugin/proof/toolset-parity.py` over six made-up
+  profiles (`docs/proof/T-245/`), never Burooj's own.
 
 **New profile:** nothing to do. Give it its Telegram toolsets (or none: the default composite) and Radio
 follows.
@@ -92,12 +113,16 @@ makes a temporary directory and asks Otto to `rm -rf` it. The directory was gone
 later; no approval request appeared on the stream; `/deny` and `/approve` then answered "No pending
 command". So the flagged command **ran without a human answer**.
 
-What is established: it ran without a person approving it, within seconds. What is not: whether the
-guardian approved it (consistent with `smart`, and with the same behaviour on Telegram) or no gate ran.
-The gateway log holds no approval line for it, and settling it needs the guardian's own verdict, which
-means a model call on the bot's account. Hermes Agent's code path for the same config and platform
-consults the guardian first (`approval-mode-check-otto.txt`), which makes "the guardian approved it" the
-likely reading.
+What is established: the command ran without a person approving it, within seconds, and **the guardian
+ran**. Otto's own `agent.log` (`docs/proof/T-245/agent-log-guardian-lines.txt`) has, for each of the two
+probe turns, one line `agent.auxiliary_client: Auxiliary approval: using anthropic (claude-opus-5-5)`: at
+11:51:53 and 11:52:38 local time (16:51:53Z and 16:52:38Z), each after the turn started and before
+`tool terminal completed`, and the only lines naming the guardian in that window. (The gateway's own
+`gateway.log` has no approval line for it; the guardian's line is in the bot's profile log.)
+
+What is not established: its verdict. The log has no verdict line. That it said `approve` is inferred, from
+the command running with nobody asked, which is what `smart` mode does for an `approve` and not for an
+`escalate` or `deny`.
 
 **What was done about it.** The brief for T-236 says to stop and report if a flagged command could run
 without approval. The branch plugin was therefore taken off the live gateway again (main's plugin

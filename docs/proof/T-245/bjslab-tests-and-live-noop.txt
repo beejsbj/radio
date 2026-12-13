@@ -1,0 +1,17 @@
+# T-245 on bjslab, scratch clone of 0116977 (branch t-245-tool-parity-edges), via `cockpit resources run --profile local-small`
+plugin/test.sh: 156 passed in 40.41s (exit 0)
+
+# Live no-op check. READ ONLY: toolset-parity.py --json against ~/.hermes (config only; it starts no gateway and writes nothing),
+# once with this branch's adapter.py and once with main's (889f0b9). No profile or setting was changed.
+9 live profiles: resolved cockpit toolsets and tools identical under main's adapter and this branch's: True
+  default     main override: 19 toolsets; branch override: 19 toolsets
+  accountant  main override: 15 toolsets; branch override: 16 toolsets (incl. no_mcp)
+  burooj-inc  main override: 16 toolsets; branch override: 17 toolsets (incl. no_mcp)
+  coach       main override: 15 toolsets; branch override: 16 toolsets (incl. no_mcp)
+  cook        main override: 16 toolsets; branch override: 17 toolsets (incl. no_mcp)
+  klaw        main override: 16 toolsets; branch override: 16 toolsets
+  librarian   main override: 16 toolsets; branch override: 17 toolsets (incl. no_mcp)
+  otto        main override: 22 toolsets; branch override: 22 toolsets
+  rose        main override: 21 toolsets; branch override: 21 toolsets
+# The profiles with "+ no_mcp" are the ones whose Telegram selection holds no enabled MCP server; the sentinel
+# adds nothing there, which is why the resolved toolsets and tools match exactly.

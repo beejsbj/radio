@@ -129,6 +129,24 @@ def test_the_info_route_names_the_contract_and_the_backend(tmp_path):
     assert run(go()) == (200, {"contract": "v0", "backend": "hermes-agent", "epoch": FIXED_EPOCH})
 
 
+def test_the_info_route_lists_bots_whose_tools_could_not_be_mirrored(tmp_path):
+    """T-245: a bridge that knows its bots run with no tools says so on the info route, and a bridge that
+    doesn't (this scripted one) leaves the field out, so older bridges and clients are unaffected."""
+    app, _keys, key, _hub, bridge = _setup(tmp_path)
+    bridge.tools_mirror_failing = lambda: ["otto"]
+
+    async def go():
+        client = await _client(app)
+        try:
+            resp = await client.get("/cockpit/v0", headers=auth(key))
+            return resp.status, await resp.json()
+        finally:
+            await client.close()
+
+    assert run(go()) == (200, {"contract": "v0", "backend": "hermes-agent", "epoch": FIXED_EPOCH,
+                               "tools_mirror_failing": ["otto"]})
+
+
 def test_errors_aiohttp_raises_itself_keep_the_contracts_shape(tmp_path):
     """A body over aiohttp's size limit, an unknown route, and a crash in the bridge still answer
     with the contract's JSON error body, not aiohttp's plain text."""

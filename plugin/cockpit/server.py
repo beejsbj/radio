@@ -161,7 +161,11 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             "idempotency_key_conflict", "client_message_id was already used for a different message."), 409)
 
     async def info(_request: web.Request) -> web.Response:
-        return _json({"contract": contract.CONTRACT_VERSION, "backend": backend_name, "epoch": hub.epoch})
+        body = {"contract": contract.CONTRACT_VERSION, "backend": backend_name, "epoch": hub.epoch}
+        failing = getattr(bridge, "tools_mirror_failing", None)
+        if failing is not None:
+            body["tools_mirror_failing"] = failing()  # T-245
+        return _json(body)
 
     async def list_bots(_request: web.Request) -> web.Response:
         bots = await bridge.list_bots()

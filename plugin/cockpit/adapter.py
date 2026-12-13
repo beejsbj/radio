@@ -17,6 +17,7 @@ plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcu
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import logging
@@ -71,6 +72,19 @@ def _default_history_store() -> Path:
     return _default_device_store().with_name("history.db")
 
 
+def _is_toolset_row(value: Any) -> bool:
+    """Whether Hermes Agent reads ``value`` as a saved toolset list: a list, or a string holding a list
+    literal (older ``hermes config set`` builds stored one that way). Everything else is no row."""
+    if isinstance(value, list):
+        return True
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            return isinstance(ast.literal_eval(value.strip()), list)
+        except Exception:
+            return False
+    return False
+
+
 def mirrored_toolsets(profile: Optional[str]) -> Optional[list[str]]:
     """The toolsets ``profile`` has on its Telegram platform, as Hermes Agent resolves them, or None
     when the profile gives the ``cockpit`` platform a ``platform_toolsets`` row of its own.
@@ -81,22 +95,38 @@ def mirrored_toolsets(profile: Optional[str]) -> Optional[list[str]]:
     only its MCP servers and the plugin's own tools (no terminal, files, web, memory...).
     Resolving the Telegram selection and handing back the names it expands to gives the same tools
     on both, follows each profile's config on every turn, and covers a profile made tomorrow.
-    A profile that wants Radio to differ adds ``platform_toolsets.cockpit`` and this steps aside.
+    A profile that wants Radio to differ adds ``platform_toolsets.cockpit`` and this steps aside (a
+    ``cockpit:`` row with no value is "no row", as Hermes Agent reads it).
+    When Telegram's selection includes no MCP server, ``no_mcp`` is added to the answer so Radio does not
+    fall through to every enabled server.
     """
-    # shortcut: tools.toolsets._get_platform_tools and hermes_cli.config_effective are not on Hermes
-    # Agent's published plugin API list. It is the resolver the gateway itself calls for each turn
-    # (gateway/run_turn.py), so parity here is parity there. Move to a ctx method when Hermes Agent
-    # publishes one.
+    # shortcut: tools.toolsets._get_platform_tools, tools.toolsets.enabled_mcp_server_names and
+    # hermes_cli.config_effective are not on Hermes Agent's published plugin API list. _get_platform_tools
+    # is the resolver the gateway itself calls for each turn (gateway/run_turn.py), so parity here is parity
+    # there. Move to a ctx method when Hermes Agent publishes one. The row check below repeats the rule of
+    # hermes_cli.toolset_validation.parse_platform_toolsets_value, so a renamed helper in tools.toolsets
+    # can't take a profile's own row down with it.
     from hermes_cli.config_effective import load_user_config_effective
     from hermes_cli.profiles import get_profile_dir
-    from tools.toolsets import _get_platform_tools
 
     home = get_profile_dir(profile or "default")
     config = load_user_config_effective(Path(home) / "config.yaml")
     rows = config.get("platform_toolsets")
-    if isinstance(rows, dict) and PLATFORM_NAME in rows:
+    # The bot configured Radio itself only if Hermes Agent would read its ``cockpit`` row as a list. Anything
+    # else (null, ``{}``, a number, text that isn't a list) is "no row" to Hermes Agent, which then gives the
+    # platform default: more tools than Telegram's row may have (T-245).
+    if isinstance(rows, dict) and _is_toolset_row(rows.get(PLATFORM_NAME)):
         return None
-    return sorted(_get_platform_tools(config, MIRRORED_PLATFORM))
+    from tools.toolsets import _get_platform_tools, enabled_mcp_server_names
+
+    toolsets = sorted(_get_platform_tools(config, MIRRORED_PLATFORM))
+    # Hermes Agent's answer lists the MCP servers Telegram gets by name and drops the ``no_mcp`` sentinel.
+    # Handed back as a row, a list naming no server means "every enabled server", so a Telegram row with
+    # ``no_mcp``, or one naming only switched-off servers, would give Radio MCP tools Telegram never has.
+    # When Telegram gets no MCP server, say so with the sentinel (T-245).
+    if not set(toolsets) & enabled_mcp_server_names(config):
+        toolsets.append("no_mcp")
+    return toolsets
 
 
 def _bot_id_for_profile(profile: str) -> str:
@@ -196,6 +226,7 @@ class CockpitAdapter(BasePlatformAdapter):
             self.hub.add_listener(self.notifier.on_event)
         self._web_runner: Optional[web.AppRunner] = None
         # Per bot: the messages of the current turn that may still be edited, by id -> text.
+        self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
         self._working: set[str] = set()
@@ -247,13 +278,27 @@ class CockpitAdapter(BasePlatformAdapter):
     def toolsets_for_source(self, source) -> Optional[list[str]]:
         """Hermes Agent asks every adapter, per turn, for a toolset list that replaces
         ``platform_toolsets.<platform>``. Radio answers with the bot's Telegram toolsets. If that cannot be
-        worked out the turn runs with the platform default (fewer tools, never more) and the log says why."""
+        worked out the turn runs with no tools at all, and the log says why. The platform default is not a
+        safe fallback: on the default profile it adds tools Telegram's row may not have (the ``kanban_*``
+        tools, and everything when the Telegram row is narrower than the default), and Radio must never
+        give a bot more than Telegram does (T-245)."""
+        profile = getattr(source, "profile", None)
+        bot = _bot_id_for_profile(profile or "default")
         try:
-            return mirrored_toolsets(getattr(source, "profile", None))
+            toolsets = mirrored_toolsets(profile)
         except Exception:
-            logger.warning("cockpit: could not mirror the %s toolsets for profile %r; using the platform default",
-                           MIRRORED_PLATFORM, getattr(source, "profile", None), exc_info=True)
-            return None
+            # Most likely cause: a Hermes Agent update renamed a private helper, and then every bot on Radio
+            # has no tools. ERROR, not WARNING, and GET /cockpit/v0 lists the bots it is happening to.
+            logger.error("cockpit: could not mirror the %s toolsets for profile %r; this turn has no tools",
+                         MIRRORED_PLATFORM, profile, exc_info=True)
+            self._mirror_failing.add(bot)
+            return []
+        self._mirror_failing.discard(bot)
+        return toolsets
+
+    def tools_mirror_failing(self) -> list[str]:
+        """Bots whose latest turn could not work out their Telegram tools, so ran with none (T-245)."""
+        return sorted(self._mirror_failing)
 
     # Bridge: what the HTTP surface asks of Hermes Agent ----------------------------------------
 

@@ -1,0 +1,12 @@
+# RED (review round): the round's new tests against the adapter.py and server.py of 1a60529 + main
+_____ test_a_failed_mirror_is_logged_at_error_and_shown_on_the_info_route ______
+    def test_a_failed_mirror_is_logged_at_error_and_shown_on_the_info_route(adapter, test_home, monkeypatch, caplog):
+FAILED cockpit/tests/test_contract.py::test_the_info_route_lists_bots_whose_tools_could_not_be_mirrored
+FAILED cockpit/tests/test_toolsets.py::test_a_cockpit_row_hermes_does_not_read_as_a_list_is_no_row_and_radio_still_mirrors_telegram['']
+FAILED cockpit/tests/test_toolsets.py::test_a_cockpit_row_hermes_does_not_read_as_a_list_is_no_row_and_radio_still_mirrors_telegram[{}]
+FAILED cockpit/tests/test_toolsets.py::test_a_cockpit_row_hermes_does_not_read_as_a_list_is_no_row_and_radio_still_mirrors_telegram[5]
+FAILED cockpit/tests/test_toolsets.py::test_a_cockpit_row_hermes_does_not_read_as_a_list_is_no_row_and_radio_still_mirrors_telegram['[terminal]']
+FAILED cockpit/tests/test_toolsets.py::test_a_cockpit_row_hermes_does_not_read_as_a_list_is_no_row_and_radio_still_mirrors_telegram[true]
+FAILED cockpit/tests/test_toolsets.py::test_a_cockpit_row_hermes_does_not_read_as_a_list_is_no_row_and_radio_still_mirrors_telegram['terminal, file']
+FAILED cockpit/tests/test_toolsets.py::test_a_broken_private_import_does_not_wipe_a_profiles_own_cockpit_row
+FAILED cockpit/tests/test_toolsets.py::test_a_failed_mirror_is_logged_at_error_and_shown_on_the_info_route
