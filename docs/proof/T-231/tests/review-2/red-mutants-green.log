@@ -1,0 +1,65 @@
+# bjslab, cockpit resources run --profile local-small -- review-proofs-2.sh 2c5e003 (rj-20261213-160236-7aa363); green: 82 tests, 0 failures, 0 errors
+cockpit resources: queued as rj-20261213-160236-7aa363 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-160236-7aa363.scope: 2.0 GiB, no swap, 3 CPUs, 2400-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-160236-7aa363
+== red: OutputPrimerTest at 2c5e003 with OutputPrimer.kt from acfccfd
+ 1 file changed, 7 insertions(+), 8 deletions(-)
+OutputPrimerTest > close returns at once even while the writer is inside write FAILED
+    java.lang.AssertionError at OutputPrimerTest.kt:85
+5 tests completed, 1 failed
+BUILD FAILED in 1m 50s
+red-close exit=1 (want non-zero)
+== mutant no-start
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+VoiceFrontPrimerTest > losing audio focus stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:128
+VoiceFrontPrimerTest > a render that fails stops the primer FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:128
+VoiceFrontPrimerTest > a phone call stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:128
+VoiceFrontPrimerTest > ending the call stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:128
+VoiceFrontPrimerTest > stopping a reply stops its primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:128
+VoiceFrontPrimerTest > a reply plays silence until its first audio, and stops it there FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:64
+7 tests completed, 6 failed
+BUILD FAILED in 1m 13s
+mutant no-start exit=1 (want non-zero)
+== mutant ignores-tuning
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+VoiceFrontPrimerTest > a call that doesn't prime starts no primer FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:78
+7 tests completed, 1 failed
+BUILD FAILED in 1m 3s
+mutant ignores-tuning exit=1 (want non-zero)
+== mutant no-stop-at-first-audio
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+VoiceFrontPrimerTest > a reply plays silence until its first audio, and stops it there FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:65
+7 tests completed, 1 failed
+BUILD FAILED in 1m 8s
+mutant no-stop-at-first-audio exit=1 (want non-zero)
+== mutant no-stop-in-finally
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+VoiceFrontPrimerTest > a render that fails stops the primer FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:111
+7 tests completed, 1 failed
+BUILD FAILED in 1m 16s
+mutant no-stop-in-finally exit=1 (want non-zero)
+== mutant no-stop-on-stop
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+VoiceFrontPrimerTest > losing audio focus stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:133
+VoiceFrontPrimerTest > a phone call stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:133
+VoiceFrontPrimerTest > stopping a reply stops its primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:133
+7 tests completed, 3 failed
+BUILD FAILED in 1m 5s
+mutant no-stop-on-stop exit=1 (want non-zero)
+tree clean at 2c5e003
+== green: testDebugUnitTest at 2c5e003
+BUILD SUCCESSFUL in 1m 15s
+green exit=0
+cockpit resources: rj-20261213-160236-7aa363: completed (exit 0)
+exit=0

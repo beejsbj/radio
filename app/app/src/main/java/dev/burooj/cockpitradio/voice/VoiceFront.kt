@@ -29,6 +29,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -78,6 +81,8 @@ class VoiceFront(
     private val handsFree: Boolean = false,
     private val input: AudioInput? = null,
     private val engine: VoiceEngine = VoiceEngine.Default,
+    /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
+    private val openPrimer: () -> AutoCloseable = { OutputPrimer(PLAYBACK) },
 ) {
     interface Listener {
         fun onModelsProgress(percent: Int)
@@ -142,6 +147,19 @@ class VoiceFront(
     /** Hermes's cues (T-219). A cue asks for audio focus itself only while no reply holds it. */
     val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null }).also { it.onSounding = { on -> listener.onCueSounding(on) } }
 
+    // The reply's primer (T-231), held here rather than in speakJob so that stopping the reply or
+    // ending the call stops it at once, not when native synthesis gets round to returning.
+    private val primerLock = Any()
+    private var primer: AutoCloseable? = null // guarded by primerLock
+    private var primerFor: String? = null // guarded by primerLock
+
+    /** How replies are rendered (T-231). */
+    @Volatile var tuning = SpeechTuning()
+    private val threads = SynthesisThreads(context)
+    private val _spoken = MutableSharedFlow<SpokenTiming>(extraBufferCapacity = 16)
+    /** Each reply's timing, once it has played or stopped. */
+    val spoken: SharedFlow<SpokenTiming> = _spoken.asSharedFlow()
+
     private val modeListener = AudioManager.OnModeChangedListener { mode ->
         // A phone call ringing or answered. Not MODE_IN_COMMUNICATION: that can follow Radio's own
         // voice-communication capture, and other apps' calls take audio focus anyway.
@@ -176,6 +194,8 @@ class VoiceFront(
             var built: SpeechPipeline? = null
             try {
                 withContext(Dispatchers.IO) {
+                    // The threads the models start are the ones a reply renders on (T-231).
+                    val before = SynthesisThreads.threadIds()
                     built = SpeechPipeline(
                         SpeechConfig(
                             modelDir = dir,
@@ -194,6 +214,7 @@ class VoiceFront(
                             emitPartialTranscriptions = handsFree,
                         ),
                     )
+                    threads.modelThreads = SynthesisThreads.threadIds() - before
                 }
             } catch (e: CancellationException) {
                 built?.close()
@@ -214,27 +235,37 @@ class VoiceFront(
                 commands?.close()
                 throw e
             }
-            // close() may have run while the models were being built: then free them here.
-            val kept = native.write {
-                if (closing) false else true.also { pipeline = p; turnModel = model; spotter = commands }
-            }
-            if (!kept) {
-                p.close()
-                model?.close()
-                commands?.close()
-                return
-            }
-            scope.launch { collect(p) }
-            withPipeline { it.start() }
-            if (closing) return
-            audio.addOnModeChangedListener(context.mainExecutor, modeListener)
-            listener.onReady()
+            adopt(p, model, commands)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "speech models failed", e)
             listener.onProblem("Speech models failed to load: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * Take [p] (and the hands-free [model] and [commands], if any) as the call's, start it and
+     * report ready. False when the call ended first; then they are freed here. Tests call this with
+     * their own pipeline.
+     */
+    internal fun adopt(p: SpeechPipeline, model: TurnModel? = null, commands: CommandSpotter? = null): Boolean {
+        // close() may have run while the models were being built: then free them here.
+        val kept = native.write {
+            if (closing) false else true.also { pipeline = p; turnModel = model; spotter = commands }
+        }
+        if (!kept) {
+            p.close()
+            model?.close()
+            commands?.close()
+            return false
+        }
+        scope.launch { collect(p) }
+        withPipeline { it.start() }
+        if (closing) return false
+        audio.addOnModeChangedListener(context.mainExecutor, modeListener)
+        listener.onReady()
+        return true
     }
 
     /** Hands-free: Smart Turn (downloaded with the speech models) and the keyword spotter (pushed
@@ -538,6 +569,7 @@ class VoiceFront(
      * isn't available on this phone is spoken in the engine's default voice instead.
      */
     fun speak(utteranceId: String, text: String, voice: String) {
+        val handedAt = clock()
         stopPlayback()
         if (closing) return
         playingId.set(utteranceId)
@@ -546,6 +578,10 @@ class VoiceFront(
             var frames = 0L
             var sampleRate = 0
             var failed: String? = null
+            var firstAudioAt: Long? = null
+            var renderedAt = handedAt
+            var chunks = 0
+            var underruns: Int? = null
             try {
                 if (!requestFocus()) {
                     failed = "Another app has the audio"
@@ -553,29 +589,44 @@ class VoiceFront(
                 }
                 // A voice the engine hasn't got is spoken in its default, never failed or left silent.
                 val speakIn = voices?.resolve(voice) ?: ""
+                if (tuning.primeOutput) startPrimer(utteranceId)
                 val ran = withPipeline { p ->
-                    p.synthesizeStreaming(text, "en", speakIn) { chunk, _ ->
-                        if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
-                        // A cue that is playing ("done") ends first; synthesis ran meanwhile.
-                        if (t == null) cues.awaitIdle(CUE_WAIT_MS)
-                        if (playingId.get() != utteranceId) return@synthesizeStreaming
-                        val tr = t ?: newTrack(chunk.sampleRate).also {
-                            t = it
-                            track = it
-                            sampleRate = chunk.sampleRate
-                            it.play()
-                            listener.onPlayback(utteranceId, started = true, finished = false)
-                        }
-                        val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
-                        if (written < 0) {
-                            // The output went away (dead object, a call took it): stop synthesising
-                            // rather than wait for audio that will never play.
-                            failed = "Audio output failed (error $written)"
-                            runCatching { p.cancelSynthesis() }
-                        } else {
-                            frames += written / 2
+                    threads.boost(tuning).use { boost ->
+                        for (piece in tuning.pieces(text)) {
+                            if (playingId.get() != utteranceId || failed != null) break
+                            p.synthesizeStreaming(piece, "en", speakIn) { chunk, _ ->
+                                if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
+                                boost.chunk()
+                                chunks++
+                                // A cue that is playing ("done") ends first; synthesis ran meanwhile.
+                                if (t == null) {
+                                    cues.awaitIdle(CUE_WAIT_MS)
+                                    if (playingId.get() != utteranceId) return@synthesizeStreaming
+                                }
+                                if (firstAudioAt == null) stopPrimer(utteranceId)
+                                val tr = t ?: newTrack(chunk.sampleRate).also {
+                                    t = it
+                                    track = it
+                                    sampleRate = chunk.sampleRate
+                                    it.play()
+                                    listener.onPlayback(utteranceId, started = true, finished = false)
+                                }
+                                val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
+                                // First audio is when the speaker has it: after the primer stopped,
+                                // the reply's track started and took its first chunk.
+                                if (firstAudioAt == null) firstAudioAt = clock()
+                                if (written < 0) {
+                                    // The output went away (dead object, a call took it): stop
+                                    // synthesising rather than wait for audio that will never play.
+                                    failed = "Audio output failed (error $written)"
+                                    runCatching { p.cancelSynthesis() }
+                                } else {
+                                    frames += written / 2
+                                }
+                            }
                         }
                     }
+                    renderedAt = clock()
                 }
                 if (ran == null) return@launch
                 // Let the buffered tail play out, but never wait longer than it could take.
@@ -591,9 +642,17 @@ class VoiceFront(
             } catch (e: Exception) {
                 failed = e.message ?: e.javaClass.simpleName
             } finally {
+                stopPrimer(utteranceId)
+                underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 t?.let { runCatching { it.pause(); it.flush() }; it.release() }
                 if (track === t) track = null
                 abandonFocus()
+                val timing = SpokenTiming(
+                    utteranceId, firstAudioAt?.minus(handedAt), renderedAt - handedAt,
+                    frames * 1_000 / maxOf(sampleRate, 1), chunks, failed, underruns,
+                )
+                Log.i(TAG, "spoke $timing")
+                _spoken.tryEmit(timing)
                 // Exactly one end report per utterance: here, unless stopPlayback already made it.
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
@@ -605,6 +664,7 @@ class VoiceFront(
 
     fun stopPlayback() {
         val id = playingId.getAndSet(null) ?: return
+        stopPrimer()
         withPipeline { runCatching { it.cancelSynthesis() } }
         runCatching { track?.pause(); track?.flush() }
         speakJob?.cancel()
@@ -630,6 +690,7 @@ class VoiceFront(
         gateOpen = false
         cues.close()
         playingId.set(null)
+        stopPrimer()
         withPipeline { runCatching { it.cancelSynthesis() } }
         runCatching { track?.pause(); track?.flush() }
         val r = record
@@ -664,6 +725,26 @@ class VoiceFront(
             }
             abandonFocus()
         }
+    }
+
+    /**
+     * Start priming for [utteranceId], unless it was stopped or the call ended meanwhile. Checked
+     * under the lock: [stopPlayback] and [close] clear [playingId] before they take it to stop the
+     * primer, so a primer is either never started or stopped by them.
+     */
+    private fun startPrimer(utteranceId: String) = synchronized(primerLock) {
+        if (closing || playingId.get() != utteranceId) return@synchronized
+        primer?.close()
+        primer = openPrimer()
+        primerFor = utteranceId
+    }
+
+    /** Stop the primer: [utteranceId]'s only, or whichever is playing when null. */
+    private fun stopPrimer(utteranceId: String? = null) = synchronized(primerLock) {
+        if (utteranceId != null && utteranceId != primerFor) return@synchronized
+        primer?.close()
+        primer = null
+        primerFor = null
     }
 
     private fun newTrack(sampleRate: Int): AudioTrack {

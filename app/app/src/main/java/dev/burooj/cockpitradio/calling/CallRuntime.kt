@@ -24,6 +24,8 @@ import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.AudioInput
+import dev.burooj.cockpitradio.voice.SpeechTuning
+import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.TurnModel
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -36,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -211,6 +214,18 @@ class CallRuntime(
             else -> CallEvent.TalkPressed(now())
         }
     }
+
+    /** How replies are rendered, and how each one went (T-231). */
+    var speechTuning: SpeechTuning
+        get() = voice.tuning
+        set(value) { voice.tuning = value }
+    val spoken: SharedFlow<SpokenTiming> get() = voice.spoken
+
+    /**
+     * Speak [text] as if it were the bot's reply, without a turn. For the speech probe in debug
+     * builds (T-231), which times replies on a locked phone without the microphone or the bot.
+     */
+    fun speakForProbe(utteranceId: String, text: String) = serially { perform(CallAction.Speak(utteranceId, text, bot.voice)) }
 
     /** Burooj agreed to download the models on a metered network. */
     fun allowDownload() = serially { downloadConsent?.complete(true) }

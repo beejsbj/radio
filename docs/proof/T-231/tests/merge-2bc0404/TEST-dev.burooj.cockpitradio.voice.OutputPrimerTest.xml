@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.burooj.cockpitradio.voice.OutputPrimerTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-13T20:40:26.205Z" hostname="Buroojs-MacBook-Pro.local" time="0.792">
+  <properties/>
+  <testcase name="close returns at once even while the writer is inside write" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="0.066"/>
+  <testcase name="a call primes the output for every reply by default" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="0.007"/>
+  <testcase name="a second close waits until the first has stopped the track" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="0.321"/>
+  <testcase name="the primer writes silence until it is closed, then stops" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="0.073"/>
+  <testcase name="close never releases the track while a write is still running" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="0.317"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

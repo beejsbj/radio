@@ -1,0 +1,16 @@
+The phone was woken and unlocked by someone during session 2. Read afterwards from the phone's event log
+(logcat -b events, phone clock is UTC-5) and dumpsys power, under the phone lock:
+
+12-13 08:50:28.838 I/screen_toggled( 3118): 1
+12-13 08:50:37.682 I/screen_toggled( 3118): 0
+12-13 08:50:51.681 I/screen_toggled( 5065): 320004
+12-13 08:50:51.690 I/screen_toggled( 3118): 1
+12-13 08:50:51.693 I/wm_set_keyguard_shown( 3118): [0,1,1,1,0,keyguardGoingAway]
+
+dumpsys power at 13:58:36Z: mWakefulness=Awake, mLastWakeReason=4 (gesture), isKeyguardShowing=false,
+top resumed activity bitpit.launcher/.ui.HomeActivity.
+
+So, in UTC: screen on 13:50:28, off 13:50:37, on and unlocked 13:50:51, and on from then until the end.
+- prio-urgent-audio (13:45:31-13:49:51): locked, screen off throughout. Valid.
+- adpf-hint (13:49:52-13:54:34): locked for the warm-up and reply 1 only. Not a locked measurement.
+- silent-track (13:54:34-13:58:14): unlocked and screen on throughout. Not a locked measurement.
