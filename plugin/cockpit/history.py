@@ -58,11 +58,18 @@ CREATE INDEX IF NOT EXISTS messages_by_position ON messages (bot, position);
 
 def _migrate(db: sqlite3.Connection) -> None:
     """Brings a database made by T-210's schema up to this one. It runs at every start, and a database
-    that already has the column is left alone, so running it twice changes nothing. Existing rows take the
-    default, 'text': plain messages. Nothing is copied or dropped."""
+    that already has the column is left alone, so running it twice changes nothing, and so does running it in
+    two processes at once. Existing rows take the default, 'text': plain messages. Nothing is copied or dropped."""
     columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
     if "kind" not in columns:
-        db.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
+        try:
+            db.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
+        except sqlite3.OperationalError as error:
+            # The check above and the ALTER are two steps: another plugin process starting at the same
+            # moment can add the column between them (T-234). That outcome is the one we wanted; any
+            # other failure is a real one and still raises.
+            if "duplicate column name" not in str(error):
+                raise
 
 
 class MessageLog:

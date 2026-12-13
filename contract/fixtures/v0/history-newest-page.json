@@ -17,7 +17,7 @@
       "client_message_id": "c2",
       "complete": true,
       "created_at": "2026-12-13T00:00:00.000Z",
-      "kind": "text",
+      "kind": "voice_turn",
       "message_id": "c2",
       "position": 4,
       "role": "user",

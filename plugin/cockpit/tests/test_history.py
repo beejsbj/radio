@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+from unittest import mock
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract
@@ -96,7 +98,8 @@ def _talk(rig: Rig):
     """Two exchanges with Otto, one with Rose."""
     for n, (user, bot) in enumerate([("first question", "first answer"), ("second question", "second answer")], 1):
         rig.hub.publish("otto", contract.MESSAGE_USER, {
-            "message_id": f"c{n}", "client_message_id": f"c{n}", "text": user})
+            "message_id": f"c{n}", "client_message_id": f"c{n}", "text": user,
+            "kind": "voice_turn" if n == 2 else "text"})  # one voice turn, so the fixture shows one
         rig.reply("otto", f"m{n}", bot)
     rig.hub.publish("rose", contract.MESSAGE_USER, {"message_id": "r1", "client_message_id": "r1", "text": "hello Rose"})
 
@@ -740,3 +743,50 @@ def test_a_duplicate_echoes_the_originals_kind_not_the_retrys(tmp_path):
     assert typed_retry[1]["kind"] == "text", "the duplicate echoed the retry's kind, not the original's"
     # Each message reached the bot once, whatever kind its retry claimed.
     assert [(t, c) for _b, t, c in rig.bridge.sent] == [("what time is it", "v1"), ("thanks", "t1")]
+
+
+def test_two_starts_racing_to_migrate_an_old_database_neither_crashes(tmp_path):
+    """T-234: the column check and the ALTER are two steps, so a second process can add ``kind`` between
+    them. Simulated here: the first start's column check runs, then another connection adds the column
+    before the first start's ALTER. The first start must carry on, not die on "duplicate column name"."""
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute("INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+                    "('otto', 'c1', 'user', 'what time is it', 1, '2026-12-13T08:00:00.000Z')")
+
+    real_connect = sqlite3.connect
+    rival_ran = []
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith("PRAGMA table_info") and not rival_ran:
+                rival_ran.append(True)
+                cursor = list(cursor.fetchall())  # the first start has now read "no kind column"
+                with real_connect(str(path)) as rival:  # ... and the other process migrates first
+                    rival.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
+                return iter(cursor)
+            return cursor
+
+    def connect(*args, **kwargs):
+        return real_connect(*args, factory=RacingConnection, **kwargs)
+
+    with mock.patch("cockpit.history.sqlite3.connect", connect):
+        log = MessageLog(path)  # must not raise sqlite3.OperationalError
+    log.close()
+
+    assert rival_ran, "the simulated rival never ran: the test is not exercising the race"
+    with sqlite3.connect(str(path)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    assert "kind" in columns and _row_count(path) == 1
+
+
+def test_a_different_migration_error_is_not_swallowed(tmp_path):
+    """Only "duplicate column name" is ignored; any other failure of the ALTER still surfaces."""
+    from cockpit import history
+    db = sqlite3.connect(":memory:")
+    db.executescript(T210_SCHEMA)
+    db.execute("PRAGMA query_only = ON")  # the ALTER now fails with "attempt to write a readonly database"
+    with pytest.raises(sqlite3.OperationalError):
+        history._migrate(db)

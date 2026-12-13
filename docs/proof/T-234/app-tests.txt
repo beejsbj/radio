@@ -1,0 +1,6 @@
+# App tests that read contract/fixtures/v0/history-newest-page.json (now with one voice_turn), on dbc5300
+~/.local/bin/radio-mac-gradle $PWD :app:testDebugUnitTest --tests '*HermesBackendTest*' --tests '*FakeBackend*' --tests '*Conversation*'
+[radio-mac-gradle] exit 0, elapsed 51s
+test-results/testDebugUnitTest: 7 classes, 85 tests, 0 skipped, 0 failures, 0 errors
+(FakeBackendTest, HermesBackendTest, ConversationItemsTest, ConversationStoreTest, ConversationReviewTest,
+ ConversationScreenshotTest, ConversationScreenTest)
