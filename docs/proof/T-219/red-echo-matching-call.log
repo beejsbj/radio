@@ -1,0 +1,27 @@
+# :call:test at the seams commit (CueEcho.strip is a stub that returns the transcript; engine still ignores speech that starts in a cue). 81 tests, 13 failed. Failure messages:
+CueEchoTest > his words then the cue's
+    org.junit.ComparisonFailure: expected:<...e to call the depot,[]> but was:<...e to call the depot,[ heard you]>
+CueEchoTest > a single word cue is only matched whole
+    org.junit.ComparisonFailure: expected:<[]> but was:<[Done.]>
+CueEchoTest > with the recogniser's punctuation and case
+    org.junit.ComparisonFailure: expected:<[]> but was:<[Heard you.]>
+CueEchoTest > exactly the cue's words
+    org.junit.ComparisonFailure: expected:<[]> but was:<[heard you]>
+CueEchoTest > a near miss of the cue's words
+    org.junit.ComparisonFailure: expected:<[]> but was:<[hurt you]>
+CueEchoTest > the cue's words then his
+    org.junit.ComparisonFailure: expected:<[]remind me to call th...> but was:<[heard you ]remind me to call th...>
+CueEchoTest > a longer cue
+    org.junit.ComparisonFailure: expected:<[]> but was:<[switching to direct mode]>
+CuesTimelineTest > a trailing hold on the spotter confirms while a cue sounds still holds the turn
+    java.lang.AssertionError: expected:<[tell Rose the meeting moved to Thursday at ten]> but was:<[tell Rose the meeting moved, hold on, to Thursday at ten]>
+CuesTimelineTest > a follow-up that starts while a cue sounds is kept, however long it runs
+    java.lang.AssertionError: expected:<[what time is it, and eggs and bread and remind me to call the depot at five]> but was:<[what time is it]>
+CuesTimelineTest > the cue's words at the end of his are taken out too
+    java.lang.AssertionError: expected:<[what time is it, remind me to call the depot,]> but was:<[what time is it]>
+CuesTimelineTest > the cue's own words heard back with his are taken out and his are kept
+    java.lang.AssertionError: expected:<[what time is it, remind me to call the depot]> but was:<[what time is it]>
+HandsFreeTurnsTimelineTest > a late hold on from the last turn does not hold the next one
+    java.lang.AssertionError: expected:<[what time is it, and the date]> but was:<[what time is it]>
+HandsFreeTurnsTimelineTest > a late send now from the last turn does not cut the next one short
+    java.lang.AssertionError: expected:<[what time is it, remind me to call the depot]> but was:<[what time is it, to call the depot]>

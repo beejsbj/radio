@@ -89,4 +89,15 @@ sealed interface Speaker {
  */
 enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal }
 
+/** The words Hermes says for this cue (T-219); [botName] is who "switching to" names. */
+fun Cue.phrase(botName: String? = null): String = when (this) {
+    Cue.HeardYou -> "Heard you."
+    Cue.Working -> "Working on it."
+    Cue.Done -> "Done."
+    Cue.Switching -> "Switching to ${botName ?: "another bot"}."
+    Cue.NeedsYesOrNo -> "Needs a yes or no."
+    Cue.SwitchedToDirect -> "Switching to direct mode."
+    Cue.NoSignal -> "No signal."
+}
+
 enum class EndReason { Burooj, Idle }

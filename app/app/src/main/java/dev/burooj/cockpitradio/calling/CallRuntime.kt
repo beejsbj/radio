@@ -19,6 +19,7 @@ import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
+import dev.burooj.cockpitradio.call.phrase
 import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.cues.prepareClips
@@ -126,6 +127,9 @@ class CallRuntime(
 
     private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
+    /** What each cue key says, filled as cues are asked for: the engine needs the words of a cue that sounds. */
+    private val cuePhrases = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** Bumped when the speech models arrive, so the cues are prepared again. */
     private val cuesRefresh = MutableStateFlow(0)
 
@@ -171,7 +175,7 @@ class CallRuntime(
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
         }
         override fun onKeyword(at: Long, keyword: Keyword) = post { CallEvent.KeywordHit(at, keyword) }
-        override fun onCueSounding(sounding: Boolean) = post { CallEvent.CueSounding(now(), sounding) }
+        override fun onCueSounding(sounding: Boolean, label: String) = post { CallEvent.CueSounding(now(), sounding, cuePhrases[label].orEmpty()) }
     }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput)
 
     fun start() {
@@ -276,6 +280,7 @@ class CallRuntime(
 
     private fun playCue(action: CallAction.PlayCue, receivedNs: Long) {
         val key = CueCatalog.key(action.cue, action.bot?.id)
+        cuePhrases[key] = action.cue.phrase(action.bot?.name)
         voice.cues.play(key, key, receivedNs)
     }
 
@@ -423,6 +428,9 @@ class CallRuntime(
          * the turn. Push-to-talk only while talking. Hands-free the gate stays open while a reply
          * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
          */
+        /** The settings after the cues switch becomes [on], or null if it already is: nothing to tell the engine. */
+        fun settingsWithCues(current: CallSettings, on: Boolean): CallSettings? = current.copy(cues = on)
+
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
 

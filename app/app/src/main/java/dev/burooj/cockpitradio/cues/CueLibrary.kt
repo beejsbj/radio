@@ -40,7 +40,7 @@ object CueLibrary {
             one.withLock {
                 val cache = cache(context)
                 val specs = CueCatalog.specs(bots)
-                if (specs.all { cache.file(it, ENGINE, voice).isFile }) return@withLock emptyList()
+                if (cache.isComplete(specs, ENGINE, voice)) return@withLock emptyList()
                 if (!SpeechModels.ready(context)) {
                     Log.i(TAG, "cues not rendered yet: speech models aren't on the phone")
                     return@withLock emptyList()

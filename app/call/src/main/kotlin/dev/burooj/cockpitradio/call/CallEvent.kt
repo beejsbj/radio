@@ -91,10 +91,11 @@ sealed interface CallEvent {
     /**
      * A cue started to sound ([sounding]) or stopped (T-219): the runtime reports it from the cue
      * player, once for each, including a cue that was cut short. The microphone is open while it
-     * plays, so the engine treats it as it treats a reply: speech that starts then, and command
-     * phrases heard then, are the phone's own voice coming back, not Burooj's.
+     * plays, so it may hear the cue as speech. [phrase] is what the cue says (empty if unknown): speech
+     * that starts then and is only that phrase is the phone's own voice coming back, not Burooj's, and
+     * command phrases heard then are ignored, unless said in speech that began before the cue.
      */
-    data class CueSounding(override val at: Long, val sounding: Boolean) : CallEvent
+    data class CueSounding(override val at: Long, val sounding: Boolean, val phrase: String = "") : CallEvent
 
     /** Burooj changed a Feel setting during the call (T-214). */
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent

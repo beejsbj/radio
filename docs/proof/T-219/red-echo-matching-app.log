@@ -1,0 +1,9 @@
+# testDebugUnitTest at the seams commit: 358 tests, 4 failed. Failure messages:
+CuesSwitchTest > the value the engine already has is nothing to tell it
+    java.lang.AssertionError: expected null, but was:<CallSettings(cues=true, handsFree=false, endOfTurn=TurnModel, pauseMs=1200, turnModelMaxPauseMs=3000, holdOnMaxMs=30000)>
+CueCacheTest > a cache with a damaged file is not complete, and is when every file is a clip
+    java.lang.AssertionError: a 10-byte file is not a cue
+CuePlayerTest > a cue the worker has already taken does not play once an interruption holds the player
+    java.lang.AssertionError: expected:<0> but was:<1>
+CuePlayerTest > a cue the worker has already taken does not play once the player is stopped
+    java.lang.AssertionError: expected:<0> but was:<1>

@@ -225,9 +225,7 @@ class HandsFreeTurnsTimelineTest {
     // reach into the next turn (T-213 review, finding 1).
     @Test
     fun `a late send now from the last turn does not cut the next one short`() {
-        // Cues off: about the spotter's lateness, not the turn's own "heard you" (speech while a cue
-        // sounds is not taken as a turn: CuesTimelineTest).
-        val call = handsFreeCall(CallSettings(handsFree = true, cues = false))
+        val call = handsFreeCall()
         // The recogniser missed "send now", and the turn model ended the turn at 2.55 s.
         call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
         call.burooj.says("remind me", fromMs = 2_600, toMs = 3_400, turnModel = TurnModelSays.Incomplete)
@@ -242,9 +240,7 @@ class HandsFreeTurnsTimelineTest {
 
     @Test
     fun `a late hold on from the last turn does not hold the next one`() {
-        // Cues off: about the spotter's lateness, not the turn's own "heard you" (speech while a cue
-        // sounds is not taken as a turn: CuesTimelineTest).
-        val call = handsFreeCall(CallSettings(handsFree = true, cues = false))
+        val call = handsFreeCall()
         call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
         call.burooj.says("and the date", fromMs = 2_600, toMs = 3_400, turnModel = TurnModelSays.Complete)
         call.at(2_700) { CallEvent.KeywordHit(it, Keyword.HoldOn) }

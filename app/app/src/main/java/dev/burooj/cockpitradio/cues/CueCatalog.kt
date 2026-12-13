@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.cues
 
 import dev.burooj.cockpitradio.call.Cue
+import dev.burooj.cockpitradio.call.phrase
 
 /**
  * What each cue says (T-219), and the name its audio file is kept under.
@@ -27,15 +28,7 @@ object CueCatalog {
         Cue.NoSignal -> "no-signal"
     }
 
-    fun text(cue: Cue, botName: String? = null): String = when (cue) {
-        Cue.HeardYou -> "Heard you."
-        Cue.Working -> "Working on it."
-        Cue.Done -> "Done."
-        Cue.Switching -> "Switching to ${botName ?: "another bot"}."
-        Cue.NeedsYesOrNo -> "Needs a yes or no."
-        Cue.SwitchedToDirect -> "Switching to direct mode."
-        Cue.NoSignal -> "No signal."
-    }
+    fun text(cue: Cue, botName: String? = null): String = cue.phrase(botName)
 
     /** Every clip to have ready: one per fixed cue, and a switching cue for each of [bots]. */
     fun specs(bots: List<Named>): List<Spec> {

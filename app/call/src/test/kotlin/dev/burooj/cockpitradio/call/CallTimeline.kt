@@ -83,8 +83,9 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
             is CallAction.PlayCue -> {
-                at(now + CUE_START_MS) { CallEvent.CueSounding(it, true) }
-                at(now + CUE_START_MS + cueMs) { CallEvent.CueSounding(it, false) }
+                val phrase = action.cue.phrase(action.bot?.name)
+                at(now + CUE_START_MS) { CallEvent.CueSounding(it, true, phrase) }
+                at(now + CUE_START_MS + cueMs) { CallEvent.CueSounding(it, false, phrase) }
             }
             else -> Unit
         }

@@ -211,4 +211,17 @@ class CueCacheTest {
 
         assertEquals(listOf(specs.first().key), outcome.rendered)
     }
+
+    // Hydrogen H4 on a0b8a54: "every cue has a file" must mean every cue has a clip, or a damaged file is never re-rendered.
+    @Test
+    fun `a cache with a damaged file is not complete, and is when every file is a clip`() {
+        val specs = CueCatalog.specs(bots)
+        assertTrue("nothing rendered yet", !cache.isComplete(specs, "kokoro", ""))
+        cache.ensure(specs, "kokoro", "", engine)
+        assertTrue(cache.isComplete(specs, "kokoro", ""))
+
+        cache.file(specs.first(), "kokoro", "").writeBytes(ByteArray(10))
+
+        assertTrue("a 10-byte file is not a cue", !cache.isComplete(specs, "kokoro", ""))
+    }
 }

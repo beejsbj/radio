@@ -335,18 +335,20 @@ class CuesTimelineTest {
         assertTrue("the turn waited for its limit, not for the phrase in the cue (sent at ${second.at})", second.at > 6_500)
     }
 
-    // The runtime always reports when a cue stops, but if a report were lost, Burooj must not be
-    // left unheard for the rest of the call.
+    // The runtime always reports when a cue stops, but if a report were lost, a command phrase
+    // must not stay muted for the rest of the call.
     @Test
-    fun `a cue that never reports its end stops muting speech after a few seconds`() {
+    fun `a cue that never reports its end stops muting command phrases after a few seconds`() {
         val call = handsFreeCall().apply {
             backend.answers("otto", "Added it.", afterMs = 20_000)
-            at(500) { CallEvent.CueSounding(it, true) }
-            burooj.says("what time is it", fromMs = 9_000, toMs = 10_000)
+            at(500) { CallEvent.CueSounding(it, true, "Working on it.") }
+            burooj.says("tell Rose the meeting moved", fromMs = 7_000, toMs = 8_000, turnModel = TurnModelSays.Incomplete)
+            at(9_000) { CallEvent.KeywordHit(it, Keyword.SendNow) }
             run()
         }
 
-        assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
+        assertEquals("send now was taken", listOf("tell Rose the meeting moved"), call.backend.received.map { it.text })
+        assertTrue("sent at the keyword, not at the turn model's limit (${call.backend.received.single().at})", call.backend.received.single().at <= 9_100)
     }
 
     // The phone's cue must not play over a phone call or another app's audio: the front holds the
@@ -363,5 +365,107 @@ class CuesTimelineTest {
 
         assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
         assertEquals(listOf(Cue.HeardYou), call.cueNames())
+    }
+
+    // -- what Burooj says while a cue sounds is his, except the cue's own words (T-213 review of T-219) --
+
+    @Test
+    fun `a follow-up that starts while a cue sounds is kept, however long it runs`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            // "heard you" sounds from 2.59 s to 3.49 s; he carries on at 3.0 s for four seconds.
+            burooj.says("and eggs and bread and remind me to call the depot at five", fromMs = 3_000, toMs = 7_000)
+            run()
+        }
+
+        assertEquals(
+            listOf("what time is it", "and eggs and bread and remind me to call the depot at five"),
+            call.backend.received.map { it.text },
+        )
+    }
+
+    @Test
+    fun `the cue's own words heard back with his are taken out and his are kept`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            burooj.says("heard you remind me to call the depot", fromMs = 2_700, toMs = 3_900)
+            run()
+        }
+
+        assertEquals(listOf("what time is it", "remind me to call the depot"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `the cue's words at the end of his are taken out too`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            burooj.says("remind me to call the depot, heard you", fromMs = 2_700, toMs = 3_900)
+            run()
+        }
+
+        assertEquals(listOf("what time is it", "remind me to call the depot,"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `a cue the recogniser mishears is still not taken as a turn`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            burooj.says("hurt you", fromMs = 2_700, toMs = 3_300)
+            run()
+        }
+
+        assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
+        assertEquals("no second turn, no second cue", listOf(Cue.HeardYou), call.cueNames())
+    }
+
+    // Speech that began before the cue is his, even if its words are the cue's: only speech that
+    // started after the cue did can be its echo.
+    @Test
+    fun `speech that began before the cue is his even when it is the cue's words`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Added it.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            // Otto starts a tool at 4.2 s: "working on it" sounds from 4.24 s. He began saying it at 4.1 s.
+            at(4_200) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "tududi_add", finished = false)) }
+            burooj.says("working on it", fromMs = 4_100, toMs = 4_900)
+            run()
+        }
+
+        assertEquals(listOf("what time is it", "working on it"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `the same words that began after the cue did are its echo`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Added it.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            at(4_200) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "tududi_add", finished = false)) }
+            burooj.says("working on it", fromMs = 4_300, toMs = 4_900)
+            run()
+        }
+
+        assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
+    }
+
+    // The spotter lags the speech by up to about 650 ms, so the hit for a phrase Burooj said before a
+    // cue can arrive while the cue sounds. It is his command, not the cue's.
+    @Test
+    fun `a trailing hold on the spotter confirms while a cue sounds still holds the turn`() {
+        val call = handsFreeCall().apply {
+            burooj.says("tell Rose the meeting moved, hold on", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
+            // Another turn's "working" starts to sound at 2.6 s, before the spotter's hit at 2.7 s.
+            at(2_600) { CallEvent.CueSounding(it, true, "Working on it.") }
+            at(2_700) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
+            at(3_500) { CallEvent.CueSounding(it, false, "Working on it.") }
+            burooj.says("to Thursday at ten", fromMs = 6_000, toMs = 7_000, turnModel = TurnModelSays.Complete)
+            run()
+        }
+
+        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertTrue("held until he carried on", call.backend.received.single().at > 7_000)
     }
 }

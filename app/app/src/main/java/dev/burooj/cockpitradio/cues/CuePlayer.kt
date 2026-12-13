@@ -42,11 +42,14 @@ class CuePlayer(
     internal val started = AtomicInteger(0)
 
     /**
-     * Told when a cue starts to sound (true, once its first frame is written) and when it stops (false,
+     * Told, with the cue's label, when it starts to sound (true, once its first frame is written) and when it stops (false,
      * whatever ends it: the end of the clip, [stop], a failure). The call engine uses it to know the
      * microphone may be hearing a cue (hands-free). Set once, before the first cue.
      */
-    @Volatile var onSounding: ((Boolean) -> Unit)? = null
+    @Volatile var onSounding: ((sounding: Boolean, label: String) -> Unit)? = null
+
+    /** A test's hook: runs on the worker once it has taken a request, before it starts to play it. */
+    @Volatile internal var afterTake: (() -> Unit)? = null
 
     /** Nothing plays while held: another app has the audio (a phone call, an interruption). See [hold]. */
     @Volatile private var held = false
@@ -67,6 +70,7 @@ class CuePlayer(
         scope.launch {
             for (request in requests) {
                 try {
+                    afterTake?.invoke()
                     playNow(request)
                 } catch (e: Exception) {
                     Log.w(TAG, "cue ${request.label} failed: ${e.message}")
@@ -159,7 +163,7 @@ class CuePlayer(
             val written = t.write(clip.samples, 0, clip.samples.size)
             started.incrementAndGet()
             sounding = true
-            onSounding?.invoke(true)
+            onSounding?.invoke(true, request.label)
             val writtenNs = System.nanoTime()
             Log.i(
                 TAG,
@@ -189,7 +193,7 @@ class CuePlayer(
             }
             focus?.let { audio.abandonAudioFocusRequest(it) }
             // Last, so "stopped" is only said once the audio really has been.
-            if (sounding) runCatching { onSounding?.invoke(false) }
+            if (sounding) runCatching { onSounding?.invoke(false, request.label) }
         }
     }
 

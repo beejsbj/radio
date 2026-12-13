@@ -107,7 +107,7 @@ class VoiceFront(
         fun onKeyword(at: Long, keyword: Keyword) = Unit
 
         /** A cue (T-219) started to sound or stopped. The microphone may hear it, so the engine is told. */
-        fun onCueSounding(sounding: Boolean) = Unit
+        fun onCueSounding(sounding: Boolean, label: String) = Unit
     }
 
     // The native pipeline and the lock that guards its lifetime (see the class comment).
@@ -145,7 +145,7 @@ class VoiceFront(
     @Volatile private var focus: AudioFocusRequest? = null
 
     /** Hermes's cues (T-219). A cue asks for audio focus itself only while no reply holds it. */
-    val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null }).also { it.onSounding = { on -> listener.onCueSounding(on) } }
+    val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null }).also { it.onSounding = { on, label -> listener.onCueSounding(on, label) } }
 
     // The reply's primer (T-231), held here rather than in speakJob so that stopping the reply or
     // ending the call stops it at once, not when native synthesis gets round to returning.

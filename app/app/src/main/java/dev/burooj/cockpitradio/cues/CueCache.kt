@@ -37,6 +37,10 @@ class CueCache(private val dir: File) {
         return Resolved(defaultVoice, ensure(specs, engine, defaultVoice, renderer))
     }
 
+    /** Whether every cue in [specs] has a file for [engine] and [voice] that is a clip. */
+    fun isComplete(specs: List<CueCatalog.Spec>, engine: String, voice: String): Boolean =
+        specs.all { file(it, engine, voice).isFile }
+
     /** Render every cue in [specs] that has no file yet for [engine] and [voice]. */
     fun ensure(specs: List<CueCatalog.Spec>, engine: String, voice: String, renderer: Renderer): Outcome {
         dir.mkdirs()
