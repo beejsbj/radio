@@ -1,0 +1,5 @@
+# Otto asked over Radio (plugin/proof/ask-bot.sh): list every tool you can call, no tool use
+before (main 4ea73ca): 73 tools; mcp__terminal present: False; non-MCP names: ['pulse']
+branch plugin 8b3fbf6 live: 90 tools; mcp__terminal present: True; non-MCP names: ['pulse']
+after restoring main 4ea73ca: 80 tools; mcp__terminal present: False; non-MCP names: ['pulse', 'read_file', 'write_file', 'delegate_task', 'web_search and about a dozen other tools', 'and none of them are in my tool definitions now. The list above is what I can actually see. The history also shows two terminal calls from earlier turns that came back with exit code 0. With the tools I have now', "I can't make that call", "and I can't explain how those turns did."]
+gained with the branch plugin: ['mcp__browser_exec', 'mcp__clarify', 'mcp__context_notes', 'mcp__delegate_task', 'mcp__execute_code', 'mcp__manage_connections', 'mcp__patch', 'mcp__read_file', 'mcp__search_files', 'mcp__skill_manage', 'mcp__skill_view', 'mcp__skills_list', 'mcp__terminal', 'mcp__vision_analyze', 'mcp__web_extract', 'mcp__web_search', 'mcp__write_file']

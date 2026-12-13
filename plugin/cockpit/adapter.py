@@ -38,6 +38,8 @@ from .server import BotNotRouted, NotAccepted, UnknownBot, create_app
 logger = logging.getLogger(__name__)
 
 PLATFORM_NAME = "cockpit"
+# Radio gives a bot the tools its Telegram chat has (T-236): same bot, same memory, same tools.
+MIRRORED_PLATFORM = "telegram"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8643
 DEFAULT_BOT = "otto"
@@ -63,6 +65,34 @@ def _default_device_store() -> Path:
 
 def _default_history_store() -> Path:
     return _default_device_store().with_name("history.db")
+
+
+def mirrored_toolsets(profile: Optional[str]) -> Optional[list[str]]:
+    """The toolsets ``profile`` has on its Telegram platform, as Hermes Agent resolves them, or None
+    when the profile gives the ``cockpit`` platform a ``platform_toolsets`` row of its own.
+
+    Hermes Agent grants tools per platform. A plugin platform nobody configured falls back to the
+    composite ``hermes-cockpit``, and that composite is only visible from the scope that loaded the
+    plugin (the default profile): from a named bot's scope it resolves to nothing, so the bot kept
+    only its MCP servers and the plugin's own tools (no terminal, files, web, memory...).
+    Resolving the Telegram selection and handing back the names it expands to gives the same tools
+    on both, follows each profile's config on every turn, and covers a profile made tomorrow.
+    A profile that wants Radio to differ adds ``platform_toolsets.cockpit`` and this steps aside.
+    """
+    # shortcut: tools.toolsets._get_platform_tools and hermes_cli.config_effective are not on Hermes
+    # Agent's published plugin API list. It is the resolver the gateway itself calls for each turn
+    # (gateway/run_turn.py), so parity here is parity there. Move to a ctx method when Hermes Agent
+    # publishes one.
+    from hermes_cli.config_effective import load_user_config_effective
+    from hermes_cli.profiles import get_profile_dir
+    from tools.toolsets import _get_platform_tools
+
+    home = get_profile_dir(profile or "default")
+    config = load_user_config_effective(Path(home) / "config.yaml")
+    rows = config.get("platform_toolsets")
+    if isinstance(rows, dict) and PLATFORM_NAME in rows:
+        return None
+    return sorted(_get_platform_tools(config, MIRRORED_PLATFORM))
 
 
 def _bot_id_for_profile(profile: str) -> str:
@@ -151,6 +181,19 @@ class CockpitAdapter(BasePlatformAdapter):
             self._web_runner = None
         await asyncio.to_thread(self.hub.log.close)
         self._mark_disconnected()
+
+    # Tools -----------------------------------------------------------------------------------
+
+    def toolsets_for_source(self, source) -> Optional[list[str]]:
+        """Hermes Agent asks every adapter, per turn, for a toolset list that replaces
+        ``platform_toolsets.<platform>``. Radio answers with the bot's Telegram toolsets. If that cannot be
+        worked out the turn runs with the platform default (fewer tools, never more) and the log says why."""
+        try:
+            return mirrored_toolsets(getattr(source, "profile", None))
+        except Exception:
+            logger.warning("cockpit: could not mirror the %s toolsets for profile %r; using the platform default",
+                           MIRRORED_PLATFORM, getattr(source, "profile", None), exc_info=True)
+            return None
 
     # Bridge: what the HTTP surface asks of Hermes Agent ----------------------------------------
 

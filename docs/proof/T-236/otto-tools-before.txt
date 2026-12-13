@@ -1,0 +1,6 @@
+# Otto over Radio, before T-236 (live gateway, main plugin 4ea73ca)
+# asked: list every tool you can call, no tool use
+tools listed: 73
+not MCP: ['pulse']
+terminal present: False
+mcp servers: ['chat_scrobbler', 'tool_call', 'tool_describe', 'tool_search', 'tududi']

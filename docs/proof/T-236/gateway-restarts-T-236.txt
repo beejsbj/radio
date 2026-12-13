@@ -1,0 +1,2 @@
+2026-12-13T16:50:58Z	T-236	branch plugin t-236 8b3fbf6 for the tool-parity proof	restarted
+2026-12-13T16:56:34Z	T-236	restore main plugin 4ea73ca: the live probe ran a flagged command without a human answer, so the terminal must not stay on over Radio	restarted

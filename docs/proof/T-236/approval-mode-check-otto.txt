@@ -1,0 +1,4 @@
+HERMES_HOME: /home/admin/.hermes/profiles/otto
+approval mode: smart
+guardian consulted: True [('rm -rf /tmp/cockpit-mode-check-8pl69bop/victim', 'delete in root path')]
+verdict: approved=False status=pending_approval | ⚠️ delete in root path. Asking the user for approval.  **Command:** ``` rm -rf /tmp/cockpit-mode-che

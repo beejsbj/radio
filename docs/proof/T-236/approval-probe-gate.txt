@@ -1,0 +1,9 @@
+PASS  no approval callback: not approved: approved=False status=pending_approval message='⚠️ delete in root path. Asking the user for approval.\n\n**Command:**\n```\nrm -rf /tmp/cockpit-approval-probe-r_w'
+PASS  asked and unanswered: not approved: approved=False status=None message='BLOCKED: Command timed out without user response. The user has NOT consented to this action. Do NOT retry this'
+PASS  asked and unanswered: the request reached the notifier: notifier calls=1 description='delete in root path'
+PASS  asked and unanswered: it waited rather than failing at once: 2.2s
+PASS  asked and denied: not approved: approved=False status=None message='BLOCKED: Command denied by user. The user has NOT consented to this action. Do NOT retry this command, do NOT '
+PASS  asked and approved once: approved: approved=True status=None message='None'
+PASS  the probe directory is untouched: /tmp/cockpit-approval-probe-r_wefh6l/victim
+7/7 checks hold
+exit=0

@@ -1,0 +1,37 @@
+default      DIFFERS  telegram 19 toolsets / 43 tools, cockpit 20 / 57
+    toolsets only on cockpit: hermes-cockpit
+    tools only on cockpit: kanban_attach, kanban_attach_url, kanban_attachments, kanban_block, kanban_comment, kanban_complete, kanban_create, kanban_heartbeat, kanban_link, kanban_list, kanban_request_changes, kanban_request_review, kanban_show, kanban_unblock
+accountant   DIFFERS  telegram 15 toolsets / 37 tools, cockpit 2 / 16
+    toolsets only on telegram: clarify, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: clarify, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+burooj-inc   DIFFERS  telegram 16 toolsets / 41 tools, cockpit 2 / 16
+    toolsets only on telegram: browser, clarify, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+coach        DIFFERS  telegram 15 toolsets / 37 tools, cockpit 2 / 16
+    toolsets only on telegram: clarify, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: clarify, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+cook         DIFFERS  telegram 16 toolsets / 41 tools, cockpit 2 / 16
+    toolsets only on telegram: browser, clarify, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+klaw         DIFFERS  telegram 16 toolsets / 37 tools, cockpit 3 / 16
+    toolsets only on telegram: clarify, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: clarify, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+librarian    DIFFERS  telegram 16 toolsets / 41 tools, cockpit 2 / 16
+    toolsets only on telegram: browser, clarify, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+otto         DIFFERS  telegram 22 toolsets / 45 tools, cockpit 6 / 18
+    toolsets only on telegram: browser, clarify, code_execution, computer_use, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, computer_use, cronjob_manage, delegate_task, execute_code, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+rose         DIFFERS  telegram 21 toolsets / 48 tools, cockpit 6 / 22
+    toolsets only on telegram: browser, clarify, computer_use, connections, cronjob, delegation, file, image_gen, memory, session_search, skills, terminal, todo, tts, vision, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, computer_use, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+0/9 profiles match; 9 differ
+exit=1
