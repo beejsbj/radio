@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=412, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #FAF7FF;
+    --hero-bg: #221749;
+    --hero-card: #302263;
+    --surface: #FFFFFF;
+    --surface-tonal: #EFE8FF;
+    --ink: #17102E;
+    --ink-muted: #554C73;
+    --ink-faint: #877EA6;
+    --primary: #6D3BFF;
+    --primary-bright: #A97EFE;
+    --primary-soft: #E8DDFF;
+    --pink: #E62E8A;
+    --pink-soft: #FFE4F1;
+    --green: #00A862;
+    --green-soft: #D7F8E8;
+    --amber: #D97706;
+    --amber-soft: #FEF3C7;
+    --danger: #E11D48;
+    --danger-soft: #FFE4EA;
+    --line: rgba(23, 16, 46, 0.09);
+  }
+  html, body {
+    margin: 0; padding: 0;
+    width: 412px; height: 915px; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .phone { width: 412px; height: 915px; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+  .status-bar {
+    height: 36px; padding: 10px 20px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 700; flex-shrink: 0;
+  }
+  .status-bar.dark-top { background: var(--hero-bg); color: #F5F2FF; }
+  .status-icons { display: flex; align-items: center; gap: 6px; font-size: 11px; opacity: 0.85; }
+  .nav-pill-area { height: 18px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .nav-pill { width: 108px; height: 4px; border-radius: 999px; background: rgba(23, 16, 46, 0.25); }
+  .mono { font-family: "JetBrains Mono", monospace; }
+</style>
+
+<style>
+  .stage-top {
+    background: linear-gradient(175deg, #1E1442 0%, #31206B 100%);
+    color: #fff; padding: 10px 18px 18px;
+    border-radius: 0 0 38px 38px;
+    display: flex; flex-direction: column; align-items: center;
+    flex-shrink: 0;
+  }
+  .hud-pills { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .pill-mode {
+    background: rgba(169, 126, 254, 0.25); border: 1.5px solid #A97EFE;
+    color: #F3ECFF; padding: 7px 13px; border-radius: 999px;
+    font-size: 13px; font-weight: 800;
+  }
+  .pill-gate {
+    background: rgba(0, 201, 114, 0.2); border: 1.5px solid #34D399;
+    color: #A7F3D0; padding: 7px 13px; border-radius: 999px;
+    font-size: 13px; font-weight: 800;
+  }
+  .avatar-stage {
+    margin-top: 16px; display: flex; align-items: center; justify-content: center; gap: 16px;
+  }
+  .speaker-orb {
+    width: 112px; height: 112px; border-radius: 34px;
+    background: rgba(255,255,255,0.1); border: 2.5px solid #A97EFE;
+    display: grid; place-items: center;
+    box-shadow: 0 0 0 10px rgba(169, 126, 254, 0.12);
+  }
+  .handoff-orb {
+    width: 72px; height: 72px; border-radius: 24px;
+    background: rgba(255,255,255,0.08); border: 1.5px solid rgba(255,255,255,0.22);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  }
+  .eq-bars {
+    margin-top: 14px; display: flex; align-items: center; gap: 5px; height: 28px;
+  }
+  .eq-bars span { width: 5px; border-radius: 99px; background: #A97EFE; }
+  .speaking-title { margin-top: 10px; font-size: 20px; font-weight: 900; letter-spacing: -0.02em; }
+  .speaking-sub { font-size: 13px; color: #C9BFEF; font-weight: 600; margin-top: 2px; }
+
+  .transcript-sheet {
+    flex: 1; padding: 14px 18px 8px;
+    display: flex; flex-direction: column; justify-content: flex-start; gap: 9px;
+    overflow: hidden;
+  }
+  .tr-card {
+    background: var(--surface); border: 1.5px solid var(--line);
+    border-radius: 22px; padding: 11px 14px;
+  }
+  .tr-card.active { border-color: var(--primary); background: #F4EEFF; }
+  .tr-who { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--primary); }
+  .tr-txt { font-size: 17px; font-weight: 700; line-height: 1.32; color: var(--ink); margin-top: 2px; }
+
+  .controls-area {
+    padding: 8px 16px 10px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0;
+  }
+  .sub-pills { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .sub-btn {
+    height: 48px; border-radius: 18px; border: 1.5px solid var(--line);
+    background: var(--surface); color: var(--ink); font-size: 13.5px; font-weight: 800;
+  }
+  .sub-btn.flag { background: var(--danger-soft); border-color: rgba(225, 29, 72, 0.3); color: var(--danger); }
+  .primary-controls { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
+  .talk-squircle {
+    height: 86px; border-radius: 30px 14px 14px 30px; border: 0;
+    background: var(--primary); color: #fff;
+    font-size: 20px; font-weight: 900; display: flex; align-items: center; justify-content: center; gap: 10px;
+  }
+  .end-squircle {
+    height: 86px; border-radius: 14px 30px 30px 14px; border: 0;
+    background: var(--danger); color: #fff;
+    font-size: 19px; font-weight: 900; display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <div class="status-bar dark-top">
+    <span>9:41</span>
+    <div class="status-icons"><span>TAILNET</span><span>5G</span><span>88%</span></div>
+  </div>
+
+  <div class="stage-top">
+    <div class="hud-pills">
+      <div class="pill-mode">● LIVE MODE</div>
+      <div class="pill-gate">GATE OPEN · OWN VOICE</div>
+    </div>
+    <div class="avatar-stage">
+      <div class="speaker-orb"><svg xmlns="http://www.w3.org/2000/svg" viewBox="-11.43 -11.43 251.39 251.39" width="78" height="78" style="display:block;flex-shrink:0" aria-label="Hermes"><path d="M227.84 117.97Q227.14 121.67 225.1 125.13Q223.07 128.59 219.91 131.62Q216.75 134.66 212.78 137.13Q208.8 139.6 204.39 141.48Q199.97 143.36 195.48 144.71Q191 146.05 186.79 147.01Q182.58 147.96 178.9 148.71Q175.22 149.46 172.2 150.21Q169.17 150.96 166.82 151.87Q164.47 152.79 162.66 153.96Q160.86 155.13 159.38 156.52Q157.9 157.9 156.52 159.38Q155.13 160.86 153.96 162.66Q152.79 164.47 151.87 166.82Q150.96 169.17 150.21 172.2Q149.46 175.22 148.71 178.9Q147.96 182.58 147.01 186.79Q146.05 191 144.71 195.48Q143.36 199.97 141.48 204.39Q139.6 208.8 137.13 212.78Q134.66 216.75 131.62 219.91Q128.59 223.07 125.13 225.1Q121.67 227.14 117.97 227.84Q114.27 228.54 110.57 227.84Q106.87 227.14 103.41 225.1Q99.95 223.07 96.92 219.91Q93.88 216.75 91.41 212.78Q88.94 208.8 87.06 204.39Q85.18 199.97 83.83 195.48Q82.49 191 81.53 186.79Q80.58 182.58 79.83 178.9Q79.08 175.22 78.33 172.2Q77.58 169.17 76.67 166.82Q75.75 164.47 74.58 162.66Q73.41 160.86 72.02 159.38Q70.64 157.9 69.16 156.52Q67.68 155.13 65.88 153.96Q64.07 152.79 61.72 151.87Q59.37 150.96 56.34 150.21Q53.32 149.46 49.64 148.71Q45.96 147.96 41.75 147.01Q37.54 146.05 33.06 144.71Q28.57 143.36 24.15 141.48Q19.74 139.6 15.76 137.13Q11.79 134.66 8.63 131.62Q5.47 128.59 3.44 125.13Q1.4 121.67 0.7 117.97Q0 114.27 0.7 110.57Q1.4 106.87 3.44 103.41Q5.47 99.95 8.63 96.92Q11.79 93.88 15.76 91.41Q19.74 88.94 24.15 87.06Q28.57 85.18 33.06 83.83Q37.54 82.49 41.75 81.53Q45.96 80.58 49.64 79.83Q53.32 79.08 56.34 78.33Q59.37 77.58 61.72 76.67Q64.07 75.75 65.88 74.58Q67.68 73.41 69.16 72.02Q70.64 70.64 72.02 69.16Q73.41 67.68 74.58 65.88Q75.75 64.07 76.67 61.72Q77.58 59.37 78.33 56.34Q79.08 53.32 79.83 49.64Q80.58 45.96 81.53 41.75Q82.49 37.54 83.83 33.06Q85.18 28.57 87.06 24.15Q88.94 19.74 91.41 15.76Q93.88 11.79 96.92 8.63Q99.95 5.47 103.41 3.44Q106.87 1.4 110.57 0.7Q114.27 0 117.97 0.7Q121.67 1.4 125.13 3.44Q128.59 5.47 131.62 8.63Q134.66 11.79 137.13 15.76Q139.6 19.74 141.48 24.15Q143.36 28.57 144.71 33.06Q146.05 37.54 147.01 41.75Q147.96 45.96 148.71 49.64Q149.46 53.32 150.21 56.34Q150.96 59.37 151.87 61.72Q152.79 64.07 153.96 65.88Q155.13 67.68 156.52 69.16Q157.9 70.64 159.38 72.02Q160.86 73.41 162.66 74.58Q164.47 75.75 166.82 76.67Q169.17 77.58 172.2 78.33Q175.22 79.08 178.9 79.83Q182.58 80.58 186.79 81.53Q191 82.49 195.48 83.83Q199.97 85.18 204.39 87.06Q208.8 88.94 212.78 91.41Q216.75 93.88 219.91 96.92Q223.07 99.95 225.1 103.41Q227.14 106.87 227.84 110.57Z" fill="#5B55E0"/><path d="M69.17 167.99L72.91 169L77.07 169.46L81.79 167.97L86.4 163.08L89.95 155.77L92.51 148.17L94.61 140.96L96.65 133.72L98.51 125.93L99.37 117.84L98.05 111.25L94.84 107.49L91.07 105.68L87.37 104.55L83.63 103.54L79.47 103.08L74.75 104.57L70.14 109.46L66.59 116.77L64.03 124.37L61.93 131.58L59.89 138.82L58.03 146.61L57.17 154.7L58.49 161.29L61.7 165.05L65.47 166.86Z" fill="#1E1442"/><path d="M159.37 167.99L163.07 166.86L166.84 165.05L170.05 161.29L171.37 154.7L170.51 146.61L168.65 138.82L166.61 131.58L164.51 124.37L161.95 116.77L158.4 109.46L153.79 104.57L149.07 103.08L144.91 103.54L141.17 104.55L137.47 105.68L133.7 107.49L130.49 111.25L129.17 117.84L130.03 125.93L131.89 133.72L133.93 140.96L136.03 148.17L138.59 155.77L142.14 163.08L146.75 167.97L151.47 169.46L155.63 169Z" fill="#1E1442"/></svg></div>
+      <div class="handoff-orb">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="-11.43 -11.43 251.39 251.39" width="42" height="42" style="display:block;flex-shrink:0" aria-label="Otto"><path d="M217.11 117.64Q217.11 121.01 217.11 124.41Q217.11 127.81 217.1 131.27Q217.09 134.72 217.07 138.27Q217.04 141.81 216.98 145.46Q216.91 149.11 216.77 152.89Q216.64 156.67 216.37 160.58Q216.1 164.49 215.62 168.5Q215.14 172.5 214.33 176.54Q213.51 180.58 212.24 184.52Q210.96 188.46 209.09 192.12Q207.21 195.78 204.67 198.95Q202.12 202.12 198.95 204.67Q195.78 207.21 192.12 209.09Q188.46 210.96 184.52 212.24Q180.58 213.51 176.54 214.33Q172.5 215.14 168.5 215.62Q164.49 216.1 160.58 216.37Q156.67 216.64 152.89 216.77Q149.11 216.91 145.46 216.98Q141.81 217.04 138.27 217.07Q134.72 217.09 131.27 217.1Q127.81 217.11 124.41 217.11Q121.01 217.11 117.64 217.11Q114.27 217.11 110.9 217.11Q107.53 217.11 104.13 217.11Q100.73 217.11 97.27 217.1Q93.82 217.09 90.27 217.07Q86.73 217.04 83.08 216.98Q79.43 216.91 75.65 216.77Q71.87 216.64 67.96 216.37Q64.05 216.1 60.04 215.62Q56.04 215.14 52 214.33Q47.96 213.51 44.02 212.24Q40.08 210.96 36.42 209.09Q32.76 207.21 29.59 204.67Q26.42 202.12 23.87 198.95Q21.33 195.78 19.45 192.12Q17.58 188.46 16.3 184.52Q15.03 180.58 14.21 176.54Q13.4 172.5 12.92 168.5Q12.44 164.49 12.17 160.58Q11.9 156.67 11.77 152.89Q11.63 149.11 11.56 145.46Q11.5 141.81 11.47 138.27Q11.45 134.72 11.44 131.27Q11.43 127.81 11.43 124.41Q11.43 121.01 11.43 117.64Q11.43 114.27 11.43 110.9Q11.43 107.53 11.43 104.13Q11.43 100.73 11.44 97.27Q11.45 93.82 11.47 90.27Q11.5 86.73 11.56 83.08Q11.63 79.43 11.77 75.65Q11.9 71.87 12.17 67.96Q12.44 64.05 12.92 60.04Q13.4 56.04 14.21 52Q15.03 47.96 16.3 44.02Q17.58 40.08 19.45 36.42Q21.33 32.76 23.87 29.59Q26.42 26.42 29.59 23.87Q32.76 21.33 36.42 19.45Q40.08 17.58 44.02 16.3Q47.96 15.03 52 14.21Q56.04 13.4 60.04 12.92Q64.05 12.44 67.96 12.17Q71.87 11.9 75.65 11.77Q79.43 11.63 83.08 11.56Q86.73 11.5 90.27 11.47Q93.82 11.45 97.27 11.44Q100.73 11.43 104.13 11.43Q107.53 11.43 110.9 11.43Q114.27 11.43 117.64 11.43Q121.01 11.43 124.41 11.43Q127.81 11.43 131.27 11.44Q134.72 11.45 138.27 11.47Q141.81 11.5 145.46 11.56Q149.11 11.63 152.89 11.77Q156.67 11.9 160.58 12.17Q164.49 12.44 168.5 12.92Q172.5 13.4 176.54 14.21Q180.58 15.03 184.52 16.3Q188.46 17.58 192.12 19.45Q195.78 21.33 198.95 23.87Q202.12 26.42 204.67 29.59Q207.21 32.76 209.09 36.42Q210.96 40.08 212.24 44.02Q213.51 47.96 214.33 52Q215.14 56.04 215.62 60.04Q216.1 64.05 216.37 67.96Q216.64 71.87 216.77 75.65Q216.91 79.43 216.98 83.08Q217.04 86.73 217.07 90.27Q217.09 93.82 217.1 97.27Q217.11 100.73 217.11 104.13Q217.11 107.53 217.11 110.9Z" fill="#A97EFE"/><path d="M73.93 137.95L76.11 138.6L78.59 138.8L81.59 137.43L84.82 133.34L87.63 127.37L89.86 121.2L91.78 115.36L93.66 109.5L95.48 103.21L96.72 96.72L96.51 91.51L94.89 88.64L92.76 87.34L90.61 86.59L88.43 85.94L85.95 85.74L82.95 87.11L79.72 91.2L76.91 97.17L74.68 103.34L72.76 109.18L70.88 115.04L69.06 121.33L67.82 127.82L68.03 133.03L69.65 135.9L71.78 137.2Z" fill="#2C1D5F"/><path d="M154.61 137.95L156.76 137.2L158.89 135.9L160.51 133.03L160.72 127.82L159.48 121.33L157.66 115.04L155.78 109.18L153.86 103.34L151.63 97.17L148.82 91.2L145.59 87.11L142.59 85.74L140.11 85.94L137.93 86.59L135.78 87.34L133.65 88.64L132.03 91.51L131.82 96.72L133.06 103.21L134.88 109.5L136.76 115.36L138.68 121.2L140.91 127.37L143.72 133.34L146.95 137.43L149.95 138.8L152.43 138.6Z" fill="#2C1D5F"/></svg>
+        <span style="font-size:10px;font-weight:800;color:#D8C7FF">Otto</span>
+      </div>
+    </div>
+    <div class="eq-bars">
+      <span style="height:10px;opacity:0.6"></span><span style="height:20px"></span><span style="height:28px;background:#fff"></span><span style="height:16px"></span><span style="height:24px"></span><span style="height:12px;opacity:0.6"></span>
+    </div>
+    <div class="speaking-title">Hermes is speaking</div>
+    <div class="speaking-sub">Hand-off to Otto · Car Bluetooth</div>
+  </div>
+
+  <div class="transcript-sheet">
+    <div style="font-size:11px;font-weight:800;letter-spacing:0.06em;color:var(--ink-faint);text-transform:uppercase;padding-left:4px">Live transcript</div>
+    <div class="tr-card"><div class="tr-who" style="color:var(--ink-muted)">Hermes</div><div class="tr-txt" style="font-size:14.5px;font-weight:600;color:var(--ink-muted)">"Gate open. Ready when you are."</div></div>
+    <div class="tr-card">
+      <div class="tr-who" style="color:var(--ink-muted)">Burooj</div>
+      <div class="tr-txt" style="font-size:15px;font-weight:600;color:var(--ink-muted)">"Add cat food to tududi and tell me when I hit River Rd."</div>
+    </div>
+    <div class="tr-card active">
+      <div class="tr-who">Hermes · relaying Otto</div>
+      <div class="tr-txt">"Otto wants to add 'Buy cat food' to tududi — say yes or no."</div>
+    </div>
+  </div>
+
+  <div class="controls-area">
+    <div class="sub-pills">
+      <button class="sub-btn">Hold on</button>
+      <button class="sub-btn">Send now</button>
+      <button class="sub-btn flag">Felt off</button>
+    </div>
+    <div class="primary-controls">
+      <button class="talk-squircle">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 1 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/></svg>
+        Tap to mute
+      </button>
+      <button class="end-squircle">End call</button>
+    </div>
+  </div>
+  <div class="nav-pill-area"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>

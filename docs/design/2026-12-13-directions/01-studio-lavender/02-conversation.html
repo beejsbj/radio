@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=412, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #F9F8FD;
+    --surface-soft: #F2F0FB;
+    --surface-card: #FFFFFF;
+    --surface-tint: #EAE5FA;
+    --ink: #1B1830;
+    --ink-muted: #5C5778;
+    --ink-faint: #8D88A8;
+    --primary: #4F46C8;
+    --primary-bright: #A97EFE;
+    --primary-container: #E6E0FF;
+    --on-primary-container: #1D1160;
+    --attention: #D6368C;
+    --attention-bg: #FCEAF3;
+    --success: #148653;
+    --success-bg: #E3F7ED;
+    --warning: #B45309;
+    --warning-bg: #FEF3C7;
+    --danger: #D92D47;
+    --danger-bg: #FEEBEF;
+    --line: rgba(27, 24, 48, 0.08);
+    --line-strong: rgba(27, 24, 48, 0.14);
+    --shadow-sm: 0 2px 8px rgba(27, 24, 48, 0.05);
+    --shadow-float: 0 10px 28px rgba(27, 24, 48, 0.12), 0 1px 3px rgba(27, 24, 48, 0.08);
+  }
+  html, body {
+    margin: 0; padding: 0;
+    width: 412px; height: 915px; overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .phone {
+    width: 412px; height: 915px;
+    display: flex; flex-direction: column;
+    position: relative;
+    background: var(--bg);
+  }
+  /* Android Status Bar */
+  .status-bar {
+    height: 36px; padding: 10px 20px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 600; color: var(--ink);
+    flex-shrink: 0;
+  }
+  .status-icons { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-muted); }
+  .pill-vpn {
+    background: var(--primary-container); color: var(--on-primary-container);
+    padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
+  }
+  .nav-pill-area {
+    height: 18px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .nav-pill {
+    width: 108px; height: 4px; border-radius: 999px; background: rgba(27, 24, 48, 0.22);
+  }
+  .mono { font-family: "JetBrains Mono", monospace; }
+</style>
+
+<style>
+  .chat-topbar {
+    padding: 8px 14px 10px;
+    display: flex; align-items: center; gap: 10px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(249, 248, 253, 0.94);
+    flex-shrink: 0;
+  }
+  .back-btn {
+    width: 38px; height: 38px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--ink);
+  }
+  .chat-who { flex: 1; min-width: 0; }
+  .chat-name { font-size: 16.5px; font-weight: 800; letter-spacing: -0.01em; display: flex; align-items: center; gap: 6px; }
+  .local-tag { font-size: 10px; font-weight: 700; color: var(--success); background: var(--success-bg); padding: 1px 6px; border-radius: 999px; }
+  .chat-sub { font-size: 12px; color: var(--ink-muted); }
+  .call-pill-top {
+    height: 38px; padding: 0 14px; border-radius: 999px;
+    background: var(--primary); color: #fff;
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; font-weight: 700;
+  }
+
+  .thread {
+    flex: 1; overflow: hidden; padding: 10px 14px 10px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  /* Inline call transcript card */
+  .call-log-card {
+    background: var(--surface-soft); border: 1px solid var(--line);
+    border-radius: 18px; padding: 9px 12px;
+    font-size: 12.5px;
+  }
+  .call-log-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; color: var(--primary); margin-bottom: 5px; }
+  .call-log-line { color: var(--ink-muted); line-height: 1.38; margin-top: 2px; }
+  .call-log-line b { color: var(--ink); font-weight: 600; }
+
+  /* User bubble */
+  .user-msg {
+    align-self: flex-end; max-width: 82%;
+    background: var(--primary); color: #fff;
+    padding: 9px 14px; border-radius: 20px 20px 6px 20px;
+    font-size: 14.5px; line-height: 1.35;
+  }
+
+  /* Working tool line */
+  .tool-line {
+    display: flex; align-items: center; gap: 8px;
+    padding: 4px 10px; font-size: 12px; color: var(--ink-muted);
+  }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary-bright); box-shadow: 0 0 0 3px rgba(169,126,254,0.28); }
+
+  /* Bot streaming reply */
+  .bot-msg {
+    background: var(--surface-card); border: 1px solid var(--line);
+    border-radius: 22px 22px 22px 8px; padding: 11px 13px;
+    box-shadow: var(--shadow-sm);
+    font-size: 14.5px; line-height: 1.42;
+  }
+  .bot-msg p { margin: 0 0 7px; }
+  .bot-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; border-radius: 10px; overflow: hidden; }
+  .bot-table th { text-align: left; padding: 5px 8px; background: var(--surface-soft); color: var(--ink-muted); font-weight: 700; }
+  .bot-table td { padding: 5px 8px; border-top: 1px solid var(--line); }
+  .stream-cursor { display: inline-block; width: 7px; height: 14px; background: var(--primary); border-radius: 2px; vertical-align: -2px; margin-left: 3px; }
+  .inline-code { font-family: "JetBrains Mono", monospace; font-size: 12px; background: var(--surface-soft); padding: 1px 5px; border-radius: 5px; color: var(--primary); }
+
+  /* Approval Card (Yes/No) */
+  .req-card {
+    background: var(--surface-card); border: 1.5px solid rgba(79, 70, 200, 0.28);
+    border-radius: 22px; padding: 11px 13px;
+    box-shadow: var(--shadow-sm);
+  }
+  .req-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.04em; }
+  .req-title { font-size: 14px; font-weight: 700; margin: 4px 0 8px; color: var(--ink); }
+  .req-actions { display: flex; gap: 8px; }
+  .btn-yes {
+    flex: 1; height: 38px; border-radius: 999px; border: 0;
+    background: var(--primary); color: #fff; font-size: 13.5px; font-weight: 700;
+  }
+  .btn-no {
+    flex: 1; height: 38px; border-radius: 999px; border: 1px solid var(--line-strong);
+    background: var(--surface-soft); color: var(--ink); font-size: 13.5px; font-weight: 600;
+  }
+
+  /* Question card */
+  .q-card {
+    background: var(--surface-soft); border: 1px solid var(--line);
+    border-radius: 20px; padding: 10px 12px;
+  }
+  .q-title { font-size: 13.5px; font-weight: 700; margin: 3px 0 7px; }
+  .chip-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--surface-card); border: 1px solid var(--line-strong); color: var(--ink);
+  }
+  .chip.selected { background: var(--primary-container); border-color: var(--primary); color: var(--on-primary-container); }
+
+  /* Composer */
+  .composer-wrap {
+    padding: 8px 12px 6px;
+    background: var(--bg); border-top: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .composer-pill {
+    background: var(--surface-card); border: 1px solid var(--line-strong);
+    border-radius: 28px; padding: 6px 6px 6px 8px;
+    display: flex; align-items: center; gap: 6px;
+    box-shadow: var(--shadow-sm);
+  }
+  .icon-soft {
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--surface-soft); color: var(--ink-muted);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  .composer-input { flex: 1; font-size: 14.5px; color: var(--ink-faint); padding-left: 4px; }
+  .voice-msg-btn {
+    height: 40px; padding: 0 13px; border-radius: 999px;
+    background: var(--primary-container); color: var(--on-primary-container);
+    display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <div class="status-bar">
+    <span>9:41</span>
+    <div class="status-icons">
+      <span class="pill-vpn">TAILNET</span>
+      <span>5G</span>
+      <span>88%</span>
+    </div>
+  </div>
+
+  <div class="chat-topbar">
+    <div class="back-btn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="m15 18-6-6 6-6"/></svg></div>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="-11.43 -11.43 251.39 251.39" width="38" height="38" style="display:block;flex-shrink:0" aria-label="Otto"><path d="M217.11 117.64Q217.11 121.01 217.11 124.41Q217.11 127.81 217.1 131.27Q217.09 134.72 217.07 138.27Q217.04 141.81 216.98 145.46Q216.91 149.11 216.77 152.89Q216.64 156.67 216.37 160.58Q216.1 164.49 215.62 168.5Q215.14 172.5 214.33 176.54Q213.51 180.58 212.24 184.52Q210.96 188.46 209.09 192.12Q207.21 195.78 204.67 198.95Q202.12 202.12 198.95 204.67Q195.78 207.21 192.12 209.09Q188.46 210.96 184.52 212.24Q180.58 213.51 176.54 214.33Q172.5 215.14 168.5 215.62Q164.49 216.1 160.58 216.37Q156.67 216.64 152.89 216.77Q149.11 216.91 145.46 216.98Q141.81 217.04 138.27 217.07Q134.72 217.09 131.27 217.1Q127.81 217.11 124.41 217.11Q121.01 217.11 117.64 217.11Q114.27 217.11 110.9 217.11Q107.53 217.11 104.13 217.11Q100.73 217.11 97.27 217.1Q93.82 217.09 90.27 217.07Q86.73 217.04 83.08 216.98Q79.43 216.91 75.65 216.77Q71.87 216.64 67.96 216.37Q64.05 216.1 60.04 215.62Q56.04 215.14 52 214.33Q47.96 213.51 44.02 212.24Q40.08 210.96 36.42 209.09Q32.76 207.21 29.59 204.67Q26.42 202.12 23.87 198.95Q21.33 195.78 19.45 192.12Q17.58 188.46 16.3 184.52Q15.03 180.58 14.21 176.54Q13.4 172.5 12.92 168.5Q12.44 164.49 12.17 160.58Q11.9 156.67 11.77 152.89Q11.63 149.11 11.56 145.46Q11.5 141.81 11.47 138.27Q11.45 134.72 11.44 131.27Q11.43 127.81 11.43 124.41Q11.43 121.01 11.43 117.64Q11.43 114.27 11.43 110.9Q11.43 107.53 11.43 104.13Q11.43 100.73 11.44 97.27Q11.45 93.82 11.47 90.27Q11.5 86.73 11.56 83.08Q11.63 79.43 11.77 75.65Q11.9 71.87 12.17 67.96Q12.44 64.05 12.92 60.04Q13.4 56.04 14.21 52Q15.03 47.96 16.3 44.02Q17.58 40.08 19.45 36.42Q21.33 32.76 23.87 29.59Q26.42 26.42 29.59 23.87Q32.76 21.33 36.42 19.45Q40.08 17.58 44.02 16.3Q47.96 15.03 52 14.21Q56.04 13.4 60.04 12.92Q64.05 12.44 67.96 12.17Q71.87 11.9 75.65 11.77Q79.43 11.63 83.08 11.56Q86.73 11.5 90.27 11.47Q93.82 11.45 97.27 11.44Q100.73 11.43 104.13 11.43Q107.53 11.43 110.9 11.43Q114.27 11.43 117.64 11.43Q121.01 11.43 124.41 11.43Q127.81 11.43 131.27 11.44Q134.72 11.45 138.27 11.47Q141.81 11.5 145.46 11.56Q149.11 11.63 152.89 11.77Q156.67 11.9 160.58 12.17Q164.49 12.44 168.5 12.92Q172.5 13.4 176.54 14.21Q180.58 15.03 184.52 16.3Q188.46 17.58 192.12 19.45Q195.78 21.33 198.95 23.87Q202.12 26.42 204.67 29.59Q207.21 32.76 209.09 36.42Q210.96 40.08 212.24 44.02Q213.51 47.96 214.33 52Q215.14 56.04 215.62 60.04Q216.1 64.05 216.37 67.96Q216.64 71.87 216.77 75.65Q216.91 79.43 216.98 83.08Q217.04 86.73 217.07 90.27Q217.09 93.82 217.1 97.27Q217.11 100.73 217.11 104.13Q217.11 107.53 217.11 110.9Z" fill="#A97EFE"/><path d="M73.93 137.95L76.11 138.6L78.59 138.8L81.59 137.43L84.82 133.34L87.63 127.37L89.86 121.2L91.78 115.36L93.66 109.5L95.48 103.21L96.72 96.72L96.51 91.51L94.89 88.64L92.76 87.34L90.61 86.59L88.43 85.94L85.95 85.74L82.95 87.11L79.72 91.2L76.91 97.17L74.68 103.34L72.76 109.18L70.88 115.04L69.06 121.33L67.82 127.82L68.03 133.03L69.65 135.9L71.78 137.2Z" fill="#F9F8FD"/><path d="M154.61 137.95L156.76 137.2L158.89 135.9L160.51 133.03L160.72 127.82L159.48 121.33L157.66 115.04L155.78 109.18L153.86 103.34L151.63 97.17L148.82 91.2L145.59 87.11L142.59 85.74L140.11 85.94L137.93 86.59L135.78 87.34L133.65 88.64L132.03 91.51L131.82 96.72L133.06 103.21L134.88 109.5L136.76 115.36L138.68 121.2L140.91 127.37L143.72 133.34L146.95 137.43L149.95 138.8L152.43 138.6Z" fill="#F9F8FD"/></svg>
+    <div class="chat-who">
+      <div class="chat-name">Otto <span class="local-tag">On-device</span></div>
+      <div class="chat-sub">Default bot · Direct voice ready</div>
+    </div>
+    <div class="call-pill-top">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1-9.4 0-17-7.6-17-17 0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2z"/></svg>
+      Call
+    </div>
+  </div>
+
+  <div class="thread">
+    <div class="call-log-card">
+      <div class="call-log-head">
+        <span>Call transcript · 2m 14s</span>
+        <span style="font-size:11px;font-weight:600;color:var(--ink-muted)">Live → Direct</span>
+      </div>
+      <div class="call-log-line"><b>Burooj:</b> Hey Otto, line up my afternoon stops and remind me about cat food.</div>
+      <div class="call-log-line"><b>Hermes:</b> Handing that to Otto now.</div>
+    </div>
+
+    <div class="user-msg">Show today's priority stops and queue the errand.</div>
+
+    <div class="tool-line">
+      <span class="pulse-dot"></span>
+      <span>Working… <span class="mono" style="font-size:11.5px">tududi.list_tasks</span> · 3 stops</span>
+    </div>
+
+    <div class="bot-msg">
+      <p>Here is your route order before the 5 PM cutoff:</p>
+      <table class="bot-table">
+        <thead><tr><th>Stop</th><th>Window</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td><b>1. Oakwood</b></td><td>14:15</td><td>Gate <span class="inline-code">#4421</span></td></tr>
+          <tr><td><b>2. River Rd</b></td><td>15:05</td><td>Signature</td></tr>
+          <tr><td><b>3. PetCo</b></td><td>16:10</td><td>Queued errand</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-bottom:0;color:var(--ink-muted);font-size:13.5px">Checking traffic on River Rd next<span class="stream-cursor"></span></p>
+    </div>
+
+    <div class="req-card">
+      <div class="req-head"><span>Approval</span><span>tududi write</span></div>
+      <div class="req-title">Otto wants to add "Buy cat food" to tududi.</div>
+      <div class="req-actions">
+        <button class="btn-yes">Yes, add it</button>
+        <button class="btn-no">No</button>
+      </div>
+    </div>
+
+    <div class="q-card">
+      <div class="req-head" style="color:var(--ink-muted)"><span>Question · Coach</span><span>Tap or speak</span></div>
+      <div class="q-title">Which delivery shift should I log today?</div>
+      <div class="chip-row">
+        <span class="chip selected">Afternoon 12–5</span>
+        <span class="chip">Evening 5–9</span>
+        <span class="chip">Full day</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="composer-wrap">
+    <div class="composer-pill">
+      <div class="icon-soft"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg></div>
+      <div class="icon-soft"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></div>
+      <div class="composer-input">Message Otto…</div>
+      <div class="voice-msg-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 1 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/></svg>
+        Hold voice
+      </div>
+    </div>
+  </div>
+  <div class="nav-pill-area"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>

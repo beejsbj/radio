@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=412, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #F9F8FD;
+    --surface-soft: #F2F0FB;
+    --surface-card: #FFFFFF;
+    --surface-tint: #EAE5FA;
+    --ink: #1B1830;
+    --ink-muted: #5C5778;
+    --ink-faint: #8D88A8;
+    --primary: #4F46C8;
+    --primary-bright: #A97EFE;
+    --primary-container: #E6E0FF;
+    --on-primary-container: #1D1160;
+    --attention: #D6368C;
+    --attention-bg: #FCEAF3;
+    --success: #148653;
+    --success-bg: #E3F7ED;
+    --warning: #B45309;
+    --warning-bg: #FEF3C7;
+    --danger: #D92D47;
+    --danger-bg: #FEEBEF;
+    --line: rgba(27, 24, 48, 0.08);
+    --line-strong: rgba(27, 24, 48, 0.14);
+    --shadow-sm: 0 2px 8px rgba(27, 24, 48, 0.05);
+    --shadow-float: 0 10px 28px rgba(27, 24, 48, 0.12), 0 1px 3px rgba(27, 24, 48, 0.08);
+  }
+  html, body {
+    margin: 0; padding: 0;
+    width: 412px; height: 915px; overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .phone {
+    width: 412px; height: 915px;
+    display: flex; flex-direction: column;
+    position: relative;
+    background: var(--bg);
+  }
+  /* Android Status Bar */
+  .status-bar {
+    height: 36px; padding: 10px 20px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 600; color: var(--ink);
+    flex-shrink: 0;
+  }
+  .status-icons { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-muted); }
+  .pill-vpn {
+    background: var(--primary-container); color: var(--on-primary-container);
+    padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
+  }
+  .nav-pill-area {
+    height: 18px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .nav-pill {
+    width: 108px; height: 4px; border-radius: 999px; background: rgba(27, 24, 48, 0.22);
+  }
+  .mono { font-family: "JetBrains Mono", monospace; }
+</style>
+
+<style>
+  .feel-head {
+    padding: 10px 20px 8px;
+    display: flex; align-items: center; justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .feel-title-row { display: flex; align-items: center; gap: 10px; }
+  .feel-h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; margin: 0; }
+  .feel-body { flex: 1; overflow: hidden; padding: 4px 16px 8px; display: flex; flex-direction: column; gap: 9px; }
+
+  .feedback-card {
+    background: var(--primary-container);
+    border-radius: 24px; padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .fb-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .fb-title { font-size: 14px; font-weight: 800; color: var(--on-primary-container); }
+  .fb-meta { font-size: 11.5px; font-weight: 600; color: #4A3F9E; }
+  .fb-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .fb-good {
+    height: 42px; border-radius: 999px; border: 0;
+    background: #FFFFFF; color: var(--success); font-size: 14px; font-weight: 800;
+    box-shadow: var(--shadow-sm);
+  }
+  .fb-off {
+    height: 42px; border-radius: 999px; border: 1.5px solid rgba(217, 45, 71, 0.35);
+    background: #FFFFFF; color: var(--danger); font-size: 14px; font-weight: 800;
+  }
+  .metrics-strip { display: flex; gap: 6px; }
+  .metric-pill {
+    flex: 1; background: rgba(255,255,255,0.68); border-radius: 12px;
+    padding: 5px 8px; font-size: 11px; color: var(--on-primary-container); text-align: center;
+  }
+  .metric-pill b { display: block; font-size: 13px; font-weight: 800; }
+
+  .group-card {
+    background: var(--surface-card); border: 1px solid var(--line);
+    border-radius: 24px; padding: 6px 14px;
+    box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column;
+  }
+  .ctrl-row {
+    padding: 9px 0; border-bottom: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .ctrl-row:last-child { border-bottom: 0; }
+  .ctrl-label-line { display: flex; align-items: center; justify-content: space-between; }
+  .ctrl-name { font-size: 14px; font-weight: 700; }
+  .ctrl-hint { font-size: 11.5px; color: var(--ink-muted); }
+  .seg-group {
+    display: flex; background: var(--surface-soft); border-radius: 14px; padding: 3px; gap: 3px;
+  }
+  .seg {
+    flex: 1; text-align: center; padding: 6px 4px; border-radius: 11px;
+    font-size: 12.5px; font-weight: 600; color: var(--ink-muted);
+  }
+  .seg.active {
+    background: #FFFFFF; color: var(--primary); font-weight: 800;
+    box-shadow: 0 1px 4px rgba(27,24,48,0.1);
+  }
+  .switch-row {
+    padding: 10px 0; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .switch-row:last-child { border-bottom: 0; }
+  .m3-switch {
+    width: 48px; height: 28px; border-radius: 999px;
+    background: var(--primary); padding: 3px;
+    display: flex; justify-content: flex-end; align-items: center;
+  }
+  .m3-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <div class="status-bar">
+    <span>9:41</span>
+    <div class="status-icons">
+      <span class="pill-vpn">TAILNET</span>
+      <span>5G</span>
+      <span>88%</span>
+    </div>
+  </div>
+
+  <div class="feel-head">
+    <div class="feel-title-row">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="m15 18-6-6 6-6"/></svg>
+      <h1 class="feel-h1">Feel</h1>
+    </div>
+    <span style="font-size:12px;font-weight:700;color:var(--primary);background:var(--surface-soft);padding:5px 11px;border-radius:999px">Shift preset</span>
+  </div>
+
+  <div class="feel-body">
+    <div class="feedback-card">
+      <div class="fb-top">
+        <div class="fb-title">Last call · Otto (2m 14s)</div>
+        <div class="fb-meta">Live → Direct · 9:34</div>
+      </div>
+      <div class="fb-btns">
+        <button class="fb-good">✓ Felt good</button>
+        <button class="fb-off">✕ Felt off</button>
+      </div>
+      <div class="metrics-strip">
+        <div class="metric-pill"><b>1.08s</b>First audio</div>
+        <div class="metric-pill"><b>260ms</b>End-of-turn</div>
+        <div class="metric-pill"><b>0</b>False wakes</div>
+      </div>
+    </div>
+
+    <div class="group-card">
+      <div class="ctrl-row">
+        <div class="ctrl-label-line"><span class="ctrl-name">Gate</span><span class="ctrl-hint">Own-voice check</span></div>
+        <div class="seg-group">
+          <div class="seg">Per turn</div>
+          <div class="seg active">Whole conversation</div>
+        </div>
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label-line"><span class="ctrl-name">Mode</span><span class="ctrl-hint">$10 live cap → direct</span></div>
+        <div class="seg-group">
+          <div class="seg active">Auto</div>
+          <div class="seg">Live</div>
+          <div class="seg">Direct</div>
+        </div>
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label-line"><span class="ctrl-name">End-of-turn method</span><span class="ctrl-hint">+ "send now" / "hold on"</span></div>
+        <div class="seg-group">
+          <div class="seg active">Smart Turn v3</div>
+          <div class="seg">Silence timer</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="group-card">
+      <div class="ctrl-row">
+        <div class="ctrl-label-line"><span class="ctrl-name">Voice engine</span><span class="ctrl-hint">On-device direct speech</span></div>
+        <div class="seg-group">
+          <div class="seg active">Supertonic 3</div>
+          <div class="seg">Kokoro</div>
+        </div>
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label-line"><span class="ctrl-name">Barge-in style</span><span class="ctrl-hint">Duck then judge intent</span></div>
+        <div class="seg-group">
+          <div class="seg active">Duck &amp; judge</div>
+          <div class="seg">Cut at once</div>
+          <div class="seg">Off</div>
+        </div>
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label-line"><span class="ctrl-name">Cues</span><span class="ctrl-hint">Pre-recorded Hermes</span></div>
+        <div class="seg-group">
+          <div class="seg active">Voice + tones</div>
+          <div class="seg">Tones</div>
+          <div class="seg">Off</div>
+        </div>
+      </div>
+      <div class="switch-row">
+        <div>
+          <div class="ctrl-name">Wake listening</div>
+          <div class="ctrl-hint">Headset or car connected only</div>
+        </div>
+        <div class="m3-switch"><div class="m3-thumb"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="nav-pill-area"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>

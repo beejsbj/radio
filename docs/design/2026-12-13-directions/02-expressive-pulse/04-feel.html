@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=412, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #FAF7FF;
+    --hero-bg: #221749;
+    --hero-card: #302263;
+    --surface: #FFFFFF;
+    --surface-tonal: #EFE8FF;
+    --ink: #17102E;
+    --ink-muted: #554C73;
+    --ink-faint: #877EA6;
+    --primary: #6D3BFF;
+    --primary-bright: #A97EFE;
+    --primary-soft: #E8DDFF;
+    --pink: #E62E8A;
+    --pink-soft: #FFE4F1;
+    --green: #00A862;
+    --green-soft: #D7F8E8;
+    --amber: #D97706;
+    --amber-soft: #FEF3C7;
+    --danger: #E11D48;
+    --danger-soft: #FFE4EA;
+    --line: rgba(23, 16, 46, 0.09);
+  }
+  html, body {
+    margin: 0; padding: 0;
+    width: 412px; height: 915px; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .phone { width: 412px; height: 915px; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+  .status-bar {
+    height: 36px; padding: 10px 20px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 700; flex-shrink: 0;
+  }
+  .status-bar.dark-top { background: var(--hero-bg); color: #F5F2FF; }
+  .status-icons { display: flex; align-items: center; gap: 6px; font-size: 11px; opacity: 0.85; }
+  .nav-pill-area { height: 18px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .nav-pill { width: 108px; height: 4px; border-radius: 999px; background: rgba(23, 16, 46, 0.25); }
+  .mono { font-family: "JetBrains Mono", monospace; }
+</style>
+
+<style>
+  .feel-top {
+    background: var(--hero-bg); color: #fff;
+    padding: 8px 18px 16px; border-radius: 0 0 30px 30px; flex-shrink: 0;
+  }
+  .feel-title-line { display: flex; align-items: center; justify-content: space-between; }
+  .feel-h1 { font-size: 26px; font-weight: 900; margin: 0; letter-spacing: -0.02em; }
+  .scorecard {
+    margin-top: 10px; background: var(--hero-card); border-radius: 22px; padding: 10px 12px;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .sc-row { display: flex; justify-content: space-between; font-size: 12px; color: #D5CAFA; font-weight: 700; margin-bottom: 8px; }
+  .sc-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sc-good { height: 42px; border-radius: 16px; border: 0; background: #10B981; color: #052E1E; font-size: 14px; font-weight: 900; }
+  .sc-off { height: 42px; border-radius: 16px; border: 0; background: #FFE4EA; color: #BE123C; font-size: 14px; font-weight: 900; }
+
+  .feel-scroll { flex: 1; overflow: hidden; padding: 10px 16px 8px; display: flex; flex-direction: column; gap: 8px; }
+  .knob-card {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 22px; padding: 9px 12px;
+  }
+  .k-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .k-name { font-size: 13.5px; font-weight: 800; }
+  .k-meta { font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+  .pill-bar { display: flex; gap: 5px; }
+  .p-opt {
+    flex: 1; text-align: center; padding: 7px 4px; border-radius: 14px;
+    background: #F3EFFC; color: var(--ink-muted); font-size: 12px; font-weight: 700;
+  }
+  .p-opt.on { background: var(--primary); color: #fff; }
+  .timings-bar {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  }
+  .t-chip {
+    background: var(--surface-tonal); border-radius: 14px; padding: 6px 8px; text-align: center;
+    font-size: 10.5px; color: var(--ink-muted); font-weight: 600;
+  }
+  .t-chip b { display: block; font-size: 13px; color: var(--primary); font-weight: 900; }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <div class="status-bar dark-top">
+    <span>9:41</span>
+    <div class="status-icons"><span>TAILNET</span><span>5G</span><span>88%</span></div>
+  </div>
+
+  <div class="feel-top">
+    <div class="feel-title-line">
+      <div style="display:flex;align-items:center;gap:8px">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="m15 18-6-6 6-6"/></svg>
+        <h1 class="feel-h1">Feel &amp; tuning</h1>
+      </div>
+      <span style="font-size:11px;font-weight:800;background:rgba(255,255,255,0.14);padding:5px 10px;border-radius:999px">Car shift</span>
+    </div>
+    <div class="scorecard">
+      <div class="sc-row"><span>Last call · Otto (2m 14s)</span><span>9:34 AM</span></div>
+      <div class="sc-btns">
+        <button class="sc-good">👍 Felt good</button>
+        <button class="sc-off">👎 Felt off</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="feel-scroll">
+    <div class="timings-bar">
+      <div class="t-chip"><b>1.08s</b>First audio</div>
+      <div class="t-chip"><b>240ms</b>End-of-turn</div>
+      <div class="t-chip"><b>0</b>False wakes</div>
+    </div>
+
+    <div class="knob-card">
+      <div class="k-head"><span class="k-name">Gate</span><span class="k-meta">Own-voice lock</span></div>
+      <div class="pill-bar"><div class="p-opt">Per turn</div><div class="p-opt on">Whole conversation</div></div>
+    </div>
+
+    <div class="knob-card">
+      <div class="k-head"><span class="k-name">Mode</span><span class="k-meta">$10 live cap</span></div>
+      <div class="pill-bar"><div class="p-opt on">Auto</div><div class="p-opt">Live</div><div class="p-opt">Direct</div></div>
+    </div>
+
+    <div class="knob-card">
+      <div class="k-head"><span class="k-name">End-of-turn method</span><span class="k-meta">"send now" / "hold on"</span></div>
+      <div class="pill-bar"><div class="p-opt on">Smart Turn v3</div><div class="p-opt">Silence timer</div></div>
+    </div>
+
+    <div class="knob-card">
+      <div class="k-head"><span class="k-name">Voice engine</span><span class="k-meta">Direct mode voices</span></div>
+      <div class="pill-bar"><div class="p-opt on">Supertonic 3</div><div class="p-opt">Kokoro</div></div>
+    </div>
+
+    <div class="knob-card">
+      <div class="k-head"><span class="k-name">Barge-in style</span><span class="k-meta">Audio ducking</span></div>
+      <div class="pill-bar"><div class="p-opt on">Duck &amp; judge</div><div class="p-opt">Cut fast</div><div class="p-opt">Off</div></div>
+    </div>
+
+    <div class="knob-card">
+      <div class="k-head"><span class="k-name">Cues</span><span class="k-meta">Hermes pre-recorded</span></div>
+      <div class="pill-bar"><div class="p-opt on">Voice + tones</div><div class="p-opt">Tones</div><div class="p-opt">Off</div></div>
+    </div>
+  </div>
+  <div class="nav-pill-area"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>

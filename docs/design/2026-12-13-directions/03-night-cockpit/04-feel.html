@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=412, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --bg: #07070C;
+    --surface: #12111D;
+    --surface-2: #1B192B;
+    --surface-3: #242138;
+    --ink: #F5F3FF;
+    --ink-muted: #A7A1C2;
+    --ink-faint: #6F698A;
+    --purple: #A97EFE;
+    --purple-dim: rgba(169, 126, 254, 0.16);
+    --purple-border: rgba(169, 126, 254, 0.38);
+    --green: #34D399;
+    --green-dim: rgba(52, 211, 153, 0.16);
+    --amber: #FBBF24;
+    --amber-dim: rgba(251, 191, 36, 0.15);
+    --red: #FB7185;
+    --red-solid: #E11D48;
+    --red-dim: rgba(251, 113, 133, 0.16);
+    --line: rgba(245, 243, 255, 0.09);
+    --line-strong: rgba(245, 243, 255, 0.16);
+  }
+  html, body {
+    margin: 0; padding: 0;
+    width: 412px; height: 915px; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .phone { width: 412px; height: 915px; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+  .status-bar {
+    height: 36px; padding: 10px 20px 0;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 700; color: var(--ink); flex-shrink: 0;
+  }
+  .status-icons { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--ink-muted); }
+  .tail-pill {
+    background: var(--purple-dim); color: var(--purple); border: 1px solid var(--purple-border);
+    padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 800;
+  }
+  .nav-pill-area { height: 18px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .nav-pill { width: 108px; height: 4px; border-radius: 999px; background: rgba(245, 243, 255, 0.28); }
+  .mono { font-family: "JetBrains Mono", monospace; }
+</style>
+
+<style>
+  .feel-hdr {
+    padding: 8px 18px 8px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .feel-h { font-size: 25px; font-weight: 900; margin: 0; letter-spacing: -0.02em; }
+  .feel-list { flex: 1; overflow: hidden; padding: 2px 16px 8px; display: flex; flex-direction: column; gap: 8px; }
+
+  .rate-card {
+    background: var(--surface); border: 1.5px solid var(--purple-border);
+    border-radius: 22px; padding: 11px 13px;
+  }
+  .rate-top { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 800; margin-bottom: 8px; }
+  .rate-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .r-good { height: 46px; border-radius: 16px; border: 0; background: var(--green); color: #042416; font-size: 15px; font-weight: 900; }
+  .r-off { height: 46px; border-radius: 16px; border: 1.5px solid rgba(251, 113, 133, 0.5); background: var(--red-dim); color: var(--red); font-size: 15px; font-weight: 900; }
+  .telemetry {
+    margin-top: 8px; display: flex; justify-content: space-between;
+    font-size: 11.5px; color: var(--ink-muted); font-variant-numeric: tabular-nums;
+  }
+  .telemetry b { color: var(--ink); }
+
+  .d-card {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 20px; padding: 9px 12px;
+  }
+  .dc-top { display: flex; justify-content: space-between; margin-bottom: 6px; }
+  .dc-t { font-size: 13.5px; font-weight: 800; }
+  .dc-s { font-size: 11.5px; color: var(--ink-muted); }
+  .d-seg { display: flex; background: #0B0A13; border-radius: 13px; padding: 3px; gap: 3px; border: 1px solid var(--line); }
+  .ds { flex: 1; text-align: center; padding: 7px 4px; border-radius: 10px; font-size: 12px; font-weight: 700; color: var(--ink-muted); }
+  .ds.on { background: var(--purple); color: #090612; font-weight: 900; }
+
+  .wake-row {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 20px; padding: 10px 13px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .sw-on { width: 50px; height: 28px; border-radius: 999px; background: var(--green); padding: 3px; display: flex; justify-content: flex-end; }
+  .sw-k { width: 22px; height: 22px; border-radius: 50%; background: #042416; }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <div class="status-bar">
+    <span>9:41</span>
+    <div class="status-icons"><span class="tail-pill">TAILNET</span><span>5G</span><span>88%</span></div>
+  </div>
+
+  <div class="feel-hdr">
+    <div style="display:flex;align-items:center;gap:8px">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4"><path d="m15 18-6-6 6-6"/></svg>
+      <h1 class="feel-h">Feel</h1>
+    </div>
+    <span style="font-size:11.5px;font-weight:800;color:var(--purple);background:var(--purple-dim);padding:5px 11px;border-radius:999px">Night shift</span>
+  </div>
+
+  <div class="feel-list">
+    <div class="rate-card">
+      <div class="rate-top"><span>Last call · Otto (2m 14s)</span><span style="color:var(--amber)">Direct mode</span></div>
+      <div class="rate-btns">
+        <button class="r-good">✓ Felt good</button>
+        <button class="r-off">✕ Felt off</button>
+      </div>
+      <div class="telemetry">
+        <span>First audio <b>0.94s</b></span>
+        <span>EOU <b>250ms</b></span>
+        <span>False wakes <b>0</b></span>
+      </div>
+    </div>
+
+    <div class="d-card">
+      <div class="dc-top"><span class="dc-t">Gate</span><span class="dc-s">Own-voice check</span></div>
+      <div class="d-seg"><div class="ds">Per turn</div><div class="ds on">Whole conversation</div></div>
+    </div>
+
+    <div class="d-card">
+      <div class="dc-top"><span class="dc-t">Mode</span><span class="dc-s">$10 live cap</span></div>
+      <div class="d-seg"><div class="ds">Auto</div><div class="ds">Live</div><div class="ds on">Direct</div></div>
+    </div>
+
+    <div class="d-card">
+      <div class="dc-top"><span class="dc-t">End-of-turn method</span><span class="dc-s">"send now" / "hold on"</span></div>
+      <div class="d-seg"><div class="ds on">Smart Turn v3</div><div class="ds">Silence timer</div></div>
+    </div>
+
+    <div class="d-card">
+      <div class="dc-top"><span class="dc-t">Voice engine</span><span class="dc-s">Per-bot direct voices</span></div>
+      <div class="d-seg"><div class="ds on">Supertonic 3</div><div class="ds">Kokoro</div></div>
+    </div>
+
+    <div class="d-card">
+      <div class="dc-top"><span class="dc-t">Barge-in style</span><span class="dc-s">Over Bluetooth &amp; speaker</span></div>
+      <div class="d-seg"><div class="ds on">Duck &amp; judge</div><div class="ds">Cut fast</div><div class="ds">Off</div></div>
+    </div>
+
+    <div class="d-card">
+      <div class="dc-top"><span class="dc-t">Cues</span><span class="dc-s">Hermes voice</span></div>
+      <div class="d-seg"><div class="ds on">Voice + tones</div><div class="ds">Tones</div><div class="ds">Off</div></div>
+    </div>
+
+    <div class="wake-row">
+      <div><div class="dc-t">Wake listening</div><div class="dc-s">Headset or car connected only</div></div>
+      <div class="sw-on"><div class="sw-k"></div></div>
+    </div>
+  </div>
+  <div class="nav-pill-area"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>
