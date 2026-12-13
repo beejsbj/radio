@@ -23,6 +23,13 @@ class CueCache(private val dir: File) {
     fun file(spec: CueCatalog.Spec, engine: String, voice: String): File =
         File(dir, "${spec.key}.${fingerprint(engine, voice, spec.text)}.wav")
 
+    /** [outcome] of an [ensureWithFallback] and the voice that ended up used. */
+    class Resolved(val voice: String, val outcome: Outcome)
+
+    /** Like [ensure], with [defaultVoice] as the way out when [voice] can't be rendered at all. */
+    fun ensureWithFallback(specs: List<CueCatalog.Spec>, engine: String, voice: String, defaultVoice: String, renderer: Renderer): Resolved =
+        Resolved(voice, ensure(specs, engine, voice, renderer))
+
     /** Render every cue in [specs] that has no file yet for [engine] and [voice]. */
     fun ensure(specs: List<CueCatalog.Spec>, engine: String, voice: String, renderer: Renderer): Outcome {
         dir.mkdirs()

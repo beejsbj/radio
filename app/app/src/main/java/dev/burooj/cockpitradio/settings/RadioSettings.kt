@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *   default voice. This is the one place the cue voice is chosen, so T-212's pick for Hermes
  *   becomes this value (see [DEFAULT_CUE_VOICE]).
  */
-class RadioSettings private constructor(private val prefs: SharedPreferences) {
+class RadioSettings internal constructor(private val prefs: SharedPreferences) {
     private val _cuesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CUES, true))
     val cuesEnabled: StateFlow<Boolean> = _cuesEnabled.asStateFlow()
 
@@ -60,6 +60,9 @@ class RadioSettings private constructor(private val prefs: SharedPreferences) {
         private const val KEY_BOTS = "known_bots"
 
         @Volatile private var instance: RadioSettings? = null
+
+        /** A store over [prefs]; [of] is the one the app uses. */
+        internal fun create(prefs: SharedPreferences) = RadioSettings(prefs)
 
         fun of(context: Context): RadioSettings = instance ?: synchronized(this) {
             instance ?: RadioSettings(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)).also { instance = it }

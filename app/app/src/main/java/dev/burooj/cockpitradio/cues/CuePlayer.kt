@@ -36,7 +36,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class CuePlayer(
     private val audio: AudioManager,
     private val busyElsewhere: () -> Boolean,
+    private val trackFactory: ((Clip) -> AudioTrack)? = null,
 ) {
+    /** Cues whose first frame was written to a track (a test reads it). */
+    internal val started = AtomicInteger(0)
+
     private class Request(val key: String, val label: String, val eventNs: Long)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -108,13 +112,14 @@ class CuePlayer(
         val startNs = System.nanoTime()
         val focus = if (busyElsewhere()) null else requestFocus()
         val focusNs = System.nanoTime()
-        val t = newTrack(clip)
+        val t = (trackFactory ?: ::newTrack)(clip)
         track = t
         val builtNs = System.nanoTime()
         t.play()
         val playNs = System.nanoTime()
         // The whole clip fits the track's buffer, so this returns once it has been copied.
         val written = t.write(clip.samples, 0, clip.samples.size)
+        started.incrementAndGet()
         val writtenNs = System.nanoTime()
         Log.i(
             TAG,

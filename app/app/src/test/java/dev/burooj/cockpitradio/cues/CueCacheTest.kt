@@ -6,6 +6,7 @@ import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -123,5 +124,87 @@ class CueCacheTest {
 
         assertEquals(4_800, up.samples.size)
         assertEquals(clip.durationMs, up.durationMs)
+    }
+
+    // -- a voice the engine can't speak, and a cache that isn't trusted blindly ------------------
+
+    /** An engine that knows only the default voice and one other, as Kokoro knows its eight. */
+    private val picky = CueCache.Renderer { text, voice ->
+        if (voice != "" && voice != "af_heart") throw RuntimeException("unknown voice $voice")
+        engine.render(text, voice)
+    }
+
+    @Test
+    fun `a voice the engine does not know falls back to the default and keeps the working cues`() {
+        val specs = CueCatalog.specs(bots)
+        cache.ensure(specs, "kokoro", "", picky)
+        val filesBefore = File(dir, "cues").listFiles()!!.map { it.name }.sorted()
+
+        val resolved = cache.ensureWithFallback(specs, "kokoro", "af_bella", defaultVoice = "", picky)
+
+        assertEquals("fell back to the default voice", "", resolved.voice)
+        assertEquals("nothing needed rendering again", emptyList<String>(), resolved.outcome.rendered)
+        assertEquals(filesBefore, File(dir, "cues").listFiles()!!.map { it.name }.sorted())
+        assertEquals(specs.size, cache.load(specs, "kokoro", resolved.voice).size)
+    }
+
+    @Test
+    fun `a rejected voice with no cues yet renders the default voice instead`() {
+        val specs = CueCatalog.specs(bots)
+
+        val resolved = cache.ensureWithFallback(specs, "kokoro", "af_bella", defaultVoice = "", picky)
+
+        assertEquals("", resolved.voice)
+        assertEquals(specs.size, resolved.outcome.rendered.size)
+    }
+
+    @Test
+    fun `one cue failing for another reason does not change the voice`() {
+        val specs = CueCatalog.specs(bots)
+        val flaky = CueCache.Renderer { text, voice -> if ("Rose" in text) error("engine stopped") else engine.render(text, voice) }
+
+        val resolved = cache.ensureWithFallback(specs, "kokoro", "af_heart", defaultVoice = "", flaky)
+
+        assertEquals("af_heart", resolved.voice)
+        assertEquals(setOf("switching-rose"), resolved.outcome.failed.keys)
+    }
+
+    @Test
+    fun `a failed render leaves the cues that were working`() {
+        val specs = CueCatalog.specs(bots)
+        cache.ensure(specs, "kokoro", "", engine)
+        val broken = CueCache.Renderer { _, _ -> error("engine stopped") }
+
+        val outcome = cache.ensure(specs, "kokoro", "af_heart", broken)
+
+        assertEquals(specs.size, outcome.failed.size)
+        assertEquals("the old voice's cues are still on disk", specs.size, File(dir, "cues").listFiles()!!.size)
+    }
+
+    @Test
+    fun `until the new voice is rendered, the old voice's cue still plays`() {
+        val specs = CueCatalog.specs(bots)
+        cache.ensure(specs, "kokoro", "", engine)
+
+        val during = cache.load(specs, "kokoro", "af_heart")
+
+        assertEquals("the cues of the old voice stand in", specs.size, during.size)
+    }
+
+    @Test
+    fun `a truncated or damaged WAV is not a clip, and is rendered again`() {
+        val specs = CueCatalog.specs(emptyList())
+        cache.ensure(specs, "kokoro", "", engine)
+        val damaged = cache.file(specs.first(), "kokoro", "")
+        damaged.writeBytes(Wav.encode(Clip(24_000, ShortArray(100))).copyOf(30))
+
+        assertNull(Wav.decode(damaged.readBytes()))
+        // A header that claims a tiny fmt chunk is rejected, not read past its end.
+        val tinyFmt = Wav.encode(Clip(24_000, ShortArray(100))).also { it[16] = 4 }
+        assertNull(Wav.decode(tinyFmt))
+
+        val outcome = cache.ensure(specs, "kokoro", "", engine)
+
+        assertEquals(listOf(specs.first().key), outcome.rendered)
     }
 }

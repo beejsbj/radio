@@ -41,4 +41,17 @@ class RadioSettingsTest {
         settings.setCuesEnabled(true)
         settings.setCueVoice("")
     }
+
+    @Test
+    fun `a cue voice stored before this build is cleared once, and a later choice is kept`() {
+        val prefs = context.getSharedPreferences("radio_settings_migration", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("cue_voice", "ff_siwis").commit()
+
+        val first = RadioSettings.create(prefs)
+        assertEquals("the debug proof's voice is gone", RadioSettings.DEFAULT_CUE_VOICE, first.cueVoice.value)
+
+        first.setCueVoice("af_heart")
+        val second = RadioSettings.create(prefs)
+        assertEquals("a voice chosen after the reset stays", "af_heart", second.cueVoice.value)
+    }
 }

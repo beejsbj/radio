@@ -248,4 +248,37 @@ class CuesTimelineTest {
 
         assertEquals("only the offline after the switch came back on", listOf(5_000L), call.cues().map { it.at })
     }
+
+    @Test
+    fun `a tool that ran while cues were off gives no done when they come back on`() {
+        val call = call().apply {
+            backend.answers("otto", "Added it.", afterMs = 6_000)
+            askOtto()
+            at(2_600) { CallEvent.SettingsChanged(it, CallSettings(cues = false)) }
+            at(3_500) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "tududi_add", finished = false)) }
+            at(4_000) { CallEvent.SettingsChanged(it, CallSettings(cues = true)) }
+            run()
+        }
+
+        assertEquals("no working was heard, so no done", listOf(Cue.HeardYou), call.cueNames())
+        assertEquals(listOf("Added it."), call.speaker.spoken.map { it.text })
+    }
+
+    @Test
+    fun `tool events keep a long turn alive`() {
+        val call = call().apply {
+            // Otto runs tools for five minutes and says nothing until the end.
+            backend.answers("otto", "All done.", afterMs = 300_000)
+            askOtto()
+            for (t in listOf(10_000L, 100_000L, 200_000L)) {
+                at(t) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "terminal", finished = false)) }
+                at(t + 500) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "terminal", finished = true)) }
+            }
+            ticks(everyMs = 1_000, untilMs = 400_000)
+            run(untilMs = 400_000)
+        }
+
+        assertEquals("no 'no answer' while tools were still running", emptyList<CallAction>(), call.actions.map { it.value }.filterIsInstance<CallAction.NoAnswer>())
+        assertEquals(listOf("All done."), call.speaker.spoken.map { it.text })
+    }
 }
