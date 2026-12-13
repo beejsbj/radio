@@ -174,11 +174,12 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         in_flight[key] = (text, done)
         try:
             if supplied_key:
-                earlier = await hub.log.user_text(bot_id, client_message_id)
+                earlier = await hub.log.user_message(bot_id, client_message_id)
                 if earlier is not None:
-                    if earlier != text:
+                    if earlier["text"] != text:
                         return _conflict()
-                    return _json({"accepted": True, "bot": bot_id, "kind": kind, "duplicate": True,
+                    # The duplicate answers as the original was accepted, kind included: the retry's kind is not used.
+                    return _json({"accepted": True, "bot": bot_id, "kind": earlier["kind"], "duplicate": True,
                                   "client_message_id": client_message_id, "message_id": client_message_id}, 202)
             accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
         except UnknownBot:

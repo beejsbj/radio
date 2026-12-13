@@ -49,10 +49,20 @@ CREATE TABLE IF NOT EXISTS messages (
     text       TEXT    NOT NULL,
     complete   INTEGER NOT NULL,
     created_at TEXT    NOT NULL,
+    kind       TEXT    NOT NULL DEFAULT 'text',
     UNIQUE (bot, message_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_position ON messages (bot, position);
 """
+
+
+def _migrate(db: sqlite3.Connection) -> None:
+    """Brings a database made by T-210's schema up to this one. It runs at every start, and a database
+    that already has the column is left alone, so running it twice changes nothing. Existing rows take the
+    default, 'text': plain messages. Nothing is copied or dropped."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    if "kind" not in columns:
+        db.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
 
 
 class MessageLog:
@@ -65,6 +75,7 @@ class MessageLog:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(_SCHEMA)
+        _migrate(self._db)
         # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
         # or history would show it as still streaming for ever.
         self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0")
@@ -100,9 +111,10 @@ class MessageLog:
         if kind == contract.MESSAGE_USER:
             # The first echo wins: a duplicate echo changes nothing.
             self._db.execute(
-                "INSERT OR IGNORE INTO messages (bot, message_id, role, text, complete, created_at) "
-                "VALUES (?, ?, 'user', ?, 1, ?)",
-                (bot, message_id, str(data.get("text", "")), event["at"]))
+                "INSERT OR IGNORE INTO messages (bot, message_id, role, text, complete, created_at, kind) "
+                "VALUES (?, ?, 'user', ?, 1, ?, ?)",
+                (bot, message_id, str(data.get("text", "")), event["at"],
+                 str(data.get("kind") or contract.DEFAULT_MESSAGE_KIND)))
         elif kind in (contract.MESSAGE_DELTA, contract.MESSAGE_COMPLETED):
             complete = 1 if kind == contract.MESSAGE_COMPLETED else 0
             text = str(data.get("text", ""))
@@ -127,9 +139,9 @@ class MessageLog:
         ``before`` that fetches the page after them, or None when nothing older remains."""
         return await self._read(self._page, bot, before, limit)
 
-    async def user_text(self, bot: str, client_message_id: str) -> Optional[str]:
-        """The text Burooj sent under this id, or None if the bot never got one."""
-        return await self._read(self._user_text, bot, client_message_id)
+    async def user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, str]]:
+        """What Burooj sent under this id, as ``{"text", "kind"}``, or None if the bot never got one."""
+        return await self._read(self._user_message, bot, client_message_id)
 
     async def _read(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self._worker, fn, *args)
@@ -137,7 +149,7 @@ class MessageLog:
     def _page(self, bot: str, before: Optional[int], limit: int) -> dict[str, Any]:
         limit = max(1, min(int(limit), MAX_PAGE))
         rows = self._db.execute(
-            "SELECT position, message_id, role, text, complete, created_at FROM messages "
+            "SELECT position, message_id, role, text, complete, created_at, kind FROM messages "
             "WHERE bot = ? AND (? IS NULL OR position < ?) ORDER BY position DESC LIMIT ?",
             (bot, before, before, limit + 1)).fetchall()
         more = len(rows) > limit
@@ -151,14 +163,16 @@ class MessageLog:
             "text": text,
             "complete": bool(complete),
             "created_at": created_at,
-        } for position, message_id, role, text, complete, created_at in rows]
+            # As the stream sends it: a text or voice_turn. A bot's message is always text.
+            "kind": kind,
+        } for position, message_id, role, text, complete, created_at, kind in rows]
         return {"messages": messages, "next_before": messages[0]["position"] if more and messages else None}
 
-    def _user_text(self, bot: str, client_message_id: str) -> Optional[str]:
+    def _user_message(self, bot: str, client_message_id: str) -> Optional[dict[str, str]]:
         row = self._db.execute(
-            "SELECT text FROM messages WHERE bot = ? AND message_id = ? AND role = 'user'",
+            "SELECT text, kind FROM messages WHERE bot = ? AND message_id = ? AND role = 'user'",
             (bot, client_message_id)).fetchone()
-        return row[0] if row else None
+        return {"text": row[0], "kind": row[1]} if row else None
 
 
 def _report_failure(future: "Future[None]") -> None:
