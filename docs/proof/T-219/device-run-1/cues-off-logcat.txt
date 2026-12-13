@@ -1,0 +1,9 @@
+--------- beginning of main
+12-13 08:08:08.612 29802 29802 I RadioCallService: debug_setting cues=false cue_voice=''
+12-13 08:08:09.727 29802 29870 I RadioCall: debug_cue event=heard_you received_ns=471587120827704 cues=[]
+12-13 08:08:11.354 29802 29870 I RadioCall: debug_cue event=working received_ns=471588746796141 cues=[]
+12-13 08:08:13.012 29802 29870 I RadioCall: debug_cue event=done received_ns=471590402820255 cues=[]
+12-13 08:08:14.651 29802 29860 I RadioCall: debug_cue event=switching received_ns=471592044719213 cues=[]
+12-13 08:08:16.280 29802 29870 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471593674128535 cues=[]
+12-13 08:08:17.910 29802 29870 I RadioCall: debug_cue event=switched_to_direct received_ns=471595301936451 cues=[]
+12-13 08:08:19.514 29802 29860 I RadioCall: debug_cue event=no_signal received_ns=471596906970982 cues=[]

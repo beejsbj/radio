@@ -1,0 +1,14 @@
+total 828
+-rw------- 1 u0_a434 u0_a434 30330 2026-12-13 08:04 done.37904dc1.wav
+-rw------- 1 u0_a434 u0_a434 41388 2026-12-13 08:08 done.6e371e4d.wav
+-rw------- 1 u0_a434 u0_a434 48318 2026-12-13 08:08 heard-you.8fb044eb.wav
+-rw------- 1 u0_a434 u0_a434 39812 2026-12-13 08:04 heard-you.c941d0a3.wav
+-rw------- 1 u0_a434 u0_a434 88122 2026-12-13 08:04 needs-yes-or-no.84236d11.wav
+-rw------- 1 u0_a434 u0_a434 94194 2026-12-13 08:08 needs-yes-or-no.d167df90.wav
+-rw------- 1 u0_a434 u0_a434 50584 2026-12-13 08:04 no-signal.75be82d6.wav
+-rw------- 1 u0_a434 u0_a434 60474 2026-12-13 08:09 no-signal.b914f880.wav
+-rw------- 1 u0_a434 u0_a434 86622 2026-12-13 08:04 switched-to-direct.6c0dfaaa.wav
+-rw------- 1 u0_a434 u0_a434 96272 2026-12-13 08:08 switched-to-direct.9d2a6330.wav
+-rw------- 1 u0_a434 u0_a434 72224 2026-12-13 08:04 switching-otto.402d65b6.wav
+-rw------- 1 u0_a434 u0_a434 64024 2026-12-13 08:08 working.a10c7303.wav
+-rw------- 1 u0_a434 u0_a434 51708 2026-12-13 08:04 working.e24b6932.wav

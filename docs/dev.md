@@ -122,3 +122,23 @@ A call is push-to-talk in direct mode: tap **Talk**, speak, tap **Send**. The ph
   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
     app/proof/call-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
   ```
+
+## Cues (T-219)
+
+Hermes speaks short cues by ear: "Heard you.", "Working on it.", "Done.", "Switching to <bot>.", "Needs a yes or no.", "Switching to direct mode.", "No signal." They are pre-rendered, never spoken on demand.
+
+- **Which event plays which cue.** The call engine decides (`CallAction.PlayCue`, tested in `CuesTimelineTest`): heard you when a turn is sent; working at the first tool a turn starts; done when that turn's reply is ready (only after a working); switching when the judge says Burooj addressed another bot; needs a yes or no on an approval request; switching to direct mode when live mode is lost; no signal when the network goes or a turn gets no answer.
+- **Rendering.** `CueLibrary` renders them with on-phone Kokoro (the models the call already uses; no download, no paid service) into `files/cues/<cue>.<hash>.wav`. The hash covers engine, voice and text, so a changed voice renders again and removes the old file. "Switching to <bot>" is one clip per bot, from the bot list. Rendering happens when the app opens, when a call starts and when the voice or bot list changes, never when a cue is due; a cue not rendered yet is skipped.
+- **Voice.** `RadioSettings.cueVoice` is the one place the cue voice is chosen. Empty is the engine's default voice, until T-212 picks Hermes's.
+- **Switch.** `RadioSettings.cuesEnabled`, on the Feel page (Bot list, top right), which T-214 grows.
+- **Playback.** `CuePlayer` plays from memory at the device's output rate on a low-latency track, through the call's audio path. Each cue logs `cue_played` (and `cue_presented`) to logcat tag `RadioCue` with `System.nanoTime` stamps.
+- **Time a cue on the phone** (debug build only; the call service is exported only there, behind the shell's DUMP permission):
+
+  ```sh
+  adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService \
+    -a dev.burooj.cockpitradio.action.DEBUG_CUE --es event heard_you   # needs an open call
+  # events: heard_you working done switching needs_yes_or_no switched_to_direct no_signal
+  # settings: -a ...DEBUG_SETTING --ez cues false --es cue_voice af_bella|default --es bots otto:Otto,rose:Rose
+  ```
+
+  The whole proof, under the phone lock, with media volume held at 0: `app/proof/cue-latency-proof.sh APK OUTDIR [RUNS]`, then `python3 app/proof/cue-latency-table.py OUTDIR/cue-latency-logcat.txt`.
