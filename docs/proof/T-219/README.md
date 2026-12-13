@@ -99,3 +99,15 @@ tests to cues off, which hid it. Now:
   was asked under, and `held` is checked as it starts); Opus 6 (the cues switch is read from its current value, so a flip before the runtime starts listening is told); Opus 3
   (cues return when a phone call ends or the gate opens; see docs/dev.md for why not on "focus regained"); Hydrogen H4 (a damaged cue file no longer counts as rendered).
 - Not in this PR (T-249): cue words leaking into a push-to-talk turn. Cues are still `not run` on the phone: `no ADB (phone off Wi-Fi)`.
+
+### Round 3 (Opus and Hydrogen on efd7d1f)
+
+- **An echo that strips to nothing leaves no trace** (Opus 1): it had cleared a waiting "hold on", moved the pause, and let the turn model's "complete" end a paused turn.
+  `HandsFreeTurns` now restores all three. Opus's two cases are tests. Red: [red-round-3-call.log](red-round-3-call.log) (6 red: `[remind me to call, the depot at five]`, `[tell Rose the meeting moved, to Thursday at ten]`, a chain of three "heard you"), then [red-round-3b-call.log](red-round-3b-call.log) (4 red).
+- **No chain** (Opus 2): a turn made only of speech heard while a cue sounded plays no "heard you". Test: a leak of "you" with every cue gives one cue, and the stray word goes to the bot once.
+- **Late stamp** (Opus 4): the engine takes the earlier of when it asked and when the report is stamped; the runtime also stamps the report before queueing it. Test with the report 700 ms late.
+- **Edges and short sentences** (Opus 3, Hydrogen H1): whole-stretch matching needs the same number of words, each the cue's word or a near mishearing with the same first letter; edges take exact words only; a one-word cue takes only itself. "how are you", "are you", "done 1", "are you also…" stay; "heard you wait" keeps "wait"; "hurt you" is still dropped. Known limits are in docs/dev.md (tune on phone logs, T-249).
+- **Stop by cue** (Hydrogen H2): a stop report closes the cue it names. Test with an older cue whose stop report is lost.
+- **Opus 5 (honest note):** the pair "speech that began before the cue…" / "the same words that began after…" was green when written (it guards a rule the first version already had); it is not red-first evidence. The tests above are.
+- Green: [green-round-3.log](green-round-3.log): call 92 of 92, app 358 of 358, `assembleDebug` in its own run. `origin/main` had not moved. Device proofs: `not run: no ADB (phone off Wi-Fi)`.
+

@@ -144,7 +144,9 @@ class CallEngine(private val callId: String) {
             soundedCues += SoundedCue(event.phrase, minOf(event.at, asked?.at ?: event.at))
             while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
         } else {
-            soundedCues.firstOrNull { it.endedAt == null }?.endedAt = event.at
+            // The cue whose stop this is, not the first left open: an older cue's lost stop report must not close it.
+            (soundedCues.firstOrNull { it.endedAt == null && it.phrase == event.phrase } ?: soundedCues.firstOrNull { it.endedAt == null })
+                ?.endedAt = event.at
         }
         return emptyList()
     }

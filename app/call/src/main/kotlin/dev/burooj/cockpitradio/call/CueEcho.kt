@@ -6,15 +6,16 @@ package dev.burooj.cockpitradio.call
  * not by when it was heard: speech that starts as a cue plays is usually his.
  */
 internal object CueEcho {
-    /** How far off the cue's words a transcript may be and still be them: the recogniser mishears a clip ("hurt you"). */
-    private const val CLOSE = 0.4
+    /** How much of a word may differ and still be it: the recogniser mishears a clip ("hurt" for "heard"). */
+    private const val CLOSE = 0.6
 
     /**
-     * [transcript] without [phrase] where it is the whole of it (give or take a mishearing), or,
-     * word for word, its start or end (once each); blank if nothing else is left. A one-word cue is
-     * only taken out when it is the whole stretch and exactly the word: a word at the edge of his
-     * speech, or one that merely sounds like it ("don't" for "Done."), is more likely his. At the
-     * edges only the cue's own words go, so "are you also…" keeps its "are you" (Opus 3 on efd7d1f).
+     * [transcript] without [phrase]: all of it when it is the cue's phrase (the same number of words,
+     * each the cue's word or a near mishearing of it that starts with the same letter: "hurt you"
+     * for "heard you"), or else, word for word, the cue's words at its start or end (once each).
+     * Blank if nothing else is left. A one-word cue is only taken out when it is the whole stretch
+     * and exactly the word ("don't" for "Done." is his). So his real short sentences stay: "how are
+     * you", "are you", "heard you wait" (keeps "wait"), "are you also…" (Opus 3 and Hydrogen H1 on efd7d1f).
      */
     fun strip(transcript: String, phrase: String): String {
         val tokens = transcript.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -25,7 +26,7 @@ internal object CueEcho {
         fun words(from: Int, to: Int) = tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }
         val whole = words(0, tokens.size)
         if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
-        if (tokens.size in (n - 1)..(n + 1) && close(whole.joinToString(" "), target)) return ""
+        if (whole.size == n && whole.indices.all { near(whole[it], want[it]) }) return ""
         var from = 0
         var to = tokens.size
         if (to - from > n && words(from, from + n) == want) from += n
@@ -35,8 +36,9 @@ internal object CueEcho {
 
     private fun norm(word: String) = word.lowercase().filter { it.isLetterOrDigit() }
 
-    private fun close(a: String, b: String): Boolean =
-        a.isNotEmpty() && distance(a, b) <= CLOSE * maxOf(a.length, b.length)
+    /** The word, or a mishearing of it: the same first letter, and not much more than half of it different. */
+    private fun near(heard: String, word: String): Boolean =
+        heard == word || (heard.isNotEmpty() && heard[0] == word[0] && distance(heard, word) <= CLOSE * maxOf(heard.length, word.length))
 
     private fun distance(a: String, b: String): Int {
         var row = IntArray(b.length + 1) { it }
