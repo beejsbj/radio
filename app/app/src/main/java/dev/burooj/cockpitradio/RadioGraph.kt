@@ -10,6 +10,9 @@ import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.OutboxScheduler
 import dev.burooj.cockpitradio.work.WorkManagerOutboxScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * The pieces of Radio that must exist once per process, because the screen and the background
@@ -21,6 +24,8 @@ class RadioGraph(
     val backend: Backend,
     val outbox: Outbox,
     val scheduler: OutboxScheduler,
+    /** Work that must finish even if the screen that started it goes away (T-238 F3); lives as long as the process. */
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     companion object {
         @Volatile private var instance: RadioGraph? = null

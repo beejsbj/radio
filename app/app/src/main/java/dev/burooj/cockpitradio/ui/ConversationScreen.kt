@@ -159,7 +159,7 @@ private fun Bubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (St
                 )
                 val note = when (message.delivery) {
                     Delivery.Sending -> if (waitingForSignal) "waiting for signal…" else "sending…"
-                    Delivery.Failed -> "not sent · tap to try again"
+                    Delivery.Failed -> message.problem?.let { "not sent: $it · tap to try again" } ?: "not sent · tap to try again"
                     Delivery.Sent -> null
                 }
                 if (mine && note != null) {

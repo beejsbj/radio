@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.CreationExtras
 import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.OutboxScheduler
 import kotlin.reflect.KClass
 import dev.burooj.cockpitradio.store.JdbcSqlDatabase
@@ -76,7 +77,7 @@ class RadioViewModelTest {
     private val scheduler = CountingScheduler()
     private val store = ConversationStore(JdbcSqlDatabase(null), UnconfinedTestDispatcher())
 
-    private fun model() = RadioViewModel(backend, store, scheduler = scheduler)
+    private fun model() = RadioViewModel(backend, store, Outbox(store, backend), scheduler)
 
     @Test fun `a send that can't be delivered shows on its own bot, not on the open one`() {
         val model = model()

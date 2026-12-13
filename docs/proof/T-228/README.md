@@ -30,7 +30,7 @@ The stubs were applied all at once, not one at a time, so the red run shows the 
 To run it, when the phone is locked and Burooj is happy for the debug build to replace Radio on it (data is kept):
 
 ```sh
-# 1. build the debug APK from this branch (Daytona, or `cockpit resources run --profile local-small -- app/build.sh assembleDebug` on bjslab)
+# 1. build the debug APK on bjslab (`cockpit resources run --profile local-small -- app/build.sh assembleDebug`): its debug key signed the installed Radio, and an APK signed with any other key (Daytona's, the Mac's) is refused by `adb install -r`
 # 2. on bjslab, under the phone lock, with the APK path:
 flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/background-send-proof.sh /path/to/app-debug.apk
 ```

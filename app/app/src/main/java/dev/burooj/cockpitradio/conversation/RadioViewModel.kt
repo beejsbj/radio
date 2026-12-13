@@ -14,6 +14,8 @@ import dev.burooj.cockpitradio.store.OutboxScheduler
 import dev.burooj.cockpitradio.store.SyncStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +37,9 @@ sealed interface BotsState {
 class RadioViewModel(
     private val backend: Backend,
     private val store: ConversationStore,
-    outbox: Outbox = Outbox(store, backend),
+    // Required: a default would make a second Outbox with its own lease, and the one-drain-at-a-time
+    // guarantee would be gone. Pass RadioGraph's (T-238 F7).
+    outbox: Outbox,
     private val scheduler: OutboxScheduler = OutboxScheduler.None,
 ) : ViewModel() {
     private val sync = ConversationSync(backend, store)
@@ -102,9 +106,13 @@ class RadioViewModel(
         if (trimmed.isEmpty()) return
         val clientMessageId = "c_" + UUID.randomUUID().toString().replace("-", "").take(16)
         viewModelScope.launch {
-            store.queueSend(botId, trimmed, clientMessageId)
-            // The system delivers it even if Radio is closed before the runner does.
-            scheduler.schedule()
+            // Stored and handed to the system together, even if the screen goes away between the
+            // two: a message that is stored but never scheduled would wait for the next app open (T-238 F3).
+            withContext(NonCancellable) {
+                store.queueSend(botId, trimmed, clientMessageId)
+                // The system delivers it even if Radio is closed before the runner does.
+                scheduler.schedule()
+            }
             runner.kick()
         }
     }
@@ -112,8 +120,10 @@ class RadioViewModel(
     /** Tries a message marked not sent again. */
     fun retry(botId: String, messageId: String) {
         viewModelScope.launch {
-            store.retry(botId, messageId)
-            scheduler.schedule()
+            withContext(NonCancellable) {
+                store.retry(botId, messageId)
+                scheduler.schedule()
+            }
             runner.kick()
         }
     }

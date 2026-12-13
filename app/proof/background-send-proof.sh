@@ -32,7 +32,9 @@ echo "$volume"
 [[ $volume == "volume is 0" ]] || { echo "media volume is not 0; stopping"; exit 1; }
 
 step "install (data kept), then make sure Radio is closed"
-"${adb[@]}" install -r "$apk"
+# An APK signed with another key cannot replace Radio (INSTALL_FAILED_UPDATE_INCOMPATIBLE): build it on
+# bjslab, whose debug key signed the installed one, and stop here if the install fails (T-238 F5a).
+"${adb[@]}" install -r "$apk" || { echo "install failed: stopping (is the APK signed with bjslab's debug key?)"; exit 1; }
 "${adb[@]}" shell dumpsys package "$package" | grep -m1 versionName
 "${adb[@]}" shell am force-stop "$package"
 "${adb[@]}" shell pidof "$package" || echo "(Radio is not running)"
@@ -41,7 +43,8 @@ id="c_proof$(date +%s)"
 text="test from Radio's background sender, no reply needed"
 step "queue one message to Otto with the screen off and Radio closed (id $id)"
 "${adb[@]}" logcat -c
-"${adb[@]}" shell am broadcast -n "$package/.DebugQueueReceiver" -a dev.burooj.cockpitradio.action.QUEUE \
+# force-stop leaves the package stopped, and broadcasts skip stopped packages unless told not to (T-238 F5b).
+"${adb[@]}" shell am broadcast --include-stopped-packages -n "$package/.DebugQueueReceiver" -a dev.burooj.cockpitradio.action.QUEUE \
   --es bot otto --es id "$id" --es text "\"$text\""
 
 step "wait for the worker to deliver it"
@@ -51,6 +54,11 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 echo "delivered by the worker: $delivered"
+if [[ $delivered == no ]]; then
+  # In Doze the system may simply not have run the job yet: show its state, so a deferral can be told from a failure (T-238 F5c).
+  step "not delivered in 120 s: what the job scheduler says about Radio's jobs"
+  "${adb[@]}" shell dumpsys jobscheduler | grep -A3 "$package" | head -30
+fi
 
 step "PROOF: logcat (Radio's own lines)"
 "${adb[@]}" logcat -d -s CockpitRadioDebug:I CockpitRadioOutbox:I

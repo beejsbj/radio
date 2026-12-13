@@ -32,7 +32,6 @@ import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
 import dev.burooj.cockpitradio.ui.RadioTheme
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,8 +64,10 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Backing out must not strand what's queued: hand it to the system now, in case the app is
         // killed before the in-app runner finishes (T-228).
+        // From the process's own scope, not the activity's: onDestroy cancels the activity's within
+        // moments, and a cancelled check would leave a queued message for the next app open (T-238 F3).
         val graph = RadioGraph.get(this)
-        lifecycleScope.launch(Dispatchers.IO) { graph.scheduler.scheduleIfPending(graph.store) }
+        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store) }
     }
 }
 

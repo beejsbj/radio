@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import dev.burooj.cockpitradio.RadioGraph
 import dev.burooj.cockpitradio.store.Drain
 
@@ -18,7 +19,17 @@ import dev.burooj.cockpitradio.store.Drain
 class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val outbox = RadioGraph.get(applicationContext).outbox
-        return when (val drained = outbox.drainAll()) {
+        // Anything the pass itself throws (a database error, say) must not end the chain of passes
+        // and strand what is queued: ask to be run again, as for an unreachable backend (T-238 F8).
+        val drained = try {
+            outbox.drainAll()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "The delivery pass failed, will try again", e)
+            return Result.retry()
+        }
+        return when (drained) {
             Drain.Done -> {
                 Log.i(TAG, "Delivered the queue (attempt ${runAttemptCount + 1})")
                 Result.success()

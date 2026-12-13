@@ -101,8 +101,10 @@ sealed class BackendException(message: String) : Exception(message) {
      */
     abstract val retryable: Boolean
 
-    class Unauthorized : BackendException("The backend refused Radio's key.") { override val retryable = true }
-    class NoKey : BackendException("Radio has no device key yet.") { override val retryable = true }
+    // Neither is retried: asking again with the same key is refused again, so the message is marked
+    // not sent, in plain words, and Burooj can try again once the key is sorted out (T-238 F6).
+    class Unauthorized : BackendException("The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.") { override val retryable = false }
+    class NoKey : BackendException("Radio has no key for the backend yet.") { override val retryable = false }
     class UnknownBot(botId: String) : BackendException("No bot \"$botId\" on the backend.") { override val retryable = false }
     class NotRouted(botId: String) : BackendException("\"$botId\" isn't routed for Radio yet.") { override val retryable = true }
     class Http(val status: Int, message: String) : BackendException(message) {

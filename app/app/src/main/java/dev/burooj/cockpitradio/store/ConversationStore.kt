@@ -150,7 +150,7 @@ class ConversationStore(
 
     private suspend fun load(botId: String): Conversation = withContext(io) {
         val rows = db.query(
-            """SELECT id, author, text, complete, delivery FROM message WHERE bot = ?
+            """SELECT id, author, text, complete, delivery, error FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
                         CASE WHEN author = 'burooj' AND delivery <> 'sent' THEN '' ELSE created_at END,
                         COALESCE(position, 9223372036854775807), rowid""",
@@ -171,6 +171,7 @@ class ConversationStore(
                     "failed" -> Delivery.Failed
                     else -> Delivery.Sent
                 },
+                problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
             )
         }
         val state = readState(botId)

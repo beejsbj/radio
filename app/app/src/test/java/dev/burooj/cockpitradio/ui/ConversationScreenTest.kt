@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.store.ConversationStore
+import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.AndroidSqlDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -54,7 +55,8 @@ class ConversationScreenTest {
         val recorded = runBlocking { captured.events("otto", StreamCursor(null, 0)).toList() }
         val backend = SteppedBackend(runBlocking { captured.listBots() })
         // The store works on the main thread here, so the screen settles before each assertion.
-        val model = RadioViewModel(backend, ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication()), Dispatchers.Main.immediate))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication()), Dispatchers.Main.immediate)
+        val model = RadioViewModel(backend, store, Outbox(store, backend))
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
 
         val seen = mutableListOf<String>()
@@ -76,5 +78,19 @@ class ConversationScreenTest {
         compose.onAllNodesWithText("$full ●").assertCountEquals(0)
         // One bubble holds the reply from its first partial to its end.
         compose.onAllNodesWithText("one\ntwo\nthree", substring = true).assertCountEquals(1)
+    }
+
+    @Test fun `a message the backend refused for good says why, in plain words, and can be tried again`() {
+        val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication(), "screen-refused.db"), Dispatchers.Main.immediate)
+        runBlocking {
+            store.queueSend("otto", "hello", "c_1")
+            store.markNotSent("otto", "c_1", "The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.")
+        }
+        val model = RadioViewModel(backend, store, Outbox(store, backend))
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one. · tap to try again").assertExists()
     }
 }

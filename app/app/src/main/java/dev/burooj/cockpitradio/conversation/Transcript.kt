@@ -15,6 +15,8 @@ data class ChatMessage(
     /** True while the bot is still writing this message. */
     val streaming: Boolean = false,
     val delivery: Delivery = Delivery.Sent,
+    /** Why a message was not sent, in plain words, when the backend refused it for good. */
+    val problem: String? = null,
 )
 
 /**
