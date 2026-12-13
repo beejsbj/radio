@@ -44,4 +44,22 @@ class CueEchoTest {
         assertEquals("none", CueEcho.strip("none", "Done."))
         assertEquals("", CueEcho.strip("done", "Done."))
     }
+
+    // Hydrogen H1 on efd7d1f: a stretch is dropped whole only when it is the cue's phrase, the same
+    // number of words with each a near match. Real short sentences that start during a cue stay.
+    @Test fun `short sentences of his that share words with the cue stay`() {
+        assertEquals("how are you", CueEcho.strip("how are you", heardYou))
+        assertEquals("are you", CueEcho.strip("are you", heardYou))
+        assertEquals("done 1", CueEcho.strip("done 1", "Done."))
+    }
+
+    @Test fun `the cue's words at the edge go and his word stays`() {
+        assertEquals("wait", CueEcho.strip("heard you wait", heardYou))
+        assertEquals("I", CueEcho.strip("I heard you", heardYou))
+    }
+
+    @Test fun `a mishearing with the same number of words and the same start is still the cue`() {
+        assertEquals("", CueEcho.strip("hurt you", heardYou))
+        assertEquals("", CueEcho.strip("heard you.", heardYou))
+    }
 }

@@ -538,4 +538,33 @@ class CuesTimelineTest {
         assertEquals(listOf("what time is it"), call.backend.received.map { it.text })
         assertEquals(listOf(Cue.HeardYou), call.cueNames())
     }
+
+    @Test
+    fun `his short sentence that starts with the cue's words keeps the rest`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+            burooj.says("heard you wait", fromMs = 2_700, toMs = 3_500)
+            run()
+        }
+
+        assertEquals(listOf("what time is it", "wait"), call.backend.received.map { it.text })
+    }
+
+    // Hydrogen H2 on efd7d1f: a stop report names its cue. If an older cue's stop was lost, the stop of a
+    // later one must close the later one, or it stays "sounding" and takes his words for its echo.
+    @Test
+    fun `a stop report closes its own cue, not the first one left open`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "Added it.", afterMs = 30_000)
+            at(1_000) { CallEvent.CueSounding(it, true, "Done.") } // its stop report is lost
+            at(2_000) { CallEvent.CueSounding(it, true, "Working on it.") }
+            at(2_900) { CallEvent.CueSounding(it, false, "Working on it.") }
+            // Long after "working on it" stopped: his own words, which happen to be its words.
+            burooj.says("working on it", fromMs = 4_500, toMs = 5_200)
+            run()
+        }
+
+        assertEquals(listOf("working on it"), call.backend.received.map { it.text })
+    }
 }
