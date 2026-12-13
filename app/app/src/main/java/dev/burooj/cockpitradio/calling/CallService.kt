@@ -71,7 +71,7 @@ class CallService : Service() {
      * the shell's DUMP permission):
      *  - `-a ...DEBUG_CUE --es event heard_you|working|done|switching|needs_yes_or_no|switched_to_direct|no_signal
      *    [--es to rose --es toname Rose]`: fire that event into the running call and play its cue;
-     *  - `-a ...DEBUG_SETTING [--ez cues false] [--es cue_voice af_bella|default]
+     *  - `-a ...DEBUG_SETTING [--ez cues false] [--es cue_voice af_heart|default]
      *    [--es bots otto:Otto,rose:Rose]`: change the settings store.
      */
     private fun debug(intent: Intent, call: CallRuntime?) {

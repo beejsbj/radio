@@ -110,29 +110,37 @@ class CuePlayer(
         val clip = clips[request.key] ?: return
         val mine = generation
         val startNs = System.nanoTime()
-        val focus = if (busyElsewhere()) null else requestFocus()
-        val focusNs = System.nanoTime()
-        val t = (trackFactory ?: ::newTrack)(clip)
-        track = t
-        val builtNs = System.nanoTime()
-        t.play()
-        val playNs = System.nanoTime()
-        // The whole clip fits the track's buffer, so this returns once it has been copied.
-        val written = t.write(clip.samples, 0, clip.samples.size)
-        started.incrementAndGet()
-        val writtenNs = System.nanoTime()
-        Log.i(
-            TAG,
-            "cue_played label=${request.label} event_ns=${request.eventNs} first_frame_written_ns=$writtenNs " +
-                "event_to_first_frame_ms=${ms(writtenNs - request.eventNs)} " +
-                "worker_wait_ms=${ms(startNs - request.eventNs)} focus_ms=${ms(focusNs - startNs)} " +
-                "track_build_ms=${ms(builtNs - focusNs)} play_ms=${ms(playNs - builtNs)} write_ms=${ms(writtenNs - playNs)} " +
-                "frames=$written clip_ms=${clip.durationMs} focus=${focus != null} " +
-                "since_last_cue_ms=${if (lastCueEndNs == 0L) -1 else ms(startNs - lastCueEndNs)} " +
-                "perf_mode=${t.performanceMode} buffer_frames=${t.bufferSizeInFrames} rate=${clip.sampleRate}",
-        )
+        var focus: AudioFocusRequest? = null
+        var t: AudioTrack? = null
+        // Everything taken from here on is given back in the finally, whatever fails or stops us.
         try {
-            presented(t, request, clip.sampleRate)
+            focus = if (busyElsewhere()) null else requestFocus()
+            val focusNs = System.nanoTime()
+            if (generation != mine) return
+            t = (trackFactory ?: ::newTrack)(clip)
+            track = t
+            // stop() reads [track] after it bumps [generation]: if it ran before the line above, it
+            // missed this track, and the generation tells us so.
+            if (generation != mine) return
+            val builtNs = System.nanoTime()
+            t.play()
+            val playNs = System.nanoTime()
+            // The whole clip fits the track's buffer, so this returns once it has been copied.
+            val written = t.write(clip.samples, 0, clip.samples.size)
+            started.incrementAndGet()
+            val writtenNs = System.nanoTime()
+            Log.i(
+                TAG,
+                "cue_played label=${request.label} event_ns=${request.eventNs} first_frame_written_ns=$writtenNs " +
+                    "event_to_first_frame_ms=${ms(writtenNs - request.eventNs)} " +
+                    "worker_wait_ms=${ms(startNs - request.eventNs)} focus_ms=${ms(focusNs - startNs)} " +
+                    "track_build_ms=${ms(builtNs - focusNs)} play_ms=${ms(playNs - builtNs)} write_ms=${ms(writtenNs - playNs)} " +
+                    "frames=$written clip_ms=${clip.durationMs} focus=${focus != null} " +
+                    "since_last_cue_ms=${if (lastCueEndNs == 0L) -1 else ms(startNs - lastCueEndNs)} " +
+                    "perf_mode=${t.performanceMode} buffer_frames=${t.bufferSizeInFrames} rate=${clip.sampleRate}",
+            )
+            if (generation != mine) return
+            presented(t, request, clip.sampleRate, mine)
             // Let the clip play out: until every frame has been played, a stop, or twice its length.
             val deadline = System.nanoTime() + (clip.durationMs * 2 + 300) * 1_000_000
             while (generation == mine && t.playState == AudioTrack.PLAYSTATE_PLAYING &&
@@ -143,16 +151,19 @@ class CuePlayer(
         } finally {
             if (track === t) track = null
             lastCueEndNs = System.nanoTime()
-            runCatching { t.pause(); t.flush() }
-            t.release()
+            t?.let {
+                runCatching { it.pause(); it.flush() }
+                it.release()
+            }
             focus?.let { audio.abandonAudioFocusRequest(it) }
         }
     }
 
     /** When the audio system says the first frame was presented, relative to the event. */
-    private suspend fun presented(t: AudioTrack, request: Request, rate: Int) {
+    private suspend fun presented(t: AudioTrack, request: Request, rate: Int, mine: Int) {
         val ts = AudioTimestamp()
         repeat(40) {
+            if (generation != mine) return
             if (t.getTimestamp(ts) && ts.framePosition > 0) {
                 // Walk the reported position back to frame 0: the moment the first frame was presented.
                 val firstFrameNs = ts.nanoTime - ts.framePosition * 1_000_000_000L / rate

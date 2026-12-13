@@ -138,7 +138,7 @@ Hermes speaks short cues by ear: "Heard you.", "Working on it.", "Done.", "Switc
   adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService \
     -a dev.burooj.cockpitradio.action.DEBUG_CUE --es event heard_you   # needs an open call
   # events: heard_you working done switching needs_yes_or_no switched_to_direct no_signal
-  # settings: -a ...DEBUG_SETTING --ez cues false --es cue_voice af_bella|default --es bots otto:Otto,rose:Rose
+  # settings: -a ...DEBUG_SETTING --ez cues false --es cue_voice af_heart|default --es bots otto:Otto,rose:Rose
   ```
 
   The whole proof, under the phone lock, with media volume held at 0: `app/proof/cue-latency-proof.sh APK OUTDIR [RUNS]`, then `python3 app/proof/cue-latency-table.py OUTDIR/cue-latency-logcat.txt`.

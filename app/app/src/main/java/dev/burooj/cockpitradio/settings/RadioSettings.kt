@@ -18,6 +18,15 @@ import kotlinx.coroutines.flow.asStateFlow
  *   becomes this value (see [DEFAULT_CUE_VOICE]).
  */
 class RadioSettings internal constructor(private val prefs: SharedPreferences) {
+    init {
+        // One-time reset: until now a cue voice could only have been set by a debug proof (there is
+        // no voice picker yet), and one such voice was left on Burooj's phone. Clear it once; a
+        // voice chosen from here on is kept.
+        if (!prefs.getBoolean(KEY_VOICE_RESET, false)) {
+            prefs.edit().remove(KEY_CUE_VOICE).putBoolean(KEY_VOICE_RESET, true).apply()
+        }
+    }
+
     private val _cuesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CUES, true))
     val cuesEnabled: StateFlow<Boolean> = _cuesEnabled.asStateFlow()
 
@@ -57,6 +66,7 @@ class RadioSettings internal constructor(private val prefs: SharedPreferences) {
         private const val PREFS = "radio_settings"
         private const val KEY_CUES = "cues_enabled"
         private const val KEY_CUE_VOICE = "cue_voice"
+        private const val KEY_VOICE_RESET = "cue_voice_reset_1"
         private const val KEY_BOTS = "known_bots"
 
         @Volatile private var instance: RadioSettings? = null

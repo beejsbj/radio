@@ -233,18 +233,22 @@ class CallEngine(private val callId: String) {
                 }
                 emptyList()
             }
-            is RunEvent.Tool -> toolRan(run)
+            is RunEvent.Tool -> toolRan(event.at, run)
             is RunEvent.ApprovalRequested -> approvalRequested(run)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
             is RunEvent.BackendRestarted -> sentTurns.keys.toList().flatMap { noAnswer(it) }
             else -> emptyList()
         }
 
-    /** The first tool a turn of this call starts says "working"; later ones don't repeat it. */
-    private fun toolRan(run: RunEvent.Tool): List<CallAction> {
-        if (run.finished) return emptyList()
+    /**
+     * Any tool event keeps its turn alive (a bot can run tools for minutes without a message). The
+     * first tool a turn starts says "working", later ones don't repeat it; with cues off it says
+     * nothing and the turn isn't marked, so a "done" never follows a "working" that wasn't heard.
+     */
+    private fun toolRan(at: Long, run: RunEvent.Tool): List<CallAction> {
         val turn = run.turnId?.let { backendTurns[it] }?.let { sentTurns[it] } ?: return emptyList()
-        if (turn.working) return emptyList()
+        turn.lastHeardAt = at
+        if (run.finished || !settings.cues || turn.working) return emptyList()
         turn.working = true
         return cue(Cue.Working)
     }

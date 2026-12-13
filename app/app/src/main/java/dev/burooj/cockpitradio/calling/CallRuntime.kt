@@ -20,6 +20,7 @@ import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.cues.CueLibrary
+import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.VoiceFront
 import kotlinx.coroutines.CancellationException
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -101,6 +103,9 @@ class CallRuntime(
     private var preparing: CallPhase = CallPhase.Preparing(0)
     private var downloadConsent: CompletableDeferred<Boolean>? = null
 
+    /** Bumped when the speech models arrive, so the cues are prepared again. */
+    private val cuesRefresh = MutableStateFlow(0)
+
     /** [System.nanoTime] when the event being handled was received: where a cue's latency starts. */
     private var eventNs = 0L
 
@@ -119,7 +124,7 @@ class CallRuntime(
         override fun onReady() {
             serially { voiceReady = true }
             // The models are here now: render any cue that was waiting for them.
-            scope.launch { prepareCues(settings.cueVoice.value) }
+            cuesRefresh.update { it + 1 }
         }
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) =
             post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript) }
@@ -143,9 +148,11 @@ class CallRuntime(
     fun start() {
         post { CallEvent.CallStarted(now(), bot, CallMode.Direct, CallSettings(cues = settings.cuesEnabled.value), roster = cueBots().map { CallBot(it.id, it.name) }) }
         scope.launch { voice.prepare() }
-        // Cues are prepared again when the voice changes, and when the backend's bot list does.
-        scope.launch { settings.cueVoice.collectLatest { prepareCues(it) } }
-        scope.launch { settings.bots.drop(1).collectLatest { prepareCues(settings.cueVoice.value) } }
+        // Cues are prepared at the start, again when the voice or the backend's bot list changes, and
+        // when the models arrive; the voice is the one that came with the change, never a stale read.
+        scope.launch {
+            combine(settings.cueVoice, settings.bots, cuesRefresh) { cueVoice, _, _ -> cueVoice }.collectLatest { prepareCues(it) }
+        }
         scope.launch { settings.cuesEnabled.drop(1).collect { on -> post { CallEvent.SettingsChanged(now(), CallSettings(cues = on)) } } }
         scope.launch { followBot() }
         scope.launch {
@@ -175,11 +182,12 @@ class CallRuntime(
      */
     private suspend fun prepareCues(cueVoice: String) {
         val bots = cueBots()
-        voice.cues.setClips(CueLibrary.load(context, cueVoice, bots))
         try {
-            if (CueLibrary.ensureRendered(context, cueVoice, bots).isNotEmpty()) {
-                voice.cues.setClips(CueLibrary.load(context, cueVoice, bots))
-            }
+            prepareClips(
+                load = { CueLibrary.load(context, cueVoice, bots) },
+                render = { CueLibrary.ensureRendered(context, cueVoice, bots) },
+                publish = voice.cues::setClips,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

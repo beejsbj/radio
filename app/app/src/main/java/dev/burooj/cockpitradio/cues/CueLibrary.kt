@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import audio.soniqo.speech.SpeechSynthesizer
 import audio.soniqo.speech.SpeechSynthesizerConfig
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.SpeechModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -48,13 +49,19 @@ object CueLibrary {
                 val startedAt = System.nanoTime()
                 // A standalone synthesizer on the same model files the call uses: no second download.
                 val synth = SpeechSynthesizer(SpeechSynthesizerConfig(modelDir = modelDir))
-                val outcome = try {
-                    cache.ensure(specs, ENGINE, voice) { text, v ->
+                val resolved = try {
+                    cache.ensureWithFallback(specs, ENGINE, voice, RadioSettings.DEFAULT_CUE_VOICE) { text, v ->
                         val r = synth.synthesize(text, "en", v)
                         Wav.fromPcm16(r.sampleRate, r.pcm16)
                     }
                 } finally {
                     synth.close()
+                }
+                val outcome = resolved.outcome
+                if (resolved.voice != voice) {
+                    // The engine has no such voice: use the default, and stop trying the unknown one.
+                    Log.w(TAG, "the speech engine can't speak voice '$voice'; using the default voice")
+                    RadioSettings.of(context).setCueVoice(resolved.voice)
                 }
                 Log.i(
                     TAG,

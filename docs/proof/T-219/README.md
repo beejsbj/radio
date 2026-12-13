@@ -65,3 +65,12 @@ ElevenLabs, OpenAI or other service is used, and no dependency was added. Plugin
   the debug APK of this branch: `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/cue-latency-proof.sh app-debug.apk /tmp/t219-out 10`, then `python3 app/proof/cue-latency-table.py /tmp/t219-out/cue-latency-logcat.txt`.
   It also leaves the default-voice cue files in `/tmp/t219-out/cues/`: see [cues/README.md](cues/README.md).
 - `proof: human`: whether the cues sound right.
+
+## 4. Review fixes (Hydrogen's five findings on PR #13)
+
+Each was written test-first: [red-review-fixes-tests.log](red-review-fixes-tests.log) (29 call tests with 2 red, 88 app tests with 8 red,
+every one for the stated reason; the tests compiled against seams that changed no behaviour), then the fixes, then
+[green-review-fixes.log](green-review-fixes.log) (call 29 of 29, app 88 of 88, `assembleDebug` OK; `:call:test` was already
+up to date from the first green run). One old assertion in `CueCacheTest` ("the old voice has nothing left to play") was
+replaced, because it contradicts finding 1 on purpose: a cue now plays from its newest file until the new voice has rendered it.
+Device proofs on this commit stay `not run: no ADB (phone off Wi-Fi)`; recipe in section 2.

@@ -56,7 +56,13 @@ object Wav {
     }
 
     /** The clip in [bytes], or null when it isn't 16-bit PCM mono WAV. */
-    fun decode(bytes: ByteArray): Clip? {
+    fun decode(bytes: ByteArray): Clip? = try {
+        decodeChunks(bytes)
+    } catch (_: IndexOutOfBoundsException) {
+        null
+    }
+
+    private fun decodeChunks(bytes: ByteArray): Clip? {
         if (bytes.size < 44) return null
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (String(bytes, 0, 4) != "RIFF" || String(bytes, 8, 4) != "WAVE") return null
@@ -69,6 +75,7 @@ object Wav {
             if (size < 0) return null
             when (id) {
                 "fmt " -> {
+                    if (size < 16 || body + size > bytes.size) return null
                     val format = buf.getShort(body).toInt()
                     val channels = buf.getShort(body + 2).toInt()
                     rate = buf.getInt(body + 4)

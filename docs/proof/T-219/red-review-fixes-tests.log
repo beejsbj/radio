@@ -1,0 +1,17 @@
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test FAILED
+CuesTimelineTest > tool events keep a long turn alive FAILED
+CuesTimelineTest > a tool that ran while cues were off gives no done when they come back on FAILED
+29 tests completed, 2 failed
+> Task :app:testDebugUnitTest
+CueCacheTest > a voice the engine does not know falls back to the default and keeps the working cues FAILED
+CueCacheTest > a failed render leaves the cues that were working FAILED
+CueCacheTest > until the new voice is rendered, the old voice's cue still plays FAILED
+CueCacheTest > a rejected voice with no cues yet renders the default voice instead FAILED
+CuePlayerTest > audio focus is given back when the track can't be built, and the next cue still plays FAILED
+CuePlayerTest > a cue stopped while its track was being built never starts FAILED
+CuePrepareTest > cues rendered by someone else while we waited are still loaded FAILED
+RadioSettingsTest > a cue voice stored before this build is cleared once, and a later choice is kept FAILED
+88 tests completed, 8 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 28s

@@ -77,7 +77,11 @@ class CueCacheTest {
         assertTrue("all rendered in the new voice", rendered.all { it.second == "af_bella" })
         assertEquals("one file per cue, none left from the old voice", specs.size, File(dir, "cues").listFiles()!!.size)
         assertEquals(specs.size, cache.load(specs, "kokoro", "af_bella").size)
-        assertEquals("the old voice has nothing left to play", 0, cache.load(specs, "kokoro", "").size)
+        // A cue asked for in a voice it hasn't been rendered in is played from its newest file, so
+        // asking for the old voice now gives the new one's clips (finding 1): nothing of the old voice is left.
+        val newest = cache.load(specs, "kokoro", "af_bella")
+        assertEquals(newest.keys, cache.load(specs, "kokoro", "").keys)
+        assertTrue(newest.all { (key, clip) -> cache.load(specs, "kokoro", "")[key]?.samples.contentEquals(clip.samples) })
     }
 
     @Test

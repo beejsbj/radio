@@ -26,9 +26,16 @@ class CueCache(private val dir: File) {
     /** [outcome] of an [ensureWithFallback] and the voice that ended up used. */
     class Resolved(val voice: String, val outcome: Outcome)
 
-    /** Like [ensure], with [defaultVoice] as the way out when [voice] can't be rendered at all. */
-    fun ensureWithFallback(specs: List<CueCatalog.Spec>, engine: String, voice: String, defaultVoice: String, renderer: Renderer): Resolved =
-        Resolved(voice, ensure(specs, engine, voice, renderer))
+    /**
+     * Like [ensure], with [defaultVoice] as the way out when [voice] can't be rendered at all (an
+     * unknown voice id fails every cue, and nothing was kept). One cue failing for another reason
+     * doesn't change the voice.
+     */
+    fun ensureWithFallback(specs: List<CueCatalog.Spec>, engine: String, voice: String, defaultVoice: String, renderer: Renderer): Resolved {
+        val first = ensure(specs, engine, voice, renderer)
+        if (voice == defaultVoice || first.rendered.isNotEmpty() || first.kept.isNotEmpty() || first.failed.isEmpty()) return Resolved(voice, first)
+        return Resolved(defaultVoice, ensure(specs, engine, defaultVoice, renderer))
+    }
 
     /** Render every cue in [specs] that has no file yet for [engine] and [voice]. */
     fun ensure(specs: List<CueCatalog.Spec>, engine: String, voice: String, renderer: Renderer): Outcome {
@@ -42,6 +49,7 @@ class CueCache(private val dir: File) {
                 kept += spec.key
                 continue
             }
+            target.delete() // a damaged file isn't a cue
             try {
                 val clip = renderer.render(spec.text, voice).trimmed()
                 require(clip.samples.isNotEmpty()) { "the engine returned no audio" }
@@ -54,18 +62,30 @@ class CueCache(private val dir: File) {
                 failed[spec.key] = e.message ?: e.javaClass.simpleName
             }
         }
-        removeStale(specs.map { it.key }.toSet(), keep = specs.map { file(it, engine, voice).name }.toSet())
+        // Only a cue that now has its file in the new voice gives up its old ones: a failed render
+        // leaves what was working.
+        val done = (rendered + kept).toSet()
+        removeStale(done, keep = specs.filter { it.key in done }.map { file(it, engine, voice).name }.toSet())
         return Outcome(rendered, kept, failed)
     }
 
-    /** The clips that exist now for [specs], by key. Cues not rendered yet are left out. */
+    /**
+     * The clips that exist now for [specs], by key. While a cue is being rendered in a new voice
+     * (or wording), the newest file it had before stands in for it; a cue never rendered is left out.
+     */
     fun load(specs: List<CueCatalog.Spec>, engine: String, voice: String): Map<String, Clip> =
         specs.mapNotNull { spec ->
-            val f = file(spec, engine, voice)
-            if (!f.isFile) null else Wav.decode(f.readBytes())?.let { spec.key to it }
+            val exact = file(spec, engine, voice)
+            val candidates = listOf(exact) + (dir.listFiles { f -> f.name.substringBefore('.') == spec.key && f.name.endsWith(".wav") && f != exact }
+                ?.sortedByDescending { it.lastModified() } ?: emptyList())
+            candidates.firstNotNullOfOrNull { f -> if (f.isFile) Wav.decode(f.readBytes())?.let { spec.key to it } else null }
         }.toMap()
 
-    /** Files of the cues in [keys] that were rendered from something else (an old voice, wording or leftovers). */
+    /**
+     * Files of the cues in [keys] that were rendered from something else (an old voice, wording or leftovers).
+     * shortcut: a removed bot's "switching-<id>" file is never pruned (about 70 KB each, bounded by the
+     * bots there have ever been); prune it when the backend's bot list is known to be complete.
+     */
     private fun removeStale(keys: Set<String>, keep: Set<String>) {
         dir.listFiles()?.forEach { f ->
             val key = f.name.substringBefore('.')

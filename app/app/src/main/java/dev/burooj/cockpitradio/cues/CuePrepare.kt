@@ -10,5 +10,8 @@ suspend fun prepareClips(
     publish: (Map<String, Clip>) -> Unit,
 ) {
     publish(load())
-    if (render().isNotEmpty()) publish(load())
+    // Reload even when this pass rendered nothing: another pass (the app's own, at launch) may
+    // have been rendering while we waited, and finished before we looked.
+    render()
+    publish(load())
 }
