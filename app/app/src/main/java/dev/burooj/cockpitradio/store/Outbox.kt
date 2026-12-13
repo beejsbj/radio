@@ -45,7 +45,43 @@ class Outbox(private val store: ConversationStore, private val backend: Backend)
 
     suspend fun drain(botId: String): Drain = lease.withLock { drainLeased(botId) }
 
+    /** Messages first, then taps on cards (T-222), all under the one lease. */
     private suspend fun drainLeased(botId: String): Drain {
+        val messages = drainMessages(botId)
+        return if (messages is Drain.WillRetry) messages else drainAnswers(botId)
+    }
+
+    /**
+     * Delivers taps on approval and question cards (T-222). The same rules as messages: the card's id
+     * makes a repeat harmless (the backend answers a repeated answer as a duplicate), and a card that
+     * can no longer take the answer (closed, or unknown after a restart) is marked so, not retried.
+     * One that Hermes Agent refused to take from Radio is marked refused: it is still open, but
+     * trying again would be refused again.
+     */
+    private suspend fun drainAnswers(botId: String): Drain {
+        while (true) {
+            val next = store.nextPendingAnswer(botId) ?: return Drain.Done
+            try {
+                when {
+                    next.approval -> backend.answerApproval(botId, next.id, next.answer)
+                    next.answers != null -> backend.answerQuestionChoices(botId, next.id, next.answers)
+                    else -> backend.answerQuestion(botId, next.id, next.answer)
+                }
+                store.markAnswerSent(botId, next.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendException.NotPermitted) {
+                store.markAnswerRefused(botId, next.id)
+            } catch (e: BackendException) {
+                if (e.retryable) return Drain.WillRetry(e.message ?: e.toString())
+                store.markAnswerClosed(botId, next.id)
+            } catch (e: Exception) {
+                return Drain.WillRetry(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private suspend fun drainMessages(botId: String): Drain {
         while (true) {
             // Read the queue again each time: an echo or history page may have confirmed the message meanwhile.
             val next = store.nextPending(botId) ?: return Drain.Done

@@ -98,17 +98,6 @@ private fun BotRow(bot: Bot, onClick: () -> Unit) {
 }
 
 @Composable
-fun BotFace(bot: Bot, size: Int = 40) {
-    val color = parseBotColor(bot.color) ?: MaterialTheme.colorScheme.secondaryContainer
-    Box(
-        Modifier.size(size.dp).clip(CircleShape).background(color),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(bot.name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-    }
-}
-
-@Composable
 private fun Problem(text: String, onRetry: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(24.dp),

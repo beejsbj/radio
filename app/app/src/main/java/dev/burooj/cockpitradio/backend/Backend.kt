@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.Flow
  * this order:
  *  - voice messages (transcript only);
  *  - attachment upload;
- *  - answering approvals and questions;
  *  - memory summaries; appending a call transcript without running a turn;
  *  - the live-voice credential, read tools, the judge, and feedback intake.
  */
@@ -55,6 +54,23 @@ interface Backend {
     suspend fun history(botId: String, before: Long? = null, limit: Int = 50): HistoryPage
 
     /**
+     * Answer [botId]'s approval card [approvalId] with [choice] (one the card offered). Repeating the
+     * same answer is harmless. A card that already closed (answered otherwise, expired, or from before
+     * the backend restarted) fails with [BackendException.Http] 409 or 404, which retrying won't fix.
+     */
+    suspend fun answerApproval(botId: String, approvalId: String, choice: String)
+
+    /** Answer [botId]'s question card [questionId] with [answer], like [answerApproval]. */
+    suspend fun answerQuestion(botId: String, questionId: String, answer: String)
+
+    /**
+     * Answer [botId]'s multi-select question [questionId] with several of its choices at once, like
+     * [answerApproval]. Hermes Agent's gate may refuse who is answering, on any card:
+     * [BackendException.NotPermitted], with the card still waiting for an answer given elsewhere.
+     */
+    suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>)
+
+    /**
      * Tell the backend where to push this device's new replies: [endpoint] is the UnifiedPush
      * address the ntfy app made for Radio, and [p256dh] and [auth] are the public key and auth secret
      * the UnifiedPush connector made for it (base64url): the backend encrypts every push to them
@@ -83,6 +99,8 @@ data class HistoryMessage(
     /** False while a bot message is still being written. */
     val complete: Boolean,
     val createdAt: String,
+    /** `text`, or `voice_turn` for one of Burooj's call turns. */
+    val kind: String = ContractCodec.TEXT,
 )
 
 /**
@@ -125,6 +143,11 @@ sealed class BackendException(message: String) : Exception(message) {
     class Http(val status: Int, message: String) : BackendException(message) {
         override val retryable get() = status >= 500 || status == 408 || status == 429
     }
+    /**
+     * Hermes Agent's gate won't take this answer from Radio (the contract's 403 `not_permitted`). The
+     * card is still open and the bot's run still waiting, for an answer given where it was asked.
+     */
+    class NotPermitted(message: String) : BackendException(message) { override val retryable = false }
     class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
 
     /**

@@ -16,5 +16,12 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.MessageDeleted,
     is ConversationEvent.Working,
     is ConversationEvent.Unknown,
+    // Tool lines and cards belong to the conversation screen (T-222); a call speaks its approvals.
+    is ConversationEvent.ToolStarted,
+    is ConversationEvent.ToolCompleted,
+    is ConversationEvent.ApprovalRequested,
+    is ConversationEvent.ApprovalResolved,
+    is ConversationEvent.QuestionAsked,
+    is ConversationEvent.QuestionAnswered,
     -> null
 }

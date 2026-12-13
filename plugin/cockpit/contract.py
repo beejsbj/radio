@@ -20,6 +20,13 @@ MESSAGE_COMPLETED = "message.completed"
 MESSAGE_DELETED = "message.deleted"
 STATUS = "status"
 TURN_COMPLETED = "turn.completed"
+# T-222: what a bot is doing, and what it needs from Burooj. Additive: v0 clients ignore them.
+TOOL_STARTED = "tool.started"
+TOOL_COMPLETED = "tool.completed"
+APPROVAL_REQUESTED = "approval.requested"
+APPROVAL_RESOLVED = "approval.resolved"
+QUESTION_ASKED = "question.asked"
+QUESTION_ANSWERED = "question.answered"
 
 EVENT_TYPES = (
     TURN_STARTED,
@@ -29,7 +36,17 @@ EVENT_TYPES = (
     MESSAGE_DELETED,
     STATUS,
     TURN_COMPLETED,
+    TOOL_STARTED,
+    TOOL_COMPLETED,
+    APPROVAL_REQUESTED,
+    APPROVAL_RESOLVED,
+    QUESTION_ASKED,
+    QUESTION_ANSWERED,
 )
+
+# How a card closed: Burooj (or another client) answered it, nobody did in time, or the bot's run
+# went away first (interrupted, session reset).
+CARD_OUTCOMES = ("answered", "expired", "withdrawn")
 
 TURN_OUTCOMES = ("success", "failure", "cancelled")
 

@@ -44,6 +44,25 @@ class NotAccepted(RuntimeError):
     was recorded, so the same message can be sent again."""
 
 
+class UnknownCard(LookupError):
+    """No approval or question with that id is known for that bot (never asked, or asked before the
+    backend last started)."""
+
+
+class CardClosed(RuntimeError):
+    """The card can no longer take this answer: it was answered differently, timed out, or its run
+    went away."""
+
+
+class BadAnswer(ValueError):
+    """The answer is not one the card offered."""
+
+
+class NotPermitted(PermissionError):
+    """Hermes Agent did not let Radio answer this card (the profile narrows who may answer). The card
+    is still waiting, for an answer from someone it does allow."""
+
+
 class Bridge(Protocol):
     async def list_bots(self) -> list[dict[str, Any]]: ...
 
@@ -54,6 +73,16 @@ class Bridge(Protocol):
         everything the bot does next arrives on the event stream. Raises BotNotRouted or
         NotAccepted when the gateway did not take it. The message is recorded (and echoed on the
         stream) only once the gateway has taken it, so a failure here leaves nothing behind."""
+        ...
+
+    async def answer_approval(self, bot_id: str, approval_id: str, choice: str) -> dict[str, Any]:
+        """Answer an approval card (T-222). Returns the body to send; ``duplicate: True`` when the
+        same answer was already given. Raises UnknownCard, CardClosed, BadAnswer or NotPermitted."""
+        ...
+
+    async def answer_question(self, bot_id: str, question_id: str, answer: str | list[str]) -> dict[str, Any]:
+        """Answer a question card (T-222), like ``answer_approval``; a multi-select question takes a
+        list of its choices."""
         ...
 
 
@@ -271,6 +300,46 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 logger.exception("cockpit: the %s stream failed", bot_id)
         return response
 
+    async def answer_card(request: web.Request, kind: str) -> web.Response:
+        bot_id = request.match_info["bot"]
+        card_id = request.match_info["card"]
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON."), 400)
+        field = "choice" if kind == "approval" else "answer"
+        value: Any = body.get(field) if isinstance(body, dict) else None
+        if kind == "question" and isinstance(body, dict) and "answers" in body:
+            # A multi-select question's answer: several of its choices at once.
+            field, value = "answers", body["answers"]
+            if (not isinstance(value, list) or not value or len(value) > 100
+                    or not all(isinstance(v, str) and v.strip() and len(v) <= MAX_TEXT_LENGTH for v in value)):
+                return _json(contract.error_body("bad_request", "answers must be a non-empty list of strings."), 400)
+        elif not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT_LENGTH:
+            return _json(contract.error_body("bad_request", f"{field} must be a non-empty string."), 400)
+        try:
+            if kind == "approval":
+                answered = await bridge.answer_approval(bot_id, card_id, value)
+            else:
+                answered = await bridge.answer_question(bot_id, card_id, value)
+        except UnknownCard:
+            return _json(contract.error_body("unknown_card", f"No {kind} {card_id!r} is waiting here."), 404)
+        except CardClosed:
+            return _json(contract.error_body(
+                "card_closed", f"That {kind} was already answered, or it has expired."), 409)
+        except BadAnswer:
+            return _json(contract.error_body("bad_request", f"That {field} isn't one the {kind} offered."), 400)
+        except NotPermitted:
+            return _json(contract.error_body(
+                "not_permitted", f"Hermes Agent doesn't take answers to this {kind} from Radio. It is still waiting."), 403)
+        return _json({"answered": True, "bot": bot_id, **answered})
+
+    async def answer_approval(request: web.Request) -> web.Response:
+        return await answer_card(request, "approval")
+
+    async def answer_question(request: web.Request) -> web.Response:
+        return await answer_card(request, "question")
+
     async def register_push(request: web.Request) -> web.Response:
         if push is None or not ntfy_base_url:
             return _json(contract.error_body("not_found", "This backend does not publish pushes."), 404)
@@ -309,5 +378,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_post(f"{base}/bots/{{bot}}/messages", post_message)
     app.router.add_get(f"{base}/bots/{{bot}}/events", events)
     app.router.add_get(f"{base}/bots/{{bot}}/history", history)
+    app.router.add_post(f"{base}/bots/{{bot}}/approvals/{{card}}", answer_approval)
+    app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
     app.router.add_get(f"{base}/bots/{{bot}}/face", face)
     return app

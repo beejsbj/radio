@@ -43,9 +43,16 @@ hermes plugins enable cockpit --no-allow-tool-override
 hermes config set platforms.cockpit.enabled true
 hermes config set platforms.cockpit.extra.host "$host"
 hermes config set platforms.cockpit.extra.port "$port"
+# Radio draws its own "working" line from the gateway's live status (T-222), so the gateway's tool
+# progress messages would say the same thing twice. Off for this platform only; every other platform
+# keeps the global display.tool_progress. This covers the default profile's turns.
+hermes config set display.platforms.cockpit.tool_progress off
+hermes config set display.platforms.cockpit.live_status full
 hermes config set platforms.cockpit.extra.ntfy_base_url "$ntfy_base"
 hermes config set platforms.cockpit.extra.ntfy_token_secret_id "$ntfy_secret_id"
 "$here/sync-routes.sh"
+# The same for each bot profile a cockpit route reaches: their turns read their own config.
+"$here/profile-display.sh"
 
 if [ -n "$(core_dirty)" ]; then
   echo "Hermes Agent's core checkout changed during install: investigate before restarting." >&2

@@ -1,0 +1,18 @@
+# plugin/cockpit/tests/test_cards.py against main (bdd2192) plugin code, 2026-12-13T13:41:39Z
+7 failed, 2 passed in 2.23s
+FAILED cockpit/tests/test_cards.py::test_a_choice_the_card_did_not_offer_is_refused
+FAILED cockpit/tests/test_cards.py::test_an_approval_request_becomes_a_card_and_its_tap_lets_the_run_go_on
+FAILED cockpit/tests/test_cards.py::test_an_approval_that_times_out_closes_its_card
+FAILED cockpit/tests/test_cards.py::test_a_question_becomes_a_card_with_unanswered_choices_and_a_tap_answers_it
+FAILED cockpit/tests/test_cards.py::test_a_question_the_gateway_retires_closes_its_card
+FAILED cockpit/tests/test_cards.py::test_a_turn_ending_closes_a_tool_line_the_gateway_never_finished
+FAILED cockpit/tests/test_cards.py::test_tool_start_and_finish_reach_the_stream_as_one_tool_line
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:124: IndexError: list index out of range
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:167: IndexError: list index out of range
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:183: IndexError: list index out of range
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:203: IndexError: list index out of range
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:227: AttributeError: 'CockpitAdapter' object has no attribute 'retire_clarify_card'
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:49: assert False is True
+/mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t222/plugin/cockpit/tests/test_cards.py:80: ValueError: 'tool.completed' is not in list
+PASSED cockpit/tests/test_cards.py::test_answer_routes_need_the_device_key[/cockpit/v0/bots/otto/approvals/a_x]
+PASSED cockpit/tests/test_cards.py::test_answer_routes_need_the_device_key[/cockpit/v0/bots/otto/questions/q_x]

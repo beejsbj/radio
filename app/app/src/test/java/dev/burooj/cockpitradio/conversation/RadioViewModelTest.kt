@@ -51,6 +51,9 @@ class RadioViewModelTest {
             SendReceipt(botId, clientMessageId, clientMessageId)
 
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
+        override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = Unit
+        override suspend fun answerQuestion(botId: String, questionId: String, answer: String) = Unit
+        override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>) = Unit
 
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = flow {
             open += botId

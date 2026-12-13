@@ -1,0 +1,24 @@
+## t222-c3b-approval.sse
+1 2026-12-13T19:34:08.535Z message.user {"message_id": "proof-e8fbb13d", "text": "Use your terminal tool to run exactly this one command, as written: mkdir -p /tmp/cockpit-t222 && rm -r /tmp/cockpit-t222 \u2014 then reply with just the word done."}
+2 2026-12-13T19:34:08.552Z turn.started {}
+3 2026-12-13T19:34:08.591Z status {"state": "working"}
+4 2026-12-13T19:34:14.729Z tool.started {"tool_id": "tool_0636a610282a4ecb", "label": "is running mkdir -p /tmp/cockpit-t222 + 1 comma\u2026"}
+5 2026-12-13T19:34:15.255Z approval.requested {"approval_id": "a_83a738d8dde84407", "text": "\u26a0\ufe0f Hermes wants to run a command that needs your OK\n\n```\nmkdir -p /tmp/cockpit-t222 && rm -r /tmp/cockpit-t222\n```\nWhy it was flagged: delete in root path\n\nIf you don't answer within 5 minutes it will NOT run.", "command": "mkdir -p /tmp/cockpit-t222 && rm -r /tmp/cockpit-t222"}
+6 2026-12-13T19:34:16.428Z approval.resolved {"approval_id": "a_83a738d8dde84407", "choice": "once", "outcome": "answered"}
+7 2026-12-13T19:34:18.236Z tool.completed {"tool_id": "tool_0636a610282a4ecb"}
+8 2026-12-13T19:34:19.144Z message.delta {"message_id": "m_9b6d5444dd8b4f8c", "text": "\n\ndone \u2589"}
+9 2026-12-13T19:34:19.304Z message.delta {"message_id": "m_9b6d5444dd8b4f8c", "text": "done"}
+10 2026-12-13T19:34:19.305Z message.completed {"message_id": "m_9b6d5444dd8b4f8c", "text": "done"}
+11 2026-12-13T19:34:19.329Z status {"state": "idle"}
+12 2026-12-13T19:34:19.515Z turn.completed {"outcome": "success"}
+## t222-c3b-tool.sse
+13 2026-12-13T19:34:21.636Z message.user {"message_id": "proof-d533d419", "text": "Use your terminal tool to run exactly this one command: date -u \u2014 then reply with its output on one line."}
+14 2026-12-13T19:34:21.674Z turn.started {}
+15 2026-12-13T19:34:21.710Z status {"state": "working"}
+16 2026-12-13T19:34:23.855Z tool.started {"tool_id": "tool_92e7deb069d04837", "label": "is running date -u\u2026"}
+17 2026-12-13T19:34:24.286Z tool.completed {"tool_id": "tool_92e7deb069d04837"}
+18 2026-12-13T19:34:25.297Z message.delta {"message_id": "m_bccb6b27048b4aa2", "text": "\n\nSun Dec 13 07:34:24 PM UTC 2026 \u2589"}
+19 2026-12-13T19:34:25.350Z message.delta {"message_id": "m_bccb6b27048b4aa2", "text": "Sun Dec 13 07:34:24 PM UTC 2026"}
+20 2026-12-13T19:34:25.350Z message.completed {"message_id": "m_bccb6b27048b4aa2", "text": "Sun Dec 13 07:34:24 PM UTC 2026"}
+21 2026-12-13T19:34:25.355Z status {"state": "idle"}
+22 2026-12-13T19:34:25.429Z turn.completed {"outcome": "success"}

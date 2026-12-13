@@ -4,8 +4,9 @@ Routes for other platforms are kept as they are; cockpit routes are rebuilt from
 gateway serves (the default profile needs none). Run with Hermes Agent's Python, from
 plugin/sync-routes.sh.
 
-With ``--remove`` it prints the routes without any cockpit route (plugin/uninstall.sh), and needs
-no Hermes Agent import.
+With ``--remove`` it prints the routes without any cockpit route (plugin/uninstall.sh), and with
+``--profiles`` the profiles the cockpit routes reach, one per line (plugin/profile-display.sh). Neither
+needs a Hermes Agent import.
 """
 
 from __future__ import annotations
@@ -22,11 +23,15 @@ PLATFORM = "cockpit"
 def main() -> int:
     args = sys.argv[1:]
     remove = "--remove" in args
-    config_path = Path([a for a in args if a != "--remove"][0])
+    config_path = Path([a for a in args if a not in ("--remove", "--profiles")][0])
     config = yaml.safe_load(config_path.read_text("utf-8")) or {}
     gateway = config.get("gateway") or {}
     existing = list(gateway.get("profile_routes") or [])
     kept = [r for r in existing if not (isinstance(r, dict) and r.get("platform") == PLATFORM)]
+    if "--profiles" in args:
+        profiles = {r.get("profile") for r in existing if isinstance(r, dict) and r.get("platform") == PLATFORM}
+        print("\n".join(sorted(p for p in profiles if isinstance(p, str) and p)))
+        return 0
     if remove:
         print(json.dumps(kept))
         return 0

@@ -8,7 +8,7 @@ sealed interface ConversationEvent {
     /** When the backend published the event (ISO 8601, UTC, milliseconds); empty if it didn't say. */
     val at: String
 
-    /** A message Burooj sent (echoed by the backend, so every client sees it). */
+    /** A message Burooj sent (echoed by the backend, so every client sees it). [kind] is `text` or `voice_turn`. */
     data class UserMessage(
         override val seq: Long,
         override val botId: String,
@@ -16,6 +16,7 @@ sealed interface ConversationEvent {
         val clientMessageId: String?,
         val text: String,
         override val at: String = "",
+        val kind: String = ContractCodec.TEXT,
     ) : ConversationEvent
 
     data class TurnStarted(
@@ -59,6 +60,74 @@ sealed interface ConversationEvent {
         override val at: String = "",
     ) : ConversationEvent
 
+    /** The bot started a tool; [label] says what it is doing, written to follow its name ("is running ls…"). */
+    data class ToolStarted(
+        override val seq: Long,
+        override val botId: String,
+        val toolId: String,
+        val turnId: String?,
+        val label: String,
+        override val at: String = "",
+    ) : ConversationEvent
+
+    /** The tool [toolId] finished. */
+    data class ToolCompleted(
+        override val seq: Long,
+        override val botId: String,
+        val toolId: String,
+        val turnId: String?,
+        override val at: String = "",
+    ) : ConversationEvent
+
+    /** The bot's run is waiting for Burooj to approve something, such as a command. [text] is Markdown. */
+    data class ApprovalRequested(
+        override val seq: Long,
+        override val botId: String,
+        val approvalId: String,
+        val turnId: String?,
+        val text: String,
+        val command: String,
+        val description: String,
+        val choices: List<CardChoice>,
+        override val at: String = "",
+    ) : ConversationEvent
+
+    /** The approval closed: answered with [choice] (null when answered elsewhere), expired or withdrawn ([outcome]). */
+    data class ApprovalResolved(
+        override val seq: Long,
+        override val botId: String,
+        val approvalId: String,
+        val choice: String?,
+        val outcome: String,
+        override val at: String = "",
+    ) : ConversationEvent
+
+    /** The bot asked Burooj a question. [choices] are its answers to tap; empty means "reply in words". */
+    data class QuestionAsked(
+        override val seq: Long,
+        override val botId: String,
+        val questionId: String,
+        val turnId: String?,
+        val text: String,
+        val choices: List<String>,
+        val multiSelect: Boolean,
+        override val at: String = "",
+    ) : ConversationEvent
+
+    /**
+     * The question closed: answered with [answer], expired or withdrawn ([outcome]). A multi-select
+     * question's answer also comes as [answers], one per choice ([answer] is then them joined).
+     */
+    data class QuestionAnswered(
+        override val seq: Long,
+        override val botId: String,
+        val questionId: String,
+        val answer: String?,
+        val outcome: String,
+        override val at: String = "",
+        val answers: List<String>? = null,
+    ) : ConversationEvent
+
     /**
      * Not a contract event: the backend accepted the stream. It comes first on every connection, so
      * a healthy stream with nothing to say still shows as connected. [restarted] means the backend
@@ -81,3 +150,6 @@ sealed interface ConversationEvent {
         override val at: String = "",
     ) : ConversationEvent
 }
+
+/** One answer an approval card offers: [choice] is what is sent back (`once`, `session`, `always`, `deny`), [label] what the button says. */
+data class CardChoice(val choice: String, val label: String, val style: String = "")

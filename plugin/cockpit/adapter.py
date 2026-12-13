@@ -18,15 +18,17 @@ plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcu
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from aiohttp import web
 
 from gateway.config import Platform, PlatformConfig
-from gateway.platforms.base import BasePlatformAdapter, SendResult
+from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 from . import contract, voices
@@ -35,7 +37,7 @@ from .hub import EventHub
 from .keys import DeviceKeyStore
 from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
-from .server import BotNotRouted, NotAccepted, UnknownBot, create_app
+from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +135,31 @@ def bot_from_profile(profile: str, home: Path, default_bot: str,
     )
 
 
+@dataclass
+class _Card:
+    """An approval or question shown in a bot's conversation, until it is answered or closes."""
+    kind: str  # "approval" or "question"
+    bot: str
+    session_key: str
+    gate_id: Optional[str]  # the approval gate's request_id, or the clarify registry's clarify_id
+    choices: tuple[str, ...]
+    open: bool = True
+    answer: Any = None  # the choice, the answer, or a multi-select question's list of answers
+    multi: bool = False  # a question that takes several of its choices at once
+
+
+# What the gateway says when an approval wait ends without our answer (approval/gateway_wait.py's
+# settle reasons), as the contract's card outcomes.
+_SETTLE_OUTCOMES = {"resolved": "answered", "timeout": "expired"}
+
+
 class CockpitAdapter(BasePlatformAdapter):
     supports_code_blocks = True
+    # The gateway tells an adapter whose typing indicator can show text what tool is running
+    # (``set_status_text``: a phrase when a tool starts, None when it finishes). Radio turns that into
+    # its "working" line. Plugin hooks can't do it: they are scoped to a profile, and this plugin is
+    # loaded in the default profile, while Otto's tools run in Otto's.
+    supports_status_text = True
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config, Platform(PLATFORM_NAME))
@@ -172,10 +197,23 @@ class CockpitAdapter(BasePlatformAdapter):
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
         self._working: set[str] = set()
+        # The event loop the hub publishes on; the gateway calls some hooks from the agent's thread.
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # Per bot: tool lines started and not yet finished, oldest first.
+        self._open_tools: dict[str, list[str]] = {}
+        # Approval and question cards by their contract id. Memory only: a gateway restart ends the
+        # runs that were waiting on them too.
+        # shortcut: cards live only in memory and in the stream's 500-event replay buffer, not in
+        # history.db, so a restart forgets them (their runs end with it) and a phone offline past the
+        # buffer never sees one. Upgrade when Radio must show cards from a history page (T-229
+        # scroll-back), and before a push notification may announce a card (T-221): a phone woken by
+        # one must be able to fetch the card it names, even after the buffer has moved on.
+        self._cards: dict[str, _Card] = {}
 
     # Lifecycle -------------------------------------------------------------------------------
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
+        self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
                          ntfy_base_url=self._ntfy_base_url)
         self._web_runner = web.AppRunner(app, access_log=None)
@@ -371,6 +409,7 @@ class CockpitAdapter(BasePlatformAdapter):
             self.hub.publish(bot_id, contract.STATUS, {"state": "idle", "turn_id": self._turn_id(bot_id)})
 
     async def on_processing_start(self, event: MessageEvent) -> None:
+        self._loop = self._loop or asyncio.get_running_loop()
         bot_id = str(event.source.chat_id)
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
@@ -383,6 +422,9 @@ class CockpitAdapter(BasePlatformAdapter):
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
             self._complete(bot_id, message_id, text)
         self._open_messages[bot_id] = {}
+        # A tool line nobody finished (the run was stopped mid-tool) ends with its turn.
+        while self._open_tools.get(bot_id):
+            self._finish_tool(bot_id)
         self._set_idle(bot_id)
         self.hub.publish(bot_id, contract.TURN_COMPLETED, {
             "turn_id": self._turn_id(bot_id),
@@ -390,6 +432,175 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome": getattr(outcome, "value", str(outcome)),
         })
         self._turn_ids.pop(bot_id, None)
+
+    # Tool lines (T-222) -----------------------------------------------------------------------
+
+    def _on_loop(self, fn: Callable[..., None], *args: Any) -> None:
+        """Run ``fn`` on the hub's event loop: at once when already on it, else handed over from the
+        calling thread (the agent's worker), in call order."""
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        loop = self._loop
+        if loop is None or running is loop:
+            fn(*args)
+        elif not loop.is_closed():
+            loop.call_soon_threadsafe(fn, *args)
+
+    def set_status_text(self, chat_id: str, text: Optional[str]) -> None:
+        """The gateway's live status: ``text`` (such as "is running ls…", meant to follow the bot's
+        name) when a tool starts, None when it finishes. Called from the agent's worker thread."""
+        super().set_status_text(chat_id, text)
+        self._on_loop(self._tool_status, str(chat_id), text)
+
+    def _tool_status(self, bot_id: str, text: Optional[str]) -> None:
+        if text:
+            tool_id = "tool_" + uuid.uuid4().hex[:16]
+            self._open_tools.setdefault(bot_id, []).append(tool_id)
+            self.hub.publish(bot_id, contract.TOOL_STARTED, {
+                "tool_id": tool_id, "turn_id": self._turn_id(bot_id), "label": text})
+        elif self._open_tools.get(bot_id):
+            # The gateway's "finished" names no tool: parallel tools finish oldest first here.
+            self._finish_tool(bot_id)
+
+    def _finish_tool(self, bot_id: str) -> None:
+        tool_id = self._open_tools[bot_id].pop(0)
+        self.hub.publish(bot_id, contract.TOOL_COMPLETED, {"tool_id": tool_id, "turn_id": self._turn_id(bot_id)})
+
+    # Approval and question cards (T-222) -------------------------------------------------------
+
+    async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
+        """The gateway's dangerous-command approval, as a card on the bot's stream. The base class
+        built the text and the choices; a tap comes back through ``answer_approval``."""
+        bot_id = str(prompt.chat_id)
+        approval_id = "a_" + uuid.uuid4().hex[:16]
+        self._cards[approval_id] = _Card("approval", bot_id, prompt.session_key, prompt.request_id,
+                                         tuple(prompt.choices))
+        self.hub.publish(bot_id, contract.APPROVAL_REQUESTED, {
+            "approval_id": approval_id,
+            "turn_id": self._turn_id(bot_id),
+            "text": prompt.text,
+            "command": prompt.command,
+            "description": prompt.description,
+            "choices": [{"choice": choice, "label": label, "style": style} for label, choice, style in prompt.actions],
+        })
+        if prompt.request_id:
+            try:
+                from approval.gate import observe_gateway_settle
+                # Runs once on the agent's thread when the wait ends by any path, so the card closes
+                # even when nobody taps it.
+                observe_gateway_settle(prompt.session_key, prompt.request_id,
+                                       lambda reason: self._on_loop(self._approval_settled, approval_id, reason))
+            except Exception:
+                logger.debug("cockpit: cannot observe approval %s", approval_id, exc_info=True)
+        return SendResult(success=True, message_id=approval_id)
+
+    def _approval_settled(self, approval_id: str, reason: str) -> None:
+        card = self._cards.get(approval_id)
+        if card is None or not card.open:
+            return
+        card.open = False
+        self.hub.publish(card.bot, contract.APPROVAL_RESOLVED, {
+            "approval_id": approval_id, "choice": None,
+            "outcome": _SETTLE_OUTCOMES.get(reason, "withdrawn")})
+
+    async def answer_approval(self, bot_id: str, approval_id: str, choice: str) -> dict[str, Any]:
+        card = self._card(bot_id, approval_id, "approval")
+        if choice not in card.choices:
+            raise BadAnswer(choice)
+        if not card.open:
+            if card.answer == choice:
+                return {"approval_id": approval_id, "choice": choice, "duplicate": True}
+            raise CardClosed(approval_id)
+        from approval.gate import resolve_gateway_approval_card
+        # The card's own request only, with Radio's user as the one answering, so the gate's checks
+        # (Deny-only until the whole command was shown, who may answer) apply as they do to any card.
+        resolved = resolve_gateway_approval_card(card.session_key, choice, card.gate_id,
+                                                 actor_id=RADIO_USER_ID, extra=self.config.extra)
+        if not resolved and self._approval_pending(card):
+            # Still waiting, so the gate refused Radio (a profile that narrows approvals.approvers),
+            # not an expiry: the card stays open for an answer the gate allows.
+            raise NotPermitted(approval_id)
+        card.open = False
+        if not resolved:
+            self.hub.publish(bot_id, contract.APPROVAL_RESOLVED, {
+                "approval_id": approval_id, "choice": None, "outcome": "expired"})
+            raise CardClosed(approval_id)
+        card.answer = choice
+        self.hub.publish(bot_id, contract.APPROVAL_RESOLVED, {
+            "approval_id": approval_id, "choice": choice, "outcome": "answered"})
+        return {"approval_id": approval_id, "choice": choice}
+
+    @staticmethod
+    def _approval_pending(card: _Card) -> bool:
+        try:
+            from approval.gate import list_gateway_approvals
+            return any(a.get("request_id") == card.gate_id for a in list_gateway_approvals(card.session_key))
+        except Exception:
+            logger.debug("cockpit: cannot read pending approvals", exc_info=True)
+            return False
+
+    async def send_clarify(self, chat_id: str, question: str, choices: Optional[list], clarify_id: str,
+                           session_key: str, metadata: Optional[dict[str, Any]] = None) -> SendResult:
+        """The ``clarify`` tool's question, as a card with its choices unanswered. Open-ended (no
+        choices): Burooj's next message answers it, as the gateway already arranges."""
+        bot_id = str(chat_id)
+        question_id = "q_" + uuid.uuid4().hex[:16]
+        multi = False
+        try:
+            from approval.clarify_gateway import get_pending
+            multi = bool(getattr(get_pending(clarify_id), "multi_select", False))
+        except Exception:
+            pass
+        labels = tuple(str(c) for c in (choices or []))
+        self._cards[question_id] = _Card("question", bot_id, session_key, clarify_id, labels, multi=multi and bool(labels))
+        self.hub.publish(bot_id, contract.QUESTION_ASKED, {
+            "question_id": question_id, "turn_id": self._turn_id(bot_id), "text": question,
+            "choices": list(labels), "multi_select": multi})
+        return SendResult(success=True, message_id=question_id)
+
+    async def retire_clarify_card(self, clarify_id: str, notice: Optional[str] = None) -> None:
+        """The gateway ended a question without a tap (timeout, session reset, typed prose)."""
+        for question_id, card in self._cards.items():
+            if card.kind == "question" and card.gate_id == clarify_id and card.open:
+                card.open = False
+                self.hub.publish(card.bot, contract.QUESTION_ANSWERED, {
+                    "question_id": question_id, "answer": None, "outcome": "expired"})
+
+    async def answer_question(self, bot_id: str, question_id: str, answer: Any) -> dict[str, Any]:
+        """``answer`` is one string, or for a multi-select question a list of its choices."""
+        card = self._card(bot_id, question_id, "question")
+        if card.multi != isinstance(answer, list):
+            raise BadAnswer(answer)
+        if card.multi:
+            answer = list(dict.fromkeys(answer))  # each choice once, in the order tapped
+            if any(a not in card.choices for a in answer):
+                raise BadAnswer(answer)
+        elif card.choices and answer not in card.choices:
+            raise BadAnswer(answer)
+        said = {"answers": answer, "answer": ", ".join(answer)} if card.multi else {"answer": answer}
+        if not card.open:
+            if card.answer == answer:
+                return {"question_id": question_id, **said, "duplicate": True}
+            raise CardClosed(question_id)
+        from approval.clarify_gateway import resolve_gateway_clarify
+        card.open = False
+        # Hermes Agent's clarify tool reads a multi-select answer as a JSON array of the labels.
+        response = json.dumps(answer, ensure_ascii=False) if card.multi else answer
+        if not resolve_gateway_clarify(card.gate_id, response):
+            self.hub.publish(bot_id, contract.QUESTION_ANSWERED, {
+                "question_id": question_id, "answer": None, "outcome": "expired"})
+            raise CardClosed(question_id)
+        card.answer = answer
+        self.hub.publish(bot_id, contract.QUESTION_ANSWERED, {"question_id": question_id, **said, "outcome": "answered"})
+        return {"question_id": question_id, **said}
+
+    def _card(self, bot_id: str, card_id: str, kind: str) -> _Card:
+        card = self._cards.get(card_id)
+        if card is None or card.bot != bot_id or card.kind != kind:
+            raise UnknownCard(card_id)
+        return card
 
     def _should_auto_tts_for_chat(self, chat_id: str) -> bool:
         """Never: Radio speaks replies on the phone, in each bot's own voice (spec: Direct mode).
@@ -423,6 +634,11 @@ def register(ctx) -> None:
         install_hint="aiohttp ships with Hermes Agent",
         emoji="📻",
         display_tier="high",
+        # Radio draws its own working line from live status, so tool-progress messages would show each
+        # tool twice. A turn routed to a profile reads that profile's config, where nothing overrides
+        # this; the default profile's display.tool_progress outranks it, so install.sh also sets
+        # display.platforms.cockpit.tool_progress there.
+        display_overrides={"tool_progress": "off"},
         allow_update_command=False,
         platform_hint=PLATFORM_HINT,
     )

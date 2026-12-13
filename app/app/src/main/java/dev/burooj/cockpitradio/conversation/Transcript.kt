@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.conversation
 
+import dev.burooj.cockpitradio.backend.CardChoice
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.StreamCursor
 
@@ -8,13 +9,69 @@ enum class Author { Burooj, Bot, Notice }
 
 enum class Delivery { Sending, Sent, Failed }
 
+/** What a row in the conversation is, beyond who wrote it. */
+enum class MessageKind {
+    /** Typed text, or a bot's reply. */
+    Text,
+
+    /** One of Burooj's turns in a call: the transcript of what he said (T-211). */
+    VoiceTurn,
+
+    /** The "working" line: a tool the bot is using ([ChatMessage.streaming] while it runs). */
+    Tool,
+
+    /** The bot's run is waiting for Burooj to approve something. */
+    Approval,
+
+    /** The bot asked Burooj a question. */
+    Question,
+}
+
+/** Where an approval or question card stands. */
+enum class CardState {
+    /** Waiting for a tap. */
+    Open,
+
+    /** Burooj tapped [Card.answer]; the outbox is delivering it. */
+    Sending,
+
+    /** The bot's run has the answer ([Card.answer], or null when it was answered elsewhere). */
+    Answered,
+
+    /** Nobody answered in time, or the run went away: a tap can't help any more. */
+    Closed,
+
+    /**
+     * Hermes Agent wouldn't take Radio's answer ([Card.answer]) to this card: its gate refused who was
+     * answering. The bot's run is still waiting, for an answer given where it was asked.
+     */
+    Refused,
+}
+
+/** An approval or question card: what it offers, and where it stands. */
+data class Card(
+    val choices: List<CardChoice>,
+    val state: CardState = CardState.Open,
+    /** The choice Burooj made (an approval's `once`, `deny`…, or a question's answer; a multi-select's, joined). */
+    val answer: String? = null,
+    /** An approval's command, shown whole. */
+    val command: String? = null,
+    /** A question that takes several of its choices in one answer. */
+    val multiSelect: Boolean = false,
+    /** A multi-select question's chosen answers, in the order they were offered. */
+    val answers: List<String> = emptyList(),
+)
+
 data class ChatMessage(
     val id: String,
     val author: Author,
     val text: String,
-    /** True while the bot is still writing this message. */
+    /** True while the bot is still writing this message (or, for a tool line, while the tool runs). */
     val streaming: Boolean = false,
     val delivery: Delivery = Delivery.Sent,
+    val kind: MessageKind = MessageKind.Text,
+    /** Set for [MessageKind.Approval] and [MessageKind.Question]. */
+    val card: Card? = null,
     /** Why a message was not sent, in plain words, when the backend refused it for good. */
     val problem: String? = null,
 )
@@ -64,7 +121,8 @@ data class Transcript(
                 }
             }
             is ConversationEvent.StreamOpened -> seen // handled above
-            is ConversationEvent.Unknown -> seen
+            // The call screen's transcript has no cards or tool lines; the conversation store keeps those.
+            else -> seen
         }
     }
 

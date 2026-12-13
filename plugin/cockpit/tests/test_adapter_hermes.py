@@ -117,8 +117,26 @@ def test_discovery_registers_the_cockpit_platform(discovered_plugin):
     from gateway.platform_registry import platform_registry
     entry = platform_registry.get("cockpit")
     assert entry is not None and entry.source == "plugin" and entry.plugin_name == "cockpit"
-    assert entry.display_tier == "high"  # streaming and tool progress follow the global settings
+    assert entry.display_tier == "high"  # streaming follows the global settings
     assert Platform("cockpit").value == "cockpit"
+
+
+def test_tool_progress_messages_are_off_for_radio_in_every_profile(discovered_plugin):
+    """Radio draws its own working line from live status (T-222), so Hermes Agent's tool-progress
+    messages would show each tool twice. A turn routed to a profile reads that profile's config, which
+    sets no display options, so the platform's own default decides: the plugin declares it off."""
+    from gateway.display_config import resolve_tool_progress
+    from gateway.platform_registry import platform_registry
+    assert platform_registry.get("cockpit").display_overrides.get("tool_progress") == "off"
+    assert resolve_tool_progress({}, "cockpit")[0] == "off"  # a routed profile (otto, rose, ...)
+    profile = {"display": {"platforms": {"telegram": {"tool_progress": "all"}}}}  # otto's and rose's shape
+    assert resolve_tool_progress(profile, "cockpit")[0] == "off"
+    # The default profile sets display.tool_progress: all, which outranks a platform's default; there
+    # install.sh's display.platforms.cockpit override is what turns it off.
+    root = {"display": {"tool_progress": "all"}}
+    assert resolve_tool_progress(root, "cockpit")[0] == "all"
+    root["display"]["platforms"] = {"cockpit": {"tool_progress": False}}  # `hermes config set ... off`
+    assert resolve_tool_progress(root, "cockpit")[0] == "off"
 
 
 def test_bot_list_is_every_profile_the_gateway_serves(adapter):

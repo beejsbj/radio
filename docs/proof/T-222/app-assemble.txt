@@ -1,0 +1,5 @@
+# assembleDebug on 04f11e7 (bjslab job rj-20261213-140356-f7d77a). App main code is unchanged from 04f11e7 to the final commit; later commits change tests and docs only.
+
+BUILD SUCCESSFUL in 1m 44s
+cockpit resources: rj-20261213-140356-f7d77a: completed (exit 0)
+exit 0

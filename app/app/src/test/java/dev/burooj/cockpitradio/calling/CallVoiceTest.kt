@@ -85,5 +85,8 @@ class CallVoiceTest {
         override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt = error("unused")
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = error("unused")
         override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage = error("unused")
+        override suspend fun answerApproval(botId: String, approvalId: String, choice: String): Unit = error("unused")
+        override suspend fun answerQuestion(botId: String, questionId: String, answer: String): Unit = error("unused")
+        override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>): Unit = error("unused")
     }
 }

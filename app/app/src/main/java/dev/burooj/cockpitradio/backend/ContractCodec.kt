@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.backend
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -59,6 +60,16 @@ object ContractCodec {
             },
         ).toString()
 
+    /** The body answering an approval card (`POST /bots/{bot}/approvals/{id}`). */
+    fun encodeApprovalAnswer(choice: String): String = JsonObject(mapOf("choice" to JsonPrimitive(choice))).toString()
+
+    /** The body answering a question card (`POST /bots/{bot}/questions/{id}`). */
+    fun encodeQuestionAnswer(answer: String): String = JsonObject(mapOf("answer" to JsonPrimitive(answer))).toString()
+
+    /** The body answering a multi-select question card with several of its choices. */
+    fun encodeQuestionAnswers(answers: List<String>): String =
+        JsonObject(mapOf("answers" to JsonArray(answers.map { JsonPrimitive(it) }))).toString()
+
     /** The body of `PUT /push`. */
     fun encodePushRegistration(endpoint: String, p256dh: String, auth: String): String =
         JsonObject(mapOf("endpoint" to JsonPrimitive(endpoint), "p256dh" to JsonPrimitive(p256dh), "auth" to JsonPrimitive(auth))).toString()
@@ -75,6 +86,8 @@ object ContractCodec {
                 text = m.string("text") ?: "",
                 complete = m.bool("complete") ?: true,
                 createdAt = m.string("created_at") ?: "",
+                // T-232 adds it; a page from before then has none, and its messages are plain text.
+                kind = m.string("kind") ?: TEXT,
             )
         }
         return HistoryPage(
@@ -105,6 +118,7 @@ object ContractCodec {
         return when (type) {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
+                kind = d.string("kind") ?: TEXT,
             )
             "turn.started" -> ConversationEvent.TurnStarted(
                 seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"), at,
@@ -119,6 +133,32 @@ object ContractCodec {
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
                 seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at,
+            )
+            "tool.started" -> ConversationEvent.ToolStarted(
+                seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,
+            )
+            "tool.completed" -> ConversationEvent.ToolCompleted(seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), at)
+            "approval.requested" -> ConversationEvent.ApprovalRequested(
+                seq, bot, d.string("approval_id") ?: "", d.string("turn_id"), d.string("text") ?: "",
+                d.string("command") ?: "", d.string("description") ?: "",
+                (d["choices"] as? JsonArray).orEmpty().mapNotNull { c ->
+                    val o = c as? JsonObject ?: return@mapNotNull null
+                    val choice = o.string("choice") ?: return@mapNotNull null
+                    CardChoice(choice, o.string("label") ?: choice, o.string("style") ?: "")
+                },
+                at,
+            )
+            "approval.resolved" -> ConversationEvent.ApprovalResolved(
+                seq, bot, d.string("approval_id") ?: "", d.string("choice"), d.string("outcome") ?: "answered", at,
+            )
+            "question.asked" -> ConversationEvent.QuestionAsked(
+                seq, bot, d.string("question_id") ?: "", d.string("turn_id"), d.string("text") ?: "",
+                (d["choices"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                d.bool("multi_select") ?: false, at,
+            )
+            "question.answered" -> ConversationEvent.QuestionAnswered(
+                seq, bot, d.string("question_id") ?: "", d.string("answer"), d.string("outcome") ?: "answered", at,
+                answers = (d["answers"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
             )
             else -> ConversationEvent.Unknown(seq, bot, type, at)
         }

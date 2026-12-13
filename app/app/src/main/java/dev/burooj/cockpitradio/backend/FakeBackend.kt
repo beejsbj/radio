@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 
 /**
@@ -179,6 +181,89 @@ class FakeBackend(
         }
     }
 
+    /** Approval and question cards the bots are waiting on, by id: what they offer, and the answer once given. */
+    private class Card(
+        val botId: String, val approval: Boolean, val choices: List<String>, val multi: Boolean = false,
+        var answer: String? = null, var open: Boolean = true,
+    )
+    private val cards = mutableMapOf<String, Card>()
+
+    /** Cards whose answers Hermes Agent's gate refuses from Radio (the plugin's 403): they stay waiting. */
+    private val refusing = mutableSetOf<String>()
+
+    /** From now on, answers to card [cardId] are refused, as Hermes Agent's gate refuses an actor it doesn't allow. */
+    fun refuseAnswers(cardId: String) {
+        refusing += cardId
+    }
+
+    /** Every answer a bot's run actually received: (bot, card id, answer). The proof a tap went through. */
+    val answers = mutableListOf<Triple<String, String, String>>()
+
+    override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = answer(botId, approvalId, choice, approval = true)
+
+    override suspend fun answerQuestion(botId: String, questionId: String, answer: String) = answer(botId, questionId, answer, approval = false)
+
+    override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>) =
+        answer(botId, questionId, answers.joinToString(", "), approval = false, several = answers)
+
+    /**
+     * The plugin's rules: an unknown card is a 404, an answer the card doesn't take is a 400 (a
+     * multi-select question takes [several] of its choices, any other card one), a refused one a 403,
+     * a repeat of the same answer is fine, and another answer to a closed card is a 409. The bot's
+     * run gets a multi-select answer as a JSON array of the chosen labels.
+     */
+    private fun answer(botId: String, id: String, value: String, approval: Boolean, several: List<String>? = null) {
+        online()
+        val card = cards[id]?.takeIf { it.botId == botId && it.approval == approval }
+            ?: throw BackendException.Http(404, "No card $id is waiting here.")
+        if (card.multi != (several != null)) throw BackendException.Http(400, "Not an answer this card takes.")
+        val chosen = several ?: listOf(value)
+        if (chosen.isEmpty() || (card.choices.isNotEmpty() && chosen.any { it !in card.choices })) {
+            throw BackendException.Http(400, "Not an offered answer.")
+        }
+        val received = several?.let { list -> JsonArray(list.map { JsonPrimitive(it) }).toString() } ?: value
+        if (!card.open) {
+            if (card.answer == received) return
+            throw BackendException.Http(409, "That card was already answered, or it has expired.")
+        }
+        if (id in refusing) throw BackendException.NotPermitted("Hermes Agent doesn't take answers to this card from Radio. It is still waiting.")
+        card.open = false
+        card.answer = received
+        answers += Triple(botId, id, received)
+        val event = if (approval) ConversationEvent.ApprovalResolved(++seq, botId, id, value, "answered", nextAt())
+        else ConversationEvent.QuestionAnswered(++seq, botId, id, value, "answered", nextAt(), answers = several)
+        if (dropNextResponse) {
+            dropNextResponse = false
+            publish(event)
+            throw BackendException.Unreachable(IOException("the answer was lost"))
+        }
+        publish(event)
+    }
+
+    /** The bot's run asks Burooj to approve [command]; it waits until a card answers. */
+    fun approvalRequested(botId: String, approvalId: String, command: String, turnId: String = "t1") = publish(
+        ConversationEvent.ApprovalRequested(
+            ++seq, botId, approvalId, turnId, "Run this?\n```\n$command\n```", command, "recursive delete",
+            listOf(CardChoice("once", "Allow once", "primary"), CardChoice("deny", "Deny", "danger")), nextAt(),
+        ),
+    )
+
+    /** The approval timed out with nobody answering it. */
+    fun approvalExpired(botId: String, approvalId: String) {
+        cards[approvalId]?.open = false
+        publish(ConversationEvent.ApprovalResolved(++seq, botId, approvalId, null, "expired", nextAt()))
+    }
+
+    /** Someone answered the approval somewhere else (in Telegram, say); the stream doesn't say with what. */
+    fun approvalAnsweredElsewhere(botId: String, approvalId: String) {
+        cards[approvalId]?.open = false
+        publish(ConversationEvent.ApprovalResolved(++seq, botId, approvalId, null, "answered", nextAt()))
+    }
+
+    /** The bot's run asks Burooj [text], offering [choices] (several at once when [multiSelect]). */
+    fun questionAsked(botId: String, questionId: String, text: String, choices: List<String>, multiSelect: Boolean = false, turnId: String = "t1") =
+        publish(ConversationEvent.QuestionAsked(++seq, botId, questionId, turnId, text, choices, multiSelect, nextAt()))
+
     override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage {
         online()
         val mine = log.filter { it.botId == botId }.map { it.message }.sortedBy { it.position }
@@ -236,6 +321,12 @@ class FakeBackend(
                 }
             }
             is ConversationEvent.MessageDeleted -> log.removeAll { it.botId == event.botId && it.message.messageId == event.messageId }
+            is ConversationEvent.ApprovalRequested -> cards.getOrPut(event.approvalId) {
+                Card(event.botId, approval = true, choices = event.choices.map { it.choice })
+            }
+            is ConversationEvent.QuestionAsked -> cards.getOrPut(event.questionId) {
+                Card(event.botId, approval = false, choices = event.choices, multi = event.multiSelect)
+            }
             else -> Unit
         }
         replay += event

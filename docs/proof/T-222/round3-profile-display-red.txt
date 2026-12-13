@@ -1,0 +1,7 @@
+T-222 round 3: routed profiles' tool progress. Red: the new tests against the scripts before the fix (Mac, plugin/test.sh -k test_scripts).
+E           AssertionError: otto
+E           assert 'cockpit' not in {'cockpit': {'tool_progress': 'off'}, 'telegram': {'cleanup_progress': True, 'streaming': True}}
+E           KeyError: 'cockpit'
+FAILED cockpit/tests/test_scripts.py::test_uninstall_turns_radio_tool_progress_back_on_in_each_routed_profile_only
+FAILED cockpit/tests/test_scripts.py::test_install_turns_radio_tool_progress_off_in_each_routed_profile_only
+2 failed, 2 passed, 126 deselected in 2.62s

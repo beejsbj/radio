@@ -55,6 +55,24 @@ class HermesBackend(
             exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
         }
 
+    override suspend fun answerApproval(botId: String, approvalId: String, choice: String) =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeApprovalAnswer(choice).toRequestBody(JSON)
+            exchange(request("bots", botId, "approvals", approvalId).post(body).build(), botId) { }
+        }
+
+    override suspend fun answerQuestion(botId: String, questionId: String, answer: String) =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeQuestionAnswer(answer).toRequestBody(JSON)
+            exchange(request("bots", botId, "questions", questionId).post(body).build(), botId) { }
+        }
+
+    override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>) =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeQuestionAnswers(answers).toRequestBody(JSON)
+            exchange(request("bots", botId, "questions", questionId).post(body).build(), botId) { }
+        }
+
     override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage =
         withContext(Dispatchers.IO) {
             val url = url("bots", botId, "history").newBuilder()
@@ -214,6 +232,9 @@ class HermesBackend(
             response.code == 401 -> BackendException.Unauthorized()
             code == "unknown_bot" -> BackendException.UnknownBot(botId ?: "?")
             code == "bot_not_routed" -> BackendException.NotRouted(botId ?: "?")
+            code == "not_permitted" -> BackendException.NotPermitted(
+                ContractCodec.errorMessage(body) ?: "Hermes Agent doesn't take this answer from Radio.",
+            )
             else -> BackendException.Http(
                 response.code,
                 ContractCodec.errorMessage(body) ?: "The backend answered ${response.code} ${code ?: ""}".trim(),

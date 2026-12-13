@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.AndroidSqlDatabase
+import dev.burooj.cockpitradio.ui.markdown.STREAMING_CARET
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +49,9 @@ class ConversationScreenTest {
             SendReceipt(botId, clientMessageId, clientMessageId)
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = events.consumeAsFlow()
+        override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = Unit
+        override suspend fun answerQuestion(botId: String, questionId: String, answer: String) = Unit
+        override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>) = Unit
     }
 
     @Test fun `a captured reply grows in one bubble on screen, then completes`() {
@@ -65,17 +69,17 @@ class ConversationScreenTest {
             compose.waitForIdle()
             if (event is ConversationEvent.BotText && !event.complete) {
                 val partial = event.text.trimEnd().removeSuffix("▉").trimEnd()
-                // The partial, with the streaming dot, in exactly one bubble, which replaced the
+                // The partial, with the streaming caret, in exactly one bubble, which replaced the
                 // previous partial rather than adding a bubble beside it.
-                compose.onAllNodesWithText("$partial ●").assertCountEquals(1)
-                seen.lastOrNull()?.takeIf { it != partial }?.let { compose.onAllNodesWithText("$it ●").assertCountEquals(0) }
+                compose.onAllNodesWithText("$partial$STREAMING_CARET").assertCountEquals(1)
+                seen.lastOrNull()?.takeIf { it != partial }?.let { compose.onAllNodesWithText("$it$STREAMING_CARET").assertCountEquals(0) }
                 seen += partial
             }
         }
         check(seen.distinct().size >= 3) { "expected several partials, saw ${seen.distinct().size}" }
         val full = seen.last()
         compose.onNodeWithText(full).assertExists()
-        compose.onAllNodesWithText("$full ●").assertCountEquals(0)
+        compose.onAllNodesWithText("$full$STREAMING_CARET").assertCountEquals(0)
         // One bubble holds the reply from its first partial to its end.
         compose.onAllNodesWithText("one\ntwo\nthree", substring = true).assertCountEquals(1)
     }
@@ -91,6 +95,6 @@ class ConversationScreenTest {
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
         compose.waitForIdle()
 
-        compose.onNodeWithText("not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one. · tap to try again").assertExists()
+        compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one. · tap to try again").assertExists()
     }
 }

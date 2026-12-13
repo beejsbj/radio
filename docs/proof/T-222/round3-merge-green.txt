@@ -1,0 +1,57 @@
+T-222, after merging origin/main cd1aed6 (T-221): green run on b6f1143
+Mac lane: radio-mac-gradle <worktree> testDebugUnitTest :call:test --continue
+
+## app/app/build/test-results/testDebugUnitTest
+== ContractCodecVoiceTest: 6 tests, 0 failed, 0 errors, 0 skipped, 0.039 s
+== FakeBackendTest: 1 tests, 0 failed, 0 errors, 0 skipped, 0.071 s
+== HermesBackendTest: 22 tests, 0 failed, 0 errors, 0 skipped, 0.597 s
+== CallServiceTest: 5 tests, 0 failed, 0 errors, 0 skipped, 1.725 s
+== CallVoiceTest: 8 tests, 0 failed, 0 errors, 0 skipped, 0.011 s
+== RunEventsTest: 2 tests, 0 failed, 0 errors, 0 skipped, 0.002 s
+== RadioViewModelCancelTest: 1 tests, 0 failed, 0 errors, 0 skipped, 0.339 s
+== RadioViewModelTest: 5 tests, 0 failed, 0 errors, 0 skipped, 0.028 s
+== TranscriptTest: 9 tests, 0 failed, 0 errors, 0 skipped, 0.024 s
+== InlineReplyTest: 5 tests, 0 failed, 0 errors, 0 skipped, 0.822 s
+== PushFollowUpWorkerTest: 9 tests, 0 failed, 0 errors, 0 skipped, 1.792 s
+== PushHandlerTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.366 s
+== PushPayloadTest: 5 tests, 0 failed, 0 errors, 0 skipped, 0.002 s
+== PushRegistrationWorkerTest: 13 tests, 0 failed, 0 errors, 0 skipped, 0.353 s
+== RadioPushServiceTest: 6 tests, 0 failed, 0 errors, 0 skipped, 0.19 s
+== ReplyNotifierTest: 10 tests, 0 failed, 0 errors, 0 skipped, 0.125 s
+== SettingsLinksTest: 6 tests, 0 failed, 0 errors, 0 skipped, 0.071 s
+== ProvisionedKeyTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.007 s
+== ConversationItemsTest: 18 tests, 0 failed, 0 errors, 0 skipped, 0.18 s
+== ConversationStoreTest: 29 tests, 0 failed, 0 errors, 0 skipped, 0.265 s
+== OutboxLeaseTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.007 s
+== ConversationReviewTest: 10 tests, 0 failed, 0 errors, 0 skipped, 2.437 s
+== ConversationScreenTest: 2 tests, 0 failed, 0 errors, 0 skipped, 0.223 s
+== ConversationScreenshotTest: 3 tests, 0 failed, 0 errors, 0 skipped, 1.632 s
+== SetupScreenTest: 6 tests, 0 failed, 0 errors, 0 skipped, 0.574 s
+== MarkdownParserTest: 15 tests, 0 failed, 0 errors, 0 skipped, 0.342 s
+== DownloadsTest: 5 tests, 0 failed, 0 errors, 0 skipped, 0.008 s
+== TimingStatsTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.001 s
+== VoiceAssetsTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.056 s
+== VoiceChoiceTest: 8 tests, 0 failed, 0 errors, 0 skipped, 0.005 s
+== VoiceEngineTest: 7 tests, 0 failed, 0 errors, 0 skipped, 0.008 s
+== OutboxWorkerTest: 8 tests, 0 failed, 0 errors, 0 skipped, 0.148 s
+## app/call/build/test-results/test
+== PushToTalkTimelineTest: 14 tests, 0 failed, 0 errors, 0 skipped, 0.056 s
+## app/speech/build/test-results/testDebugUnitTest
+== ModelResumeTest: 3 tests, 0 failed, 0 errors, 0 skipped, 0.423 s
+== SupertonicDownloadTest: 9 tests, 0 failed, 0 errors, 0 skipped, 0.077 s
+
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 49s
+EXIT 0
+
+## assembleDebug on b6f1143 (its own run; Mac-signed, not for the phone)
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 15s
+EXIT 0
+
+## plugin suite on b6f1143 (bjslab scratch clone, cockpit resources run --profile local-small -- plugin/test.sh)
+cockpit resources: queued as rj-20261213-192305-2418ba (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-192305-2418ba.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-192305-2418ba
+128 passed in 11.82s
+cockpit resources: rj-20261213-192305-2418ba: completed (exit 0)
+EXIT 0

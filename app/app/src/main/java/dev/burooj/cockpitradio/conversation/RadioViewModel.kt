@@ -121,6 +121,32 @@ class RadioViewModel(
         }
     }
 
+    /** Burooj tapped [choice] on an approval or question card: shown at once, delivered through the outbox. */
+    fun answer(botId: String, cardId: String, choice: String) {
+        viewModelScope.launch {
+            // Like a message: stored and handed to the system together, so the system delivers the
+            // tap even if Radio is closed first (T-228, T-238 F3).
+            withContext(NonCancellable) {
+                store.answer(botId, cardId, choice)
+                scheduler.schedule()
+            }
+            runner.kick()
+        }
+    }
+
+    /** Burooj sent several [choices] on a multi-select question card, like [answer]. */
+    fun answerChoices(botId: String, cardId: String, choices: List<String>) {
+        viewModelScope.launch {
+            // Like a message: stored and handed to the system together, so the system delivers the
+            // tap even if Radio is closed first (T-228, T-238 F3).
+            withContext(NonCancellable) {
+                store.answerChoices(botId, cardId, choices)
+                scheduler.schedule()
+            }
+            runner.kick()
+        }
+    }
+
     /** Tries a message marked not sent again. */
     fun retry(botId: String, messageId: String) {
         viewModelScope.launch {

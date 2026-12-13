@@ -1,0 +1,92 @@
+# Full testDebugUnitTest on a577dcb (bjslab job rj-20261213-145047-0f0c45): 87 passed, 0 failed.
+# App main code is unchanged from 04f11e7 to the final commit; commits after a577dcb change comments and docs only.
+
+BUILD SUCCESSFUL in 3m 2s
+cockpit resources: rj-20261213-145047-0f0c45: completed (exit 0)
+PASSED  FakeBackendTest > dropping the connection really ends an open stream, and the next one replays what was published
+PASSED  HermesBackendTest > a connection that breaks while the answer's body is being read is unreachable
+PASSED  HermesBackendTest > cancelling the collector closes a stream that is waiting for data
+PASSED  HermesBackendTest > lists the bots the backend recorded, with the key as a bearer token
+PASSED  HermesBackendTest > an answer that is not what the contract promises is a retryable BadAnswer, not a decoder's exception
+PASSED  HermesBackendTest > a malformed frame is skipped and its seq still counts
+PASSED  HermesBackendTest > with no key nothing is sent
+PASSED  HermesBackendTest > a refused key, an unknown bot and an unrouted bot are told apart
+PASSED  HermesBackendTest > the backend's own error message reaches the screen
+PASSED  HermesBackendTest > a message the gateway did not take is refused with a retryable 503
+PASSED  HermesBackendTest > each bot keeps its own epoch, so a restart can't make one skip events
+PASSED  HermesBackendTest > a connection dropped mid-stream is reported as unreachable
+PASSED  HermesBackendTest > a bot id is sent as one path segment
+PASSED  HermesBackendTest > reads the recorded history pages, newest page first and then the older one
+PASSED  HermesBackendTest > a repeated send is answered like the first, and a conflicting one is a permanent refusal
+PASSED  HermesBackendTest > sends a call turn as a voice turn holding only its transcript
+PASSED  HermesBackendTest > a quiet stream shows as open before any event arrives
+PASSED  HermesBackendTest > reads the recorded stream into conversation events
+PASSED  HermesBackendTest > sends text as the contract's JSON and reads the receipt
+PASSED  CallServiceTest > a stray Talk with no call running leaves no foreground service behind
+PASSED  CallServiceTest > an End call with no call running leaves no foreground service behind
+PASSED  RunEventsTest > a stream that reopens after a backend restart tells the engine the turn was lost
+PASSED  RunEventsTest > a recorded reply becomes a started turn, the growing message and its completion
+PASSED  RadioViewModelTest > closing the open bot stops its stream, and closing another bot does not
+PASSED  RadioViewModelTest > a send that can't be delivered shows on its own bot, not on the open one
+PASSED  TranscriptTest > the bot is shown working from turn start until the turn completes
+PASSED  TranscriptTest > a streamed reply grows in place, in one message, then completes
+PASSED  TranscriptTest > replaying the same stream after a reconnect changes nothing
+PASSED  TranscriptTest > a failed or cancelled turn is shown plainly, once
+PASSED  TranscriptTest > the bot list comes from the backend
+PASSED  TranscriptTest > Hermes Agent's streaming cursor is not shown as text
+PASSED  TranscriptTest > a reply captured from Hermes Agent grows in place across its partials
+PASSED  TranscriptTest > the cursor keeps the epoch its seq counts in
+PASSED  TranscriptTest > a backend restart mid-turn ends the turn and says the reply was cut off
+PASSED  ProvisionedKeyTest > a drop file without a key is deleted and nothing is stored
+PASSED  ProvisionedKeyTest > a stored key's drop file is deleted
+PASSED  ProvisionedKeyTest > a key that fails to store stays in the drop file for the next start
+PASSED  ConversationItemsTest > cards and tool lines keep their place among the messages after a restart of the app
+PASSED  ConversationItemsTest > a card that expired before the tap arrived says so instead of retrying for ever
+PASSED  ConversationItemsTest > a second tap on a card already answered sends nothing
+PASSED  ConversationItemsTest > a turn that ends closes a tool line the bot never finished
+PASSED  ConversationItemsTest > a tap on the card sends the approval through the outbox, once, even across lost signal
+PASSED  ConversationItemsTest > an approval that expires closes its card
+PASSED  ConversationItemsTest > a voice turn is kept as one, from the stream or a history page
+PASSED  ConversationItemsTest > an approval request becomes a card offering the bot's choices
+PASSED  ConversationItemsTest > kind comes through the codec on the stream and on history pages, and a missing kind is text
+PASSED  ConversationItemsTest > a question becomes a card with its choices unanswered
+PASSED  ConversationItemsTest > tool start and finish become one working line naming what the tool does
+PASSED  ConversationStoreTest > after a backend restart with nothing to replay, the stream still shows as connected
+PASSED  ConversationStoreTest > an event older than the stream cursor is not applied again, so it cannot resurrect a deleted message
+PASSED  ConversationStoreTest > live deltas and a later history page merge without duplicates
+PASSED  ConversationStoreTest > catching up after an absence longer than any page limit leaves no hole
+PASSED  ConversationStoreTest > a backend restart ends the reply in progress and says it was cut off
+PASSED  ConversationStoreTest > the database carries a schema version for the first migration to start from
+PASSED  ConversationStoreTest > a reconnect resumes from the last event seen, not from the start
+PASSED  ConversationStoreTest > the bot list is kept on the phone, so the first screen opens offline too
+PASSED  ConversationStoreTest > a queued message survives the app being closed and is delivered after the next start
+PASSED  ConversationStoreTest > a message sent offline shows as pending and is delivered exactly once when signal returns
+PASSED  ConversationStoreTest > a message finished early is corrected by a later history page holding the whole text
+PASSED  ConversationStoreTest > a message the backend can never accept is marked not sent and does not block the next
+PASSED  ConversationStoreTest > replaying the stream after a reconnect changes nothing
+PASSED  ConversationStoreTest > a quiet bot shows as connected as soon as its stream opens
+PASSED  ConversationStoreTest > older pages slot in before the newest ones, in order, even when every message has the same time
+PASSED  ConversationStoreTest > a conversation opens from the phone's copy while the backend is unreachable
+PASSED  ConversationStoreTest > a response that breaks apart does not stop the outbox
+PASSED  ConversationStoreTest > a send whose answer was lost on the way back is not delivered twice
+PASSED  ConversationStoreTest > a message finished early is corrected by its own message completed event
+PASSED  ConversationStoreTest > a version 1 database gains T-222's columns and keeps every message
+PASSED  ConversationStoreTest > a failed or cancelled turn is shown plainly, once, even when its event is replayed
+PASSED  ConversationStoreTest > a turn ending finishes only that turn's messages
+PASSED  ConversationStoreTest > a partial reply that first arrives in a history page has no streaming cursor in its text
+PASSED  ConversationStoreTest > messages are delivered in the order they were sent
+PASSED  ConversationStoreTest > a reply half streamed when the conversation is reopened is finished by the rest of it
+PASSED  ConversationStoreTest > a stale history page never undoes a message the stream already completed
+PASSED  ConversationStoreTest > catching up after a long absence fills the gap without touching what is already stored
+PASSED  ConversationStoreTest > after the app restarts the stream resumes from where the last run stopped
+PASSED  ConversationScreenshotTest > a tap on an approval card answers that card with the choice tapped
+PASSED  ConversationScreenshotTest > light palette
+PASSED  ConversationScreenshotTest > dark palette
+PASSED  ConversationScreenTest > a captured reply grows in one bubble on screen, then completes
+PASSED  MarkdownParserTest > stars and underscores inside words and sums stay as written
+PASSED  MarkdownParserTest > unclosed bold and code style the rest of the text while it streams
+PASSED  MarkdownParserTest > as a reply streams in, the blocks above the last one never change
+PASSED  MarkdownParserTest > a table's header row is a table before its separator arrives
+PASSED  MarkdownParserTest > a reply with a heading, a code block and a table becomes those blocks
+PASSED  MarkdownParserTest > a code fence that hasn't closed yet is already code
+PASSED  MarkdownParserTest > lists, quotes and links

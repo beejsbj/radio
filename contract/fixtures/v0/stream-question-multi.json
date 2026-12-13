@@ -1,0 +1,36 @@
+[
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "choices": [
+        "eu-west",
+        "us-east",
+        "ap-south"
+      ],
+      "multi_select": true,
+      "question_id": "q_0000000000000001",
+      "text": "Which regions?",
+      "turn_id": null
+    },
+    "seq": 1,
+    "type": "question.asked",
+    "v": 0
+  },
+  {
+    "at": "2026-12-13T00:00:00.000Z",
+    "bot": "otto",
+    "data": {
+      "answer": "eu-west, ap-south",
+      "answers": [
+        "eu-west",
+        "ap-south"
+      ],
+      "outcome": "answered",
+      "question_id": "q_0000000000000001"
+    },
+    "seq": 3,
+    "type": "question.answered",
+    "v": 0
+  }
+]

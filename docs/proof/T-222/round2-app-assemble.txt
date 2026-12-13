@@ -1,0 +1,5 @@
+T-222 review round 2: assembleDebug on c0b6651 (Mac lane, its own run). Mac-signed: not for the phone.
+74 actionable tasks: 36 executed, 38 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 15s
+EXIT 0
