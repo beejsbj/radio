@@ -174,7 +174,11 @@ class CallRuntime(
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
         }
         override fun onKeyword(at: Long, keyword: Keyword) = post { CallEvent.KeywordHit(at, keyword) }
-        override fun onCueSounding(sounding: Boolean, label: String) = post { CallEvent.CueSounding(now(), sounding, cuePhrases[label].orEmpty()) }
+        // Stamped here, as the speech detector stamps what it hears, not when the queue gets to it.
+        override fun onCueSounding(sounding: Boolean, label: String) {
+            val at = now()
+            post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty()) }
+        }
     }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput)
 
     fun start() {

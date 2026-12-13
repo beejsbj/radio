@@ -99,6 +99,7 @@ class CallEngine(private val callId: String) {
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
+        now = event.at
         return when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
@@ -137,7 +138,10 @@ class CallEngine(private val callId: String) {
 
     private fun cueSounding(event: CallEvent.CueSounding): List<CallAction> {
         if (event.sounding) {
-            soundedCues += SoundedCue(event.phrase, event.at)
+            // The report is stamped when the runtime's queue reaches it, which under load is after speech
+            // the cue caused was stamped: the cue began no later than the engine asked for it.
+            val asked = askedCues.firstOrNull { it.phrase == event.phrase }?.also { askedCues.remove(it) }
+            soundedCues += SoundedCue(event.phrase, minOf(event.at, asked?.at ?: event.at))
             while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
         } else {
             soundedCues.firstOrNull { it.endedAt == null }?.endedAt = event.at
@@ -201,13 +205,25 @@ class CallEngine(private val callId: String) {
     private fun apply(at: Long, step: HandsFreeTurns.Step): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
-        step.turn?.let { actions += sendTurn(at, it) }
+        step.turn?.let { actions += sendTurn(at, it, quiet = step.quiet) }
         return actions
     }
 
     /** [cue] as an action, unless the cues switch is off. */
-    private fun cue(cue: Cue, bot: CallBot? = null): List<CallAction> =
-        if (settings.cues) listOf(CallAction.PlayCue(cue, bot)) else emptyList()
+    private fun cue(cue: Cue, bot: CallBot? = null): List<CallAction> {
+        if (!settings.cues) return emptyList()
+        askedCues += AskedCue(cue.phrase(bot?.name), now)
+        while (askedCues.size > RECENT_CUES * 2) askedCues.removeFirst()
+        return listOf(CallAction.PlayCue(cue, bot))
+    }
+
+    /** A cue the engine asked for, and when; the player's report that it sounds may be stamped later. */
+    private class AskedCue(val phrase: String, val at: Long)
+
+    private val askedCues = ArrayDeque<AskedCue>()
+
+    /** The time of the event being handled. */
+    private var now = 0L
 
     /**
      * Burooj addressed another bot. T-215 puts the judge's question and the rest of the rule here;
@@ -282,7 +298,12 @@ class CallEngine(private val callId: String) {
 
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
         if (settings.handsFree) {
-            return if (gateOpen) apply(event.at, handsFree.segment(event.copy(transcript = withoutCueWords(event)))) else emptyList()
+            if (!gateOpen) return emptyList()
+            val words = withoutCueWords(event)
+            // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace.
+            val echo = words.isBlank() && event.transcript.isNotBlank()
+            val duringCue = soundedCues.any { it.covers(event.startedAt) }
+            return apply(event.at, handsFree.segment(event.copy(transcript = words), echo = echo, duringCue = duringCue))
         }
         val opened = windowOpenedAt ?: return emptyList()
         val closed = windowClosedAt
@@ -301,14 +322,15 @@ class CallEngine(private val callId: String) {
     }
 
     /** Burooj's turn is over: send what he said to the current bot. */
-    private fun sendTurn(at: Long, text: String): List<CallAction> {
+    private fun sendTurn(at: Long, text: String, quiet: Boolean = false): List<CallAction> {
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
         val clientTurnId = "$callId-turn-${++turnCount}"
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at)
-        return cue(Cue.HeardYou) + listOf(
+        // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
+        return (if (quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
             CallAction.AppendTranscript(TranscriptLine(at, Speaker.Burooj, text)),
             CallAction.SendVoiceTurn(to, text, clientTurnId),
         )

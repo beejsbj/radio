@@ -10,9 +10,11 @@ internal object CueEcho {
     private const val CLOSE = 0.4
 
     /**
-     * [transcript] without [phrase] where it is the whole of it, or its start or end (once each);
-     * blank if nothing else is left. A one-word cue is only taken out when it is the whole stretch:
-     * a word at the edge of his speech is more likely his.
+     * [transcript] without [phrase] where it is the whole of it (give or take a mishearing), or,
+     * word for word, its start or end (once each); blank if nothing else is left. A one-word cue is
+     * only taken out when it is the whole stretch and exactly the word: a word at the edge of his
+     * speech, or one that merely sounds like it ("don't" for "Done."), is more likely his. At the
+     * edges only the cue's own words go, so "are you also…" keeps its "are you" (Opus 3 on efd7d1f).
      */
     fun strip(transcript: String, phrase: String): String {
         val tokens = transcript.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -20,14 +22,14 @@ internal object CueEcho {
         if (tokens.isEmpty() || want.isEmpty()) return tokens.joinToString(" ")
         val n = want.size
         val target = want.joinToString(" ")
-        fun like(from: Int, to: Int) =
-            close(tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }.joinToString(" "), target)
-        if (tokens.size in maxOf(1, n - 1)..(n + 1) && like(0, tokens.size)) return ""
-        if (n == 1) return tokens.joinToString(" ")
+        fun words(from: Int, to: Int) = tokens.subList(from, to).map(::norm).filter { it.isNotEmpty() }
+        val whole = words(0, tokens.size)
+        if (n == 1) return if (whole == want) "" else tokens.joinToString(" ")
+        if (tokens.size in (n - 1)..(n + 1) && close(whole.joinToString(" "), target)) return ""
         var from = 0
         var to = tokens.size
-        if (to - from > n && like(from, from + n)) from += n
-        if (to - from > n && like(to - n, to)) to -= n
+        if (to - from > n && words(from, from + n) == want) from += n
+        if (to - from > n && words(to - n, to) == want) to -= n
         return tokens.subList(from, to).joinToString(" ")
     }
 

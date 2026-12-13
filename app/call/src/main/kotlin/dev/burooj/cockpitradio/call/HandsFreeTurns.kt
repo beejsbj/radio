@@ -37,7 +37,7 @@ package dev.burooj.cockpitradio.call
  */
 internal class HandsFreeTurns(var settings: CallSettings) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended. */
-    data class Step(val tickAt: Long? = null, val turn: String? = null)
+    data class Step(val tickAt: Long? = null, val turn: String? = null, val quiet: Boolean = false)
 
     private val heard = mutableListOf<String>()
     private var speaking = false
@@ -60,6 +60,14 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     private var tickAskedFor: Long? = null
 
+    // What a stretch found when it started, so that one that turns out to be a cue's echo can be taken back.
+    private var holdingBefore = false
+    private var pausedAtBefore: Long? = null
+    private var completeAtBefore: Long? = null
+
+    /** Whether any stretch of this turn was Burooj's own, not made only while a cue sounded (see [segment]). */
+    private var ownSpeech = false
+
     fun speechStarted(at: Long, replyPlaying: Boolean): Step {
         if (replyPlaying) {
             ignoringStretch = true
@@ -67,16 +75,34 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         }
         speaking = true
         stretchStartedAt = at
+        holdingBefore = holding
+        pausedAtBefore = pausedAt
+        completeAtBefore = completeAt
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
         holding = false
         return Step()
     }
 
-    fun segment(event: CallEvent.SpeechSegment): Step {
+    /**
+     * A stretch's transcript is in. [echo]: it was only a cue's own words, taken out by the engine, so
+     * it was not Burooj speaking: the hold, the pause and the turn model's verdict stand as they were
+     * before it. [duringCue]: it began while a cue sounded, so a turn made only of such stretches is
+     * not answered with "heard you" (a leak that came back with every cue would chain them).
+     */
+    fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
         if (ignoringStretch) {
             ignoringStretch = false
             return Step()
         }
+        if (echo) {
+            speaking = false
+            holding = holdingBefore
+            pausedAt = pausedAtBefore
+            completeAt = completeAtBefore
+            spotted = null
+            return decide(event.at)
+        }
+        if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
         pausedAt = event.endedAt
         val text = event.transcript.trim()
@@ -175,6 +201,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         unconfirmed = null
         unconfirmedIndex = -1
         tickAskedFor = null
+        ownSpeech = false
     }
 
     private fun act(keyword: Keyword) {
@@ -221,8 +248,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     private fun finish(): Step {
         val text = heard.joinToString(" ")
+        val quiet = !ownSpeech
         reset()
-        return Step(turn = text.ifEmpty { null })
+        return Step(turn = text.ifEmpty { null }, quiet = quiet)
     }
 
     companion object {
