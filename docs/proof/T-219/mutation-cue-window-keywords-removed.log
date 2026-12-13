@@ -1,0 +1,3 @@
+# :call:test with the cue window left out of keyword handling (cueSince = null). Failure messages:
+CuesTimelineTest > a command phrase heard while a cue sounds is ignored
+    java.lang.AssertionError: the turn waited for its limit, not for the phrase in the cue (sent at 4800)

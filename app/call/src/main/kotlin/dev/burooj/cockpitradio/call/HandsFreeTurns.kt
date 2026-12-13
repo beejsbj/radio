@@ -56,6 +56,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var unconfirmed: Keyword? = null
     private var unconfirmedIndex = -1
     private var unconfirmedSince = 0L
+    private var unconfirmedStretchStartedAt = 0L
 
     private var tickAskedFor: Long? = null
 
@@ -99,6 +100,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
                 unconfirmedSince = event.at
+                unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> heard += text
         }
@@ -113,9 +115,18 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         return decide(event.at)
     }
 
-    fun keyword(at: Long, keyword: Keyword, replyPlaying: Boolean): Step {
+    /**
+     * [cueSince]: when the cue sounding (or just over) began, if one is. A command phrase heard then
+     * is the cue's voice coming back unless it was said in speech that began before the cue (the
+     * spotter lags the speech by up to about a second, so such a hit can arrive as a cue starts).
+     */
+    fun keyword(at: Long, keyword: Keyword, replyPlaying: Boolean, cueSince: Long? = null): Step {
         // A command phrase inside a reply that is playing is the bot's voice coming back.
         if (replyPlaying) return Step()
+        if (cueSince != null) {
+            val saidBefore = (speaking && stretchStartedAt < cueSince) || (unconfirmed == keyword && unconfirmedStretchStartedAt < cueSince)
+            if (!saidBefore) return Step()
+        }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
         // First, which stretch the hit belongs to, by when it came; only then what it matches.
         when {

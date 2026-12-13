@@ -44,7 +44,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -187,11 +186,14 @@ class CallRuntime(
             combine(radio.cueVoice, radio.bots, cuesRefresh) { cueVoice, _, _ -> cueVoice }.collectLatest { prepareCues(it) }
         }
         scope.launch {
-            radio.cuesEnabled.drop(1).collect { on ->
+            // From the value it has now: a flip since the runtime was built is told, one already known is not.
+            radio.cuesEnabled.collect { on ->
                 post {
                     // The whole settings, with only the cues switch changed: hands-free and the rest stay as they were.
-                    callSettings = callSettings.copy(cues = on)
-                    CallEvent.SettingsChanged(now(), callSettings)
+                    settingsWithCues(callSettings, on)?.let { changed ->
+                        callSettings = changed
+                        CallEvent.SettingsChanged(now(), changed)
+                    }
                 }
             }
         }
@@ -429,7 +431,8 @@ class CallRuntime(
          * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
          */
         /** The settings after the cues switch becomes [on], or null if it already is: nothing to tell the engine. */
-        fun settingsWithCues(current: CallSettings, on: Boolean): CallSettings? = current.copy(cues = on)
+        fun settingsWithCues(current: CallSettings, on: Boolean): CallSettings? =
+            if (current.cues == on) null else current.copy(cues = on)
 
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null

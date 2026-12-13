@@ -78,8 +78,6 @@ class CallEngine(private val callId: String) {
 
     private var playing: String? = null
 
-    /** When the cue sounding now started (T-219), or null. */
-    private var cueSoundingSince: Long? = null
     private var unanswered: CallBot? = null
 
     val status: CallStatus
@@ -114,29 +112,50 @@ class CallEngine(private val callId: String) {
             is CallEvent.Connectivity -> connectivity(event)
             is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted ->
-                if (listening) apply(event.at, handsFree.speechStarted(event.at, replyPlaying = ownVoiceSounding(event.at))) else emptyList()
+                if (listening) apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null)) else emptyList()
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
-            is CallEvent.KeywordHit -> if (listening) apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = ownVoiceSounding(event.at))) else emptyList()
+            is CallEvent.KeywordHit -> if (listening) apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null, cueSince = cueWindowStart(event.at))) else emptyList()
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
             is CallEvent.Tick -> tick(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
             is CallEvent.SettingsChanged -> settingsChanged(event)
-            is CallEvent.CueSounding -> {
-                cueSoundingSince = if (event.sounding) event.at else null
-                emptyList()
-            }
+            is CallEvent.CueSounding -> cueSounding(event)
             // Rules for these arrive with later tickets (see CallEvent).
             is CallEvent.LiveVoice,
             -> emptyList()
         }
     }
 
+    /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
+    private class SoundedCue(val phrase: String, val startedAt: Long, var endedAt: Long? = null) {
+        /** Until it stopped, or [CUE_MAX_MS] if the stop was never reported, and a moment more for what the recogniser hears late. */
+        fun windowEnd() = (endedAt ?: (startedAt + CUE_MAX_MS)) + ECHO_TAIL_MS
+
+        fun covers(at: Long) = at >= startedAt && at <= windowEnd()
+    }
+
+    private val soundedCues = ArrayDeque<SoundedCue>()
+
+    private fun cueSounding(event: CallEvent.CueSounding): List<CallAction> {
+        if (event.sounding) {
+            soundedCues += SoundedCue(event.phrase, event.at)
+            while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
+        } else {
+            soundedCues.firstOrNull { it.endedAt == null }?.endedAt = event.at
+        }
+        return emptyList()
+    }
+
+    /** When the cue sounding at [at] (or just over) started; null if none. */
+    private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { it.covers(at) }?.startedAt
+
     /**
-     * A reply is playing, or a cue is sounding: the phone's own voice, which the open microphone may
-     * hear. A cue that never reports its end stops counting after [CUE_MAX_MS], so a lost report
-     * can't leave Burooj unheard.
+     * A stretch's transcript without the words of any cue that sounded when it began. Only speech that
+     * began after a cue did can be its echo, and only the cue's own words are taken out: what Burooj
+     * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
      */
-    private fun ownVoiceSounding(at: Long): Boolean =
-        playing != null || cueSoundingSince?.let { at - it < CUE_MAX_MS } == true
+    private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
+        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
+            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen
@@ -262,7 +281,9 @@ class CallEngine(private val callId: String) {
     }
 
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
-        if (settings.handsFree) return if (gateOpen) apply(event.at, handsFree.segment(event)) else emptyList()
+        if (settings.handsFree) {
+            return if (gateOpen) apply(event.at, handsFree.segment(event.copy(transcript = withoutCueWords(event)))) else emptyList()
+        }
         val opened = windowOpenedAt ?: return emptyList()
         val closed = windowClosedAt
         val inWindow = event.startedAt >= opened - SEGMENT_HEAD_MS && (closed == null || event.startedAt < closed)
@@ -427,5 +448,9 @@ class CallEngine(private val callId: String) {
 
         /** The longest a cue is taken to sound without reporting its end (the longest is about 2 s). */
         const val CUE_MAX_MS = 4_000L
+
+        /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
+        const val ECHO_TAIL_MS = 600L
+        const val RECENT_CUES = 4
     }
 }

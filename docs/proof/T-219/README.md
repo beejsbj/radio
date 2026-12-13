@@ -75,21 +75,27 @@ up to date from the first green run). One old assertion in `CueCacheTest` ("the 
 replaced, because it contradicts finding 1 on purpose: a cue now plays from its newest file until the new voice has rendered it.
 Device proofs on this commit stay `not run: no ADB (phone off Wi-Fi)`; recipe in section 2.
 
-## 5. Merge of origin/main (2bc0404) and hands-free cues
+## 5. Merges of origin/main and hands-free cues (reviews of a0b8a54)
 
-Merged `origin/main` into `t-219-cues` (no rebase, no force-push). Conflicts in eight files, resolved keeping both sides:
-`CallEvent.kt` (T-213's hands-free settings, plus the `cues` switch and `roster`), `CallEngine.kt`, `CallRuntime.kt` (T-213's hands-free
-gate and settings, plus cue preparation; my `RadioSettings` handle renamed `radio` because main's runtime already has a `settings`),
-`CallService.kt`, `VoiceFront.kt`, `BotListScreen.kt` ("Feel" beside "Notifications"), `MainActivity.kt` (the updater and the setup screen, plus the Feel page), `docs/dev.md`.
-`cue_voice_reset_1` still runs once (`RadioSettingsTest`).
+Merged `origin/main` twice, by merge (no rebase, no force-push): 2bc0404 (T-213 and the rest) and 889f0b9 (T-231, the output primer).
+The first had conflicts in eight files, resolved keeping both sides (`CallEvent`, `CallEngine`, `CallRuntime`, `CallService`, `VoiceFront`,
+`BotListScreen`, `MainActivity`, `docs/dev.md`); the second in `VoiceFront` only, keeping the primer's start, stop and stop-path wiring and
+the cues' wait before a reply's first audio, `hold` on an interruption, `release`, and `close`. `cue_voice_reset_1` still runs once (`RadioSettingsTest`).
+Green after each merge: [green-after-merge-2bc0404.log](green-after-merge-2bc0404.log), [green-after-merge-889f0b9.log](green-after-merge-889f0b9.log).
 
-New from the interaction check (hands-free: the gate and microphone stay open while a cue sounds):
+### What a cue does to an open microphone, and what review changed
 
-- A cue could be heard by the recogniser as Burooj, become a turn, and cause another "heard you", and so on. Fix: the cue player reports when a cue
-  sounds (`CallEvent.CueSounding`), and the engine ignores speech that starts then and command phrases heard then, as it does for a reply.
-  Red first: [red-hands-free-cues-call.log](red-hands-free-cues-call.log) (the turn "heard you" is sent; the keyword in the cue ends the turn); goes red when the keyword rule is removed:
-  [mutation-keyword-ignored-while-cue-sounds.log](mutation-keyword-ignored-while-cue-sounds.log).
-- A cue could play during an interruption. Fix: `CuePlayer.hold()` on an interruption, `release()` when the gate opens; red first: [red-hands-free-cues-app.log](red-hands-free-cues-app.log).
-- Green: [green-after-merge-2bc0404.log](green-after-merge-2bc0404.log): call 64 of 64, app 334 of 334, `assembleDebug` OK.
-- Two T-213 tests (`a late hold on…`, `a late send now…`) have Burooj speak 50 ms after his turn went, which is now inside "heard you"; they run with cues off, because they test the spotter's lateness.
-- Not run: `no ADB (phone off Wi-Fi)`, the proof that the S23+ microphone hears a cue at all (echo canceller).
+First version (a0b8a54): a speech stretch that started while a cue sounded was ignored whole. Opus showed this loses Burooj's real words: T-213's two
+late-keyword tests, put back to cues on, failed ("remind me to call the depot" became "to call the depot"), and so did a 4-second follow-up. I had moved those two
+tests to cues off, which hid it. Now:
+
+- The player reports which cue sounds and when; the engine knows its words (`Cue.phrase`). A stretch that **began after the cue did** has the cue's own words
+  taken out (`CueEcho`): all of it if that's all it is (including near misses like "hurt you", so a mishearing can't become a turn and start a loop), or the cue's words
+  at its start or end. Everything else he says is his, however long it runs. T-213's two tests are back to cues on, unchanged from main.
+- A command phrase heard while a cue sounds is ignored unless it was said in speech that began before the cue (Hydrogen H2: the spotter lags).
+- Red first, with failure messages: [red-echo-matching-call.log](red-echo-matching-call.log) (13 red), [red-echo-matching-app.log](red-echo-matching-app.log) (4 red).
+  Mutation (cue window left out of keyword handling): [mutation-cue-window-keywords-removed.log](mutation-cue-window-keywords-removed.log).
+- Other findings fixed in the same round: Opus 4 and Hydrogen H1 (a cue the worker had taken could play over an interruption: the request now carries the generation it
+  was asked under, and `held` is checked as it starts); Opus 6 (the cues switch is read from its current value, so a flip before the runtime starts listening is told); Opus 3
+  (cues return when a phone call ends or the gate opens; see docs/dev.md for why not on "focus regained"); Hydrogen H4 (a damaged cue file no longer counts as rendered).
+- Not in this PR (T-249): cue words leaking into a push-to-talk turn. Cues are still `not run` on the phone: `no ADB (phone off Wi-Fi)`.

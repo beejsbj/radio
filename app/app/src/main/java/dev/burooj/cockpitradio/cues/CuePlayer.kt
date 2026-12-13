@@ -54,7 +54,7 @@ class CuePlayer(
     /** Nothing plays while held: another app has the audio (a phone call, an interruption). See [hold]. */
     @Volatile private var held = false
 
-    private class Request(val key: String, val label: String, val eventNs: Long)
+    private class Request(val key: String, val label: String, val eventNs: Long, val generation: Int)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requests = Channel<Request>(capacity = 8)
@@ -103,7 +103,7 @@ class CuePlayer(
             return
         }
         pending.incrementAndGet()
-        if (!requests.trySend(Request(key, label, eventNs)).isSuccess) pending.decrementAndGet()
+        if (!requests.trySend(Request(key, label, eventNs, generation)).isSuccess) pending.decrementAndGet()
     }
 
     /**
@@ -141,7 +141,10 @@ class CuePlayer(
 
     private suspend fun playNow(request: Request) {
         val clip = clips[request.key] ?: return
-        val mine = generation
+        // The generation it was asked for under, not the one now: a stop or hold that landed after the
+        // worker took the request has to cancel it, and reading it here would miss that.
+        val mine = request.generation
+        if (generation != mine || held) return
         val startNs = System.nanoTime()
         var focus: AudioFocusRequest? = null
         var t: AudioTrack? = null

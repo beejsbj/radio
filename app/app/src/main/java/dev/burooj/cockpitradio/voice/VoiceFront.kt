@@ -160,11 +160,18 @@ class VoiceFront(
     /** Each reply's timing, once it has played or stopped. */
     val spoken: SharedFlow<SpokenTiming> = _spoken.asSharedFlow()
 
+    @Volatile private var phoneCall = false
+
     private val modeListener = AudioManager.OnModeChangedListener { mode ->
         // A phone call ringing or answered. Not MODE_IN_COMMUNICATION: that can follow Radio's own
         // voice-communication capture, and other apps' calls take audio focus anyway.
         if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
+            phoneCall = true
             interrupt("Paused for a phone call")
+        } else if (phoneCall && mode == AudioManager.MODE_NORMAL) {
+            // The call is over: the audio is the call's again, so cues may sound (the gate stays shut until Burooj taps).
+            phoneCall = false
+            cues.release()
         }
     }
 
