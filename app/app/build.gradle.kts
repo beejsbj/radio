@@ -107,25 +107,19 @@ val checkDebugKeystore by tasks.registering {
 }
 tasks.matching { it.name.startsWith("validateSigning") }.configureEach { dependsOn(checkDebugKeystore) }
 
-// A signing key must never be committed. Fails every build while git tracks one (skipped where there is no git, such as a Daytona upload).
+// A signing key must never be committed. Fails every build while git tracks one (skipped where there is no
+// git, such as a Daytona upload). The rule is app/check-tracked-keys.sh, which has its own test.
 val checkNoTrackedKeys by tasks.registering {
     val repoDir = rootDir
     doLast {
-        val tracked = try {
-            val top = providers.exec {
-                commandLine("git", "-C", repoDir.absolutePath, "rev-parse", "--show-toplevel")
-                isIgnoreExitValue = true
-            }.standardOutput.asText.get().trim()
-            if (top.isEmpty()) emptyList() else providers.exec {
-                commandLine("git", "-C", top, "ls-files")
-                isIgnoreExitValue = true
-            }.standardOutput.asText.get().lines()
-        } catch (e: Exception) {
-            emptyList()
+        val run = providers.exec {
+            commandLine("bash", "$repoDir/check-tracked-keys.sh", repoDir.absolutePath)
+            isIgnoreExitValue = true
         }
-        val keys = tracked.filter { f -> listOf(".keystore", ".jks", ".pkcs12", ".p12").any { f.lowercase().endsWith(it) } }
-        if (keys.isNotEmpty()) {
-            throw GradleException("Git tracks a signing key: ${keys.joinToString()}. Remove it with `git rm --cached`; keys live outside the repo (docs/dev.md).")
+        val status = run.result.get().exitValue
+        if (status != 0) {
+            val said = run.standardError.asText.get().trim()
+            throw GradleException(said.ifEmpty { "app/check-tracked-keys.sh failed (exit $status) without saying why. Run it by hand: bash app/check-tracked-keys.sh" })
         }
     }
 }
