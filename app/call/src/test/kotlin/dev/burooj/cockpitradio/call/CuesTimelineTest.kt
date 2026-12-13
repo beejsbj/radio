@@ -267,10 +267,10 @@ class CuesTimelineTest {
     @Test
     fun `tool events keep a long turn alive`() {
         val call = call().apply {
-            // Otto runs tools for five minutes and says nothing until the end.
-            backend.answers("otto", "All done.", afterMs = 300_000)
+            // Otto runs tools for six minutes; the only words he says come 190 s apart.
+            backend.answers("otto", "All done.", afterMs = 380_000)
             askOtto()
-            for (t in listOf(10_000L, 100_000L, 200_000L)) {
+            for (t in 60_000L..360_000L step 60_000L) {
                 at(t) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "terminal", finished = false)) }
                 at(t + 500) { CallEvent.Run(it, RunEvent.Tool("otto", "t_1", "terminal", finished = true)) }
             }

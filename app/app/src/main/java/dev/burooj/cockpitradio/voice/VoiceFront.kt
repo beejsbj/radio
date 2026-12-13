@@ -101,7 +101,7 @@ class VoiceFront(
     @Volatile private var focus: AudioFocusRequest? = null
 
     /** Hermes's cues (T-219). A cue asks for audio focus itself only while no reply holds it. */
-    val cues = CuePlayer(audio) { playingId.get() != null }
+    val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null })
 
     private val modeListener = AudioManager.OnModeChangedListener { mode ->
         // A phone call ringing or answered. Not MODE_IN_COMMUNICATION: that can follow Radio's own
