@@ -35,5 +35,11 @@
             android:name=".DebugPushReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- T-231's speech probe: speaks fixed replies inside the running call and records their
+             timing and CPU placement (app/proof/locked-speech-probe.sh). Same DUMP guard. -->
+        <service
+            android:name=".calling.CallProbeService"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

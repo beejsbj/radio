@@ -1,0 +1,681 @@
+
+== 2026-12-13T13:35:01Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+  AC powered: false
+  USB powered: false
+  status: 3
+  level: 56
+  temperature: 239
+Thermal Status: 0
+MemTotal:        7242416 kB
+MemFree:          155956 kB
+MemAvailable:    1692988 kB
+SwapTotal:      12582908 kB
+SwapFree:        7995128 kB
+
+== 2026-12-13T13:35:02Z  media volume to 0
+volume is 0
+
+== 2026-12-13T13:35:02Z  install radio-debug-a46f73a.apk
+07d1b0cd7b2a7b72945a99bdb1432230712a202898151a66a0292c71deab2646  radio-debug-a46f73a.apk
+Performing Streamed Install
+Success
+    versionName=0.1.0
+    lastUpdateTime=2026-12-13 08:35:19
+
+== 2026-12-13T13:35:20Z  Radio's standing with Android (before)
+not on the deviceidle allowlist
+40
+No operations.
+Default mode: allow
+
+== 2026-12-13T13:35:20Z  start a call with Otto by intent (phone stays locked)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.START_CALL cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }
+isKeyguardShowing=true
+  * ServiceRecord{67bad72 u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+    isForeground=true foregroundId=21 types=0x00000002 foregroundNoti=Notification(channel=calls shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE|SILENT color=0x00000000 category=call actions=1 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+    Proc #19: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-5s238ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+
+== 2026-12-13T13:35:26Z  probe run media-only (--ei replies 10)
+Starting service: Intent { cmp=dev.burooj.cockpitradio/.calling.CallProbeService (has extras) }
+13:35:36 running media-only 0/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-15s780ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 39 total,   0 running,  39 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  6914364K used,   328052K free,     1464K buffers
+ Swap: 12582908K total,  5196140K used,  7386768K free,  1401752K cached
+800%cpu  45%user   0%nice  48%sys 690%idle   3%iow  14%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   4  0.0 S oj.cockpitradio
+ 7255 20   0  fg   5  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   4  0.0 S binder:6883_2
+ 6909 20   0  fg   5  0.0 S binder:6883_1
+ 6938 20   0  fg   0  0.0 S WM.task-4
+ 6923 20   0  fg   2  0.0 S WM.task-3
+ 6921 20   0  fg   3  0.0 S WM.task-2
+    Proc #22: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:35:47 running media-only 1/10
+13:35:58 running media-only 2/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-47s269ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 40 total,   0 running,  40 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  6994832K used,   247584K free,     1440K buffers
+ Swap: 12582908K total,  5118048K used,  7464860K free,  1434844K cached
+800%cpu 264%user   7%nice  71%sys 443%idle   0%iow  14%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   4  0.0 S oj.cockpitradio
+ 7339 20   0  fg   4  0.0 S binder:6883_5
+ 7255 20   0  fg   6  0.0 S binder:6883_4
+ 6912 20   0  fg   3  0.0 S binder:6883_3
+ 6911 20   0  fg   0  0.0 S binder:6883_2
+ 6909 20   0  fg   5  0.0 S binder:6883_1
+ 6938 20   0  fg   0  0.0 S WM.task-4
+ 6923 20   0  fg   2  0.0 S WM.task-3
+    Proc #26: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:36:29 running media-only 3/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m18s719ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 40 total,   0 running,  40 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7154668K used,    87748K free,     1584K buffers
+ Swap: 12582908K total,  5100128K used,  7482780K free,  1443620K cached
+800%cpu  37%user   0%nice  67%sys 681%idle   0%iow  15%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   4  0.0 S oj.cockpitradio
+ 7339 20   0  fg   3  0.0 S binder:6883_5
+ 7255 20   0  fg   0  0.0 S binder:6883_4
+ 6912 20   0  fg   3  0.0 S binder:6883_3
+ 6911 20   0  fg   6  0.0 S binder:6883_2
+ 6909 20   0  fg   5  0.0 S binder:6883_1
+ 6938 20   0  fg   0  0.0 S WM.task-4
+ 6923 20   0  fg   2  0.0 S WM.task-3
+    Proc #32: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:36:50 running media-only 4/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m50s21ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 39 total,   0 running,  39 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7146184K used,    96232K free,     1620K buffers
+ Swap: 12582908K total,  5060704K used,  7522204K free,  1437828K cached
+800%cpu 293%user   0%nice  56%sys 437%idle   4%iow  11%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   4  0.0 S oj.cockpitradio
+ 7339 20   0  fg   1  0.0 S binder:6883_5
+ 7255 20   0  fg   3  0.0 S binder:6883_4
+ 6912 20   0  fg   1  0.0 S binder:6883_3
+ 6911 20   0  fg   0  0.0 S binder:6883_2
+ 6909 20   0  fg   5  0.0 S binder:6883_1
+ 6938 20   0  fg   0  0.0 S WM.task-4
+ 6923 20   0  fg   2  0.0 S WM.task-3
+    Proc #32: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:37:22 running media-only 5/10
+13:37:32 running media-only 6/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m21s224ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 40 total,   4 running,  36 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7093776K used,   148640K free,     1620K buffers
+ Swap: 12582908K total,  5055328K used,  7527580K free,  1417344K cached
+800%cpu 422%user   0%nice  74%sys 281%idle   4%iow  15%irq   4%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   4  0.0 S oj.cockpitradio
+ 7339 20   0  fg   0  0.0 S binder:6883_5
+ 7255 20   0  fg   2  0.0 S binder:6883_4
+ 6912 20   0  fg   1  0.0 S binder:6883_3
+ 6911 20   0  fg   2  0.0 S binder:6883_2
+ 6909 20   0  fg   5  0.0 S binder:6883_1
+ 6938 20   0  fg   0  0.0 S WM.task-4
+ 6923 20   0  fg   2  0.0 S WM.task-3
+    Proc #32: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:37:53 running media-only 7/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m52s409ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 41 total,   0 running,  41 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7146652K used,    95764K free,     1624K buffers
+ Swap: 12582908K total,  5052256K used,  7530652K free,  1411420K cached
+800%cpu  38%user   0%nice  62%sys 679%idle   0%iow  17%irq   3%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   4  0.0 S oj.cockpitradio
+ 7876 20   0  fg   3  0.0 S binder:6883_6
+ 7339 20   0  fg   5  0.0 S binder:6883_5
+ 7255 20   0  fg   1  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   3  0.0 S binder:6883_2
+ 6909 20   0  fg   5  0.0 S binder:6883_1
+ 6938 20   0  fg   0  0.0 S WM.task-4
+    Proc #32: prcp F/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:38:24 running media-only 8/10
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m23s666ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
+     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+Threads: 40 total,   4 running,  36 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7188156K used,    54260K free,     1592K buffers
+ Swap: 12582908K total,  5069468K used,  7513440K free,  1442544K cached
+800%cpu 333%user   0%nice  85%sys 359%idle   4%iow  19%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    4  0.0 S oj.cockpitradio
+ 7876 20   0  ?    2  0.0 S binder:6883_6
+ 7339 20   0  ?    5  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    5  0.0 S binder:6883_3
+ 6911 20   0  ?    3  0.0 S binder:6883_2
+ 6909 20   0  ?    5  0.0 S binder:6883_1
+ 6938 20   0  ?    0  0.0 S WM.task-4
+    Proc #36: prcp M/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:38:55 running media-only 9/10
+13:39:16 running media-only 10/10
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m54s909ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 41 total,   4 running,  37 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7015212K used,   227204K free,     1568K buffers
+ Swap: 12582908K total,  5116800K used,  7466108K free,  1158992K cached
+800%cpu 293%user   0%nice  41%sys 452%idle   0%iow  15%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    4  0.0 S oj.cockpitradio
+ 8158 20   0  ?    3  0.0 S binder:6883_7
+ 7876 20   0  ?    2  0.0 S binder:6883_6
+ 7339 20   0  ?    4  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    0  0.0 S binder:6883_3
+ 6911 20   0  ?    2  0.0 S binder:6883_2
+ 6909 20   0  ?    1  0.0 S binder:6883_1
+    Proc #36: prcp M/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:39:47 done media-only
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-4m26s193ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 41 total,   0 running,  41 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  6885888K used,   356528K free,     1556K buffers
+ Swap: 12582908K total,  5111936K used,  7470972K free,  1172380K cached
+800%cpu  24%user   0%nice  38%sys 724%idle   0%iow  14%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    4  0.0 S oj.cockpitradio
+ 8158 20   0  ?    3  0.0 S binder:6883_7
+ 7876 20   0  ?    2  0.0 S binder:6883_6
+ 7339 20   0  ?    1  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    0  0.0 S binder:6883_3
+ 6911 20   0  ?    2  0.0 S binder:6883_2
+ 6909 20   0  ?    0  0.0 S binder:6883_1
+    Proc #36: prcp M/S/FGS  ---NFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+
+== 2026-12-13T13:39:48Z  adb shell pm grant dev.burooj.cockpitradio android.permission.RECORD_AUDIO
+
+== 2026-12-13T13:39:48Z  end the call, to start another
+
+== 2026-12-13T13:39:52Z  start a call with Otto by intent (phone stays locked)
+Starting service: Intent { act=dev.burooj.cockpitradio.action.START_CALL cmp=dev.burooj.cockpitradio/.calling.CallService (has extras) }
+isKeyguardShowing=true
+  * ServiceRecord{c1fcbfd u0 dev.burooj.cockpitradio/.calling.CallService c:com.android.shell}
+    isForeground=true foregroundId=21 types=0x00000082 foregroundNoti=Notification(channel=calls shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|FOREGROUND_SERVICE|SILENT color=0x00000000 category=call actions=1 vis=PRIVATE semFlags=0x0 semPriority=0 semMissedCount=0 semScenarioType=0)
+    Proc #13: prcp M/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-5s455ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+
+== 2026-12-13T13:39:57Z  probe run mic-media (--ei replies 10)
+Starting service: Intent { cmp=dev.burooj.cockpitradio/.calling.CallProbeService (has extras) }
+13:40:08 waiting mic-media
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-16s28ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   0 running,  43 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7161348K used,    81068K free,      876K buffers
+ Swap: 12582908K total,  5112256K used,  7470652K free,   947636K cached
+800%cpu  21%user   0%nice  39%sys 725%idle   0%iow  14%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    1  0.0 S oj.cockpitradio
+ 8158 20   0  ?    3  0.0 S binder:6883_7
+ 7876 20   0  ?    2  0.0 S binder:6883_6
+ 7339 20   0  ?    1  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    0  0.0 S binder:6883_3
+ 6911 20   0  ?    2  0.0 S binder:6883_2
+ 6909 20   0  ?    0  0.0 S binder:6883_1
+    Proc #12: prcp M/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:40:19 running mic-media 0/10
+13:40:29 running mic-media 1/10
+13:40:39 running mic-media 2/10
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-47s307ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   4 running,  39 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  6911980K used,   330436K free,     1172K buffers
+ Swap: 12582908K total,  5087672K used,  7495236K free,  1056128K cached
+800%cpu 293%user   4%nice  56%sys 433%idle   0%iow  15%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    1  0.0 S oj.cockpitradio
+ 8158 20   0  ?    3  0.0 S binder:6883_7
+ 7876 20   0  ?    2  0.0 S binder:6883_6
+ 7339 20   0  ?    0  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    0  0.0 S binder:6883_3
+ 6911 20   0  ?    2  0.0 S binder:6883_2
+ 6909 20   0  ?    1  0.0 S binder:6883_1
+    Proc #19: prcp M/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:41:10 running mic-media 3/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m18s689ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   1 running,  42 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  6997168K used,   245248K free,     1256K buffers
+ Swap: 12582908K total,  5087412K used,  7495496K free,  1123444K cached
+800%cpu  46%user   0%nice  54%sys 679%idle   0%iow  18%irq   4%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   1  0.0 S oj.cockpitradio
+ 8158 20   0  fg   3  0.0 S binder:6883_7
+ 7876 20   0  fg   2  0.0 S binder:6883_6
+ 7339 20   0  fg   6  0.0 S binder:6883_5
+ 7255 20   0  fg   0  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   1  0.0 S binder:6883_2
+ 6909 20   0  fg   1  0.0 S binder:6883_1
+    Proc #22: prcp F/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:41:31 running mic-media 4/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m49s985ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   4 running,  39 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7040844K used,   201572K free,     1276K buffers
+ Swap: 12582908K total,  5065908K used,  7517000K free,  1153220K cached
+800%cpu 441%user   0%nice  48%sys 293%idle   0%iow  15%irq   4%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   1  0.0 S oj.cockpitradio
+ 8158 20   0  fg   0  0.0 S binder:6883_7
+ 7876 20   0  fg   0  0.0 S binder:6883_6
+ 7339 20   0  fg   0  0.0 S binder:6883_5
+ 7255 20   0  fg   0  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   1  0.0 S binder:6883_2
+ 6909 20   0  fg   0  0.0 S binder:6883_1
+    Proc #23: prcp F/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:41:53 running mic-media 5/10
+13:42:13 running mic-media 6/10
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m21s264ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 42 total,   5 running,  37 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7029808K used,   212608K free,     1340K buffers
+ Swap: 12582908K total,  5066164K used,  7516744K free,  1163916K cached
+800%cpu 348%user   0%nice  63%sys 367%idle   4%iow  15%irq   4%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    1  0.0 S oj.cockpitradio
+ 8158 20   0  ?    1  0.0 S binder:6883_7
+ 7876 20   0  ?    1  0.0 S binder:6883_6
+ 7339 20   0  ?    6  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    0  0.0 S binder:6883_3
+ 6911 20   0  ?    0  0.0 S binder:6883_2
+ 6909 20   0  ?    0  0.0 S binder:6883_1
+    Proc #23: prcp M/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:42:34 running mic-media 7/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m52s656ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   0 running,  43 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7090140K used,   152276K free,     1348K buffers
+ Swap: 12582908K total,  5157984K used,  7424924K free,  1266732K cached
+800%cpu  36%user   0%nice  68%sys 679%idle   0%iow  14%irq   4%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   1  0.0 S oj.cockpitradio
+ 8158 20   0  fg   1  0.0 S binder:6883_7
+ 7876 20   0  fg   2  0.0 S binder:6883_6
+ 7339 20   0  fg   6  0.0 S binder:6883_5
+ 7255 20   0  fg   0  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   2  0.0 S binder:6883_2
+ 6909 20   0  fg   1  0.0 S binder:6883_1
+    Proc #31: prcp F/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:43:05 running mic-media 8/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m23s987ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   4 running,  39 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7013436K used,   228980K free,     1384K buffers
+ Swap: 12582908K total,  5106604K used,  7476304K free,  1203128K cached
+800%cpu 493%user   0%nice  56%sys 241%idle   0%iow  11%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   1  0.0 S oj.cockpitradio
+ 8158 20   0  fg   1  0.0 S binder:6883_7
+ 7876 20   0  fg   2  0.0 S binder:6883_6
+ 7339 20   0  fg   6  0.0 S binder:6883_5
+ 7255 20   0  fg   0  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   0  0.0 S binder:6883_2
+ 6909 20   0  fg   1  0.0 S binder:6883_1
+    Proc #31: prcp F/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:43:27 running mic-media 9/10
+pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cpu:/background 1:blkio:/low 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m55s264ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 42 total,   4 running,  38 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7071356K used,   171060K free,     1392K buffers
+ Swap: 12582908K total,  5094060K used,  7488848K free,  1224460K cached
+800%cpu 296%user   0%nice  54%sys 439%idle   0%iow  11%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  ?    6  0.0 S perfetto_hprof_
+ 6883 20   0  ?    1  0.0 S oj.cockpitradio
+ 8158 20   0  ?    2  0.0 S binder:6883_7
+ 7876 20   0  ?    2  0.0 S binder:6883_6
+ 7339 20   0  ?    6  0.0 S binder:6883_5
+ 7255 20   0  ?    0  0.0 S binder:6883_4
+ 6912 20   0  ?    0  0.0 S binder:6883_3
+ 6911 20   0  ?    2  0.0 S binder:6883_2
+ 6909 20   0  ?    1  0.0 S binder:6883_1
+    Proc #31: prcp M/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:43:58 running mic-media 10/10
+pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:cpu:/foreground 1:blkio:/high 0::/apps/uid_10434/pid_6883 
+  *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-4m26s545ms
+  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+    PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
+    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
+    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
+     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
+     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
+     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
+     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+Threads: 43 total,   0 running,  43 sleeping,   0 stopped,   0 zombie
+  Mem:  7242416K total,  7037988K used,   204428K free,     1392K buffers
+ Swap: 12582908K total,  5079724K used,  7503184K free,  1238716K cached
+800%cpu  64%user   0%nice  71%sys 650%idle   0%iow  14%irq   0%sirq   0%host
+  TID PR  NI PCY CPU %CPU S[CMD]
+ 6901  0 -20  fg   6  0.0 S perfetto_hprof_
+ 6883 20   0  fg   1  0.0 S oj.cockpitradio
+ 8158 20   0  fg   1  0.0 S binder:6883_7
+ 7876 20   0  fg   2  0.0 S binder:6883_6
+ 7339 20   0  fg   6  0.0 S binder:6883_5
+ 7255 20   0  fg   0  0.0 S binder:6883_4
+ 6912 20   0  fg   0  0.0 S binder:6883_3
+ 6911 20   0  fg   2  0.0 S binder:6883_2
+ 6909 20   0  fg   2  0.0 S binder:6883_1
+    Proc #31: prcp F/S/FGS  --MNFUATI  t: 0 6883:dev.burooj.cockpitradio/u0a434 (fg-service)
+13:44:29 done mic-media
+
+== 2026-12-13T13:44:29Z  undo: adb shell pm revoke dev.burooj.cockpitradio android.permission.RECORD_AUDIO
+
+== 2026-12-13T13:44:29Z  bring the results back
+total 532
+-rw------- 1 admin admin 242438 Dec 13 08:39 media-only.jsonl
+-rw------- 1 admin admin 242575 Dec 13 08:44 mic-media.jsonl
+-rw-rw-r-- 1 admin admin  42659 Dec 13 08:44 probe.log
+-rw------- 1 admin admin     15 Dec 13 08:44 status.txt
+
+== 2026-12-13T13:44:29Z  end the call
+(no services: call ended)
+
+== 2026-12-13T13:44:32Z  Radio's standing with Android (after)
+not on the deviceidle allowlist
+40
+No operations.
+Default mode: allow
+
+== 2026-12-13T13:44:33Z  Radio's log
+--------- beginning of main
+12-13 08:35:38.378 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-0-509607161, firstAudioMs=1693, renderMs=3509, audioMs=1975, chunks=1, failed=null)
+12-13 08:35:38.389 I/RadioProbe( 6883): media-only reply 0: first audio 1693 ms
+12-13 08:35:54.536 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-1-509614076, firstAudioMs=6211, renderMs=12755, audioMs=4375, chunks=3, failed=null)
+12-13 08:35:54.550 I/RadioProbe( 6883): media-only reply 1: first audio 6211 ms
+12-13 08:36:23.067 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-2-509630238, firstAudioMs=9404, renderMs=25158, audioMs=9275, chunks=5, failed=null)
+12-13 08:36:23.075 I/RadioProbe( 6883): media-only reply 2: first audio 9404 ms
+12-13 08:36:44.127 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-3-509658764, firstAudioMs=3797, renderMs=17652, audioMs=7425, chunks=5, failed=null)
+12-13 08:36:44.142 I/RadioProbe( 6883): media-only reply 3: first audio 3797 ms
+12-13 08:37:08.353 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-4-509679830, firstAudioMs=9766, renderMs=20762, audioMs=7525, chunks=4, failed=null)
+12-13 08:37:08.369 I/RadioProbe( 6883): media-only reply 4: first audio 9766 ms
+12-13 08:37:23.875 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-5-509704058, firstAudioMs=1593, renderMs=12005, audioMs=7050, chunks=4, failed=null)
+12-13 08:37:23.886 I/RadioProbe( 6883): media-only reply 5: first audio 1593 ms
+12-13 08:37:46.220 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-6-509719572, firstAudioMs=10015, renderMs=18973, audioMs=6550, chunks=3, failed=null)
+12-13 08:37:46.233 I/RadioProbe( 6883): media-only reply 6: first audio 10015 ms
+12-13 08:38:15.103 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-7-509741921, firstAudioMs=9607, renderMs=25376, audioMs=9700, chunks=6, failed=null)
+12-13 08:38:15.119 I/RadioProbe( 6883): media-only reply 7: first audio 9607 ms
+12-13 08:38:41.836 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-8-509770807, firstAudioMs=9038, renderMs=23325, audioMs=9025, chunks=5, failed=null)
+12-13 08:38:41.843 I/RadioProbe( 6883): media-only reply 8: first audio 9038 ms
+12-13 08:39:06.137 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-9-509797528, firstAudioMs=3430, renderMs=20883, audioMs=9425, chunks=6, failed=null)
+12-13 08:39:06.151 I/RadioProbe( 6883): media-only reply 9: first audio 3430 ms
+12-13 08:39:40.235 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-media-only-10-509821844, firstAudioMs=8181, renderMs=30612, audioMs=13825, chunks=8, failed=null)
+12-13 08:39:40.247 I/RadioProbe( 6883): media-only reply 10: first audio 8181 ms
+12-13 08:40:20.583 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-0-509887670, firstAudioMs=3529, renderMs=5204, audioMs=2000, chunks=1, failed=null)
+12-13 08:40:20.590 I/RadioProbe( 6883): mic-media reply 0: first audio 3529 ms
+12-13 08:40:35.091 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-1-509896277, firstAudioMs=4520, renderMs=11098, audioMs=4350, chunks=3, failed=null)
+12-13 08:40:35.100 I/RadioProbe( 6883): mic-media reply 1: first audio 4520 ms
+12-13 08:41:03.496 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-2-509910788, firstAudioMs=9157, renderMs=24986, audioMs=9250, chunks=5, failed=null)
+12-13 08:41:03.518 I/RadioProbe( 6883): mic-media reply 2: first audio 9157 ms
+12-13 08:41:24.582 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-3-509939205, firstAudioMs=3658, renderMs=17647, audioMs=7425, chunks=5, failed=null)
+12-13 08:41:24.596 I/RadioProbe( 6883): mic-media reply 3: first audio 3658 ms
+12-13 08:41:48.873 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-4-509960284, firstAudioMs=9662, renderMs=20865, audioMs=7525, chunks=4, failed=null)
+12-13 08:41:48.889 I/RadioProbe( 6883): mic-media reply 4: first audio 9662 ms
+12-13 08:42:08.893 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-5-509984578, firstAudioMs=6046, renderMs=16516, audioMs=7050, chunks=4, failed=null)
+12-13 08:42:08.899 I/RadioProbe( 6883): mic-media reply 5: first audio 6046 ms
+12-13 08:42:27.337 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-6-510004586, firstAudioMs=6054, renderMs=15052, audioMs=6550, chunks=3, failed=null)
+12-13 08:42:27.349 I/RadioProbe( 6883): mic-media reply 6: first audio 6054 ms
+12-13 08:42:55.966 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-7-510023035, firstAudioMs=8931, renderMs=25164, audioMs=9700, chunks=6, failed=null)
+12-13 08:42:55.982 I/RadioProbe( 6883): mic-media reply 7: first audio 8931 ms
+12-13 08:43:21.847 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-8-510051669, firstAudioMs=8528, renderMs=22457, audioMs=9025, chunks=5, failed=null)
+12-13 08:43:21.855 I/RadioProbe( 6883): mic-media reply 8: first audio 8528 ms
+12-13 08:43:44.431 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-9-510077542, firstAudioMs=1593, renderMs=19169, audioMs=9425, chunks=6, failed=null)
+12-13 08:43:44.454 I/RadioProbe( 6883): mic-media reply 9: first audio 1593 ms
+12-13 08:44:20.238 I/RadioVoiceFront( 6883): spoke SpokenTiming(utteranceId=probe-mic-media-10-510100141, firstAudioMs=9829, renderMs=32357, audioMs=13825, chunks=8, failed=null)
+12-13 08:44:20.252 I/RadioProbe( 6883): mic-media reply 10: first audio 9829 ms
+
+== 2026-12-13T13:44:33Z  phone left as it was
+volume is 0
+isKeyguardShowing=true
+  mWakefulness=Dozing

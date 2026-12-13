@@ -1,0 +1,16 @@
+# bjslab, cockpit resources run --profile local-small -- green-and-mutation.sh (job rj-20261213-144406-56b165); green: 39 tests, 0 failures, 0 errors
+cockpit resources: queued as rj-20261213-144406-56b165 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-144406-56b165.scope: 2.0 GiB, no swap, 3 CPUs, 1500-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-144406-56b165
+== green: app/build.sh testDebugUnitTest at 94552cc
+BUILD SUCCESSFUL in 1m 23s
+green exit=0
+== mutation: the primer writes nothing
+55:                    val n = 0 // MUTATION
+OutputPrimerTest > the primer writes silence until it is closed, then stops FAILED
+    java.lang.AssertionError at OutputPrimerTest.kt:34
+2 tests completed, 1 failed
+BUILD FAILED in 55s
+mutant exit=1 (want non-zero)
+source restored: clean
+summary green=0 mutant=1
+cockpit resources: rj-20261213-144406-56b165: completed (exit 0)

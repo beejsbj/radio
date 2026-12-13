@@ -1,0 +1,26 @@
+# bjslab, cockpit resources run --profile local-small -- review-red-green.sh 70b0c6a; green: 79 tests, 0 failures, 0 errors
+cockpit resources: queued as rj-20261213-154737-dfe1e1 (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-154737-dfe1e1.scope: 2.0 GiB, no swap, 3 CPUs, 1800-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-154737-dfe1e1
+== red: main code at 3a171ad, tests from 70b0c6a; changed against HEAD:
+ 2 files changed, 267 insertions(+)
+OutputPrimerTest > a second close waits until the first has stopped the track FAILED
+    java.lang.AssertionError at OutputPrimerTest.kt:86
+OutputPrimerTest > close never releases the track while a write is still running FAILED
+    java.lang.AssertionError at OutputPrimerTest.kt:61
+VoiceFrontPrimerTest > losing audio focus stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:108
+VoiceFrontPrimerTest > a phone call stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:108
+VoiceFrontPrimerTest > ending the call stops the primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:108
+VoiceFrontPrimerTest > stopping a reply stops its primer while the renderer is still returning FAILED
+    java.lang.AssertionError at VoiceFrontPrimerTest.kt:108
+14 tests completed, 6 failed
+BUILD FAILED in 3m 32s
+red exit=1 (want non-zero)
+tree clean at 70b0c6a
+== green: testDebugUnitTest at 70b0c6a
+BUILD SUCCESSFUL in 1m 44s
+green exit=0
+summary red=1 green=0
+cockpit resources: rj-20261213-154737-dfe1e1: completed (exit 0)

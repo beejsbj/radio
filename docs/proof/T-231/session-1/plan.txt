@@ -1,0 +1,10 @@
+# Session 1: in-call baselines while locked.
+# RECORD_AUDIO is not granted on the installed app (checked 2026-12-13), so a call gets
+# foreground-service type mediaPlayback only. Granting it lets the call take microphone too,
+# as a call started from the app does. Granting never opens the microphone; the probe never
+# presses Talk. Revoked again at the end, whatever happens.
+finally adb pm revoke dev.burooj.cockpitradio android.permission.RECORD_AUDIO
+run media-only --ei replies 10
+adb pm grant dev.burooj.cockpitradio android.permission.RECORD_AUDIO
+restart-call
+run mic-media --ei replies 10

@@ -1,0 +1,8 @@
+# Session 2: candidates on the installed build (a46f73a), in a call with its real types
+# (microphone + media playback; RECORD_AUDIO granted for the session, revoked at the end).
+finally adb pm revoke dev.burooj.cockpitradio android.permission.RECORD_AUDIO
+adb pm grant dev.burooj.cockpitradio android.permission.RECORD_AUDIO
+restart-call
+run prio-urgent-audio --ei replies 10 --es priority urgent_audio
+run adpf-hint --ei replies 10 --ez hint true
+run silent-track --ei replies 10 --ez silent_track true

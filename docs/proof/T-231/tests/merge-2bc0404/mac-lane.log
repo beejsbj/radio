@@ -1,0 +1,13 @@
+# Mac lane (radio-mac-gradle) at 653b619, after merging origin/main 2bc0404
+## :call:test testDebugUnitTest
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-f9398915-d48d7cd29941680a: :call:test testDebugUnitTest
+BUILD SUCCESSFUL in 1m 1s
+[radio-mac-gradle] exit 0, elapsed 62s
+app/call/build/test-results/test: tests 44 failures 0 errors 0
+app/app/build/test-results/testDebugUnitTest: tests 324 failures 0 errors 0
+## assembleDebug (its own run)
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-f9398915-d48d7cd29941680a: assembleDebug
+BUILD SUCCESSFUL in 21s
+[radio-mac-gradle] exit 0, elapsed 22s

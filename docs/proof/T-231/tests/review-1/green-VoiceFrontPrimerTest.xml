@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.burooj.cockpitradio.voice.VoiceFrontPrimerTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-13T16:03:08.041Z" hostname="bjslab" time="0.768">
+  <properties/>
+  <testcase name="losing audio focus stops the primer while the renderer is still returning" classname="dev.burooj.cockpitradio.voice.VoiceFrontPrimerTest" time="0.476"/>
+  <testcase name="a render that fails stops the primer" classname="dev.burooj.cockpitradio.voice.VoiceFrontPrimerTest" time="0.056"/>
+  <testcase name="a phone call stops the primer while the renderer is still returning" classname="dev.burooj.cockpitradio.voice.VoiceFrontPrimerTest" time="0.095"/>
+  <testcase name="ending the call stops the primer while the renderer is still returning" classname="dev.burooj.cockpitradio.voice.VoiceFrontPrimerTest" time="0.058"/>
+  <testcase name="stopping a reply stops its primer while the renderer is still returning" classname="dev.burooj.cockpitradio.voice.VoiceFrontPrimerTest" time="0.051"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

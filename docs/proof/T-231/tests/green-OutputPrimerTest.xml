@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.burooj.cockpitradio.voice.OutputPrimerTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-13T15:11:27.825Z" hostname="bjslab" time="5.696">
+  <properties/>
+  <testcase name="a call primes the output for every reply by default" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="4.117"/>
+  <testcase name="the primer writes silence until it is closed, then stops" classname="dev.burooj.cockpitradio.voice.OutputPrimerTest" time="0.422"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# T-231: time spoken replies inside a real call while the phone is locked, and record where
+# Android runs Radio meanwhile.
+#
+#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+#     app/proof/locked-speech-probe.sh APK|- PLAN OUT_DIR
+#
+# Run it on bjslab under the phone lock, as one script. APK is a debug build signed with bjslab's
+# debug key (or - to keep what is installed). Installing replaces the build on the phone, so it needs
+# INSTALL_OK=yes, given once that is agreed. PLAN is a file of steps, one a line, run in order inside
+# one call:
+#
+#   run TAG [probe extras...]   speak the probe's replies (CallProbeService), e.g.
+#                               run baseline --ei replies 10
+#                               run prio --ei replies 10 --es priority urgent_audio
+#   adb ARGS...                 an adb shell command between runs, logged with its output (a phone
+#                               setting a candidate needs; the plan must undo it in a later step)
+#   finally adb ARGS...         an adb shell command run after the plan whatever happened, to undo
+#                               a setting (it runs even when a run is cut short; put these lines
+#                               first in the plan, so they are read before anything can stop it)
+#   restart-call                end the call and start a new one (after a setting that only
+#                               applies when a call starts, such as its foreground-service types)
+#   grant-mic                   grant RECORD_AUDIO if it isn't already, so a call started after it
+#                               (restart-call) gets its real microphone foreground-service type. A
+#                               grant made here is revoked at the end; one found is left alone.
+#
+# The call is CallService's real one (START_CALL from a shell: foreground service, media playback),
+# following Otto's stream. Nothing is sent to a bot and the microphone is never opened: the probe
+# speaks fixed replies through the call's audio front, at media volume 0.
+#
+# It never wakes or unlocks the phone and stops, changing nothing, when the phone is not locked.
+# Media volume is read, set to 0 and checked before the call and at every poll; if it is ever not 0
+# the call is ended at once. The volume found is put back at the end. The microphone's record
+# (RECORD_AUDIO app-op access times, active recordings) is logged before and after, so whether
+# anything recorded is on record rather than asserted.
+set -uo pipefail
+
+apk=${1:?usage: locked-speech-probe.sh APK|- PLAN OUT_DIR}
+plan=${2:?plan file}
+out=${3:?output dir}
+serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+package=dev.burooj.cockpitradio
+service=$package/.calling.CallService
+probe=$package/.calling.CallProbeService
+adb=(adb -s "$serial")
+mkdir -p "$out"
+
+step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
+locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'; }
+pid() { "${adb[@]}" shell pidof "$package" | tr -d '\r'; }
+end_call() {
+  "${adb[@]}" shell am start-foreground-service -n "$service" -a dev.burooj.cockpitradio.action.END_CALL >/dev/null
+}
+placement() {
+  local p
+  p=$(pid)
+  [[ -n $p ]] || { echo "(no process)"; return; }
+  echo "pid $p: $("${adb[@]}" shell "grep Cpus_allowed_list /proc/$p/status; cat /proc/$p/cgroup" | tr '\n' ' ')"
+  "${adb[@]}" shell dumpsys activity processes "$package" \
+    | grep -E 'ProcessRecord|curProcState|curSchedGroup|setSchedGroup|adjType|setProcState|curAdj|setAdj' | head -12
+}
+threads() {
+  local p
+  p=$(pid)
+  [[ -n $p ]] && "${adb[@]}" shell top -H -b -n 1 -p "$p" -o TID,PR,NI,PCY,CPU,%CPU,S,CMD 2>/dev/null | head -14
+}
+
+mic_record() {
+  "${adb[@]}" shell cmd appops get "$package" RECORD_AUDIO
+  "${adb[@]}" shell dumpsys audio | grep -iE -A4 'recording configuration|RecordActivityMonitor' | head -16
+}
+
+{
+found_volume="" mic_granted_here=0
+restore() {
+  if (( mic_granted_here )); then
+    step "RECORD_AUDIO back to not granted, as found"
+    "${adb[@]}" shell pm revoke "$package" android.permission.RECORD_AUDIO
+    echo "$(date -u +%FT%TZ) T-231 pm revoke $package RECORD_AUDIO (undoes this run's grant)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+  fi
+  if [[ -n $found_volume ]]; then
+    step "media volume back to $found_volume, as found"
+    "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
+    volume
+    echo "$(date -u +%FT%TZ) T-231 media volume back to $found_volume" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+  fi
+}
+trap restore EXIT
+
+step "phone state"
+"${adb[@]}" get-state || exit 1
+lock_state=$(locked)
+echo "$lock_state"
+"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+[[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
+if [[ $apk != - && ${INSTALL_OK:-} != yes ]]; then
+  echo "installing replaces the build on the phone: set INSTALL_OK=yes once that is agreed; stopping"; exit 1
+fi
+"${adb[@]}" shell dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered)'
+"${adb[@]}" shell dumpsys thermalservice | grep -E 'Thermal Status|mThermalStatus' | head -2
+"${adb[@]}" shell cat /proc/meminfo | grep -E 'MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree'
+
+step "media volume to 0"
+found_volume=$(volume | grep -o '[0-9]*$')
+echo "found: ${found_volume:-unknown}"
+echo "$(date -u +%FT%TZ) T-231 media volume ${found_volume:-?} -> 0 (put back at the end)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+"${adb[@]}" shell cmd media_session volume --stream 3 --set 0 >/dev/null 2>&1
+[[ $(volume) == "volume is 0" ]] || { echo "media volume is not 0; stopping"; exit 1; }
+volume
+
+if [[ $apk != - ]]; then
+  step "install $apk"
+  sha256sum "$apk"
+  "${adb[@]}" install -r "$apk" || exit 1
+fi
+"${adb[@]}" shell dumpsys package "$package" | grep -E 'versionName|lastUpdateTime' | head -2
+
+step "the microphone's record (before)"
+"${adb[@]}" shell dumpsys package "$package" | grep 'android.permission.RECORD_AUDIO' | head -2
+mic_record
+
+step "Radio's standing with Android (before)"
+"${adb[@]}" shell dumpsys deviceidle whitelist | grep -i cockpitradio || echo "not on the deviceidle allowlist"
+"${adb[@]}" shell am get-standby-bucket "$package"
+"${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
+
+start_call() {
+  step "start a call with Otto by intent (phone stays locked)"
+  "${adb[@]}" shell am start-foreground-service -n "$service" \
+    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto
+  sleep 5
+  locked
+  "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground|foregroundServiceType' | head -6
+  "${adb[@]}" shell dumpsys activity oom | grep -E 'cockpitradio' | head -3
+  placement
+}
+"${adb[@]}" shell "run-as $package sh -c 'rm -rf files/probe'"
+"${adb[@]}" logcat -c
+start_call
+
+aborted=0
+undo=()
+# The plan is read on fd 3: adb shell reads stdin and would swallow it.
+while read -r -u 3 kind rest; do
+  [[ -z $kind || $kind == \#* ]] && continue
+  if [[ $kind == finally ]]; then undo+=("${rest#adb }"); continue; fi
+  if [[ $(locked) != "isKeyguardShowing=true" ]]; then
+    echo "$(date -u +%T) the phone is unlocked: someone has it; stopping the plan before '$kind $rest'"
+    end_call; aborted=1; break
+  fi
+  (( aborted )) && break
+  if [[ $kind == adb ]]; then
+    step "adb shell $rest"
+    # shellcheck disable=SC2086
+    "${adb[@]}" shell $rest
+    echo "$(date -u +%FT%TZ) T-231 adb shell $rest" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+    continue
+  fi
+  if [[ $kind == grant-mic ]]; then
+    step "RECORD_AUDIO, for the call's microphone foreground-service type"
+    if "${adb[@]}" shell dumpsys package "$package" | grep -q 'android.permission.RECORD_AUDIO: granted=true'; then
+      echo "already granted: left as it is"
+    else
+      "${adb[@]}" shell pm grant "$package" android.permission.RECORD_AUDIO && mic_granted_here=1
+      echo "$(date -u +%FT%TZ) T-231 pm grant $package RECORD_AUDIO (revoked at the end)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+    fi
+    continue
+  fi
+  if [[ $kind == restart-call ]]; then
+    step "end the call, to start another"
+    end_call
+    sleep 4
+    start_call
+    continue
+  fi
+  [[ $kind == run ]] || { echo "unknown plan step: $kind $rest"; continue; }
+  read -r tag extras <<<"$rest"
+  step "probe run $tag ($extras)"
+  # shellcheck disable=SC2086
+  "${adb[@]}" shell am startservice -n "$probe" --es tag "$tag" $extras
+  last="" polls=0
+  while :; do
+    sleep 10
+    polls=$((polls + 1))
+    if [[ $(volume) != "volume is 0" ]]; then
+      echo "media volume is not 0: ending the call"; end_call; aborted=1; break
+    fi
+    status=$("${adb[@]}" shell "run-as $package cat files/probe/status.txt" 2>/dev/null | tr -d '\r')
+    [[ $status != "$last" ]] && { echo "$(date -u +%T) $status"; last=$status; }
+    if (( polls % 3 == 1 )); then
+      placement; threads
+      "${adb[@]}" shell dumpsys activity oom | grep -E 'cockpitradio' | head -2
+    fi
+    case $status in done*|failed*|refused*) break ;; esac
+    (( polls > 180 )) && { echo "run took over 30 minutes; moving on"; break; }
+  done
+done 3< "$plan"
+
+for u in "${undo[@]}"; do
+  step "undo: adb shell $u"
+  # shellcheck disable=SC2086
+  "${adb[@]}" shell $u
+  echo "$(date -u +%FT%TZ) T-231 adb shell $u (undo)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+done
+
+step "bring the results back"
+"${adb[@]}" exec-out run-as "$package" tar cf - -C files/probe . | tar xf - -C "$out"
+ls -l "$out"
+
+step "end the call"
+end_call
+sleep 3
+"${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services: call ended)"
+
+step "Radio's standing with Android (after)"
+"${adb[@]}" shell dumpsys deviceidle whitelist | grep -i cockpitradio || echo "not on the deviceidle allowlist"
+"${adb[@]}" shell am get-standby-bucket "$package"
+"${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
+
+step "the microphone's record (after)"
+mic_record
+
+step "Radio's log"
+"${adb[@]}" logcat -d -v time -s RadioVoiceFront RadioProbe RadioCall RadioCallService AndroidRuntime \
+  | grep -v -i 'key' | tail -80
+
+step "phone left as it was"
+volume
+locked
+"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+} 2>&1 | tee "$out/probe.log"
