@@ -1,0 +1,127 @@
+package dev.burooj.cockpitradio.cues
+
+import dev.burooj.cockpitradio.call.Cue
+import java.io.File
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** T-219: cues are rendered once, kept as files, and rendered again when the voice changes. */
+class CueCacheTest {
+    private lateinit var dir: File
+    private lateinit var cache: CueCache
+    private val rendered = mutableListOf<Pair<String, String>>()
+
+    /** A stand-in for the speech engine: a short tone per phrase, with silence round it. */
+    private val engine = CueCache.Renderer { text, voice ->
+        rendered += text to voice
+        val tone = ShortArray(2_400) { (4_000 * Math.sin(it * 0.1 + text.length)).toInt().toShort() }
+        Clip(24_000, ShortArray(1_200) + tone + ShortArray(1_200))
+    }
+
+    @Before
+    fun setUp() {
+        dir = Files.createTempDirectory("cues").toFile()
+        cache = CueCache(File(dir, "cues"))
+    }
+
+    @After
+    fun tearDown() {
+        dir.deleteRecursively()
+    }
+
+    private val bots = listOf(CueCatalog.Named("otto", "Otto"), CueCatalog.Named("rose", "Rose"))
+
+    @Test
+    fun `every cue has a clip, and each bot has a switching clip of its own`() {
+        val specs = CueCatalog.specs(bots)
+
+        assertEquals(
+            setOf("heard-you", "working", "done", "needs-yes-or-no", "switched-to-direct", "no-signal", "switching-otto", "switching-rose"),
+            specs.map { it.key }.toSet(),
+        )
+        assertEquals("Switching to Rose.", specs.single { it.key == "switching-rose" }.text)
+        // A cue added to the engine without a line here would play nothing.
+        for (cue in Cue.entries) assertNotNull(cue.name, CueCatalog.text(cue, "Rose"))
+        assertEquals(Cue.entries.size - 1 + bots.size, specs.size)
+    }
+
+    @Test
+    fun `a first run renders every cue, a second renders nothing`() {
+        val specs = CueCatalog.specs(bots)
+
+        val first = cache.ensure(specs, "kokoro", "", engine)
+        assertEquals(specs.size, first.rendered.size)
+        assertEquals(specs.size, rendered.size)
+
+        val second = cache.ensure(specs, "kokoro", "", engine)
+        assertEquals(emptyList<String>(), second.rendered)
+        assertEquals(specs.size, second.kept.size)
+        assertEquals("nothing was synthesized again", specs.size, rendered.size)
+    }
+
+    @Test
+    fun `changing the voice renders every cue again and removes the old files`() {
+        val specs = CueCatalog.specs(bots)
+        cache.ensure(specs, "kokoro", "", engine)
+        rendered.clear()
+
+        val after = cache.ensure(specs, "kokoro", "af_bella", engine)
+
+        assertEquals(specs.size, after.rendered.size)
+        assertTrue("all rendered in the new voice", rendered.all { it.second == "af_bella" })
+        assertEquals("one file per cue, none left from the old voice", specs.size, File(dir, "cues").listFiles()!!.size)
+        assertEquals(specs.size, cache.load(specs, "kokoro", "af_bella").size)
+        assertEquals("the old voice has nothing left to play", 0, cache.load(specs, "kokoro", "").size)
+    }
+
+    @Test
+    fun `a new bot renders only its own switching cue`() {
+        cache.ensure(CueCatalog.specs(bots), "kokoro", "", engine)
+        rendered.clear()
+
+        cache.ensure(CueCatalog.specs(bots + CueCatalog.Named("klaw", "Klaw")), "kokoro", "", engine)
+
+        assertEquals(listOf("Switching to Klaw." to ""), rendered)
+    }
+
+    @Test
+    fun `a failed render is reported, leaves no file, and the others still render`() {
+        val specs = CueCatalog.specs(bots)
+        val flaky = CueCache.Renderer { text, voice -> if ("Rose" in text) error("engine stopped") else engine.render(text, voice) }
+
+        val outcome = cache.ensure(specs, "kokoro", "", flaky)
+
+        assertEquals(mapOf("switching-rose" to "engine stopped"), outcome.failed)
+        assertEquals(specs.size - 1, outcome.rendered.size)
+        assertEquals(false, cache.load(specs, "kokoro", "").containsKey("switching-rose"))
+    }
+
+    @Test
+    fun `cue files are plain WAV, trimmed of the silence round the speech`() {
+        val specs = CueCatalog.specs(emptyList())
+        cache.ensure(specs, "kokoro", "", engine)
+
+        val clip = cache.load(specs, "kokoro", "").getValue("done")
+
+        assertEquals(24_000, clip.sampleRate)
+        assertTrue("silence trimmed to a short margin: ${clip.samples.size}", clip.samples.size < 2_400 + 2 * 400)
+        val bytes = Wav.encode(clip)
+        assertEquals("RIFF", String(bytes, 0, 4))
+        assertEquals(clip.samples.toList(), Wav.decode(bytes)!!.samples.toList())
+    }
+
+    @Test
+    fun `resampling keeps the length in time`() {
+        val clip = Clip(24_000, ShortArray(2_400) { (it * 10).toShort() })
+
+        val up = clip.resampled(48_000)
+
+        assertEquals(4_800, up.samples.size)
+        assertEquals(clip.durationMs, up.durationMs)
+    }
+}

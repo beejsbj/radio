@@ -26,6 +26,8 @@ import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.conversation.BotsState
+import dev.burooj.cockpitradio.cues.CueCatalog
+import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.store.AndroidSqlDatabase
@@ -33,6 +35,8 @@ import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
+import dev.burooj.cockpitradio.ui.FeelScreen
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.ui.RadioTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,7 +84,16 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose { connectivity.unregisterNetworkCallback(callback) }
     }
+    // Have Hermes's cues rendered ahead of any call, for the bots on the list and the current voice.
+    val settings = remember { RadioSettings.of(context) }
+    val listed by model.bots.collectAsStateWithLifecycle()
+    val cueVoice by settings.cueVoice.collectAsStateWithLifecycle()
+    LaunchedEffect(listed, cueVoice) {
+        (listed as? BotsState.Loaded)?.let { loaded -> settings.rememberBots(loaded.bots.map { CueCatalog.Named(it.id, it.name) }) }
+        CueLibrary.ensureRendered(context, cueVoice, settings.knownBots())
+    }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
+    var showFeel by rememberSaveable { mutableStateOf(false) }
     val botId = openBot
     // A running call takes the whole screen until it ends.
     val call by Calls.current.collectAsStateWithLifecycle()
@@ -91,8 +104,11 @@ private fun Radio(vault: DeviceKeyVault, hasKey: Boolean) {
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callBotId }
             ?: Bot(callBotId, running.state.value.botName, null, null, null, false)
         CallScreen(running, bot)
+    } else if (showFeel) {
+        BackHandler { showFeel = false }
+        FeelScreen(settings, onBack = { showFeel = false })
     } else if (botId == null) {
-        BotListScreen(model = model, hasKey = hasKey, onOpen = { openBot = it })
+        BotListScreen(model = model, hasKey = hasKey, onOpen = { openBot = it }, onFeel = { showFeel = true })
     } else {
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).
         BackHandler { openBot = null }

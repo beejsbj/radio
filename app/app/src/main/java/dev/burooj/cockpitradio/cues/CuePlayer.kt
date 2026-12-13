@@ -1,0 +1,198 @@
+package dev.burooj.cockpitradio.cues
+
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTimestamp
+import android.media.AudioTrack
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Plays Hermes's cues through the call's audio path (T-219): the same media usage and routing as
+ * the bots' spoken replies, so a cue follows Burooj to a headset or the car.
+ *
+ * Latency is the point. The clips sit in memory already at the device's own output rate (so the
+ * mixer's fast path takes them, with no resampling at play time), the track is low-latency, and one
+ * worker waits for requests, so a cue starts on the same thread hop as the event that asked for it.
+ * Each cue logs one `cue_played` line with [System.nanoTime] stamps: when the event was received,
+ * when the first frame was written to the track, and when the audio system reports that frame
+ * presented. Those lines are what the timing proof reads.
+ *
+ * Cues play one after another; [stop] cuts the one playing and drops those waiting.
+ *
+ * @param busyElsewhere true while something else holds the call's audio focus (a spoken reply), in
+ *   which case a cue doesn't ask for focus itself: a second request from this app would take the
+ *   reply's focus away.
+ */
+class CuePlayer(
+    private val audio: AudioManager,
+    private val busyElsewhere: () -> Boolean,
+) {
+    private class Request(val key: String, val label: String, val eventNs: Long)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val requests = Channel<Request>(capacity = 8)
+    private val outputRate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48_000
+    private val pending = AtomicInteger(0)
+
+    @Volatile private var clips: Map<String, Clip> = emptyMap()
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var generation = 0
+
+    init {
+        scope.launch {
+            for (request in requests) {
+                try {
+                    playNow(request)
+                } catch (e: Exception) {
+                    Log.w(TAG, "cue ${request.label} failed: ${e.message}")
+                } finally {
+                    pending.decrementAndGet()
+                }
+            }
+        }
+    }
+
+    /** The clips that can play, by [CueCatalog] key. Resampled once, here, off the playing path. */
+    fun setClips(clips: Map<String, Clip>) {
+        this.clips = clips.mapValues { it.value.resampled(outputRate) }
+    }
+
+    fun has(key: String): Boolean = key in clips
+
+    /**
+     * Play the cue [key] as soon as the worker is free. [eventNs] is [System.nanoTime] when the event
+     * behind it was received; [label] names it in the log. A cue not rendered yet is skipped, never
+     * synthesized now.
+     */
+    fun play(key: String, label: String, eventNs: Long) {
+        if (key !in clips) {
+            Log.i(TAG, "cue_skipped label=$label reason=not_rendered")
+            return
+        }
+        pending.incrementAndGet()
+        if (!requests.trySend(Request(key, label, eventNs)).isSuccess) pending.decrementAndGet()
+    }
+
+    /** Cut the cue that is playing and drop those waiting. */
+    fun stop() {
+        generation++
+        while (requests.tryReceive().isSuccess) pending.decrementAndGet()
+        runCatching { track?.pause(); track?.flush() }
+    }
+
+    /** Wait up to [timeoutMs] for the cues playing or waiting to end. Blocks the calling thread. */
+    fun awaitIdle(timeoutMs: Long) {
+        val until = System.nanoTime() + timeoutMs * 1_000_000
+        while (pending.get() > 0 && System.nanoTime() < until) Thread.sleep(10)
+    }
+
+    fun close() {
+        stop()
+        scope.cancel()
+    }
+
+    private suspend fun playNow(request: Request) {
+        val clip = clips[request.key] ?: return
+        val mine = generation
+        val startNs = System.nanoTime()
+        val focus = if (busyElsewhere()) null else requestFocus()
+        val focusNs = System.nanoTime()
+        val t = newTrack(clip)
+        track = t
+        val builtNs = System.nanoTime()
+        t.play()
+        val playNs = System.nanoTime()
+        // The whole clip fits the track's buffer, so this returns once it has been copied.
+        val written = t.write(clip.samples, 0, clip.samples.size)
+        val writtenNs = System.nanoTime()
+        Log.i(
+            TAG,
+            "cue_played label=${request.label} event_ns=${request.eventNs} first_frame_written_ns=$writtenNs " +
+                "event_to_first_frame_ms=${ms(writtenNs - request.eventNs)} " +
+                "worker_wait_ms=${ms(startNs - request.eventNs)} focus_ms=${ms(focusNs - startNs)} " +
+                "track_build_ms=${ms(builtNs - focusNs)} play_ms=${ms(playNs - builtNs)} write_ms=${ms(writtenNs - playNs)} " +
+                "frames=$written clip_ms=${clip.durationMs} focus=${focus != null}",
+        )
+        try {
+            presented(t, request, clip.sampleRate)
+            // Let the clip play out: until every frame has been played, a stop, or twice its length.
+            val deadline = System.nanoTime() + (clip.durationMs * 2 + 300) * 1_000_000
+            while (generation == mine && t.playState == AudioTrack.PLAYSTATE_PLAYING &&
+                t.playbackHeadPosition < written && System.nanoTime() < deadline
+            ) {
+                delay(15)
+            }
+        } finally {
+            if (track === t) track = null
+            runCatching { t.pause(); t.flush() }
+            t.release()
+            focus?.let { audio.abandonAudioFocusRequest(it) }
+        }
+    }
+
+    /** When the audio system says the first frame was presented, relative to the event. */
+    private suspend fun presented(t: AudioTrack, request: Request, rate: Int) {
+        val ts = AudioTimestamp()
+        repeat(40) {
+            if (t.getTimestamp(ts) && ts.framePosition > 0) {
+                // Walk the reported position back to frame 0: the moment the first frame was presented.
+                val firstFrameNs = ts.nanoTime - ts.framePosition * 1_000_000_000L / rate
+                Log.i(
+                    TAG,
+                    "cue_presented label=${request.label} presented_ns=$firstFrameNs " +
+                        "event_to_presented_ms=${ms(firstFrameNs - request.eventNs)}",
+                )
+                return
+            }
+            delay(5)
+        }
+        Log.i(TAG, "cue_presented label=${request.label} presented_ns=unavailable")
+    }
+
+    private fun newTrack(clip: Clip): AudioTrack {
+        val bytes = clip.samples.size * 2
+        return AudioTrack.Builder()
+            .setAudioAttributes(ATTRIBUTES)
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(clip.sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .setBufferSizeInBytes(maxOf(bytes, AudioTrack.getMinBufferSize(clip.sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)))
+            .build()
+    }
+
+    /** Transient focus that lets other audio (the car's music) duck under the cue. Null when refused or not asked for. */
+    private fun requestFocus(): AudioFocusRequest? {
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(ATTRIBUTES)
+            .build()
+        return if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) request else null
+    }
+
+    private fun ms(ns: Long) = "%.1f".format(ns / 1_000_000.0)
+
+    private companion object {
+        const val TAG = "RadioCue"
+
+        // The same usage as spoken replies (VoiceFront), so cues route and ride the volume the same way.
+        val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
+}

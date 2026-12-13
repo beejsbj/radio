@@ -19,12 +19,28 @@ package dev.burooj.cockpitradio.call
  *    restart, or isn't started within [TURN_START_TIMEOUT_MS] (or goes [TURN_QUIET_TIMEOUT_MS]
  *    without a word once started) ends in [CallAction.NoAnswer]. The call carries on.
  *  - Both sides land in the call transcript. Nothing else is kept.
+ *
+ * Cues (T-219): the engine says what Burooj should hear by ear, as [CallAction.PlayCue], at the
+ * state changes it already has. Heard you: a turn is sent. Working: the bot starts its first tool
+ * in a turn. Done: that turn's reply is ready, if Working was cued. Switching: the judge says
+ * Burooj addressed another bot of the call's roster (T-215 owns the rest of that rule). Needs a
+ * yes or no: the bot asks for an approval. Switching to direct mode: live mode lost (T-225 owns
+ * the rest of that rule). No signal: the network went, or a turn got no answer. With
+ * [CallSettings.cues] off none is emitted.
  */
 class CallEngine(private val callId: String) {
     private var active = false
     private var ended = false
     private var bot: CallBot? = null
     private var mode = CallMode.Direct
+    private var settings = CallSettings()
+    private var roster = emptyList<CallBot>()
+
+    /** The network is down and Burooj has been told so; reset when it comes back. */
+    private var offline = false
+
+    /** Approval requests already announced, so a replayed event doesn't cue twice. */
+    private val announcedApprovals = mutableSetOf<String>()
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -38,7 +54,7 @@ class CallEngine(private val callId: String) {
 
     /** A turn sent and not yet answered: who it went to, whether the backend started it, and when
      *  the call last heard anything about it. */
-    private class SentTurn(val bot: CallBot, var started: Boolean, var lastHeardAt: Long)
+    private class SentTurn(val bot: CallBot, var started: Boolean, var lastHeardAt: Long, var working: Boolean = false)
 
     /** Turns sent and not yet completed, by client turn id. */
     private val sentTurns = linkedMapOf<String, SentTurn>()
@@ -79,13 +95,16 @@ class CallEngine(private val callId: String) {
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(EndReason.Burooj)
             is CallEvent.Tick -> tick(event.at)
+            is CallEvent.JudgeAnswered -> judgeAnswered(event)
+            is CallEvent.Connectivity -> connectivity(event)
+            is CallEvent.Credit -> credit(event)
+            is CallEvent.SettingsChanged -> {
+                settings = event.settings
+                emptyList()
+            }
             // Rules for these arrive with later tickets (see CallEvent).
             is CallEvent.KeywordHit,
             is CallEvent.LiveVoice,
-            is CallEvent.JudgeAnswered,
-            is CallEvent.Connectivity,
-            is CallEvent.Credit,
-            is CallEvent.SettingsChanged,
             -> emptyList()
         }
     }
@@ -95,7 +114,45 @@ class CallEngine(private val callId: String) {
         active = true
         bot = event.bot
         mode = event.mode
+        settings = event.settings
+        roster = event.roster
         return emptyList()
+    }
+
+    /** [cue] as an action, unless the cues switch is off. */
+    private fun cue(cue: Cue, bot: CallBot? = null): List<CallAction> =
+        if (settings.cues) listOf(CallAction.PlayCue(cue, bot)) else emptyList()
+
+    /**
+     * Burooj addressed another bot. T-215 puts the judge's question and the rest of the rule here;
+     * today an answer naming a bot of the roster other than the current one moves the call.
+     */
+    private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
+        val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
+        val to = roster.firstOrNull { it.id == answer.botId } ?: return emptyList()
+        if (to.id == bot?.id) return emptyList()
+        bot = to
+        return listOf<CallAction>(CallAction.SwitchBot(to)) + cue(Cue.Switching, to)
+    }
+
+    private fun connectivity(event: CallEvent.Connectivity): List<CallAction> {
+        if (event.online) {
+            offline = false
+            return emptyList()
+        }
+        if (offline) return emptyList()
+        offline = true
+        return cue(Cue.NoSignal)
+    }
+
+    /**
+     * Live mode ran out of credit: carry on in direct mode. T-225 adds the rest of the rule
+     * (between turns, never mid-sentence).
+     */
+    private fun credit(event: CallEvent.Credit): List<CallAction> {
+        if (event.liveAvailable || mode != CallMode.Live) return emptyList()
+        mode = CallMode.Direct
+        return listOf<CallAction>(CallAction.SwitchMode(CallMode.Direct)) + cue(Cue.SwitchedToDirect)
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
@@ -145,7 +202,7 @@ class CallEngine(private val callId: String) {
         if (mode != CallMode.Direct) return emptyList()
         val clientTurnId = "$callId-turn-${++turnCount}"
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at)
-        return listOf(
+        return cue(Cue.HeardYou) + listOf(
             CallAction.AppendTranscript(TranscriptLine(at, Speaker.Burooj, text)),
             CallAction.SendVoiceTurn(to, text, clientTurnId),
         )
@@ -176,10 +233,26 @@ class CallEngine(private val callId: String) {
                 }
                 emptyList()
             }
+            is RunEvent.Tool -> toolRan(run)
+            is RunEvent.ApprovalRequested -> approvalRequested(run)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
             is RunEvent.BackendRestarted -> sentTurns.keys.toList().flatMap { noAnswer(it) }
             else -> emptyList()
         }
+
+    /** The first tool a turn of this call starts says "working"; later ones don't repeat it. */
+    private fun toolRan(run: RunEvent.Tool): List<CallAction> {
+        if (run.finished) return emptyList()
+        val turn = run.turnId?.let { backendTurns[it] }?.let { sentTurns[it] } ?: return emptyList()
+        if (turn.working) return emptyList()
+        turn.working = true
+        return cue(Cue.Working)
+    }
+
+    private fun approvalRequested(run: RunEvent.ApprovalRequested): List<CallAction> {
+        if (run.botId != bot?.id || !announcedApprovals.add(run.requestId)) return emptyList()
+        return cue(Cue.NeedsYesOrNo)
+    }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
         run.turnId?.let { earlyMessages.remove(it) }
@@ -187,11 +260,13 @@ class CallEngine(private val callId: String) {
             ?: return emptyList()
         val reply = replies[client]
         if (run.outcome != "success" || reply.isNullOrBlank()) return noAnswer(client)
+        val worked = sentTurns[client]?.working == true
         val to = forget(client) ?: return emptyList()
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
         unanswered = null
-        return listOf(
+        // "Done" closes a "working": a quick answer has neither.
+        return (if (worked) cue(Cue.Done) else emptyList()) + listOf(
             CallAction.AppendTranscript(TranscriptLine(at, Speaker.Bot(to.id), reply)),
             CallAction.Speak(utteranceId, reply, to.voice),
         )
@@ -212,7 +287,8 @@ class CallEngine(private val callId: String) {
     private fun noAnswer(client: String): List<CallAction> {
         val to = forget(client) ?: return emptyList()
         unanswered = to
-        return listOf(CallAction.NoAnswer(to, client))
+        // Burooj hears no signal, unless he already has: the network going is what he was told.
+        return listOf<CallAction>(CallAction.NoAnswer(to, client)) + if (offline) emptyList() else cue(Cue.NoSignal)
     }
 
     /** Stops tracking [client]'s turn; anything that arrives for it later is ignored. */

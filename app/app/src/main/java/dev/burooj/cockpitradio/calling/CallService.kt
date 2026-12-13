@@ -20,6 +20,7 @@ import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.security.DeviceKeyVault
+import dev.burooj.cockpitradio.settings.RadioSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,12 +53,43 @@ class CallService : Service() {
                 goForeground(call?.state?.value?.botName ?: "your bot")
                 call?.end() ?: stopNow()
             }
+            ACTION_DEBUG_CUE, ACTION_DEBUG_SETTING -> {
+                goForeground(call?.state?.value?.botName ?: "your bot")
+                debug(intent, call)
+            }
             else -> {
                 goForeground(call?.state?.value?.botName ?: "your bot")
                 if (call == null) stopNow()
             }
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Debug builds only, for the cue proofs (T-219; this service is exported only in debug, behind
+     * the shell's DUMP permission):
+     *  - `-a ...DEBUG_CUE --es event heard_you|working|done|switching|needs_yes_or_no|switched_to_direct|no_signal
+     *    [--es to rose --es toname Rose]`: fire that event into the running call and play its cue;
+     *  - `-a ...DEBUG_SETTING [--ez cues false] [--es cue_voice af_bella]`: change the settings store.
+     */
+    private fun debug(intent: Intent, call: CallRuntime?) {
+        if (!BuildConfig.DEBUG) return if (call == null) stopNow() else Unit
+        when (intent.action) {
+            ACTION_DEBUG_CUE -> {
+                val to = intent.getStringExtra(EXTRA_TO) ?: "rose"
+                val toName = intent.getStringExtra(EXTRA_TO_NAME) ?: to.replaceFirstChar { it.uppercase() }
+                if (call == null) return stopNow()
+                // The event is "received" here: the cue's latency is measured from this moment.
+                call.fireDebugCue(intent.getStringExtra(EXTRA_EVENT) ?: "", CallBot(to, toName), System.nanoTime())
+            }
+            else -> {
+                val settings = RadioSettings.of(applicationContext)
+                if (intent.hasExtra(EXTRA_CUES)) settings.setCuesEnabled(intent.getBooleanExtra(EXTRA_CUES, true))
+                intent.getStringExtra(EXTRA_CUE_VOICE)?.let(settings::setCueVoice)
+                Log.i(TAG, "debug_setting cues=${settings.cuesEnabled.value} cue_voice='${settings.cueVoice.value}'")
+                if (call == null) stopNow()
+            }
+        }
     }
 
     /** Stopped from outside (by the system, or the app's process going down): end the call too. */
@@ -152,6 +184,13 @@ class CallService : Service() {
         const val ACTION_END = "dev.burooj.cockpitradio.action.END_CALL"
         const val EXTRA_BOT = "bot"
         const val EXTRA_NAME = "name"
+        const val ACTION_DEBUG_CUE = "dev.burooj.cockpitradio.action.DEBUG_CUE"
+        const val ACTION_DEBUG_SETTING = "dev.burooj.cockpitradio.action.DEBUG_SETTING"
+        const val EXTRA_EVENT = "event"
+        const val EXTRA_TO = "to"
+        const val EXTRA_TO_NAME = "toname"
+        const val EXTRA_CUES = "cues"
+        const val EXTRA_CUE_VOICE = "cue_voice"
         private const val CHANNEL = "calls"
         private const val NOTIFICATION_ID = 21
         private const val TAG = "RadioCallService"

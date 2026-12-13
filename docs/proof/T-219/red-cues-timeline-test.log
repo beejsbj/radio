@@ -1,0 +1,70 @@
+cockpit resources: queued as rj-20261213-123817-a952af (local-small); nothing has started
+cockpit resources: admitted locally as cockpit-job-rj-20261213-123817-a952af.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261213-123817-a952af
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:processResources NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+> Task :call:compileTestKotlin
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+
+> Task :call:test FAILED
+
+CuesTimelineTest > every cue has a scenario that plays it FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:88
+
+CuesTimelineTest > losing live mode switches to direct with a cue, and direct mode has nothing to switch from FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:177
+
+CuesTimelineTest > switching names the bot the call moves to FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:144
+
+CuesTimelineTest > working plays once when Otto starts a tool, and done follows when the reply is ready FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:109
+
+CuesTimelineTest > a second tool in the same turn does not repeat working FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:127
+
+CuesTimelineTest > the cues switch can change mid-call FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:249
+
+CuesTimelineTest > a turn the bot does not answer plays no signal, but not twice after the network already went FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:210
+
+CuesTimelineTest > an approval from Otto plays needs a yes or no, once, and a question or another bot's approval does not FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:171
+
+CuesTimelineTest > no signal plays when the network goes, once until it comes back FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:199
+
+CuesTimelineTest > heard you plays when the turn is sent, ahead of the reply FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:98
+
+27 tests completed, 10 failed
+
+[Incubating] Problems report is available at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t219/red-run/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':call:test'.
+> There were failing tests. See the report at: file:///mnt/server-ssd/BJsWorkspace/scratch/cockpit-radio-t219/red-run/app/call/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 54s
+4 actionable tasks: 4 executed
+cockpit resources: rj-20261213-123817-a952af: command-failed (exit 1): command exit 1
+exit=1

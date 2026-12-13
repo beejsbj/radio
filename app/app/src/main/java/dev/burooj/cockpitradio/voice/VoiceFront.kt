@@ -18,6 +18,7 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechConfig
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import dev.burooj.cockpitradio.cues.CuePlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,8 @@ import kotlin.concurrent.write
  * - Every [speak] ends in exactly one [Listener.onPlayback] with started = false.
  * - Losing audio focus, or a phone call starting, stops playback and reports
  *   [Listener.onInterrupted], so the runtime can shut the gate.
+ * - Hermes's cues play through [cues], on the same audio path, ahead of anything the speech engine
+ *   could say: they start from memory, need no models, and a reply waits for the one playing.
  * - Audio lives only in memory on its way through. Nothing is written anywhere.
  *
  * Threading: the public methods are called from the call runtime's one serial queue. The native
@@ -96,6 +99,9 @@ class VoiceFront(
     private var speakJob: Job? = null
     private val audio = context.getSystemService(AudioManager::class.java)
     @Volatile private var focus: AudioFocusRequest? = null
+
+    /** Hermes's cues (T-219). A cue asks for audio focus itself only while no reply holds it. */
+    val cues = CuePlayer(audio) { playingId.get() != null }
 
     private val modeListener = AudioManager.OnModeChangedListener { mode ->
         // A phone call ringing or answered. Not MODE_IN_COMMUNICATION: that can follow Radio's own
@@ -186,6 +192,8 @@ class VoiceFront(
     fun openGate(): Boolean {
         if (closing) return false
         if (gateOpen) return true
+        // A cue still playing would be heard by the microphone.
+        cues.stop()
         if (closeJob?.isActive == true) return false.also { listener.onProblem("Still hearing your last turn") }
         if (withPipeline { true } != true) return false.also { listener.onProblem("Speech isn't ready yet") }
         synchronized(segments) { segments.clear() }
@@ -320,6 +328,9 @@ class VoiceFront(
                 val ran = withPipeline { p ->
                     p.synthesizeStreaming(text, "en", voice) { chunk, _ ->
                         if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
+                        // A cue that is playing ("done") ends first; synthesis ran meanwhile.
+                        if (t == null) cues.awaitIdle(CUE_WAIT_MS)
+                        if (playingId.get() != utteranceId) return@synthesizeStreaming
                         val tr = t ?: newTrack(chunk.sampleRate).also {
                             t = it
                             track = it
@@ -387,6 +398,7 @@ class VoiceFront(
         if (closing) return
         closing = true
         gateOpen = false
+        cues.close()
         playingId.set(null)
         withPipeline { runCatching { it.cancelSynthesis() } }
         runCatching { track?.pause(); track?.flush() }
@@ -464,6 +476,7 @@ class VoiceFront(
         const val MIC_STOP_TIMEOUT_MS = 1_000L
         const val DRAIN_MARGIN_MS = 2_000L
         const val CLOSE_TIMEOUT_MS = 5_000L
+        const val CUE_WAIT_MS = 1_500L
 
         /** Where audio is freed after a call ends; it outlives the call's own scope. */
         val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)

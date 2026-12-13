@@ -1,0 +1,61 @@
+package dev.burooj.cockpitradio.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import dev.burooj.cockpitradio.cues.CueCatalog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * The app's settings store (T-219 starts it; T-214's Feel page grows it). Plain preferences on the
+ * phone, held as flows so the Feel page and a running call see the same value at once. One
+ * instance per process: use [of].
+ *
+ * @property cuesEnabled the cues switch: whether Hermes's short spoken cues play in a call.
+ * @property cueVoice the speech-engine voice id the cues are rendered in; empty is the engine's
+ *   default voice. This is the one place the cue voice is chosen, so T-212's pick for Hermes
+ *   becomes this value (see [DEFAULT_CUE_VOICE]).
+ */
+class RadioSettings private constructor(private val prefs: SharedPreferences) {
+    private val _cuesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CUES, true))
+    val cuesEnabled: StateFlow<Boolean> = _cuesEnabled.asStateFlow()
+
+    private val _cueVoice = MutableStateFlow(prefs.getString(KEY_CUE_VOICE, DEFAULT_CUE_VOICE) ?: DEFAULT_CUE_VOICE)
+    val cueVoice: StateFlow<String> = _cueVoice.asStateFlow()
+
+    fun setCuesEnabled(on: Boolean) {
+        prefs.edit().putBoolean(KEY_CUES, on).apply()
+        _cuesEnabled.value = on
+    }
+
+    fun setCueVoice(voice: String) {
+        prefs.edit().putString(KEY_CUE_VOICE, voice).apply()
+        _cueVoice.value = voice
+    }
+
+    /** The bots last seen on the backend's list, so their switching cues can be rendered without the network. */
+    fun knownBots(): List<CueCatalog.Named> =
+        prefs.getStringSet(KEY_BOTS, emptySet()).orEmpty()
+            .mapNotNull { entry -> entry.split('\u0000', limit = 2).takeIf { it.size == 2 }?.let { CueCatalog.Named(it[0], it[1]) } }
+            .sortedBy { it.id }
+
+    fun rememberBots(bots: List<CueCatalog.Named>) {
+        prefs.edit().putStringSet(KEY_BOTS, bots.map { "${it.id}\u0000${it.name}" }.toSet()).apply()
+    }
+
+    companion object {
+        /** The engine's own default voice, until T-212 picks Hermes's. */
+        const val DEFAULT_CUE_VOICE = ""
+        private const val PREFS = "radio_settings"
+        private const val KEY_CUES = "cues_enabled"
+        private const val KEY_CUE_VOICE = "cue_voice"
+        private const val KEY_BOTS = "known_bots"
+
+        @Volatile private var instance: RadioSettings? = null
+
+        fun of(context: Context): RadioSettings = instance ?: synchronized(this) {
+            instance ?: RadioSettings(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)).also { instance = it }
+        }
+    }
+}

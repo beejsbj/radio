@@ -12,10 +12,15 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
+import dev.burooj.cockpitradio.cues.CueCatalog
+import dev.burooj.cockpitradio.cues.CueLibrary
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.VoiceFront
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -28,6 +33,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -70,11 +77,13 @@ sealed interface CallPhase {
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallRuntime(
-    context: Context,
+    private val context: Context,
     private val backend: Backend,
     private val bot: CallBot,
     private val onEnded: () -> Unit,
 ) {
+    private val settings = RadioSettings.of(context)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val startedAt = SystemClock.elapsedRealtime()
@@ -92,6 +101,9 @@ class CallRuntime(
     private var preparing: CallPhase = CallPhase.Preparing(0)
     private var downloadConsent: CompletableDeferred<Boolean>? = null
 
+    /** [System.nanoTime] when the event being handled was received: where a cue's latency starts. */
+    private var eventNs = 0L
+
     private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
         override fun onModelsProgress(percent: Int) = serially { preparing = CallPhase.Preparing(percent) }
 
@@ -104,7 +116,11 @@ class CallRuntime(
             return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
         }
 
-        override fun onReady() = serially { voiceReady = true }
+        override fun onReady() {
+            serially { voiceReady = true }
+            // The models are here now: render any cue that was waiting for them.
+            scope.launch { prepareCues(settings.cueVoice.value) }
+        }
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) =
             post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript) }
         override fun onEndOfTurn() = post { CallEvent.EndOfTurn(now()) }
@@ -125,8 +141,10 @@ class CallRuntime(
     })
 
     fun start() {
-        post { CallEvent.CallStarted(now(), bot, CallMode.Direct) }
+        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, CallSettings(cues = settings.cuesEnabled.value), roster = cueBots().map { CallBot(it.id, it.name) }) }
         scope.launch { voice.prepare() }
+        scope.launch { settings.cueVoice.collectLatest { prepareCues(it) } }
+        scope.launch { settings.cuesEnabled.drop(1).collect { on -> post { CallEvent.SettingsChanged(now(), CallSettings(cues = on)) } } }
         scope.launch { followBot() }
         scope.launch {
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
@@ -145,6 +163,52 @@ class CallRuntime(
 
     fun end() = post { CallEvent.EndRequested(now()) }
 
+    /** The bots whose switching cues to have: those last seen on the backend's list, and this call's own. */
+    private fun cueBots(): List<CueCatalog.Named> =
+        (settings.knownBots() + CueCatalog.Named(bot.id, bot.name)).distinctBy { it.id }
+
+    /**
+     * Have the cues for [voice] in memory: those already rendered at once, then whatever was
+     * missing once rendered. Off the audio path; a cue not ready when it falls due is skipped.
+     */
+    private suspend fun prepareCues(cueVoice: String) {
+        val bots = cueBots()
+        voice.cues.setClips(CueLibrary.load(context, cueVoice, bots))
+        try {
+            if (CueLibrary.ensureRendered(context, cueVoice, bots).isNotEmpty()) {
+                voice.cues.setClips(CueLibrary.load(context, cueVoice, bots))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "rendering the cues failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Debug builds only (see [DebugCueEvents]): fire [name]'s event into a fresh engine and play the
+     * cue it gives, through this call's audio. [receivedNs] is when the intent arrived.
+     */
+    fun fireDebugCue(name: String, to: CallBot, receivedNs: Long) {
+        scope.launch(serial) {
+            val script = DebugCueEvents.script(name, bot, to, CallSettings(cues = settings.cuesEnabled.value))
+            if (script == null) {
+                Log.w(TAG, "debug_cue event=$name result=unknown_event")
+                return@launch
+            }
+            val engine = CallEngine("dbg")
+            script.before.forEach { engine.handle(it) }
+            val cues = engine.handle(script.event).filterIsInstance<CallAction.PlayCue>()
+            Log.i(TAG, "debug_cue event=$name received_ns=$receivedNs cues=${cues.map { it.cue }}")
+            for (cue in cues) playCue(cue, receivedNs)
+        }
+    }
+
+    private fun playCue(action: CallAction.PlayCue, receivedNs: Long) {
+        val key = CueCatalog.key(action.cue, action.bot?.id)
+        voice.cues.play(key, key, receivedNs)
+    }
+
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
     private fun serially(block: () -> Unit) {
         scope.launch(serial) {
@@ -154,8 +218,15 @@ class CallRuntime(
     }
 
     /** Feed the engine the event [make] returns (none for null), on the serial queue. */
-    private fun post(make: () -> CallEvent?) = serially {
-        val event = make()
+    private fun post(make: () -> CallEvent?) {
+        val receivedNs = System.nanoTime()
+        serially {
+            eventNs = receivedNs
+            handle(make())
+        }
+    }
+
+    private fun handle(event: CallEvent?) {
         if (event != null) for (action in engine.handle(event)) perform(action)
     }
 
@@ -180,6 +251,7 @@ class CallRuntime(
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
             CallAction.StopPlayback -> voice.stopPlayback()
+            is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
             is CallAction.EndCall -> finish()
