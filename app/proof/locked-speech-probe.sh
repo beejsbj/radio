@@ -42,7 +42,7 @@ set -uo pipefail
 apk=${1:?usage: locked-speech-probe.sh APK|- PLAN OUT_DIR}
 plan=${2:?plan file}
 out=${3:?output dir}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 probe=$package/.calling.CallProbeService
