@@ -319,7 +319,6 @@ internal fun Messages(
     modifier: Modifier,
     working: Boolean = false,
     speakerOf: (ChatMessage) -> Bot? = { null },
-    listTag: String = "messages",
 ) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
@@ -412,7 +411,7 @@ internal fun Messages(
     val haptics = LocalHapticFeedback.current
     Box(modifier) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().testTag(listTag),
+            modifier = Modifier.fillMaxSize().testTag("messages"),
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         ) {
@@ -608,9 +607,14 @@ private fun Item(
     }
 }
 
-/** Who is talking, above a reply: the bot's 24 dp face beside its name, one stop for TalkBack (the name). */
+/**
+ * Who is talking, above a reply: the bot's 24 dp face beside its name, one stop for TalkBack (the name). The name is in
+ * the bot's own accent, the colour its face uses, toned until it reads on the page (BotTheme's rule).
+ */
 @Composable
 private fun Speaker(messageId: String, speaker: Bot) {
+    val scheme = MaterialTheme.colorScheme
+    val accent = remember(scheme, speaker.id, speaker.color) { scheme.withAccent(botColor(speaker)).primary }
     Row(
         Modifier.padding(bottom = 4.dp).semantics(mergeDescendants = true) {}.testTag("speaker-$messageId"),
         verticalAlignment = Alignment.CenterVertically,
@@ -620,7 +624,7 @@ private fun Speaker(messageId: String, speaker: Bot) {
             speaker.name,
             Modifier.padding(start = 8.dp),
             style = MaterialTheme.typography.labelLarge,
-            color = otherBotLabelColor(MaterialTheme.colorScheme),
+            color = accent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -677,8 +681,8 @@ private fun Modifier.maxWidthFraction(fraction: Float) = layout { measurable, co
 
 /**
  * A bot's reply: its Markdown as plain full-width text, no card, as T3 Code draws an answer. [speaker] (Bot Chat,
- * T-290) is another bot than the one whose chat this is: its face and name sit above the reply, so it is plain who
- * is talking. A conversation's own bot has none.
+ * T-290) is the bot that wrote it, at a change of speaker: its face and name sit above the reply, so it is plain who
+ * is talking. A conversation's own replies have none.
  */
 @Composable
 internal fun BotReply(message: ChatMessage, speaker: Bot? = null) {

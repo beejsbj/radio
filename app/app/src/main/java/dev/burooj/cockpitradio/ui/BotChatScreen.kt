@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,9 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -143,8 +139,8 @@ fun BotChatContent(
                     state.loading && state.lines.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     // Keyed on the bot, as a conversation's list is: its scroll position and following flag are one chat's.
                     else -> key(bot.id) {
-                        // Retry is Bot Chat's only way back for a refused send; Edit and Discard wait for a model that can
-                        // take a send back (T-290: the buttons are hidden, not dead).
+                        // shortcut: Edit and Discard are hidden for a Bot Chat send (onDiscard = null in Messages), because
+                        // BotChatModel can't take a send back; Retry stays. Show them once the model can discard.
                         MessageActionsHost(
                             feed.messages, working = state.working, onRetry = onRetry,
                             onEdit = {}, onDiscard = {}, onResend = { _, _ -> }, voice = VoiceMessages.None,
@@ -181,12 +177,15 @@ internal class BotChatFeed(val messages: List<ChatMessage>, val speakers: Map<St
 /**
  * A Bot Chat's lines as the conversation's messages. Burooj's keep their delivery (on its way, refused with the
  * backend's words); one passed on to a busy session is followed by a notice that says so, since Radio can't confirm it
- * arrived. A Hermes Agent notice stays a notice, naming who sent it. A reply from a bot other than [bot] is paired
- * with that bot (from [bots], else made from its name) for its face.
+ * arrived. A Hermes Agent notice stays a notice, naming who sent it. Every change of speaker is headed (T-290 round 2):
+ * a bot's reply is paired with that bot, [bot] itself included, so it is never read as the words of the bot above it
+ * (the face and name come from [bots], else are made from the sender's name). Consecutive lines from one bot share the
+ * header; Burooj's lines carry none, and a line of his or a notice between two of one bot's brings its header back.
  */
 internal fun botChatFeed(bot: Bot, lines: List<BotChatLine>, bots: List<Bot>): BotChatFeed {
     val speakers = mutableMapOf<String, Bot>()
     val messages = buildList {
+        var above: Sender? = null // who wrote the line just above this one
         for (line in lines) {
             when (line.sender.kind) {
                 Sender.Kind.BUROOJ -> {
@@ -207,20 +206,15 @@ internal fun botChatFeed(bot: Bot, lines: List<BotChatLine>, bots: List<Bot>): B
                 Sender.Kind.NOTICE -> add(ChatMessage(line.id, Author.Notice, "${line.sender.name}: ${line.text}", at = line.createdAt))
                 Sender.Kind.BOT -> {
                     add(ChatMessage(line.id, Author.Bot, line.text, at = line.createdAt))
-                    if (line.sender.botId != bot.id) {
-                        speakers[line.id] = bots.firstOrNull { it.id == line.sender.botId }
+                    val sameAsAbove = above?.kind == Sender.Kind.BOT && above.botId == line.sender.botId && above.name == line.sender.name
+                    if (!sameAsAbove) {
+                        speakers[line.id] = if (line.sender.botId == bot.id) bot else bots.firstOrNull { it.id == line.sender.botId }
                             ?: Bot(line.sender.botId ?: line.sender.name, line.sender.name, null, null, null, false)
                     }
                 }
             }
+            above = line.sender
         }
     }
     return BotChatFeed(messages, speakers)
 }
-
-/**
- * The other bot's name above its message: the theme's tertiary, which reads on the dark background but is too
- * light on the light one (2.8:1), so there it is taken halfway to onTertiaryContainer (above 4.5:1).
- */
-internal fun otherBotLabelColor(colors: ColorScheme): Color =
-    if (colors.background.luminance() > 0.5f) lerp(colors.tertiary, colors.onTertiaryContainer, 0.5f) else colors.tertiary
