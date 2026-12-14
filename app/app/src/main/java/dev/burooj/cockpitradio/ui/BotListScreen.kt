@@ -362,7 +362,7 @@ private fun lastLineText(bot: Bot, summary: BotSummary) = buildAnnotatedString {
 private fun rowDescription(bot: Bot, summary: BotSummary, presence: BotPresence): String = buildString {
     append(bot.name)
     // "Needs you" already says the bot is waiting.
-    if (presence != BotPresence.Waiting) append(", ${presence.label.lowercase().removeSuffix("…")}")
+    if (presence != BotPresence.Waiting) append(", ${presence.spoken.lowercase().removeSuffix("…")}")
     if (summary.needsYou) append(", needs you")
     if (summary.unread > 0) append(", ${summary.unread} unread")
 }

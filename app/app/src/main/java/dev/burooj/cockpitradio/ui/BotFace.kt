@@ -118,7 +118,7 @@ fun BotFace(
                 // In a row that says who and how, the face adds nothing for TalkBack; on its own it says both.
                 if (decorative) Modifier.semantics { set(FacePresenceKey, shown) } else Modifier.semantics {
                     contentDescription = bot.name
-                    stateDescription = shown.label
+                    stateDescription = shown.spoken
                     set(FacePresenceKey, shown)
                 },
             ),
