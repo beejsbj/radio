@@ -243,19 +243,20 @@ private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, shape: Rou
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        bot.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (unread || summary.needsYou) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (bot.isDefault) {
-                        Spacer(Modifier.width(8.dp))
-                        Tag("Default", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            bot.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (unread || summary.needsYou) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (bot.isDefault) {
+                            Spacer(Modifier.width(8.dp))
+                            Tag("Default", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
                     timeLabel(summary.lastAt, now)?.let { time ->
                         Text(
                             time,

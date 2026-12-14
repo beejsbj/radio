@@ -92,7 +92,7 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
     }
     val base = botColor(bot)
     val fill by animateColorAsState(
-        if (shown == BotPresence.Offline) lerp(base, MaterialTheme.colorScheme.outline.copy(alpha = 1f), 0.7f) else base,
+        if (shown == BotPresence.Offline) lerp(base, OfflineGrey, 0.72f) else base,
         animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(),
         label = "face colour",
     )
@@ -157,6 +157,9 @@ private class FacePaths {
         path.close()
     }
 }
+
+/** What an offline face drains toward: a mid grey that reads on both palettes. */
+private val OfflineGrey = Color(0xFF8E8A9E)
 
 /** The silhouettes bots are given, chosen to read as friendly at 24 to 56 dp. */
 private val BOT_SHAPES = listOf("ball", "cloud", "squircle", "clover", "flower", "drop", "blob", "pebble", "hex", "dome", "spark", "gem")
