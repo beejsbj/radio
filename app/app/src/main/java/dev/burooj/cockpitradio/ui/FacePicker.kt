@@ -106,7 +106,7 @@ private fun FaceOption(bot: Bot, shape: FaceShape, selected: Boolean, onPick: (S
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        BotFace(bot, size = 48, shape = shape.name)
+        BotFace(bot, size = 48, shape = shape.name, decorative = true)
         Text(
             shape.label,
             style = MaterialTheme.typography.labelMedium,
