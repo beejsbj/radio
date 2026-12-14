@@ -62,7 +62,7 @@ fun FacePickerSheet(bot: Bot, onDismiss: () -> Unit) {
 @Composable
 fun FacePicker(bot: Bot, selected: String, chosen: Boolean, onPick: (String) -> Unit, onReset: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-        Text("Face for ${bot.name}", style = MaterialTheme.typography.titleLarge)
+        Text("Face for ${bot.name}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(
             "Long-press ${bot.name}'s face to change it again.",
             style = MaterialTheme.typography.bodyMedium,
