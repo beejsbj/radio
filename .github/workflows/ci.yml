@@ -1,0 +1,196 @@
+# CI for pull requests and main (T-274). No secrets: nothing here reads one, and the debug signing
+# key never comes to CI. The app job signs with a throwaway key made in the job, so a CI APK can't
+# install over the Radio on the phone (that needs bjslab's key, docs/dev.md "One debug key").
+#
+# Actions are pinned to full commit SHAs (tag in the comment); bump them together.
+#
+# Minutes: runs on pull requests and on pushes to main only, one run per ref at a time (a new push to a pull
+# request cancels its older run; runs on main always finish, because only main saves the Gradle cache), no APKs uploaded, test reports kept 3 days and only when something failed. The runner image
+# already has the Android SDK the build needs (platform 37.1, build-tools 36), so only Gradle's caches and
+# Robolectric's jars are cached.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plugin:
+    name: Plugin tests (Hermes-free half)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Hermes Agent's venv on bjslab is Python 3.11; match it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: plugin/test.sh
+      # plugin/test.sh installs pytest, aiohttp and pyyaml when they are missing, but not cryptography,
+      # which bjslab's system Python happens to carry. Pinned to Hermes Agent's venv (50.0.1, 2026-12-14).
+      # shortcut: belongs in plugin/test.sh's own install line; move it there and drop this step.
+      - name: Install cryptography
+        run: uv pip install --system cryptography==50.0.1
+      # The tests marked requires_hermes (adapter, attachments, private data, voice guard) need Hermes
+      # Agent importable, which only bjslab has: they skip here and still run there through
+      # `cockpit resources run --profile local-small -- plugin/test.sh`. HERMES_AGENT_DIR points
+      # nowhere so a runner can never pick one up by accident.
+      - name: plugin/test.sh
+        env:
+          HERMES_AGENT_DIR: /nonexistent
+        run: plugin/test.sh -rfEs
+      - name: Say what was skipped
+        if: always()
+        run: |
+          echo "Hermes Agent-backed plugin tests are skipped in CI; they run on bjslab only." >> "$GITHUB_STEP_SUMMARY"
+
+  repo:
+    name: Secret scan and repo guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full history: the scan reads the pushed commits, and app/test-git-version.sh makes its own repositories.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # gitleaks (MIT) as the bare release binary, checked against its published SHA-256; the gitleaks-action
+      # wrapper is not used, since it wants a licence key for organisations. Only the commits this pull request
+      # or push adds are scanned: the whole history was scanned once at the T-274 cut-over. Values are redacted.
+      - name: Secret scan (gitleaks) of the new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          version=8.30.1
+          sha256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          tarball="gitleaks_${version}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${tarball}"
+          echo "$sha256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          if [ "$EVENT" = pull_request ]; then range="$PR_BASE..$PR_HEAD"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then range="$PUSH_BEFORE..$PUSH_AFTER"
+          else echo "A new branch: no earlier commit to scan from; the cut-over scanned the history." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "Scanning $(git rev-list --count "$range") commit(s): $range"
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact=100 --verbose --log-opts="$range" .
+      # The tests of the guard that keeps a signing key out of git (T-233), and of the versionCode count (T-235).
+      - name: app/test-check-tracked-keys.sh
+        run: app/test-check-tracked-keys.sh
+      - name: app/test-git-version.sh
+        run: app/test-git-version.sh
+
+  app:
+    name: App unit tests and debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Full history: app/git-version.sh numbers the build by its commits on main and refuses a
+      # shallow clone, and it needs origin/main to find where a branch left main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # docs/dev.md: JDK 17. Robolectric runs the Compose tests at API 34, which works on 17.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      # basic = the MIT-licensed cache provider (actions/cache underneath), not the default
+      # "enhanced" one, which is a proprietary component under Gradle's own terms of use.
+      # Only main saves the cache; pull requests restore it read-only.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # Robolectric fetches its android-all jars from Maven Central into ~/.m2 on first use, outside
+      # Gradle's cache. Nothing else the tests use is downloaded: speech models are fetched on the
+      # phone at the first call (app/speech/UPSTREAM.md), and the keyword bundle is built by hand
+      # (app/models/kws/build-bundle.sh). soniqo's AAR comes through Gradle, so the Gradle cache holds it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+      # A key made for this job only, outside the checkout, so app/check-tracked-keys.sh never sees
+      # it and nothing can commit it. It has the debug key's alias and passwords, which the build
+      # expects (app/app/build.gradle.kts), and lives one day.
+      - name: Make a throwaway debug signing key
+        run: |
+          key="$RUNNER_TEMP/ci-throwaway-debug.keystore"
+          keytool -genkeypair -noprompt -keystore "$key" -storetype pkcs12 \
+            -alias androiddebugkey -storepass android -keypass android \
+            -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Cockpit Radio CI throwaway"
+          echo "RADIO_DEBUG_KEYSTORE=$key" >> "$GITHUB_ENV"
+      # No ~/.cockpit-radio/local.properties here, so app/app/build.gradle.kts builds against its placeholder
+      # backend, cockpit-backend.invalid, and warns (T-274): right for tests and for an APK nobody installs,
+      # and plugin/publish-app.sh refuses such an APK.
+      # app/build.sh keeps the project's own JVM settings (sized for bjslab's 2 GiB job slot), so CI
+      # builds the way bjslab does. shortcut: one Gradle worker is slow on a 4-core runner; pass a
+      # bigger heap and more workers here if CI time starts to matter.
+      - name: Unit tests and assembleDebug
+        run: app/build.sh --continue :app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug
+      # How many tests each module ran, in the log and the run summary, so a green run shows it tested something.
+      - name: Count the tests
+        if: success() || failure()
+        run: |
+          python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, glob, xml.etree.ElementTree as ET
+          counts = collections.defaultdict(lambda: [0, 0, 0])
+          for path in glob.glob("app/*/build/test-results/*/*.xml"):
+              suite = ET.parse(path).getroot()
+              row = counts[":" + path.split("/")[1]]
+              row[0] += int(suite.get("tests", 0))
+              row[1] += int(suite.get("skipped", 0))
+              row[2] += int(suite.get("failures", 0)) + int(suite.get("errors", 0))
+          print("| module | tests | skipped | failed |")
+          print("|---|---|---|---|")
+          for module in sorted(counts):
+              print("| %s | %d | %d | %d |" % (module, *counts[module]))
+          if not counts:
+              print("| (no test reports) | 0 | 0 | 0 |")
+          PY
+      # Each failing test's name and assertion, in the log and the run summary, so nobody has to download anything.
+      - name: Say which tests failed
+        if: failure()
+        run: |
+          python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import glob, re, xml.etree.ElementTree as ET
+          failed = 0
+          for path in sorted(glob.glob("app/*/build/test-results/*/*.xml")):
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  for problem in list(case.findall("failure")) + list(case.findall("error")):
+                      failed += 1
+                      text = (problem.text or problem.get("message") or "").strip().splitlines()
+                      body = "\n".join(text[:25])
+                      # A fence longer than any run of backticks in the message, so a message can't close it early.
+                      fence = "`" * max(3, 1 + max((len(run) for run in re.findall("`+", body)), default=0))
+                      print(f"### FAILED {case.get('classname')}.{case.get('name')}")
+                      print(fence)
+                      print(body)
+                      print(fence)
+          print(f"{failed} failing test(s)" if failed else "No failing test in the JUnit reports: the failure is in compilation or another task; see the step above.")
+          PY
+      - name: Keep test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: app/*/build/reports/tests/
+          retention-days: 3
