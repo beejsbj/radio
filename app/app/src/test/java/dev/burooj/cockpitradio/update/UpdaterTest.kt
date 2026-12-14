@@ -111,13 +111,14 @@ class UpdaterTest {
         source: FakeSource = FakeSource(null, apkBytes),
         installer: FakeInstaller = FakeInstaller(),
         callActive: Flow<Boolean> = flowOf(false),
+        hint: OneTimeHint = OneTimeHint.Never,
     ): Rig {
         val cache = tmp.newFolder()
         val pending = MemoryPending()
         val dispatcher = StandardTestDispatcher(testScheduler)
         val updater = Updater(
             source, installer, { installedCode }, { "0.1.$installedCode+0000000" }, cache,
-            scope = this, pending = pending, io = dispatcher, callActive = callActive,
+            scope = this, pending = pending, io = dispatcher, callActive = callActive, playProtectHint = hint,
         )
         return Rig(source, installer, pending, updater, cache)
     }
@@ -190,7 +191,7 @@ class UpdaterTest {
         assertTrue("Android's installer was never reached", r.installer.installed.isEmpty())
         assertTrue("the bad download is deleted", r.leftovers().isEmpty())
         assertNull("nothing is remembered as installing", r.pending.held)
-        assertEquals("the build is kept, so Try again is one tap", build(12), failed.build)
+        assertEquals("the build's details are kept (the download is deleted and redone), so Try again is one tap", build(12), failed.build)
     }
 
     @Test fun `an apk of the wrong size is refused and never installed`() = runTest {
@@ -581,5 +582,47 @@ class UpdaterTest {
         advanceUntilIdle()
 
         assertEquals(UpdateState.Idle, updater.state.value)
+    }
+
+    // T-272: Play Protect's "App scan recommended" replaced Android's install prompt; "Don't install app" aborts the
+    // session. The banner said Android hadn't answered, which was wrong: the install was declined, not unanswered.
+    @Test fun `an install that was aborted says it was cancelled, not that Android didn't answer, and Try again is one tap`() = runTest {
+        val aborted = installFailure(android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions")
+        val r = rig(source = FakeSource(build(12), apkBytes), installer = FakeInstaller(refusal = aborted))
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+
+        val failed = r.updater.state.value as UpdateState.Failed
+        assertEquals("Install cancelled. Tap Try again to install it.", failed.failure.message)
+        assertFalse("not a timeout", failed.failure is UpdateFailure.TimedOut)
+        assertEquals("the build's details are kept (the download is deleted and redone), so Try again is one tap", build(12), failed.build)
+    }
+
+    // T-272: the Play Protect step is explained once, on the first install, not on every update.
+    @Test fun `the first install says Android may ask to scan the app, and later installs don't`() = runTest {
+        val installer = FakeInstaller().apply { waitsForConfirmation = true }
+        val r = rig(source = FakeSource(build(12), apkBytes), installer = installer, hint = FirstTimeOnly())
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Installing(build(12), needsConfirmation = true, playProtectHint = true), r.updater.state.value)
+
+        r.updater.cancel()
+        advanceUntilIdle()
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Installing(build(12), needsConfirmation = true, playProtectHint = false), r.updater.state.value)
+        r.updater.cancel() // the fake install waits for Android for ever; end it so the test can finish
+        advanceUntilIdle()
+    }
+
+    private class FirstTimeOnly : OneTimeHint {
+        private var shown = false
+        override fun take() = !shown.also { shown = true }
     }
 }
