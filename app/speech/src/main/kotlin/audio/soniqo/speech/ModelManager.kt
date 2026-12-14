@@ -77,6 +77,13 @@ object ModelManager {
     // reach an installed SDK unannounced.
     private const val SORTFORMER_REVISION = "a7176b247fb7df5588414c20632f584d4f8562c8"
     private const val REDIMNET_REVISION = "e911e3f063899805f3d94ee5d1db53fff8e9f3e8"
+    // Cockpit Radio change (UPSTREAM.md, T-216): the own-voice gate's model is checked like
+    // Supertonic's. The graph's hash is Hugging Face's LFS hash at REDIMNET_REVISION; the licence's
+    // was computed from the file at that commit.
+    internal val REDIMNET_SHA256 = mapOf(
+        "ReDimNet2B6.onnx" to "d960e9f713eaba712f44498e82221b6fc12fcd7eaacd367c9eac45d3a6ce59ec",
+        "LICENSE" to "3d5a4bf9936a7d09dd770588c0d7cb116fc16916a0310d71fb1fff5d64562101",
+    )
 
     // Bump when models on HuggingFace are updated to trigger cache invalidation.
     // v6: default STT switched to Parakeet-EOU-120M-ONNX-INT8, the low-memory
@@ -252,7 +259,7 @@ object ModelManager {
     @VisibleForTesting
     internal fun speakerEmbeddingModels(): List<ModelFile> =
         listOf("ReDimNet2B6.onnx", "LICENSE").map {
-            ModelFile("ReDimNet2-B6-ONNX-FP32", it, REDIMNET_REVISION)
+            ModelFile("ReDimNet2-B6-ONNX-FP32", it, REDIMNET_REVISION, sha256 = REDIMNET_SHA256.getValue(it))
         }
 
     /** Optional end-of-turn classifier. Android always uses the dynamic-int8

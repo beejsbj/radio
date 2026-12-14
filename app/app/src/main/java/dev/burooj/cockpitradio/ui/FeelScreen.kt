@@ -57,6 +57,8 @@ fun FeelScreen(
     onChange: ((FeelSettings) -> FeelSettings) -> Unit,
     onBack: () -> Unit,
     sections: List<FeelSection> = FeelPage.sections,
+    /** The "Your voice" section (T-216), drawn first; tests leave it out. */
+    voice: (@Composable () -> Unit)? = null,
 ) {
     Scaffold(topBar = {
         // Matches the app shell (T-269 wave 2): Material 3 Expressive's flexible bar, the back arrow.
@@ -78,6 +80,12 @@ fun FeelScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
+            }
+            voice?.let {
+                Text("Your voice", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                it()
+                HorizontalDivider()
             }
             for (section in sections) {
                 Text(section.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,

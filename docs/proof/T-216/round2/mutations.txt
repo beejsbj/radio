@@ -1,0 +1,7 @@
+# Mutation: VoiceFront.load assigned the printer outside withContext again (round 1's code: 'prints = withContext(IO) { loadVoicePrinter() }'). Reverted after this run. Only the printer test fails, on the leak.
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.* --continue
+VoiceFrontLoadTest > ending the call while the voice printer loads closes the printer FAILED
+    java.lang.AssertionError at VoiceFrontLoadTest.kt:182
+143 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 31s
