@@ -152,3 +152,10 @@ The orchestrator's decision (the review budget is spent, and every open finding 
 - Red first: [red-round-6-default-off.log](red-round-6-default-off.log): `CuesSwitchTest > a fresh install has cues off and no cue plays in a call` (`expected:<false> but was:<true>`) and `RadioSettingsTest > cues are off ...`. Green after the flip: [green-default-off.log](green-default-off.log).
 - The branch was ported onto the rewritten history (beejsbj/radio) and `origin/main` merged (no rebase): see the merge commit message.
 - Phone proofs are `not run` (the device runner does them). The proof script turns the switch on itself, so a cue-latency run is unaffected by the default.
+
+### Opus on 1c2e20f3 (two blockers and a text fix)
+
+- **B1, the "hold on" reset.** `HandsFreeTurns` clears the hold when a stretch is known to be his speech (`segment`), not when it starts (`speechStarted`, main's). With no cue sounding that is the one difference from main; it makes a late hold end at the normal pause. Accepted openly as a T-213 change. Red at main's code, green here: [red-round-7-hold-on.log](red-round-7-hold-on.log) (`expected:<8861> but was:<35861>`). Named in `docs/dev.md`'s hands-free section.
+- **B2, a stored `cues_enabled=true`.** `RadioSettings` removes the stored value once (`cues_default_off_1`, like the voice reset); a switch-on after that is kept. Red first: [red-round-7-cues-reset.log](red-round-7-cues-reset.log). `cue-latency-proof.sh` now reads the value after the app's reset and puts it back at the end (checked with `bash -n` only: **not run**, no phone).
+- **Switch text.** "Short spoken cues during calls (experimental; may talk over you on speaker)." "Working", "done" and "needs a yes or no" cannot play in a real call yet; not wired here.
+

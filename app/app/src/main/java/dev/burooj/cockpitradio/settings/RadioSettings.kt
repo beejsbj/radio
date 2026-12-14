@@ -26,6 +26,11 @@ class RadioSettings internal constructor(private val prefs: SharedPreferences) {
         if (!prefs.getBoolean(KEY_VOICE_RESET, false)) {
             prefs.edit().remove(KEY_CUE_VOICE).putBoolean(KEY_VOICE_RESET, true).apply()
         }
+        // One-time reset: cues became opt-in (off by default). A phone that stored the switch as on before
+        // that (the cue-latency proof leaves it on) gets it off once; a switch-on after this is kept.
+        if (!prefs.getBoolean(KEY_CUES_RESET, false)) {
+            prefs.edit().remove(KEY_CUES).putBoolean(KEY_CUES_RESET, true).apply()
+        }
     }
 
     private val _cuesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CUES, false))
@@ -68,6 +73,7 @@ class RadioSettings internal constructor(private val prefs: SharedPreferences) {
         private const val KEY_CUES = "cues_enabled"
         private const val KEY_CUE_VOICE = "cue_voice"
         private const val KEY_VOICE_RESET = "cue_voice_reset_1"
+        private const val KEY_CUES_RESET = "cues_default_off_1"
         private const val KEY_BOTS = "known_bots"
 
         @Volatile private var instance: RadioSettings? = null

@@ -199,8 +199,7 @@ fun CuesSwitch(settings: RadioSettings) {
         Column(Modifier.weight(1f)) {
             Text("Spoken cues", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Experimental: short spoken cues (heard you, working, done, switching to a bot, needs a yes or no, no signal). " +
-                    "They may talk over you on speaker.",
+                "Short spoken cues during calls (experimental; may talk over you on speaker).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -1,0 +1,4 @@
+# red at main's code (origin/main a00c8842, with only this test added): :call:test --tests HandsFreeTurnsTimelineTest
+HandsFreeTurnsTimelineTest > a late hold on after Burooj has carried on ends at the normal pause, not after the hold's limit FAILED
+    java.lang.AssertionError: expected:<8861> but was:<35861>
+# 35861 = the last stretch's end (5861) + holdOnMaxMs (30 s). At this PR's code the turn goes at 8861 (5861 + the turn model's 3 s limit).

@@ -57,6 +57,14 @@ wait_rendered() { # SECONDS
   return 1
 }
 
+step "the cues switch as the phone has it (read after the app's own one-time reset, to put back at the end)"
+setting --es cue_voice default
+sleep 3
+cues_before=$("${adb[@]}" shell run-as $package grep -o "'name=\"cues_enabled\" value=\"[a-z]*\"'" shared_prefs/radio_settings.xml 2>/dev/null \
+  | sed 's/.*value="\([a-z]*\)".*/\1/' | tail -1)
+cues_before=${cues_before:-false}
+echo "cues_enabled before: $cues_before"
+
 step "settings: default voice, cues on, the bots to have switching cues for"
 setting --es cue_voice default --ez cues true --es bots otto:Otto,rose:Rose
 sleep 2
@@ -120,6 +128,10 @@ for f in $("${adb[@]}" shell run-as $package ls files/cues | tr -d '\r'); do
   "${adb[@]}" exec-out run-as $package cat "files/cues/$f" > "$out/cues/$f"
 done
 ls -l "$out/cues"
+
+step "put the cues switch back as it was ($cues_before)"
+setting --ez cues "$cues_before"
+sleep 2
 
 step "end the call"
 svc END_CALL

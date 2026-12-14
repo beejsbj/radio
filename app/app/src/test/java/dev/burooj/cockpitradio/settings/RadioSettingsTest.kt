@@ -55,4 +55,19 @@ class RadioSettingsTest {
         val second = RadioSettings.create(prefs)
         assertEquals("a voice chosen after the reset stays", "af_heart", second.cueVoice.value)
     }
+
+    // A phone that stored the switch as on before cues became opt-in (the cue-latency proof sets it on)
+    // gets it off, once: cues are experimental, and nobody who didn't choose them should hear them.
+    @Test
+    fun `a stored cues on is reset to off once, and a switch-on after that is kept`() {
+        val prefs = context.getSharedPreferences("radio_settings_cues_reset", Context.MODE_PRIVATE)
+        prefs.edit().clear().putBoolean("cues_enabled", true).commit()
+
+        val first = RadioSettings.create(prefs)
+        assertEquals("the stored on is gone", false, first.cuesEnabled.value)
+
+        first.setCuesEnabled(true)
+        val second = RadioSettings.create(prefs)
+        assertEquals("his own choice after the reset stays", true, second.cuesEnabled.value)
+    }
 }
