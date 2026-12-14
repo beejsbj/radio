@@ -41,8 +41,8 @@ class ChatLookTest {
 
     @Test fun `only messages that arrive while the list is open fade in, never history`() {
         val state = ArrivalState()
-        // The store's first showing may be empty; what it shows first is history.
-        assertEquals(emptySet<String>(), state.update(emptyList()))
+        // Before the stored copy is read the list is empty, and that isn't the opening; what it shows first is history.
+        assertEquals(emptySet<String>(), state.update(emptyList(), loaded = false))
         assertEquals(emptySet<String>(), state.update(listOf(msg("h1"), msg("h2"))))
         // A reply arrives at the end: it fades in.
         assertEquals(setOf("r1"), state.update(listOf(msg("h1"), msg("h2"), msg("r1"))))
