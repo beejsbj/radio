@@ -1,0 +1,40 @@
+Red run: the new tests against commit 5209a3c (the composer moved, nothing else changed), with stubs that only
+give the new names the tests call (composerAction always Mic, turnRetry always null, onEdit/onResend unused).
+Mac lane, :app:testDebugUnitTest. 19 tests, 15 failed.
+
+dev.burooj.cockpitradio.ui.ComposerActionsTest - tests 16 failures 13
+   pass while the bot works again the failed turn shows no Retry
+   pass tools, cards and notices have no hold
+   FAIL a failed voice message is asked again as a voice message
+         java.lang.AssertionError: expected:<TurnRetry(noticeId=turn:t1, text=what's the weather?, voiceMessage=true)> but was:<null>
+   FAIL typing turns the mic into Send, and sending empties the field with a light haptic
+         java.lang.AssertionError: Failed to assert count of nodes. Reason: Did not expect any node but found '1' node that satisfies: (ContentDescription = 'Send' (ignoreCase: false)) Node found: Node #177 at (l=258.0, t=407.0, 
+   FAIL the button is the mic for an empty field, Send once there are words, and stop while recording
+         java.lang.AssertionError: expected:<Send> but was:<Mic>
+   FAIL while recording the field becomes the waveform and the words, and the plus throws it away
+         java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'dictation-wave') 
+   pass a message still on its way offers no Retry, because the outbox repeats it under the same id
+   FAIL holding a reply opens its actions, and Copy puts it on the clipboard with a light haptic
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-r1') 
+   FAIL the plus offers a voice message beside photo, camera and file, and it starts recording
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Voice message' (ignoreCase: false)) 
+   FAIL Select text shows the whole message as selectable text
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-r1') 
+   FAIL Burooj's own message can be copied and shared but isn't read aloud
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-c1') 
+   FAIL Retry is held back when asking again wouldn't be the same question, or the bot is busy
+         java.lang.AssertionError: expected:<TurnRetry(noticeId=turn:t1, text=what's the weather?, voiceMessage=false)> but was:<null>
+   FAIL Share hands the text to Android's share sheet
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-r1') 
+   FAIL an unsent message says why, and offers Retry and Edit
+         java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Not sent: The file is too large.' (ignoreCase: fals
+   FAIL a failed turn is a red notice whose Retry asks the same question again, once
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Retry' (ignoreCase: false)) 
+   FAIL Read aloud speaks a reply in the bot's voice
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-r1') 
+dev.burooj.cockpitradio.ui.ConversationScreenTest - tests 3 failures 2
+   FAIL a message the backend refused for good says why, in plain words, and can be tried again
+         java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Not sent: The backend no longer accepts this phone'
+   pass a captured reply grows in one bubble on screen, then completes
+   FAIL a turn the store records as failed offers Retry, which asks the same question again as a new message
+         java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Retry' (ignoreCase: false)) 
