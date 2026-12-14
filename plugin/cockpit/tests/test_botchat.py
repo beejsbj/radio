@@ -298,6 +298,33 @@ def test_the_stream_carries_new_messages_in_the_session_once_each_labelled(tmp_p
     check_fixture("stream-bot-chat.sse", raw)
 
 
+def test_a_message_stored_while_the_link_was_down_still_reaches_a_client_listening_all_along(tmp_path, monkeypatch):
+    from cockpit import botchat
+    monkeypatch.setattr(botchat, "RETRY_SECONDS", 0.01)
+    app, key, _hub, _bridge, link, sessions = _setup(tmp_path)
+    real_watch = link.watch
+    drops = {"left": 1}
+
+    async def dropping_watch(bot_id, ref):
+        async for update in real_watch(bot_id, ref):
+            yield update
+            if drops["left"]:
+                drops["left"] -= 1
+                # The socket drops, and a message is stored before the watcher is back.
+                sessions["otto"].add({"role": "assistant", "text": "Stored while you were away."})
+                raise LinkFailed("disconnected")
+
+    link.watch = dropping_watch
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        return await read_events(stream, 2, timeout=3)
+
+    events, _raw = _go(app, body)
+    assert [(e["type"], e["data"]["text"]) for e in events] == [("message.delta", "Stored while you were away."),
+                                                                ("message.completed", "Stored while you were away.")]
+
+
 def test_the_watcher_stops_when_nobody_listens(tmp_path):
     app, key, _hub, bridge, _link, _sessions = _setup(tmp_path)
 

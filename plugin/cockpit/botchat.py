@@ -172,6 +172,9 @@ class _Watcher:
     task: asyncio.Task
     published: set[str] = field(default_factory=set)
     working: bool = False
+    # The newest row id this watcher has seen. Kept across reconnects, so what was stored while the link was
+    # down is still published to the clients listening all along.
+    known: Optional[int] = None
 
 
 class BotChats:
@@ -292,7 +295,6 @@ class BotChats:
     async def _follow(self, bot_id: str) -> None:
         bot, served = await self._bot(bot_id)
         ref = await self._ref(bot_id)
-        known: Optional[int] = None
         async for update in self.link.watch(bot_id, ref):
             watcher = self._watchers.get(bot_id)
             if watcher is None:
@@ -302,12 +304,13 @@ class BotChats:
                 self._status(bot_id, watcher, True)
             if update.rows is not None:
                 messages = translate(update.rows, bot, served)
-                if known is None:
+                if watcher.known is None:
                     # What was there when the watch began is history's to serve, not the stream's.
-                    known = max((m["position"] for m in messages), default=0)
+                    watcher.known = max((m["position"] for m in messages), default=0)
                     watcher.published.update(m["message_id"] for m in messages)
-                fresh = [m for m in messages if m["position"] > known and m["message_id"] not in watcher.published]
-                known = max([known, *(m["position"] for m in messages)])
+                fresh = [m for m in messages
+                         if m["position"] > watcher.known and m["message_id"] not in watcher.published]
+                watcher.known = max([watcher.known, *(m["position"] for m in messages)])
                 for message in fresh:
                     self._publish(bot_id, message)
                     watcher.published.add(message["message_id"])
