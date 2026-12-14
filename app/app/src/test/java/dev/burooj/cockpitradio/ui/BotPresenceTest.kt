@@ -6,6 +6,7 @@ import dev.burooj.cockpitradio.conversation.Card
 import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.MessageKind
+import dev.burooj.cockpitradio.store.BotSummary
 import dev.burooj.cockpitradio.store.SyncStatus
 import dev.burooj.cockpitradio.ui.face.HOLD_MS
 import dev.burooj.cockpitradio.ui.face.holdStep
@@ -53,5 +54,13 @@ class BotPresenceTest {
         assertEquals(BotPresence.Idle, working.shown)
         assertEquals(BotPresence.Working, holdStep(working, BotPresence.Working, now = HOLD_MS + 1).shown)
         assertEquals(BotPresence.Waiting, holdStep(idle, BotPresence.Waiting, now = 100).shown)
+    }
+
+    @Test fun `on the bot list, a bot is ready, needs you, or drains to offline with the list`() {
+        val quiet = BotSummary(lastLine = "Two meetings.", lastFromBurooj = false, lastAt = null, unread = 0, needsYou = false)
+        assertEquals(BotPresence.Idle, rowPresence(quiet, offline = false))
+        assertEquals(BotPresence.Offline, rowPresence(quiet, offline = true))
+        // A card that waits on Burooj still says so offline: it's waiting on him, not the bot.
+        assertEquals(BotPresence.Waiting, rowPresence(quiet.copy(needsYou = true), offline = true))
     }
 }

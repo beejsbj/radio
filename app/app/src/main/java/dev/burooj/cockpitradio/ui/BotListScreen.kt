@@ -191,6 +191,10 @@ fun BotListContent(
     }
 }
 
+/** What a bot's face shows on the list. */
+internal fun rowPresence(summary: BotSummary, offline: Boolean): BotPresence =
+    if (summary.needsYou) BotPresence.Waiting else BotPresence.Idle // stub: red first
+
 /** One line for the whole list: who needs Burooj, else how much is new, else that all is read. */
 internal fun homeSubtitle(state: BotsState, summaries: Map<String, BotSummary>): String {
     val bots = (state as? BotsState.Loaded)?.bots ?: return when (state) {

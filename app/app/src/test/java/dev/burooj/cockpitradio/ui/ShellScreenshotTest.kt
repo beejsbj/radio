@@ -14,9 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -131,7 +133,12 @@ class ShellScreenshotTest {
     }
 
     @Test fun `the bot list offline says so`() {
-        shootBoth("offline", check = { compose.onNodeWithTag("offline-pill").assertIsDisplayed() }) {
+        shootBoth("offline", check = {
+            // The pill says offline once; the subtitle keeps saying who needs Burooj.
+            compose.onNodeWithTag("offline-pill").assertIsDisplayed()
+            compose.onAllNodesWithText("Offline · showing saved bots").assertCountEquals(1)
+            compose.onNodeWithText("Klaw needs you").assertIsDisplayed()
+        }) {
             home(BotsState.Loaded(bots, offline = true))
         }
     }
