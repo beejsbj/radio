@@ -306,4 +306,9 @@ data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long)
  * from working to idle and back never shows; waiting and failure skip the queue, because Burooj needs to
  * see them now.
  */
-fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold = Hold(wanted, now, now) // red stub
+fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold {
+    if (previous == null) return Hold(wanted, now, now + HOLD_MS)
+    if (previous.shown == wanted) return previous
+    if (!wanted.urgent && now < previous.lockedUntil) return previous
+    return Hold(wanted, now, now + HOLD_MS)
+}

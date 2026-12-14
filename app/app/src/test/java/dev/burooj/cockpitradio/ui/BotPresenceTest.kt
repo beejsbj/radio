@@ -40,8 +40,9 @@ class BotPresenceTest {
         assertEquals(BotPresence.Idle, presenceOf(online, listOf(asked, answered)))
     }
 
-    @Test fun `no live stream is offline, and a turn that ended in a notice failed`() {
-        assertEquals(BotPresence.Offline, presenceOf(SyncStatus(connected = false), listOf(asked)))
+    @Test fun `a stream that can't connect is offline, one still opening is not, and a turn that ended in a notice failed`() {
+        assertEquals(BotPresence.Offline, presenceOf(SyncStatus(connected = false, problem = "No signal"), listOf(asked)))
+        assertEquals(BotPresence.Idle, presenceOf(SyncStatus(connected = false), listOf(asked)))
         val notice = ChatMessage("turn:t1", Author.Notice, "The turn failed.")
         assertEquals(BotPresence.Failed, presenceOf(online, listOf(asked, notice)))
     }

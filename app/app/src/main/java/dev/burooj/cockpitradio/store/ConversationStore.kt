@@ -185,6 +185,8 @@ class ConversationStore private constructor(
                 is_default INTEGER NOT NULL, sort INTEGER NOT NULL
             )""",
         )
+        // How far Burooj has read each conversation (T-269): the newest bot-side time when he last had it open.
+        db.execute("CREATE TABLE IF NOT EXISTS read_mark (bot TEXT PRIMARY KEY, read_at TEXT NOT NULL)")
         db.execute(
             """CREATE TABLE IF NOT EXISTS sync_state (
                 bot          TEXT PRIMARY KEY,
@@ -272,6 +274,8 @@ class ConversationStore private constructor(
                 "INSERT INTO bot (id, name, description, color, face_url, is_default, sort) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 b.id, b.name, b.description, b.color, b.faceUrl, if (b.isDefault) 1 else 0, i,
             )
+            // A bot the phone has never marked starts read (T-269): only what arrives from now on is new.
+            if (db.query("SELECT 1 AS x FROM read_mark WHERE bot = ?", b.id).isEmpty()) markReadNow(b.id)
         }
     }
 
@@ -280,11 +284,48 @@ class ConversationStore private constructor(
     /** Every listed bot's newest line, unread count and waiting card, at once and again after every change. */
     fun summaries(): Flow<Map<String, BotSummary>> =
         changed.onStart { emit(Unit) }
-            .map { emptyMap<String, BotSummary>() }
+            .map { loadSummaries() }
             .distinctUntilChanged()
 
-    /** Burooj has read [botId]'s conversation up to its newest message. */
-    suspend fun markRead(botId: String) = Unit
+    /**
+     * Burooj has read [botId]'s conversation up to its newest message. The mark is the newest stored time on
+     * the bot's side, so it compares only with times the backend gave, never with the phone's clock.
+     */
+    suspend fun markRead(botId: String) = write { markReadNow(botId) }
+
+    private fun markReadNow(botId: String) = db.execute(
+        "INSERT OR REPLACE INTO read_mark (bot, read_at) VALUES (?, COALESCE((SELECT MAX(created_at) FROM message WHERE bot = ? AND author = 'bot'), ''))",
+        botId, botId,
+    )
+
+    private suspend fun loadSummaries(): Map<String, BotSummary> = read {
+        db.query("SELECT id FROM bot ORDER BY sort").associate { row ->
+            val bot = row["id"] as String
+            // The newest row a person would call a message: tool lines are the bot at work, not something it said.
+            val last = db.query(
+                """SELECT author, text, kind, created_at FROM message WHERE bot = ? AND author <> 'notice'
+                   AND COALESCE(kind, 'text') <> '$KIND_TOOL' ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                bot,
+            ).firstOrNull()
+            val unread = db.query(
+                """SELECT COUNT(*) AS n FROM message WHERE bot = ? AND author = 'bot'
+                   AND COALESCE(kind, 'text') IN ('text', '$KIND_VOICE_REPLY')
+                   AND created_at > COALESCE((SELECT read_at FROM read_mark WHERE bot = ?), '')""",
+                bot, bot,
+            ).single()["n"] as Long
+            val waiting = db.query(
+                "SELECT 1 AS x FROM message WHERE bot = ? AND kind IN ('$KIND_APPROVAL', '$KIND_QUESTION') AND card IS NOT NULL AND answer_state IS NULL LIMIT 1",
+                bot,
+            ).isNotEmpty()
+            bot to BotSummary(
+                lastLine = last?.let { previewLine(it["text"] as String, it["kind"] as String?) },
+                lastFromBurooj = last?.get("author") == "burooj",
+                lastAt = last?.get("created_at") as String?,
+                unread = unread.toInt(),
+                needsYou = waiting,
+            )
+        }
+    }
 
     /** Emits [botId]'s stored conversation at once, and again after every change to it. */
     fun conversation(botId: String): Flow<Conversation> =
@@ -912,3 +953,28 @@ data class BotSummary(
 )
 
 data class LiveVoiceReply(val botId: String, val messageId: String, val text: String, val at: String)
+
+/**
+ * A message as one plain line for the bot list (T-269): its first line that says something, without the
+ * Markdown marks around it. Cards and voice rows say what they are.
+ */
+internal fun previewLine(text: String, kind: String?): String {
+    val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") && !it.matches(Regex("^[-*_|: ]{3,}$")) }
+        ?: return when (kind) {
+            "approval" -> "Asked for approval"
+            "question" -> "Asked a question"
+            else -> "Sent a file"
+        }
+    val plain = line
+        .replace(Regex("^#{1,6}\\s+"), "")
+        .replace(Regex("^>\\s*"), "")
+        .replace(Regex("^([-*+]|\\d+[.)])\\s+"), "")
+        .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
+        .replace(Regex("[*_`~]{1,3}"), "")
+        .trim()
+    return when (kind) {
+        "approval" -> "Needs approval: $plain"
+        "voice_turn" -> "In a call: $plain"
+        else -> plain
+    }
+}

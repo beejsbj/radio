@@ -2,6 +2,9 @@
 //   apps/mobile/global.css (DM Sans and the type sizes)
 //   apps/mobile/src/native/EnrichedMarkdownText.tsx (the code block's syntax colours)
 // MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
+// Values from Threebot (https://github.com/beejsbj/threebot) at 5867dfd:
+//   shared/avatar-color.mts (the contrast formula that tones a bot's colour)
+// MIT License, Copyright (c) 2026 Threebot contributors. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -23,6 +26,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.R
 
 /*
@@ -165,18 +176,44 @@ val DmSans = FontFamily(
 
 private fun TextStyle.dmSans() = copy(fontFamily = DmSans)
 
-/** Material 3's scale in DM Sans; the body sizes are T3 Code's (text-base 16/23, text-sm 14/19). */
+/**
+ * Material 3's scale in DM Sans; the body sizes are T3 Code's (text-base 16/23, text-sm 14/19). Expressive
+ * emphasis (T-269 wave 2): display and headline sizes are bold and drawn a little tighter, titles are medium
+ * or bold, so a screen's name and a bot's name carry weight while the body stays quiet.
+ */
 private val RadioTypography = Typography().run {
     copy(
-        displayLarge = displayLarge.dmSans(), displayMedium = displayMedium.dmSans(), displaySmall = displaySmall.dmSans(),
-        headlineLarge = headlineLarge.dmSans(), headlineMedium = headlineMedium.dmSans(), headlineSmall = headlineSmall.dmSans(),
-        titleLarge = titleLarge.dmSans(), titleMedium = titleMedium.dmSans(), titleSmall = titleSmall.dmSans(),
+        displayLarge = displayLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
+        displayMedium = displayMedium.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp),
+        displaySmall = displaySmall.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineLarge = headlineLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineMedium = headlineMedium.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
+        headlineSmall = headlineSmall.dmSans().copy(fontWeight = FontWeight.Bold),
+        titleLarge = titleLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+        titleMedium = titleMedium.dmSans().copy(fontWeight = FontWeight.Medium),
+        titleSmall = titleSmall.dmSans().copy(fontWeight = FontWeight.Medium),
         bodyLarge = bodyLarge.dmSans().copy(fontSize = 16.sp, lineHeight = 23.sp),
         bodyMedium = bodyMedium.dmSans().copy(fontSize = 14.sp, lineHeight = 19.sp),
         bodySmall = bodySmall.dmSans(),
         labelLarge = labelLarge.dmSans(), labelMedium = labelMedium.dmSans(), labelSmall = labelSmall.dmSans(),
     )
 }
+
+/**
+ * Material 3 Expressive's shape scale, a step rounder than the baseline (T-269 wave 2): 20 dp for large is
+ * the radius of Burooj's bubble, so cards, sheets and bubbles share one curve. The full-round shapes
+ * (buttons, faces, the composer) come from the components and MaterialShapes.
+ */
+val RadioShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    largeIncreased = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp),
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -185,10 +222,60 @@ fun RadioTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable 
         MaterialExpressiveTheme(
             colorScheme = radioColorScheme(darkTheme),
             motionScheme = MotionScheme.expressive(),
+            shapes = RadioShapes,
             typography = RadioTypography,
             content = content,
         )
     }
+}
+
+/**
+ * The theme around one bot's conversation (T-269 wave 2): the palette's accent roles take the bot's own
+ * colour, so its replies' links, bullets and quote bars, its buttons and its cards are in its colour, and
+ * each conversation has its own identity at a glance. The colour is toned until it reads on the page
+ * (contrast 4.5 against the surface), so a pale or a dark bot colour stays legible in both palettes.
+ *
+ * Provisional: to go back to one accent for every bot, call `content()` instead of wrapping it.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun BotTheme(bot: Bot, content: @Composable () -> Unit) {
+    val base = MaterialTheme.colorScheme
+    val scheme = remember(base, bot.id, bot.color) { base.withAccent(botColor(bot)) }
+    MaterialExpressiveTheme(
+        colorScheme = scheme,
+        motionScheme = MaterialTheme.motionScheme,
+        shapes = MaterialTheme.shapes,
+        typography = MaterialTheme.typography,
+        content = content,
+    )
+}
+
+/** [this] palette with [accent] in the primary roles, toned to read on its surface. */
+fun ColorScheme.withAccent(accent: Color): ColorScheme {
+    val dark = surface.luminance() < 0.5f
+    val toward = if (dark) Color.White else Color.Black
+    var primary = accent
+    var step = 0
+    while (contrast(primary, surface) < 4.5f && step < 20) {
+        primary = lerp(accent, toward, ++step * 0.05f)
+    }
+    val onPrimary = if (contrast(Color.White, primary) >= contrast(Color(0xFF141414), primary)) Color.White else Color(0xFF141414)
+    return copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = lerp(surface, accent, if (dark) 0.26f else 0.16f),
+        onPrimaryContainer = onSurface,
+        surfaceTint = primary,
+        inversePrimary = lerp(accent, if (dark) Color.Black else Color.White, 0.3f),
+    )
+}
+
+/** WCAG contrast ratio, 1 to 21 (Threebot's avatar-color.mts). */
+fun contrast(a: Color, b: Color): Float {
+    val x = a.luminance()
+    val y = b.luminance()
+    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
 }
 
 /** A bot's colour from the backend (`#rrggbb` or `hsl(h s% l%)`), or null. */
