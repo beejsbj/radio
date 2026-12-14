@@ -285,6 +285,12 @@ fun ColorScheme.withAccent(accent: Color): ColorScheme {
     )
 }
 
+/** Red-first stub (review of #53): replaced by the real toning in the next commit. */
+fun ColorScheme.faceFill(color: Color): Color = color
+
+/** How far a face's body stands from the page and the list row: enough to see, low enough to leave Threebot's colours alone. */
+const val FACE_CONTRAST = 1.5f
+
 /** WCAG contrast ratio, 1 to 21 (Threebot's avatar-color.mts). */
 fun contrast(a: Color, b: Color): Float {
     val x = a.luminance()

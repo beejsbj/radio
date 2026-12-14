@@ -379,7 +379,10 @@ class RadioViewModel(
         if (VisibleConversation.botId == syncBot) VisibleConversation.botId = null
     }
 
-    private companion object {
-        const val TAG = "RadioViewModel"
+    companion object {
+        private const val TAG = "RadioViewModel"
+
+        /** Red-first stub (review of #53). */
+        const val BOT_RETRY_FIRST_SECONDS = 5L
     }
 }
