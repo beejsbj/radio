@@ -23,9 +23,9 @@ The first screenshots (`w400dp-h900dp-xhdpi`) showed a refused message's "Try ag
 
 ## Review round 2: red first
 
-Two reviews of ed93755 (Sonnet; the Opus stand-in) and the orchestrator's extras. The tests were written first, in two sets, each run on the Mac Gradle lane (`:app:testDebugUnitTest` limited to the Bot Chat tests and `OutboxLeaseTest`) before its fix.
+Two reviews of 3c358db (Sonnet; the Opus stand-in) and the orchestrator's extras. The tests were written first, in two sets, each run on the Mac Gradle lane (`:app:testDebugUnitTest` limited to the Bot Chat tests and `OutboxLeaseTest`) before its fix.
 
-Set 1, at e3e476c (compile stubs only): 31 tests, 11 failed, each for the reason it names:
+Set 1, at c7c1a57 (compile stubs only): 31 tests, 11 failed, each for the reason it names:
 
 ```
 BotChatOutboxTest > a send the busy session's owner may have taken is marked forwarded and never sent again: expected FORWARDED, was NOT_SENT
@@ -41,7 +41,7 @@ BotChatScreenTest > the other bot's name is readable in light and dark: contrast
 BotChatScreenTest > Burooj's sends show on their way, ...: no 'Passed on while Otto was busy. ...' line
 ```
 
-Set 2, the Opus stand-in's blockers, at 00ef816 with set 1's fixes and compile stubs only (`run()` split into `deliverWhileShown()` and a public `follow()`, behaviour unchanged): 36 tests, 4 failed. The compaction test already passed there: set 1's fix (a send taken before a history read is never shown from the outbox) covers it.
+Set 2, the Opus stand-in's blockers, at 03d95f6 with set 1's fixes and compile stubs only (`run()` split into `deliverWhileShown()` and a public `follow()`, behaviour unchanged): 36 tests, 4 failed. The compaction test already passed there: set 1's fix (a send taken before a history read is never shown from the outbox) covers it.
 
 ```
 BotChatModelTest > Burooj's ask stays above the reply that answers it: was [Librarian says Friday., Ask Librarian.]
@@ -50,12 +50,12 @@ BotChatModelTest > a backend that stays down is handed to the system once per ou
 BotChatScreenTest > the stream closes when the app goes to the background and reopens when it comes back: open streams after stop expected 0, was 1
 ```
 
-The first targeted run of the fixes (98ab304: 36 tests, 3 failed) found three test bugs, not fix bugs: the refusal test still expected Sending after a retry the backend took (it now shows as said); the compaction test counted the fixture's own `c_ask`; the lifecycle screen test used the JDBC database, which Robolectric can't load. Fixed in 53f807a; the targeted run there: 36 tests, 0 failed.
+The first targeted run of the fixes (e4f210e: 36 tests, 3 failed) found three test bugs, not fix bugs: the refusal test still expected Sending after a retry the backend took (it now shows as said); the compaction test counted the fixture's own `c_ask`; the lifecycle screen test used the JDBC database, which Robolectric can't load. Fixed in c598d9c; the targeted run there: 36 tests, 0 failed.
 
 ## Green
 
-- Round 2, full lane on the Mac Gradle lane at 53f807a (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 670, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Screenshots retaken there: the forwarded line, and the other bot's label in its new light-mode colour.
-- Full lane on the Mac Gradle lane at 9ddffc6 (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 655, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Daytona was blocked by stale jobs.
-- After the layout fix (6e49750, only the screen and its tests changed): `BotChatScreenTest` and `BotChatScreenshotTest`, 6 tests, 0 failed.
+- Round 2, full lane on the Mac Gradle lane at c598d9c (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 670, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Screenshots retaken there: the forwarded line, and the other bot's label in its new light-mode colour.
+- Full lane on the Mac Gradle lane at e70357e (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 655, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Daytona was blocked by stale jobs.
+- After the layout fix (cbd52e5, only the screen and its tests changed): `BotChatScreenTest` and `BotChatScreenshotTest`, 6 tests, 0 failed.
 - Screenshots: `bot-chat-light.png`, `bot-chat-dark.png` (Robolectric, `w400dp-h900dp-xhdpi`).
 - Not run: on the phone (no ADB, phone off Wi-Fi); criterion 7 (needs Burooj).
