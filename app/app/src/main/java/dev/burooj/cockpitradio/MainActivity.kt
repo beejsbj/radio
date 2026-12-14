@@ -319,10 +319,7 @@ private fun Radio(
             model = model,
             botId = botId,
             // The call speaks with the Feel page's voice engine, in this bot's voice for it (T-214).
-            onCall = { bot ->
-                val engine = feelStore.current.voiceEngine
-                CallService.start(context, bot.id, bot.name, engine.voiceFor(bot), engine)
-            },
+            onCall = { bot -> CallService.start(context, bot, feelStore.current.voiceEngine) },
             onBack = { openBot = null },
         )
     }

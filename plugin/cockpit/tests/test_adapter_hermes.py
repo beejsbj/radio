@@ -52,9 +52,31 @@ def _write_profiles(home: Path) -> None:
             (pdir / "profile.yaml").write_text(yaml.safe_dump(meta))
 
 
+@pytest.fixture(autouse=True)
+def no_message_log_left_open(monkeypatch):
+    """Every history log a test opens is closed by the time it ends (T-244: two were not)."""
+    from cockpit.history import MessageLog
+
+    opened = []
+    real_init = MessageLog.__init__
+
+    def tracking(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(MessageLog, "__init__", tracking)
+    yield
+    left_open = [log for log in opened if not log._closed]
+    for log in left_open:
+        log.close()
+    assert not left_open, f"{len(left_open)} message log(s) left open by the test"
+
+
 @pytest.fixture
 def adapter(test_home, tmp_path):
-    return _build_adapter(test_home, tmp_path)
+    a = _build_adapter(test_home, tmp_path)
+    yield a
+    a.hub.log.close()
 
 
 def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
@@ -233,7 +255,10 @@ def test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list(test_home
         "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json"),
         "voices": {"rose": {"kokoro": "bf_emma", "supertonic": "F5"}, "otto": {"kokoro": "af_nonexistent"}}}))
     a.gateway_runner = StubRunner()
-    by_id = _bots_through(a)
+    try:
+        by_id = _bots_through(a)
+    finally:
+        a.hub.log.close()
     assert by_id["rose"]["voice"] == {"kokoro": "bf_emma", "supertonic": "F5"}
     # A voice the app cannot render is left out, not delivered: Otto keeps his provisional pick.
     assert by_id["otto"]["voice"] == voices.PROVISIONAL["otto"]
@@ -642,6 +667,7 @@ def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registe
     monkeypatch.setenv("COCKPIT_NTFY_TOKEN", "tk_wired")
     phone, lost_phone = Phone(), Phone()
     posts = []
+    built = []
 
     async def ntfy_handler(request):
         body = await request.read()
@@ -656,6 +682,7 @@ def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registe
         try:
             base = f"http://127.0.0.1:{ntfy.port}"
             a = _build_adapter(test_home, tmp_path, fixed_hub=False, ntfy_base_url=base)
+            built.append(a)
             assert a.notifier is not None, "ntfy_base_url in the config builds the notifier"
             a.keys.issue("radio-lost")
             register(a.push, a.keys, "radio-lost", f"{base}/upLostPhone1111", lost_phone)
@@ -682,7 +709,11 @@ def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registe
         finally:
             await ntfy.close()
 
-    run(go())
+    try:
+        run(go())
+    finally:
+        for a in built:
+            a.hub.log.close()  # blocks until its queued writes are done, so not inside the loop
     assert [p[0] for p in posts] == ["/upWiredPhone222"], "exactly one push, to the active key's phone"
     [(path, authorization, body)] = posts
     assert authorization == "Bearer tk_wired"

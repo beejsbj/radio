@@ -608,7 +608,7 @@ class VoiceFront(
                     return@launch
                 }
                 // A voice the engine hasn't got is spoken in its default, never failed or left silent.
-                val speakIn = voices?.resolve(voice) ?: ""
+                val speakIn = voices.speakIn(voice)
                 if (tuning.primeOutput) startPrimer(utteranceId)
                 val ran = withPipeline { p ->
                     threads.boost(tuning).use { boost ->

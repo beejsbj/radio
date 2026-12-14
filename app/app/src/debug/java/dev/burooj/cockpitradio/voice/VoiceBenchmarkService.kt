@@ -198,14 +198,18 @@ class VoiceBenchmarkService : Service() {
         for (engine in engines) {
             status("samples: preparing ${engine.id}")
             val pipeline = build(ensure(engine), engine)
-            for (i in 0 until list.length()) {
-                val item = list.getJSONObject(i)
-                if (item.getString("engine") != engine.id) continue
-                val heard = speak(pipeline, item.getString("text"), item.getString("voice"), keepAudio = true)
-                File(out, "${engine.id}-${item.getString("bot")}-${item.getString("voice")}.wav").writeBytes(wav(heard.pcm, heard.sampleRate))
-                status("samples: ${engine.id} ${item.getString("bot")}")
+            // Closed however the samples end: a sample that throws would otherwise leak the pipeline.
+            try {
+                for (i in 0 until list.length()) {
+                    val item = list.getJSONObject(i)
+                    if (item.getString("engine") != engine.id) continue
+                    val heard = speak(pipeline, item.getString("text"), item.getString("voice"), keepAudio = true)
+                    File(out, "${engine.id}-${item.getString("bot")}-${item.getString("voice")}.wav").writeBytes(wav(heard.pcm, heard.sampleRate))
+                    status("samples: ${engine.id} ${item.getString("bot")}")
+                }
+            } finally {
+                runCatching { pipeline.close() }
             }
-            runCatching { pipeline.close() }
         }
     }
 

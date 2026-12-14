@@ -1,7 +1,10 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Intent
+import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import org.robolectric.RuntimeEnvironment
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -55,5 +58,114 @@ class CallServiceTest {
 
     @Test fun `a start with no voice (adb, proofs) leaves the voice to be looked up`() {
         assertFalse(CallService.startIntent(context, "otto", "Otto", null).hasExtra(CallService.EXTRA_VOICE))
+    }
+
+    private fun bot(vararg voice: Pair<String, String>) =
+        Bot("otto", "Otto", null, null, null, isDefault = true, voice = mapOf(*voice))
+
+    @Test fun `the call button hands over the voice the bot has for the engine a call speaks with`() {
+        val bot = bot("kokoro" to "am_michael", "supertonic" to "M1")
+
+        val kokoro = CallService.startIntentFor(context, bot, VoiceEngine.Kokoro)
+        val supertonic = CallService.startIntentFor(context, bot, VoiceEngine.Supertonic)
+
+        assertEquals("am_michael", kokoro.getStringExtra(CallService.EXTRA_VOICE))
+        assertEquals("kokoro", kokoro.getStringExtra(CallService.EXTRA_ENGINE))
+        assertEquals("M1", supertonic.getStringExtra(CallService.EXTRA_VOICE))
+        assertEquals("supertonic", supertonic.getStringExtra(CallService.EXTRA_ENGINE))
+        assertEquals("otto", kokoro.getStringExtra(CallService.EXTRA_BOT))
+        assertEquals("Otto", kokoro.getStringExtra(CallService.EXTRA_NAME))
+    }
+
+    @Test fun `the call button hands over the engine default for a bot with no voice for that engine, rather than a lookup`() {
+        val intent = CallService.startIntentFor(context, bot("supertonic" to "M1"), VoiceEngine.Kokoro)
+
+        assertTrue("an absent extra would send the service to look it up", intent.hasExtra(CallService.EXTRA_VOICE))
+        assertEquals("", intent.getStringExtra(CallService.EXTRA_VOICE))
+    }
+
+    // T-244: an adb start with no voice looks the voice up first, and for that moment there is no
+    // call yet. A Talk (or any stray intent) that arrived then found no call and stopped the service,
+    // cancelling the start it was meant to join.
+    @Test fun `a Talk that comes while an adb start is looking up the voice leaves the start running`() {
+        val lookup = CompletableDeferred<String>()
+        CallService.voiceLookup = { _, _, _ -> lookup.await() }
+        try {
+            val controller = Robolectric.buildService(
+                CallService::class.java,
+                CallService.startIntent(context, "otto", "Otto", null),
+            ).create().startCommand(0, 1)
+            val service = controller.get()
+            assertFalse("the start is waiting for the voice", shadowOf(service).isStoppedBySelf)
+
+            controller.withIntent(Intent().setAction(CallService.ACTION_TALK)).startCommand(0, 2)
+
+            assertFalse("Talk didn't end the start", shadowOf(service).isStoppedBySelf)
+            assertFalse(shadowOf(service).isForegroundStopped)
+            assertEquals(
+                "the notification still says who the call is with",
+                "Call with Otto",
+                shadowOf(service).lastForegroundNotification.extras.getString(android.app.Notification.EXTRA_TITLE),
+            )
+
+            controller.withIntent(Intent().setAction(CallService.ACTION_END)).startCommand(0, 3)
+
+            assertTrue("End still stops it", shadowOf(service).isStoppedBySelf)
+            assertTrue(shadowOf(service).isForegroundStopped)
+        } finally {
+            CallService.voiceLookup = ::lookupVoice
+        }
+    }
+
+    // PR #32 round 2: a lookup that throws must not leave the foreground service running with no call
+    // (and must not crash the app: nothing above the start job catches it).
+    @Test fun `a start whose voice lookup throws stops the service instead of leaving it running`() {
+        CallService.voiceLookup = { _, _, _ -> throw IllegalStateException("the lookup broke") }
+        try {
+            val service = Robolectric.buildService(
+                CallService::class.java,
+                CallService.startIntent(context, "otto", "Otto", null),
+            ).create().startCommand(0, 1).get()
+
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!shadowOf(service).isStoppedBySelf && System.currentTimeMillis() < deadline) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+
+            assertTrue("the service stopped itself", shadowOf(service).isStoppedBySelf)
+            assertTrue("its notification is gone", shadowOf(service).isForegroundStopped)
+        } finally {
+            CallService.voiceLookup = ::lookupVoice
+        }
+    }
+
+    // PR #32 round 3 (Hydrogen, Haiku): the start job stops the service for an Exception, but an Error
+    // (running out of memory, a missing library, a failed assertion) is not its to hide: it goes on to
+    // the uncaught-exception handler, as it did before.
+    @Test fun `an Error from a start's voice lookup is not swallowed`() {
+        class Fatal : Error("not for the start job to hide")
+        val reached = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val main = Thread.currentThread()
+        val previous = main.uncaughtExceptionHandler
+        main.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> reached.set(e) }
+        CallService.voiceLookup = { _, _, _ -> throw Fatal() }
+        try {
+            Robolectric.buildService(
+                CallService::class.java,
+                CallService.startIntent(context, "otto", "Otto", null),
+            ).create().startCommand(0, 1)
+
+            val deadline = System.currentTimeMillis() + 5_000
+            while (reached.get() == null && System.currentTimeMillis() < deadline) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+
+            assertTrue("the Error reached the uncaught handler: ${reached.get()}", reached.get() is Fatal)
+        } finally {
+            CallService.voiceLookup = ::lookupVoice
+            main.uncaughtExceptionHandler = previous
+        }
     }
 }

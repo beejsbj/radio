@@ -115,6 +115,48 @@ class SupertonicDownloadTest {
         assertFalse("the bad file is gone, so the next call fetches it again", File(dir, "duration_predictor.tflite").exists())
     }
 
+    // T-244: the hash used to be checked after the file had been renamed into place, so a crash in
+    // between left a file that was accepted on its size alone.
+    @Test fun `a download that doesn't match its hash never reaches its final name`() {
+        val dest = File(tmp.newFolder("dl"), "model.bin")
+
+        val failure = assertThrows(IOException::class.java) {
+            ModelManager.downloadFile(server.url("/m").toString(), dest, maxRetries = 1, sha256 = "0".repeat(64)) { _, _ -> }
+        }
+
+        assertTrue(failure.message, "Checksum mismatch" in failure.message.orEmpty())
+        assertFalse("not even briefly: a crash now would leave it to be trusted", dest.exists())
+        assertFalse("the bad bytes are not kept to be resumed", File(dest.parentFile, "model.bin.tmp").exists())
+    }
+
+    // The order is the point: checked after the rename, a mismatch is deleted too, so the test above
+    // alone can't tell the two apart. What is being checked, when it is, is recorded here.
+    @Test fun `the hash is checked on the partial file, before the rename into place`() {
+        val dest = File(tmp.newFolder("dl3"), "model.bin")
+        val checked = mutableListOf<Pair<String, Boolean>>()
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(ByteArray(1_000) { 8 })
+            .joinToString("") { "%02x".format(it) }
+
+        ModelManager.downloadFile(
+            server.url("/m").toString(), dest, maxRetries = 1, sha256 = hash,
+            onVerify = { file -> checked += file.name to dest.exists() },
+        ) { _, _ -> }
+
+        assertEquals(listOf("model.bin.tmp" to false), checked)
+        assertEquals(1_000L, dest.length())
+    }
+
+    @Test fun `a download that matches its hash is moved into place`() {
+        val dest = File(tmp.newFolder("dl2"), "model.bin")
+        // The server sends 1000 bytes of 8.
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(ByteArray(1_000) { 8 })
+            .joinToString("") { "%02x".format(it) }
+
+        ModelManager.downloadFile(server.url("/m").toString(), dest, maxRetries = 1, sha256 = hash) { _, _ -> }
+
+        assertEquals(1_000L, dest.length())
+    }
+
     @Test fun `a file that matches its hash is accepted`() {
         val dir = tmp.newFolder("verify")
         File(dir, "hello.bin").writeText("hello")

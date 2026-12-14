@@ -334,6 +334,7 @@ object ModelManager {
             "voice_styles/M1.json", "voice_styles/M2.json", "voice_styles/M3.json",
             "voice_styles/M4.json", "voice_styles/M5.json",
         ) + if (supertonicLatentBuckets) SUPERTONIC_LATENT_BUCKET_FILES else emptyList())
+            // Cockpit Radio change (UPSTREAM.md): pinned to a commit, with each file's hash.
             .map { ModelFile("Supertonic-3-LiteRT", it, SUPERTONIC_REVISION, sha256 = SUPERTONIC_SHA256.getValue(it)) }
         TtsModel.POCKET -> listOf(
             // Runtime files from the immutable public fixed-Alba bundle. Keep
@@ -609,6 +610,7 @@ object ModelManager {
         // markers are written before the download (below), so every retry resumes by Range.
         // areModelsReady still requires every file to be complete and valid.
         val hadMarkers = versionFile.exists() || setFile.exists()
+        // (Cockpit Radio change, as above: `hadMarkers &&`.)
         if (hadMarkers && (cached < MODEL_VERSION || cachedModelSet(dir) != requestedModelSet)) {
             clearModelCache(dir)
             File(dir, "voices").mkdirs()
@@ -795,23 +797,34 @@ object ModelManager {
         }
     }
 
+    // Cockpit Radio change (UPSTREAM.md, T-244): the loop's body is now verifyDownloadedFile, so
+    // downloadFile can check one file the same way before it takes its final name.
     internal fun verifyModelChecksums(dir: File, hashes: Map<String, String>) {
-        for ((name, expected) in hashes) {
-            val file = File(dir, name)
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().buffered().use { input ->
-                val bytes = ByteArray(64 * 1024)
-                while (true) {
-                    val count = input.read(bytes)
-                    if (count < 0) break
-                    digest.update(bytes, 0, count)
-                }
+        for ((name, expected) in hashes) verifyDownloadedFile(File(dir, name), name, expected)
+    }
+
+    // Cockpit Radio change (UPSTREAM.md, T-244): a file that is whole and wrong, told apart from a
+    // transfer that broke, so downloadFile doesn't fetch the same wrong bytes again.
+    private class ChecksumMismatch(name: String) : IOException("Checksum mismatch for $name")
+
+    /**
+     * Cockpit Radio change (UPSTREAM.md, T-244): [verifyModelChecksums]' per-file body, unchanged.
+     * Check [file] (called [name]) against its published [expected] hash; a mismatch deletes it.
+     */
+    private fun verifyDownloadedFile(file: File, name: String, expected: String) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val bytes = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(bytes)
+                if (count < 0) break
+                digest.update(bytes, 0, count)
             }
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            if (actual != expected) {
-                file.delete() // a later attempt must fetch this file again
-                throw IOException("Checksum mismatch for $name")
-            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actual != expected) {
+            file.delete() // a later attempt must fetch this file again
+            throw ChecksumMismatch(name)
         }
     }
 
@@ -1058,7 +1071,8 @@ object ModelManager {
             var fileBytes = 0L
 
             val url = modelUrl(model, origin)
-            downloadFile(url, dest) { bytes, fileTotal ->
+            // Cockpit Radio change (UPSTREAM.md, T-244): the published hash is checked inside downloadFile.
+            downloadFile(url, dest, sha256 = model.sha256) { bytes, fileTotal ->
                 if (fileTotal > 0 && fileTotal != expected) {
                     totalBytes += fileTotal - expected
                     expected = fileTotal
@@ -1074,9 +1088,8 @@ object ModelManager {
                     totalBytes = totalBytes,
                 ))
             }
-            // Cockpit Radio change (UPSTREAM.md): a file with a published hash is checked now; a
-            // mismatch deletes it and fails the download, so the next attempt fetches it afresh.
-            model.sha256?.let { verifyModelChecksums(dir, mapOf(model.localFilename to it)) }
+            // Cockpit Radio change (UPSTREAM.md, T-244): a file with a published hash was checked by
+            // downloadFile before it took its name.
             // Prefer the observed byte count; fall back to the estimate when the
             // server advertised no length, so the running total still advances.
             priorBytes += maxOf(fileBytes, expected)
@@ -1346,6 +1359,10 @@ object ModelManager {
         client: OkHttpClient = this.client,
         maxRetries: Int = MAX_RETRIES,
         retryDelayMs: Long = RETRY_DELAY_MS,
+        // Cockpit Radio change (UPSTREAM.md, T-244): the published hash to check the finished
+        // download against, before it is renamed into place; [onVerify] is told which file is being checked.
+        sha256: String? = null,
+        onVerify: (File) -> Unit = {},
         onBytes: (downloaded: Long, fileTotal: Long) -> Unit,
     ) {
         val tmp = File(dest.parentFile, "${dest.name}.tmp")
@@ -1470,6 +1487,14 @@ object ModelManager {
                     )
                 }
 
+                // Cockpit Radio change (UPSTREAM.md): a file with a published hash is checked before
+                // it takes its final name, so a crash can't leave an unchecked file that the size
+                // check alone would accept.
+                if (sha256 != null) {
+                    onVerify(tmp)
+                    verifyDownloadedFile(tmp, dest.name, sha256)
+                }
+
                 // Success — move to final location
                 if (!tmp.renameTo(dest)) {
                     // renameTo can fail on some filesystems; fall back to copy
@@ -1478,6 +1503,10 @@ object ModelManager {
                 }
                 return
 
+            } catch (e: ChecksumMismatch) {
+                // Cockpit Radio change (UPSTREAM.md, T-244). Whole and wrong: another try would fetch
+                // the same bytes, so fail at once.
+                throw e
             } catch (e: IOException) {
                 lastException = e
                 if (attempt < maxRetries) {
@@ -1576,6 +1605,7 @@ object ModelManager {
     /** Assumed size of a model file with no [EXPECTED_SIZES] entry. */
     private const val DEFAULT_EXPECTED_BYTES = 256_000L
 
+    // Cockpit Radio change (UPSTREAM.md): internal, not private, so SupertonicDownloadTest can read it.
     @VisibleForTesting
     internal fun expectedBytes(model: ModelFile): Long =
         EXPECTED_SIZES[model.filename] ?: DEFAULT_EXPECTED_BYTES
