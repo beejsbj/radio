@@ -1,0 +1,23 @@
+# Trimmed to test results (PR #45 round 3, to keep the diff to its evidence).
+# Mutation red (T-216): the app's own-voice tests against three deliberate breaks:
+#  1. OwnVoiceCheck fails open (no model, or a failed print, counts as Burooj)
+#  2. VoiceFront reports segments unchecked even with a voice print
+#  3. Enrolment averages in a second voice instead of refusing the reading
+# The breaks were reverted after this run.
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.*OwnVoice* --tests dev.burooj.cockpitradio.voice.EnrolmentTest --tests dev.burooj.cockpitradio.voice.StretchAudioTest
+EnrolmentTest > a reading with someone else in it is refused, not kept FAILED
+    java.lang.AssertionError at EnrolmentTest.kt:49
+OwnVoiceCheckTest > a print from another model is never compared FAILED
+    java.lang.AssertionError at OwnVoiceCheckTest.kt:49
+OwnVoiceCheckTest > with no voice model it fails closed FAILED
+    java.lang.AssertionError at OwnVoiceCheckTest.kt:40
+OwnVoiceCheckTest > a model that fails to print fails closed FAILED
+    java.lang.AssertionError at OwnVoiceCheckTest.kt:44
+VoiceFrontOwnVoiceTest > each stretch is reported with whose voice it is, in order FAILED
+    java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:91
+VoiceFrontOwnVoiceTest > with a print but no voice model, every stretch is unjudged, so it fails closed FAILED
+    java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:102
+21 tests completed, 6 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 25s
+51 actionable tasks: 5 executed, 46 up-to-date

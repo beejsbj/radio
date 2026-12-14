@@ -1,0 +1,15 @@
+# The round-2 fixes in; Hydrogen 4 and 6's tests red before their fixes. The three StretchAudioTest failures were the tests' own: they didn't count a new stretch's 0.5 s lead-in (fixed in the test).
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :call:test :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.* --tests dev.burooj.cockpitradio.calling.* --continue
+EnrolmentTest > a print that won't read is damaged, not missing, and calls don't use it FAILED
+    org.junit.ComparisonFailure at EnrolmentTest.kt:69
+OwnVoiceEnrolmentTest > a second tap on Download doesn't start a second download FAILED
+    java.lang.AssertionError at OwnVoiceEnrolmentTest.kt:42
+StretchAudioTest > stretches wait in order for their transcripts, each with its own audio FAILED
+    org.junit.internal.ArrayComparisonFailure at StretchAudioTest.kt:51
+StretchAudioTest > a stretch that began with the gate shut has no audio, but keeps its place FAILED
+    java.lang.AssertionError at StretchAudioTest.kt:74
+StretchAudioTest > stretches from before the gate opened again keep their places without their audio FAILED
+    java.lang.AssertionError at StretchAudioTest.kt:93
+189 tests completed, 5 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 43s

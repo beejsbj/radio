@@ -142,6 +142,48 @@ class VoiceFrontLoadTest {
         assertEquals("nobody was told it was ready", 0, ready.get())
     }
 
+    // PR #45 round 2 (Hydrogen 2): ending the call while the voice printer loads frees the printer.
+    // Its model loads in native code that can't be interrupted, so it finishes after End call.
+    @Test fun `ending the call while the voice printer loads closes the printer`() {
+        val loading = CountDownLatch(1)
+        val finishLoading = CountDownLatch(1)
+        val printer = TaggedPrinter()
+        val checked = VoiceFront(
+            app, scope, System::currentTimeMillis,
+            object : VoiceFront.Listener {
+                override fun onModelsProgress(percent: Int) {}
+                override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean) = false
+                override fun onReady() { ready.incrementAndGet() }
+                override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
+                override fun onEndOfTurn() {}
+                override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {}
+                override fun onInterrupted(reason: String) {}
+                override fun onProblem(message: String) {}
+            },
+            handsFree = true,
+            ownVoice = TaggedPrinter.profile,
+            loadPrinter = {
+                loading.countDown()
+                finishLoading.await(10, TimeUnit.SECONDS)
+                printer
+            },
+            buildPipeline = { _: SpeechConfig -> LoadedPipeline().also { synchronized(pipelines) { pipelines += it } } },
+        )
+        val job = scope.launch { checked.load("/no/such/models") }
+        assertTrue("the printer is loading", loading.await(5, TimeUnit.SECONDS))
+
+        checked.close()
+        scope.cancel()
+        finishLoading.countDown()
+
+        val deadline = System.currentTimeMillis() + 2_000
+        while (!job.isCompleted && System.currentTimeMillis() < deadline) Thread.sleep(5)
+        assertTrue("the load is over", job.isCompleted)
+        assertTrue("the printer that finished loading was closed", printer.closed)
+        assertTrue("and the pipeline", awaitPipeline().closed.await(2, TimeUnit.SECONDS))
+        assertEquals("nobody was told it was ready", 0, ready.get())
+    }
+
     private fun awaitPipeline(): LoadedPipeline {
         val deadline = System.currentTimeMillis() + 2_000
         while (synchronized(pipelines) { pipelines.isEmpty() } && System.currentTimeMillis() < deadline) Thread.sleep(5)
