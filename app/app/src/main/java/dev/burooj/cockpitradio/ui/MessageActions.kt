@@ -281,11 +281,12 @@ private fun SheetAction(label: String, icon: Int, onClick: () -> Unit) {
  * message is marked not sent only when the backend said no to it, so nothing went through, and a retry keeps its
  * id, so it can never arrive twice. A message whose fate is unknown (a send cut off mid-way) is not marked; it stays
  * "Sending", and the outbox repeats it under the same id by itself, so it offers no Retry. Edit puts its words back in
- * the composer and lets the refused message go; one with files stays, so the files aren't lost. Discard (T-251) lets it go, files and all, once Burooj says yes: it can't be undone.
+ * the composer and lets the refused message go; one with files stays, so the files aren't lost. A null [onDiscard]
+ * (a Bot Chat's send, T-290) offers Retry only: nothing behind Edit and Discard yet. Discard (T-251) lets it go, files and all, once Burooj says yes: it can't be undone.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun UnsentNote(message: ChatMessage, onDiscard: (String) -> Unit) {
+fun UnsentNote(message: ChatMessage, onDiscard: ((String) -> Unit)?) {
     if (message.delivery != Delivery.Failed) return
     val actions = LocalMessageActions.current
     val error = MaterialTheme.colorScheme.error
@@ -309,11 +310,11 @@ fun UnsentNote(message: ChatMessage, onDiscard: (String) -> Unit) {
             Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = error, modifier = Modifier.size(14.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (message.text.isNotBlank()) TextButton(onClick = { actions.edit(message) }, shapes = ButtonDefaults.shapes()) {
+            if (onDiscard != null && message.text.isNotBlank()) TextButton(onClick = { actions.edit(message) }, shapes = ButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_edit), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Edit", Modifier.padding(start = 6.dp))
             }
-            TextButton(onClick = { asking = true }, shapes = ButtonDefaults.shapes()) {
+            if (onDiscard != null) TextButton(onClick = { asking = true }, shapes = ButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Discard", Modifier.padding(start = 6.dp))
             }
@@ -331,7 +332,7 @@ fun UnsentNote(message: ChatMessage, onDiscard: (String) -> Unit) {
             onDismissRequest = { asking = false },
             text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
             confirmButton = {
-                TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
+                TextButton({ asking = false; onDiscard?.invoke(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
             },
             dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
         )
