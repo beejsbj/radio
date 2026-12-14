@@ -23,6 +23,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.TimeZone
+import org.junit.After
+import org.junit.Before
 
 /**
  * The conversation screen drawn from a fixture, in the light (Studio Lavender) and dark (Night Cockpit)
@@ -38,6 +41,11 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "w400dp-h2600dp-xhdpi")
 class ConversationScreenshotTest {
     @get:Rule val compose = createComposeRule()
+
+    // The steps' times print in the machine's zone: pinned, so the pictures come out the same anywhere.
+    private val zone = TimeZone.getDefault()
+    @Before fun pinZone() = TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    @After fun restoreZone() = TimeZone.setDefault(zone)
 
     private val answers = mutableListOf<Pair<String, String>>()
 
@@ -90,7 +98,7 @@ class ConversationScreenshotTest {
         compose.onNodeWithText("Worked for 2m 43s").assertExists()
         compose.onNodeWithText("Working for 12s").assertExists()
         compose.onNodeWithText("Allowed once").assertExists()
-        compose.onNodeWithText(" · rm -r ~/.cache/gradle").assertExists()
+        compose.onNodeWithText(" · bash -c 'rm -r /home/example/.cache/gradle'").assertExists()
         compose.onNodeWithText("Otto wants to run a command").assertExists()
         compose.onNodeWithText("Allowing lets Otto run this on its server.").assertExists()
         compose.onNodeWithText("Waiting for your answer").assertExists()

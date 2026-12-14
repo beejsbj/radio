@@ -21,7 +21,7 @@ object CardText {
      * [command] as Burooj reads it: without a shell's `-c` wrapper, and with `~` for a home folder.
      * Anything it can't read for certain stays as written.
      */
-    fun cleanCommand(command: String): String {
+    fun cleanCommand(command: String, home: String? = null): String {
         var text = command.trim()
         WRAPPER.matchEntire(text)?.let { match ->
             val inner = match.groupValues[1].trim()

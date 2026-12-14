@@ -10,14 +10,50 @@ import org.junit.Test
 
 /** T-269 wave 2: an approval shows its command plainly, and a settled card shrinks to one line. */
 class CardTextTest {
-    @Test fun `a command loses its shell wrapper and shows the home folder as a tilde`() {
-        assertEquals("ls -la ~/projects", CardText.cleanCommand("bash -lc 'ls -la /home/admin/projects'"))
-        assertEquals("cd ~ && make", CardText.cleanCommand("/bin/sh -c \"cd /Users/burooj && make\""))
-        assertEquals("rm -r /tmp/cockpit-t222", CardText.cleanCommand("rm -r /tmp/cockpit-t222"))
-        assertEquals("cat ~/.bashrc", CardText.cleanCommand("cat /root/.bashrc"))
-        // A quote inside the quoted command: not read for certain, so left as written (only the home folder changes).
-        assertEquals("bash -c 'echo 'x''", CardText.cleanCommand("bash -c 'echo 'x''"))
-        assertEquals("/homework/a", CardText.cleanCommand("/homework/a"))
+    // Burooj approves on the text the card shows, so it must mean exactly what runs (review of #64, round 2).
+    private fun same(command: String, home: String? = null) = assertEquals(command, CardText.cleanCommand(command, home))
+
+    @Test fun `only an exactly single-quoted bash -c or sh -c wrapper with nothing after it is dropped`() {
+        assertEquals("ls -la /srv/projects", CardText.cleanCommand("bash -c 'ls -la /srv/projects'"))
+        assertEquals("cd /tmp && rm -rf *", CardText.cleanCommand("sh -c 'cd /tmp && rm -rf *'"))
+        assertEquals("make", CardText.cleanCommand("/bin/bash -c 'make'"))
+        same("rm -r /tmp/cockpit-t222")
+    }
+
+    @Test fun `an unquoted -c body stays as written, because only its first word is the command`() {
+        // Run as written, cd gets /tmp as $0 and rm -rf * runs where the shell started.
+        same("bash -c cd /tmp && rm -rf *")
+    }
+
+    @Test fun `a login shell, another shell or a double-quoted body stays as written`() {
+        same("bash -lc 'make'")
+        same("zsh -c 'make'")
+        same("""bash -c "rm -rf ${'$'}DIR"""")
+    }
+
+    @Test fun `an env prefix, a chain after the wrapper or a quote inside it keeps the command as written`() {
+        same("FOO=1 bash -c 'make'")
+        same("bash -c 'cd /tmp' && rm -rf *")
+        same("bash -c 'cd /tmp'; rm -rf *")
+        same("""bash -c 'echo '\''x'\'''""")
+        same("bash -c 'echo 'x''")
+        same("bash -c 'make' x")
+    }
+
+    @Test fun `no home folder becomes a tilde unless it is the bot's own, as a whole path`() {
+        // The app doesn't know the bot's home today, so nothing changes.
+        same("cat /root/.ssh/id_rsa")
+        same("ls /home/example/x")
+        val home = "/home/example"
+        assertEquals("ls ~/x", CardText.cleanCommand("ls /home/example/x", home))
+        assertEquals("cd ~ && make", CardText.cleanCommand("cd /home/example && make", home))
+        same("cat /root/.ssh/id_rsa", home)
+        same("rm -rf /home/example.bak", home)
+        same("ls /home/other/x", home)
+        same("cp a/home/example/x b", home)
+        // A tilde in quotes isn't expanded, so a quoted path stays.
+        same("echo '/home/example/x'", home)
+        same("""echo "/home/example/x"""", home)
     }
 
     @Test fun `the approval body drops what the card already shows`() {
@@ -25,6 +61,10 @@ class CardTextTest {
         assertEquals("Why it was flagged: recursive delete\n\nIf you don't answer within 5 minutes it will NOT run.", body)
         // A different block stays.
         assertEquals("```\nls\n```", CardText.approvalBody("```\nls\n```", "rm x"))
+    }
+
+    @Test fun `with no command the first line stays, since it is all there is`() {
+        assertEquals("Otto needs your OK to restart nginx.", CardText.approvalBody("Otto needs your OK to restart nginx.", null))
     }
 
     private val choices = ConversationFixture.approvalChoices

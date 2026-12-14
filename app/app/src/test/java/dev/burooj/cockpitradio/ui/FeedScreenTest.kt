@@ -3,6 +3,8 @@ package dev.burooj.cockpitradio.ui
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -15,6 +17,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import dev.burooj.cockpitradio.conversation.Author
+import dev.burooj.cockpitradio.conversation.Card
+import dev.burooj.cockpitradio.conversation.CardState
+import dev.burooj.cockpitradio.backend.CardChoice
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.MessageKind
 import dev.burooj.cockpitradio.store.SyncStatus
@@ -93,6 +98,47 @@ class FeedScreenTest {
         show(mutableStateOf(listOf(ChatMessage("r", Author.Bot, "see [the docs](https://exa", streaming = true))))
         compose.onAllNodesWithText("](", substring = true).assertCountEquals(0)
         compose.onNodeWithText("see the docs", substring = true).assertExists()
+    }
+
+    // Review of #64, round 2: Burooj approves on what the card shows, so the command as written is always in reach.
+    private val why = "Why it was flagged: recursive delete"
+
+    @Test fun `an approval's command shows as written on a tap`() {
+        val raw = "bash -c 'rm -r /tmp/cockpit-t222'"
+        show(mutableStateOf(listOf(ChatMessage("a", Author.Bot, why, kind = MessageKind.Approval,
+            card = Card(ConversationFixture.approvalChoices, command = raw)))))
+        compose.onNodeWithText("rm -r /tmp/cockpit-t222").assertExists()
+        compose.onNodeWithText("Show as written").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(raw).assertExists()
+    }
+
+    @Test fun `a settled approval's receipt names the command as written`() {
+        show(mutableStateOf(listOf(ChatMessage("a", Author.Bot, why, kind = MessageKind.Approval,
+            card = Card(ConversationFixture.approvalChoices, CardState.Answered, "once", command = "bash -c 'ls /tmp'")))))
+        compose.onNodeWithText(" · bash -c 'ls /tmp'").assertExists()
+    }
+
+    // Review of #64, round 2: every tap target in the feed is at least 48 dp, whatever it looks like.
+
+    @Test fun `the jump button's target is 48 dp`() {
+        show(long())
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Jump to latest").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test fun `a receipt, a work log's header and an answer chip are 48 dp tall`() {
+        show(mutableStateOf(listOf(
+            ChatMessage("t", Author.Bot, "is reading deploy.log…", kind = MessageKind.Tool, turnId = "t1"),
+            ChatMessage("a", Author.Bot, why, kind = MessageKind.Approval, turnId = "t1",
+                card = Card(ConversationFixture.approvalChoices, CardState.Answered, "once", command = "ls")),
+            ChatMessage("q", Author.Bot, "Which region?", kind = MessageKind.Question, turnId = "t1",
+                card = Card(listOf("eu-west", "us-east").map { CardChoice(it, it) })),
+        )))
+        compose.onNodeWithText("Allowed once").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("Worked").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("eu-west").assertHeightIsAtLeast(48.dp)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onNodeWithContentDescriptionOrNull(label: String) =
