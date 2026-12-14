@@ -22,7 +22,7 @@ from pathlib import Path
 from . import appbuild, contract, judge as judging
 from . import feedback as feedback_intake
 from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
-from .botchat import LinkFailed, NoBotChat as _NoBotChat
+from .botchat import LinkFailed, NoBotChat  # T-268: the bot has no Bot Chat, or Bot Chats can't be reached
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -66,9 +66,6 @@ class CardClosed(RuntimeError):
 
 class BadAnswer(ValueError):
     """The answer is not one the card offered."""
-
-
-NoBotChat = _NoBotChat  # the bot has no Bot Chat, or this backend can't reach Bot Chats (T-268)
 
 
 class NotPermitted(PermissionError):
