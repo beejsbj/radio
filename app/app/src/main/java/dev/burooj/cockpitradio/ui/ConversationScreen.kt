@@ -298,21 +298,28 @@ fun ConversationContent(
     }
 }
 
+/**
+ * The list of a conversation, and of a Bot Chat (T-290): the same follow-the-end, jump-to-latest, pinning and rhythm.
+ * [onDiscard] null says a refused message of Burooj's can be tried again but not edited or discarded. [speakerOf]
+ * names the bot that wrote a reply when it isn't the bot whose screen this is (Bot Chat); null draws the plain reply.
+ */
 @Composable
-private fun Messages(
+internal fun Messages(
     bot: Bot,
     messages: List<ChatMessage>,
     waitingForSignal: Boolean,
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
-    onDiscard: (String) -> Unit,
+    onDiscard: ((String) -> Unit)?,
     hasOlder: Boolean,
     loadingOlder: Boolean,
     onLoadOlder: () -> Unit,
     loaded: Boolean,
     modifier: Modifier,
     working: Boolean = false,
+    speakerOf: (ChatMessage) -> Bot? = { null },
+    listTag: String = "messages",
 ) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
@@ -405,7 +412,7 @@ private fun Messages(
     val haptics = LocalHapticFeedback.current
     Box(modifier) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().testTag("messages"),
+            modifier = Modifier.fillMaxSize().testTag(listTag),
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         ) {
@@ -424,7 +431,7 @@ private fun Messages(
                         .padding(bottom = gapAfter(row, rows.getOrNull(index + 1))),
                 ) {
                     when (row) {
-                        is MessageRow -> Item(bot, row.message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
+                        is MessageRow -> Item(bot, row.message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard, speakerOf(row.message))
                         is WorkLog -> WorkLogRow(row)
                     }
                 }
@@ -586,7 +593,8 @@ private fun Item(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
-    onDiscard: (String) -> Unit,
+    onDiscard: ((String) -> Unit)?,
+    speaker: Bot?,
 ) {
     when {
         message.author == Author.Notice -> ConversationNotice(message)
@@ -596,7 +604,26 @@ private fun Item(
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
         message.kind == MessageKind.VoiceTurn -> HoldForActions(message) { VoiceTurnBubble(message) }
         message.author == Author.Burooj -> HoldForActions(message) { MyBubble(message, waitingForSignal, onRetry, onDiscard) }
-        else -> HoldForActions(message) { BotReply(message) }
+        else -> HoldForActions(message) { BotReply(message, speaker) }
+    }
+}
+
+/** Who is talking, above a reply: the bot's 24 dp face beside its name, one stop for TalkBack (the name). */
+@Composable
+private fun Speaker(messageId: String, speaker: Bot) {
+    Row(
+        Modifier.padding(bottom = 4.dp).semantics(mergeDescendants = true) {}.testTag("speaker-$messageId"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BotFace(speaker, size = 24, decorative = true, modifier = Modifier.testTag("speaker-face-$messageId"))
+        Text(
+            speaker.name,
+            Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = otherBotLabelColor(MaterialTheme.colorScheme),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -608,7 +635,7 @@ private const val MY_BUBBLE_ON_ACCENT = false
 
 /** Burooj's typed message: right-aligned in T3 Code's quiet bubble, radius 20, at most 85% of the width. */
 @Composable
-private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit, onDiscard: (String) -> Unit) {
+internal fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit, onDiscard: ((String) -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
@@ -648,10 +675,15 @@ private fun Modifier.maxWidthFraction(fraction: Float) = layout { measurable, co
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
-/** A bot's reply: its Markdown as plain full-width text, no card, as T3 Code draws an answer. */
+/**
+ * A bot's reply: its Markdown as plain full-width text, no card, as T3 Code draws an answer. [speaker] (Bot Chat,
+ * T-290) is another bot than the one whose chat this is: its face and name sit above the reply, so it is plain who
+ * is talking. A conversation's own bot has none.
+ */
 @Composable
-private fun BotReply(message: ChatMessage) {
+internal fun BotReply(message: ChatMessage, speaker: Bot? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        if (speaker != null) Speaker(message.id, speaker)
         Markdown(message.text, Modifier.animateContentSize(), streaming = message.streaming)
         // A reply to a voice message (T-224) can be played; a typed message's reply never has this.
         if (message.kind == MessageKind.VoiceReply) VoiceReplyPlay(message)

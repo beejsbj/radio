@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -85,13 +86,16 @@ internal fun Composer(
     bot: Bot,
     draft: Draft,
     onSend: (String) -> Unit,
-    onPickPhoto: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickFile: () -> Unit,
-    onRemoveAttachment: (String) -> Unit,
-    onDismissNotice: () -> Unit,
-    onDraftTextTaken: () -> Unit,
-    voice: VoiceMessages,
+    onPickPhoto: () -> Unit = {},
+    onTakePhoto: () -> Unit = {},
+    onPickFile: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onDismissNotice: () -> Unit = {},
+    onDraftTextTaken: () -> Unit = {},
+    voice: VoiceMessages = VoiceMessages.None,
+    /** False for a Bot Chat (T-290), which carries words only: no + menu, so nothing to attach. */
+    attachable: Boolean = true,
+    placeholder: String = "Message ${bot.name}…",
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     // Words a share or an Edit put in the composer (T-223): taken once, in front of anything Burooj had started typing.
@@ -121,7 +125,7 @@ internal fun Composer(
                 Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp).animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec()),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (attachable) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     if (dictating) {
                         // The + becomes the way to throw the recording away.
                         IconButton(onClick = voice.cancel, modifier = Modifier.testTag("cancel-recording")) {
@@ -130,7 +134,7 @@ internal fun Composer(
                     } else {
                         PlusMenu(onPickPhoto, onTakePhoto, onPickFile, voice)
                     }
-                }
+                } else Spacer(Modifier.size(12.dp))
                 Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
                     if (dictating) {
                         DictationBody(voice)
@@ -139,7 +143,7 @@ internal fun Composer(
                             value = text,
                             onValueChange = { text = it },
                             modifier = Modifier.fillMaxWidth().testTag("composer-field"),
-                            placeholder = { Text("Message ${bot.name}…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             textStyle = MaterialTheme.typography.bodyLarge,
