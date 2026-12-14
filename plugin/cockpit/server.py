@@ -510,7 +510,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         with hub.subscribe(bot_id, after) as subscription:
             return await _stream(request, subscription, bot_id)
 
-    async def _stream(request: web.Request, subscription, label: str) -> web.StreamResponse:
+    async def _stream(request: web.Request, subscription, label: str,
+                      bot_chat_of: Optional[str] = None) -> web.StreamResponse:
+        """``bot_chat_of`` names the bot whose Bot Chat this stream is: a bounded stream, which ends with
+        ``stream.resync`` when it can't serve its reader in order."""
         response = web.StreamResponse(headers={
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
@@ -540,7 +543,16 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         except (ConnectionResetError, BrokenPipeError):
             pass  # the client went away; the subscription closes on the way out
         except StreamDropped:
-            pass  # too far behind: the client reconnects, sees the new epoch, and syncs from history
+            # Too far behind for the buffer: tell this client alone to resync from history. No ``id:``, so a
+            # reconnect can't resume from it.
+            if bot_chat_of is not None:
+                resync = contract.envelope(subscription.last, contract.STREAM_RESYNC, bot_chat_of, {},
+                                           conversation=contract.BOT_CHAT)
+                try:
+                    await response.write(f"event: {resync['type']}\ndata: {json.dumps(resync, separators=(',', ':'))}\n\n"
+                                         .encode("utf-8"))
+                except (ConnectionResetError, BrokenPipeError):
+                    pass
         except Exception:
             # The stream has started, so there is no error body to send: end it, and the
             # client reconnects from its last seq.
@@ -623,7 +635,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         except NoBotChat:
             return _no_bot_chat(bot_id)
         except Refused as exc:
-            # For good: the same message gets the same answer, so a client must not send it again.
+            # For good: the same message gets the same answer, so a client must not send it again. The
+            # traceback is safe to log: a refusal carries only the gateway's bounded reason code.
+            logger.warning("cockpit: Hermes Agent refused a message into %s's Bot Chat (%s)", bot_id, exc.reason,
+                           exc_info=exc)
             if exc.reason == "admission_conflict":
                 return _conflict()
             return _json(contract.error_body(
@@ -655,7 +670,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 return _json(contract.error_body("bad_request", "after must be an integer."), 400)
         try:
             async with bot_chats.subscribe(bot_id, after) as subscription:
-                return await _stream(request, subscription, f"{bot_id} Bot Chat")
+                return await _stream(request, subscription, f"{bot_id} Bot Chat", bot_chat_of=bot_id)
         except LinkFailed:
             # Raised only before the stream starts: the watcher couldn't read the session in time.
             return _json(contract.error_body(

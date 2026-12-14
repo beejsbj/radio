@@ -72,6 +72,10 @@ DEFAULT_PROFILE_BOT_ID = "hermes"
 # conversation with that bot. Its routes are under ``/bots/{bot}/bot-chat``, and its stream's envelopes
 # carry ``conversation``. Additive: a v0 client that knows nothing of it never asks for it.
 BOT_CHAT = "bot-chat"
+# T-268: the last event a Bot Chat stream sends when it can no longer serve its reader in order (a whole buffer
+# behind, or resuming from a seq the buffer let go of). It carries no ``id:``: the client throws its ``after``
+# away, reconnects without one, and reads history again. Only that stream resyncs; the epoch stays.
+STREAM_RESYNC = "stream.resync"
 
 
 def stream_key(bot_id: str, conversation: Optional[str] = None) -> str:

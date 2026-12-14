@@ -24,9 +24,9 @@ REPLAY_LIMIT = 500
 
 
 class StreamDropped(Exception):
-    """The subscription fell more than its queue behind and was dropped. The hub's epoch changed with it, so
-    the client, reconnecting, sees a new ``X-Cockpit-Epoch`` and syncs from history again: past that many
-    events, the replay buffer may no longer hold all it missed."""
+    """A bounded subscription can no longer be served in order: its reader fell more than its queue behind, or
+    it asked to resume from a seq the replay buffer no longer holds. Only that stream is told to resync
+    (``stream.resync``); the epoch is the backend's and changes only when it restarts."""
 
 
 class EventHub:
@@ -38,6 +38,8 @@ class EventHub:
         self._seq = itertools.count(1)
         self._replay: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=replay_limit))
         self._replay_limit = replay_limit
+        # The newest seq each stream's buffer has let go of: a client resuming from before it may have missed some.
+        self._evicted: dict[str, int] = {}
         self._subscribers: dict[str, set["Subscription"]] = defaultdict(set)
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
         # A per-process id so clients can tell a restarted hub from a gap.
@@ -57,7 +59,10 @@ class EventHub:
         event = envelope(next(self._seq), event_type, bot_id, data, at=self._clock(), conversation=conversation)
         if record:
             self.log.record(event, key=key)
-        self._replay[key].append(event)
+        buffer = self._replay[key]
+        if len(buffer) == buffer.maxlen:
+            self._evicted[key] = buffer[0]["seq"]
+        buffer.append(event)
         for subscription in list(self._subscribers[key]):
             subscription._offer(event)
         if not notify:
@@ -73,34 +78,40 @@ class EventHub:
         """``key`` is a bot's id, or a ``contract.stream_key`` for another of its conversations."""
         return [e for e in self._replay[key] if e["seq"] > after]
 
-    def subscribe(self, key: str, after: Optional[int] = None) -> "Subscription":
+    def subscribe(self, key: str, after: Optional[int] = None, *, bounded: bool = False) -> "Subscription":
         """Buffered events after ``after`` (none when ``after`` is None), then live ones.
-        Close the subscription when done (it is also a context manager)."""
-        return Subscription(self, key, after)
+        Close the subscription when done (it is also a context manager).
+
+        ``bounded`` (a Bot Chat's stream): its reader is dropped (``StreamDropped``) rather than held in memory
+        once a whole buffer behind, or at once when ``after`` is older than the buffer holds. Unbounded (the
+        Radio conversation's stream, as before T-268) keeps every event for its reader.
+        shortcut: the Radio stream stays unbounded until the app's call engine reads ``stream.resync``."""
+        return Subscription(self, key, after, bounded=bounded)
 
     def subscriber_count(self, key: str) -> int:
         return len(self._subscribers[key])
 
     def _drop(self, subscription: "Subscription") -> None:
-        # shortcut: one slow reader changes the epoch for every client, which then re-reads history. Rare
-        # (a reader a whole replay buffer behind); upgrade to a per-stream reset signal if it ever isn't.
+        """Only this subscription: its client is told to resync, and no other stream notices."""
         self._subscribers[subscription._bot_id].discard(subscription)
-        self.epoch = uuid.uuid4().hex[:12]
-        logger.warning("cockpit: dropped a stream that fell %d events behind; the epoch is now new",
+        logger.warning("cockpit: told a stream that fell %d events behind to resync",
                        subscription._queue.maxsize)  # no content: a count
 
 
 class Subscription:
-    def __init__(self, hub: EventHub, bot_id: str, after: Optional[int]):
+    def __init__(self, hub: EventHub, bot_id: str, after: Optional[int], *, bounded: bool = False):
         self._hub = hub
         self._bot_id = bot_id
         # Bounded: a reader this far behind is dropped (``StreamDropped``) rather than held in memory. Room for
         # a whole replay (a client reconnecting with ``after=0``) and as much again live, so only a reader a
         # whole buffer behind live events is dropped: one just handed a full replay never is.
-        self._queue: asyncio.Queue = asyncio.Queue(maxsize=2 * hub._replay_limit)
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=2 * hub._replay_limit if bounded else 0)
         self.dropped = False
-        hub._subscribers[bot_id].add(self)
         self._last = 0
+        if bounded and after is not None and after < hub._evicted.get(bot_id, 0):
+            self.dropped = True  # the buffer has let go of events it would have to replay: resync
+            return
+        hub._subscribers[bot_id].add(self)
         if after is not None:
             for event in hub.replay(bot_id, after):
                 self._queue.put_nowait(event)
@@ -111,6 +122,11 @@ class Subscription:
         except asyncio.QueueFull:
             self.dropped = True
             self._hub._drop(self)
+
+    @property
+    def last(self) -> int:
+        """The seq of the last event handed out, 0 before any."""
+        return self._last
 
     async def next(self, timeout: Optional[float] = None) -> Optional[dict[str, Any]]:
         """The next event, or None when ``timeout`` seconds pass without one. Raises StreamDropped once the
