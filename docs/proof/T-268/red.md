@@ -96,3 +96,11 @@ FAILED cockpit/tests/test_botchat.py::test_a_bad_bot_chat_message_is_refused_bef
 FAILED cockpit/tests/test_botchat.py::test_a_bad_bot_chat_message_is_refused_before_anything_is_sent[body1-bad_request]
 FAILED cockpit/tests/test_botchat.py::test_a_bad_bot_chat_message_is_refused_before_anything_is_sent[body2-bad_request]
 ```
+
+## A message stored while the watcher's link was down (review fix)
+
+The new test, run against the botchat.py from before the fix:
+
+```
+FAILED cockpit/tests/test_botchat.py::test_a_message_stored_while_the_link_was_down_still_reaches_a_client_listening_all_along
+```
