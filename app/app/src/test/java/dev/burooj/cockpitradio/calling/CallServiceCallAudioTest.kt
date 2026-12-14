@@ -118,8 +118,12 @@ class CallServiceCallAudioTest {
     }
 
     @Test fun `a start that fails gives the audio back`() {
-        CallService.voiceLookup = { _, _, _ -> throw IllegalStateException("the lookup broke") }
+        // The lookup breaks only once starting() has seen the call in communication mode (T-285). Throwing at
+        // once raced that check: the start job hops to Dispatchers.IO twice, and when both hops finished before
+        // startCommand returned (a slow CI runner), the service had already given the audio back and the
+        // check failed, though the service did exactly what this test asserts a moment later.
         val service = starting().get()
+        lookup.completeExceptionally(IllegalStateException("the lookup broke"))
 
         val deadline = System.currentTimeMillis() + 5_000
         while (!shadowOf(service).isStoppedBySelf && System.currentTimeMillis() < deadline) {
