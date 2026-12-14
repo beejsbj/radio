@@ -246,6 +246,31 @@ def test_a_voice_turn_is_accepted_as_its_own_kind(tmp_path):
     check_fixture("voice-turn-accepted.json", body)
 
 
+def test_a_voice_message_is_accepted_as_its_own_kind(tmp_path):
+    """T-224: a voice message is its own kind, so the bot, the history and the phone can tell it from a
+    call's turn or typed text. It holds the transcript Burooj's phone recognised, and nothing else."""
+    app, _keys, key, _hub, bridge = _setup(tmp_path)
+
+    async def go():
+        client = await _client(app)
+        try:
+            stream = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+            resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key),
+                                     json={"text": "remind me to buy cat food", "client_message_id": "vm1",
+                                           "kind": "voice_message"})
+            accepted = (resp.status, await resp.json())
+            events, _raw = await read_events(stream, 1)
+            return accepted, events
+        finally:
+            await client.close()
+
+    (status, body), events = run(go())
+    assert status == 202 and body["kind"] == "voice_message"
+    assert bridge.sent == [("otto", "remind me to buy cat food", "vm1", "voice_message")]
+    assert events[0]["data"]["kind"] == "voice_message"
+    check_fixture("voice-message-accepted.json", body)
+
+
 def test_bad_sends_are_refused_with_reasons(tmp_path):
     app, _keys, key, _hub, bridge = _setup(tmp_path)
 

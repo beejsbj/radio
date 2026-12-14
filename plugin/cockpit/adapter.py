@@ -41,6 +41,7 @@ from .hub import EventHub
 from .keys import DeviceKeyStore
 from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
+from .replyform import ReplyForms
 from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
 
 logger = logging.getLogger(__name__)
@@ -251,6 +252,8 @@ class CockpitAdapter(BasePlatformAdapter):
         self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
+        # T-224: which turn answers a voice message, so its replies are marked as voice replies.
+        self._reply_forms = ReplyForms()
         self._working: set[str] = set()
         # The event loop the hub publishes on; the gateway calls some hooks from the agent's thread.
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -403,12 +406,12 @@ class CockpitAdapter(BasePlatformAdapter):
         from .voice_guard import decline, is_voice_command  # T-260: Hermes Agent's /voice never reaches the gateway
         if is_voice_command(text):
             return await decline(self, bot_id, text, client_message_id, kind, attachments)
-        # A voice turn is a voice message holding only its transcript: no media, so the gateway has
-        # nothing to transcribe, and its VOICE type is the marker spoken-style and the
-        # auxiliary.voice_chat route read.
+        # A voice turn, and a voice message (T-224), is a voice message holding only its transcript: no
+        # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
+        # and the auxiliary.voice_chat route read.
         event = MessageEvent(
             text=text,
-            message_type=MessageType.VOICE if kind == "voice_turn" else MessageType.TEXT,
+            message_type=MessageType.VOICE if kind in contract.SPOKEN_KINDS else MessageType.TEXT,
             source=source,
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
@@ -416,11 +419,19 @@ class CockpitAdapter(BasePlatformAdapter):
         )
         if attachments:
             await self._attach(event, attachments)
-        await self.handle_message(event)
+        # Noted before the gateway has the message: its busy handling awaits, and the turn this message
+        # starts can begin (on_processing_start reads this) before handle_message returns.
+        self._reply_forms.note(client_message_id, kind)
+        try:
+            await self.handle_message(event)
+        except BaseException:
+            self._reply_forms.forget(client_message_id)
+            raise
         # handle_message returns once the gateway has taken the message (and started its turn in
         # the background), or having dropped it. Only a message it took is echoed and logged: a
         # row for a dropped one would make every retry answer "already have it".
         if getattr(event, "_gateway_accepted", False) is not True:
+            self._reply_forms.forget(client_message_id)
             logger.warning("cockpit: the gateway did not take a message for bot %s", bot_id)
             raise NotAccepted(bot_id)
         echo: dict[str, Any] = {
@@ -493,6 +504,12 @@ class CockpitAdapter(BasePlatformAdapter):
     def _turn_id(self, bot_id: str) -> Optional[str]:
         return self._turn_ids.get(bot_id)
 
+    def _reply_kind(self, bot_id: str) -> dict[str, str]:
+        """``{"kind": "voice_reply"}`` while the turn answers a voice message, else nothing: a reply to
+        typed text carries no kind, so it reads as text everywhere (stream, history, push)."""
+        kind = self._reply_forms.reply_kind(bot_id)
+        return {"kind": kind} if kind else {}
+
     def _publish_text(self, bot_id: str, message_id: str, text: str, previous: str) -> None:
         self.hub.publish(bot_id, contract.MESSAGE_DELTA, {
             "message_id": message_id,
@@ -500,6 +517,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "role": "assistant",
             "text": text,
             "delta": contract.appended_suffix(previous, text),
+            **self._reply_kind(bot_id),
         })
 
     def _complete(self, bot_id: str, message_id: str, text: str) -> None:
@@ -508,6 +526,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "turn_id": self._turn_id(bot_id),
             "role": "assistant",
             "text": text,
+            **self._reply_kind(bot_id),
         })
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,
@@ -563,6 +582,7 @@ class CockpitAdapter(BasePlatformAdapter):
         bot_id = str(event.source.chat_id)
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
+        self._reply_forms.start(bot_id, event.message_id)
         self._open_messages[bot_id] = {}
         self.hub.publish(bot_id, contract.TURN_STARTED, {
             "turn_id": turn_id, "client_message_id": event.message_id})
@@ -582,6 +602,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome": getattr(outcome, "value", str(outcome)),
         })
         self._turn_ids.pop(bot_id, None)
+        self._reply_forms.end(bot_id)
 
     # Tool lines (T-222) -----------------------------------------------------------------------
 

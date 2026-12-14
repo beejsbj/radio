@@ -191,9 +191,13 @@ class PushNotifier:
         targets = self._targets()
         if not targets:
             return
-        plaintext = encode_payload(
-            {"v": 0, "kind": "reply", "bot": event["bot"], "message_id": data.get("message_id"), "at": event.get("at")},
-            text.strip())
+        base: dict[str, Any] = {"v": 0, "kind": "reply", "bot": event["bot"], "message_id": data.get("message_id"),
+                                "at": event.get("at")}
+        if data.get("kind") == contract.VOICE_REPLY:
+            # T-224: with the app closed the phone has only this push to go on, so it says the reply
+            # answers a voice message (to be played, not only shown). Left out of every other reply.
+            base["voice"] = True
+        plaintext = encode_payload(base, text.strip())
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:

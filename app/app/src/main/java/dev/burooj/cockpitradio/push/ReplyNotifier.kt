@@ -17,6 +17,7 @@ import androidx.core.graphics.drawable.IconCompat
 import dev.burooj.cockpitradio.MainActivity
 import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.voice.ReplyPlaybackService
 
 /**
  * Radio's own notifications for a bot's replies: the bot's face, its words, and a Reply box.
@@ -48,15 +49,26 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
         )
     }
 
-    /** Shows [payload] as [bot]'s reply (or [PushPayload.botId]'s when the bot list has none), with [face]. */
-    fun showReply(payload: PushPayload, bot: Bot?, face: android.graphics.Bitmap) = synchronized(LOCK) {
+    /**
+     * Shows [payload] as [bot]'s reply (or [PushPayload.botId]'s when the bot list has none), with [face].
+     * With [playOnTap] (a voice reply nobody is hearing yet, T-224) tapping the notification speaks the reply
+     * instead of opening Radio, and an Open action takes its place.
+     */
+    fun showReply(payload: PushPayload, bot: Bot?, face: android.graphics.Bitmap, playOnTap: Boolean = false) = synchronized(LOCK) {
         val name = bot?.name ?: payload.botId
         val style = styleFor(payload.botId, name, face)
         val message = NotificationCompat.MessagingStyle.Message(payload.text, System.currentTimeMillis(), person(name, face, payload.botId))
         message.extras.putString(EXTRA_MESSAGE_ID, payload.messageId)
         style.addMessage(message)
-        post(payload.botId, name, face, style, alertAgain = true)
+        post(payload.botId, name, face, style, alertAgain = true, play = if (playOnTap) payload.messageId to payload.text else null)
     }
+
+    /** What a tap on a voice reply's notification speaks: the reply's id and words. */
+    private fun playIntent(botId: String, name: String, play: Pair<String, String>): PendingIntent = PendingIntent.getForegroundService(
+        context, notificationId(botId),
+        ReplyPlaybackService.playIntent(context, botId, name, play.first, play.second),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** After Burooj answered from the box: show his words in the notification and stop the spinner. */
     fun showSentReply(botId: String, name: String, face: android.graphics.Bitmap, text: String) = synchronized(LOCK) {
@@ -72,6 +84,12 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
      */
     fun refresh(botId: String, name: String, face: android.graphics.Bitmap, messageId: String? = null, fullText: String? = null) = synchronized(LOCK) {
         val existing = existingStyle(botId) ?: return@synchronized
+        // A voice reply's notification speaks it when tapped: that stays, with the whole reply once it is known.
+        val extras = existingNotification(botId)?.extras
+        val playId = extras?.getString(EXTRA_PLAY_ID)
+        val play = playId?.let { id ->
+            id to (if (fullText != null && id == messageId) fullText else extras.getString(EXTRA_PLAY_TEXT).orEmpty())
+        }
         val me = Person.Builder().setName("You").build()
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(name)
         val bot = person(name, face, botId)
@@ -86,7 +104,7 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
             redrawn.extras.putAll(m.extras)
             style.addMessage(redrawn)
         }
-        post(botId, name, face, style, alertAgain = false)
+        post(botId, name, face, style, alertAgain = false, play = play)
     }
 
     fun cancel(botId: String) = manager.cancel(botId, notificationId(botId))
@@ -94,11 +112,13 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
     private fun person(name: String, face: android.graphics.Bitmap, botId: String) =
         Person.Builder().setName(name).setKey(botId).setIcon(IconCompat.createWithBitmap(face)).build()
 
-    private fun existingStyle(botId: String): NotificationCompat.MessagingStyle? =
+    private fun existingNotification(botId: String): android.app.Notification? =
         context.getSystemService(NotificationManager::class.java).activeNotifications
             .firstOrNull { it.id == notificationId(botId) && it.tag == botId }
             ?.notification
-            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+
+    private fun existingStyle(botId: String): NotificationCompat.MessagingStyle? =
+        existingNotification(botId)?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
 
     private fun styleFor(botId: String, name: String, face: android.graphics.Bitmap): NotificationCompat.MessagingStyle {
         val me = Person.Builder().setName("You").build()
@@ -109,7 +129,10 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
         return style
     }
 
-    private fun post(botId: String, name: String, face: android.graphics.Bitmap, style: NotificationCompat.MessagingStyle, alertAgain: Boolean) {
+    private fun post(
+        botId: String, name: String, face: android.graphics.Bitmap, style: NotificationCompat.MessagingStyle, alertAgain: Boolean,
+        play: Pair<String, String>? = null,
+    ) {
         ensureChannels()
         val id = notificationId(botId)
         val open = PendingIntent.getActivity(
@@ -137,10 +160,17 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
             .setLargeIcon(face)
             .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setContentIntent(open)
+            .setContentIntent(play?.let { playIntent(botId, name, it) } ?: open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(!alertAgain)
             .addAction(replyAction)
+            .apply {
+                if (play != null) {
+                    addAction(R.drawable.ic_notification, "Open", open)
+                    // Kept on the notification so a redraw (refresh) can put the tap-to-play back.
+                    addExtras(android.os.Bundle().apply { putString(EXTRA_PLAY_ID, play.first); putString(EXTRA_PLAY_TEXT, play.second) })
+                }
+            }
             .build()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             manager.notify(botId, id, notification)
@@ -152,6 +182,8 @@ class ReplyNotifier(context: Context, private val settings: PushSettings = PushS
         const val CHANNEL_QUIET = "replies_quiet"
         const val KEY_REPLY = "reply_text"
         private const val EXTRA_MESSAGE_ID = "message_id"
+        private const val EXTRA_PLAY_ID = "play_message_id"
+        private const val EXTRA_PLAY_TEXT = "play_text"
 
         /**
          * Every change to a notification reads what is showing, rebuilds it and posts it back, from

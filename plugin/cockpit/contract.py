@@ -52,9 +52,18 @@ TURN_OUTCOMES = ("success", "failure", "cancelled")
 
 # What a message to a bot is. ``text`` is typed. ``voice_turn`` is one of Burooj's turns in a call,
 # recognised on the phone: it holds the transcript only, never audio, and reaches Hermes Agent as a
-# voice message so spoken-turn plugins and ``auxiliary.voice_chat`` apply.
-MESSAGE_KINDS = ("text", "voice_turn")
+# voice message so spoken-turn plugins and ``auxiliary.voice_chat`` apply. ``voice_message`` (T-224)
+# is a message Burooj recorded outside a call: the same, a transcript only, but it is answered in
+# voice (``VOICE_REPLY``) and it can be sent while the bot is busy.
+MESSAGE_KINDS = ("text", "voice_turn", "voice_message")
 DEFAULT_MESSAGE_KIND = "text"
+VOICE_TURN = "voice_turn"
+VOICE_MESSAGE = "voice_message"
+# What reaches Hermes Agent as a voice message: the transcript is all it ever gets of either.
+SPOKEN_KINDS = (VOICE_TURN, VOICE_MESSAGE)
+# The kind of a bot's message that answers a voice message, on the stream, in history, and as the
+# push's ``voice`` flag. A bot's other messages have no kind on the stream and read back as ``text``.
+VOICE_REPLY = "voice_reply"
 
 # The id the default profile is listed under. Hermes Agent's own api_server uses the same handle.
 DEFAULT_PROFILE_BOT_ID = "hermes"

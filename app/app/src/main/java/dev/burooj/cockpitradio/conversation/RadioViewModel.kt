@@ -11,10 +11,12 @@ import dev.burooj.cockpitradio.attachments.StageResult
 import dev.burooj.cockpitradio.attachments.StagedAttachment
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.push.VisibleConversation
 import dev.burooj.cockpitradio.store.Conversation
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.ConversationSync
+import dev.burooj.cockpitradio.store.LiveVoiceReply
 import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.OutboxRunner
 import dev.burooj.cockpitradio.store.OutboxScheduler
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.io.File
@@ -163,6 +166,50 @@ class RadioViewModel(
             }
             runner.kick()
         }
+    }
+
+    /**
+     * Queues a voice message (T-224): [transcript] is what the phone recognised, never audio. It is stored as pending
+     * with the voice-message kind, so it waits its turn behind earlier messages while the bot is busy and goes out in
+     * order, and its reply comes back as a voice reply. It carries no files and leaves the draft's files alone.
+     */
+    fun sendVoiceMessage(botId: String, transcript: String) {
+        val trimmed = transcript.trim()
+        if (trimmed.isEmpty()) return
+        val clientMessageId = "c_" + UUID.randomUUID().toString().replace("-", "").take(16)
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                store.queueSend(botId, trimmed, clientMessageId, emptyList(), ContractCodec.VOICE_MESSAGE)
+                scheduler.schedule()
+            }
+            runner.kick()
+        }
+    }
+
+    /**
+     * A recording that did not end in a send (the screen was left, the microphone was taken): its words go to [botId]'s
+     * composer, after any words already waiting to be taken, so they are not lost and not sent unasked (T-224).
+     */
+    fun keepAsDraft(botId: String, text: String) {
+        val words = text.trim()
+        if (words.isEmpty()) return
+        drafts.update { all ->
+            val draft = all[botId] ?: Draft()
+            all + (botId to draft.copy(prefill = listOfNotNull(draft.prefill, words).joinToString("\n")))
+        }
+    }
+
+    // Voice replies (T-224) --------------------------------------------------------------------------
+
+    /** [botId]'s voice replies as the live stream finishes them: not what catch-up or scrolling back brings in. */
+    fun liveVoiceReplies(botId: String): Flow<LiveVoiceReply> = store.liveVoiceReplies.filter { it.botId == botId }
+
+    /** Whether [messageId] was already spoken, or announced by a notification, so it must not play by itself again. */
+    suspend fun isHeard(botId: String, messageId: String): Boolean = store.isHeard(botId, messageId)
+
+    /** Remembers [messageId] as heard, across restarts. */
+    fun markHeard(botId: String, messageId: String) {
+        viewModelScope.launch { withContext(NonCancellable) { store.markHeard(botId, messageId) } }
     }
 
     // Attachments (T-223) ---------------------------------------------------------------------------

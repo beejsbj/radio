@@ -53,6 +53,15 @@ interface Backend {
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
     /**
+     * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
+     * recognised, never audio, with the same [clientMessageId] and idempotency rules as [sendText]. The bot
+     * treats it as spoken and its reply comes back as a voice reply ([HistoryMessage.kind], [ConversationEvent.BotText.kind]).
+     * A backend that has no voice messages refuses it, and the message is marked not sent.
+     */
+    suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        throw BackendException.Http(501, "This backend can't take voice messages.")
+
+    /**
      * [botId]'s live events. With [after] the stream first replays what the backend still holds
      * after that cursor; null means live events only. The first item is always
      * [ConversationEvent.StreamOpened], sent as soon as the backend accepts the stream. When the
@@ -141,7 +150,10 @@ data class HistoryMessage(
     /** False while a bot message is still being written. */
     val complete: Boolean,
     val createdAt: String,
-    /** `text`, or `voice_turn` for one of Burooj's call turns. */
+    /**
+     * Burooj's message: `text`, `voice_turn` (one of his call turns) or `voice_message`. A bot's message:
+     * `text`, or `voice_reply` when it answers a voice message (T-224).
+     */
     val kind: String = ContractCodec.TEXT,
     /** What Burooj attached (T-223); empty for a bot's message and for a message without any. */
     val attachments: List<AttachmentInfo> = emptyList(),

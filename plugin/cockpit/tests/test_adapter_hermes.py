@@ -542,6 +542,176 @@ def test_typed_text_still_arrives_as_text(adapter):
     assert adapter.received[-1].message_type == MessageType.TEXT
 
 
+# Voice messages (T-224) ---------------------------------------------------------------------
+
+def test_a_voice_message_reaches_hermes_as_a_transcript_only_and_keeps_no_audio_or_words_in_logs(adapter, tmp_path, caplog):
+    """The criterion's plugin test. What Hermes Agent gets for a voice message is a voice message
+    event holding the words the phone recognised: no media of any kind, so nothing to transcribe or
+    keep. Nothing is written beside it (no upload, no temp file), and the words are not in the log."""
+    import logging
+    from gateway.platforms.event import MessageType
+
+    uploads = tmp_path / "uploads"
+    words = "remind me to renew the passport on thursday"
+    with caplog.at_level(logging.DEBUG):
+        echoed = _post_turns(adapter, [(words, "vm1", "voice_message")])
+
+    event = adapter.received[-1]
+    assert event.message_type == MessageType.VOICE
+    assert event.text == words
+    assert not event.media_urls and not event.media_types and not event.media_filenames
+    assert (event.source.chat_id, event.source.profile, event.message_id) == ("otto", "otto", "vm1")
+    assert [(e["data"]["text"], e["data"]["kind"]) for e in echoed] == [(words, "voice_message")]
+    assert not uploads.exists() or not any(uploads.rglob("*")), "a voice message stores no file"
+    assert "passport" not in caplog.text and "thursday" not in caplog.text, "the transcript is never logged"
+
+
+def _post_in_order_while_the_bot_is_busy(adapter, messages):
+    """Post each (text, id, kind) to Otto while his first turn is still running, then let the turns
+    run one at a time in the order the gateway queued them, as it does for a busy bot. Returns the
+    stream's events and the history page."""
+    import asyncio
+    from gateway.platforms.event import ProcessingOutcome
+    key = adapter.keys.issue("radio-test")
+    headers = {"Authorization": f"Bearer {key}"}
+
+    async def go():
+        queue: asyncio.Queue = asyncio.Queue()
+        first_turn_running = asyncio.Event()
+        release = asyncio.Event()
+
+        async def worker():
+            while True:
+                event = await queue.get()
+                chat = event.source.chat_id
+                await adapter.on_processing_start(event)
+                if event.message_id == messages[0][1]:
+                    first_turn_running.set()
+                    await release.wait()
+                await adapter.send(chat, f"reply to {event.message_id}")
+                await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+
+        async def gateway(event):
+            event._gateway_accepted = True
+            queue.put_nowait(event)
+
+        adapter.handle_message = gateway
+        worker_task = asyncio.ensure_future(worker())
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            stream = await client.get("/cockpit/v0/bots/otto/events", headers=headers)
+            for text, message_id, kind in messages:
+                body = {"text": text, "client_message_id": message_id}
+                if kind is not None:
+                    body["kind"] = kind
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers, json=body)
+                assert resp.status == 202, await resp.text()
+                if message_id == messages[0][1]:
+                    await first_turn_running.wait()  # the rest arrive while he is busy
+            release.set()
+            events, _raw = await read_events(stream, 5 * len(messages))
+            history = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            return events, history
+        finally:
+            worker_task.cancel()
+            await client.close()
+
+    return run(go())
+
+
+def test_replies_to_messages_queued_behind_a_running_turn_each_come_back_in_their_own_form_and_in_order(adapter):
+    """With a stand-in gateway that queues what arrives while a turn runs (Hermes Agent's real busy
+    handling is not run here, and it interrupts the running turn by default: docs/dev.md, "Voice
+    messages"), a typed message, a voice message, a call's turn and another typed message each get
+    their reply in their own form, in order: only the voice message's reply is a voice reply."""
+    events, history = _post_in_order_while_the_bot_is_busy(adapter, [
+        ("what is on today", "c1", None), ("and the passport", "vm1", "voice_message"),
+        ("what time is it", "t1", "voice_turn"), ("thanks", "c2", "text")])
+
+    replies = [(e["data"]["text"], e["data"].get("kind")) for e in events if e["type"] == "message.completed"]
+    assert replies == [("reply to c1", None), ("reply to vm1", "voice_reply"),
+                       ("reply to t1", None), ("reply to c2", None)]
+    assert [e["data"]["client_message_id"] for e in events if e["type"] == "turn.started"] == ["c1", "vm1", "t1", "c2"]
+    kinds = [(m["text"], m["kind"]) for m in history["messages"]]
+    assert ("reply to vm1", "voice_reply") in kinds and ("reply to c1", "text") in kinds
+    assert [k for t, k in kinds if t.startswith("reply to") and t != "reply to vm1"] == ["text"] * 3
+    assert [(m["message_id"], m["kind"]) for m in history["messages"] if m["role"] == "user"] == [
+        ("c1", "text"), ("vm1", "voice_message"), ("t1", "voice_turn"), ("c2", "text")]
+
+
+def test_a_turn_the_gateway_starts_before_it_returns_is_still_marked_as_a_voice_reply(adapter):
+    """The gateway can start a queued message's turn while ``handle_message`` is still waiting (busy
+    handling awaits): the kind must already be noted then, or the reply loses its voice mark."""
+    from gateway.platforms.base import ProcessingOutcome
+
+    async def eager_gateway(event):
+        event._gateway_accepted = True
+        await adapter.on_processing_start(event)
+        await adapter.send(event.source.chat_id, "eager reply")
+        await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+
+    adapter.handle_message = eager_gateway
+    run(adapter.send_text("otto", "and the passport", "vm1", "voice_message"))
+    done = [e for e in adapter.hub.replay("otto") if e["type"] == "message.completed"]
+    assert [(e["data"]["text"], e["data"].get("kind")) for e in done] == [("eager reply", "voice_reply")]
+
+
+def test_a_voice_message_the_gateway_dropped_leaves_nothing_noted(adapter):
+    """A refused message is retried by the phone under the same id; what was noted for the refused try
+    must not mark a later turn."""
+    from cockpit.server import NotAccepted
+
+    adapter.gateway_accepts = False
+    with pytest.raises(NotAccepted):
+        run(adapter.send_text("otto", "and the passport", "vm1", "voice_message"))
+    adapter._reply_forms.start("otto", "vm1")
+    assert adapter._reply_forms.reply_kind("otto") is None
+
+
+def test_the_reply_to_a_voice_message_is_pushed_marked_voice_and_a_typed_ones_is_not(adapter, tmp_path):
+    import asyncio
+    import json
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from cockpit.ntfy import NtfyPublisher, NtfyToken, PushNotifier
+    from cockpit.push import PushRegistry
+    from .test_push import Phone
+
+    phone = Phone()
+    adapter.keys.issue("radio-test")
+    posts = []
+
+    async def ntfy_handler(request):
+        posts.append(json.loads(phone.decrypt(await request.read())))
+        return web.json_response({})
+
+    async def go():
+        app = web.Application()
+        app.router.add_post("/{topic}", ntfy_handler)
+        ntfy = TestServer(app)
+        await ntfy.start_server()
+        try:
+            base = f"http://127.0.0.1:{ntfy.port}"
+            adapter.push = PushRegistry(tmp_path / "push.json")
+            adapter.push.register("radio-test", f"{base}/upAbCd1234xyz?up=1", phone.p256dh_b64, phone.auth_b64,
+                                  [d for d in adapter.keys.devices() if d.device_id == "radio-test" and d.active][-1].key_sha256)
+            adapter.notifier = PushNotifier(
+                adapter.push, NtfyPublisher(base, NtfyToken(env={"COCKPIT_NTFY_TOKEN": "tk_test"})),
+                is_active=adapter.keys.key_active)
+            adapter.hub.add_listener(adapter.notifier.on_event)
+            await adapter.send_text("otto", "and the passport", "vm1", "voice_message")
+            await asyncio.gather(*adapter.turns)
+            await adapter.send_text("otto", "hello", "c1")
+            await asyncio.gather(*adapter.turns)
+            await adapter.notifier.drain()
+        finally:
+            await ntfy.close()
+
+    run(go())
+    assert [(p["text"], p.get("voice")) for p in posts] == [("Hi there, Burooj!", True), ("Hi there, Burooj!", None)]
+
+
 @pytest.fixture
 def spoken_style(test_home):
     """Otto's spoken-style plugin, loaded through Hermes Agent's own plugin discovery next to cockpit."""

@@ -17,6 +17,12 @@ enum class MessageKind {
     /** One of Burooj's turns in a call: the transcript of what he said (T-211). */
     VoiceTurn,
 
+    /** A message Burooj recorded outside a call: the transcript of what he said, never the audio (T-224). */
+    VoiceMessage,
+
+    /** A bot's reply to a [VoiceMessage]: text on the screen, and spoken when Burooj hears replies (T-224). */
+    VoiceReply,
+
     /** The "working" line: a tool the bot is using ([ChatMessage.streaming] while it runs). */
     Tool,
 
