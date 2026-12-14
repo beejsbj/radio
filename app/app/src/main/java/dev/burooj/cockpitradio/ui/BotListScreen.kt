@@ -151,11 +151,18 @@ fun BotListContent(
                 ),
                 actions = {
                     IconButton(onClick = onFeel) { Icon(painterResource(R.drawable.ic_tune), contentDescription = "Feel") }
-                    IconButton(onClick = onSetup) { Icon(painterResource(R.drawable.ic_notifications), contentDescription = "Notifications") }
-                    if (updates != null) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "More") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    // Setup lives in this menu, not behind a bell that said "Notifications" and showed none (T-288).
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "More") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Notifications and battery") },
+                                onClick = {
+                                    menuOpen = false
+                                    onSetup()
+                                },
+                            )
+                            if (updates != null) {
                                 DropdownMenuItem(
                                     text = { Text("Check for updates") },
                                     onClick = {
