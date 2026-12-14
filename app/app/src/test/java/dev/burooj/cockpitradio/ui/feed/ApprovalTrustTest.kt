@@ -99,12 +99,14 @@ class ApprovalTrustTest {
     @Test fun `the feed's quiet text and the waiting line read at 4_5 or better, in both palettes`() {
         for (dark in listOf(false, true)) {
             val scheme = radioColorScheme(dark).withAccent(botColor(ConversationFixture.otto))
+            // The quiet text sits on the page and, in a card's receipt, on the card.
             for ((name, surface) in mapOf("surface" to scheme.surface, "surfaceContainerLow" to scheme.surfaceContainerLow)) {
                 val meta = contrast(metaText(scheme), surface)
-                val waiting = contrast(waitingText(scheme), surface)
                 assertTrue("step counts and times on $name, dark=$dark: $meta", meta >= 4.5f)
-                assertTrue("the waiting line on $name, dark=$dark: $waiting", waiting >= 4.5f)
             }
+            // The activity row only ever sits on the page, the conversation's surface.
+            val waiting = contrast(waitingText(scheme), scheme.surface)
+            assertTrue("the waiting line on the page, dark=$dark: $waiting", waiting >= 4.5f)
         }
     }
 }
