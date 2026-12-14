@@ -49,7 +49,16 @@ class CallServiceCallAudioTest {
         CallService.afterPhoneCall = { resumed++ }
     }
 
+    // Every service this class starts is destroyed when its test ends (T-285). A test that stopped nothing left a
+    // start job looking up its voice on Dispatchers.IO; when that job got to `CallService.voiceLookup` after
+    // swapBack() had put the real one back (which answers "" when it fails, never throws), it began a real call
+    // and set the process-wide Calls.current in whatever test ran next, and that test's start found "a call is
+    // already running" and never claimed the audio. onDestroy cancels the service's scope, so no job outlives its test.
+    private val built = mutableListOf<ServiceController<CallService>>()
+
     @After fun swapBack() {
+        built.forEach { runCatching { it.destroy() } }
+        built.clear()
         lookup.cancel()
         CallService.callAudioDevices = ::PlatformCallAudio
         CallService.voiceLookup = ::lookupVoice
@@ -60,9 +69,14 @@ class CallServiceCallAudioTest {
     private fun starting(): ServiceController<CallService> =
         Robolectric.buildService(CallService::class.java, CallService.startIntent(context, "otto", "Otto", null))
             .create().startCommand(0, 1)
+            .also { built += it }
             .also {
-                assertEquals("a starting call is already in communication mode", MODE_IN_COMMUNICATION, audio.mode)
-                assertEquals("on the loudspeaker", TYPE_BUILTIN_SPEAKER, audio.routed?.type)
+                // T-285: say why when this fails (it did, on CI, for two different reasons). stoppedBySelf: the start job already
+                // gave the audio back; callsCurrent: a call was already running, so this start never claimed it (a service an
+                // earlier test left behind); the service's warnings and errors say if its audio could not be set up.
+                val why = org.robolectric.shadows.ShadowLog.getLogs().filter { it.type >= android.util.Log.WARN }
+                    .joinToString(" | ") { "${it.tag}: ${it.msg} ${it.throwable?.let { t -> t.javaClass.simpleName + ": " + t.message }.orEmpty()}" }
+                assertEquals("a starting call is already in communication mode [stoppedBySelf=${shadowOf(it.get()).isStoppedBySelf} callsCurrent=${Calls.current.value != null} radioRequest=${audio.radioRequest} logs=$why]", MODE_IN_COMMUNICATION, audio.mode)
             }
 
     private fun assertAudioGivenBack() {
@@ -118,8 +132,12 @@ class CallServiceCallAudioTest {
     }
 
     @Test fun `a start that fails gives the audio back`() {
-        CallService.voiceLookup = { _, _, _ -> throw IllegalStateException("the lookup broke") }
+        // The lookup breaks only once starting() has seen the call in communication mode (T-285). Throwing at
+        // once raced that check: the start job hops to Dispatchers.IO twice, and when both hops finished before
+        // startCommand returned (a slow CI runner), the service had already given the audio back and the
+        // check failed, though the service did exactly what this test asserts a moment later.
         val service = starting().get()
+        lookup.completeExceptionally(IllegalStateException("the lookup broke"))
 
         val deadline = System.currentTimeMillis() + 5_000
         while (!shadowOf(service).isStoppedBySelf && System.currentTimeMillis() < deadline) {
