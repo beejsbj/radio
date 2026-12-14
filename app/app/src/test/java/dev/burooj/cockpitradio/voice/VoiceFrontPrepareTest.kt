@@ -30,6 +30,8 @@ class VoiceFrontPrepareTest {
     private var network = ModelNetwork.Unmetered
     private var ensured = 0
     private var failWith: Exception? = null
+    /** The first fetch is stopped because the network turned metered (T-258); later ones go through. */
+    private var stopFirstFetch = false
     private var buildWith: () -> Nothing = { error("not reached in these tests") }
 
     private val store = SpeechModelStore(scope, object : ModelPlatform {
@@ -38,6 +40,7 @@ class VoiceFrontPrepareTest {
         override suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String {
             ensured++
             failWith?.let { throw it }
+            if (stopFirstFetch && ensured == 1) throw DownloadNeedsConsent(SpeechModelStore.Consent(100_000_000L, mobile = true))
             return "/no/such/models"
         }
     })
@@ -48,6 +51,10 @@ class VoiceFrontPrepareTest {
             override fun onModelsProgress(percent: Int) {}
             override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
                 heard += "consent:$bytes:$mobile"
+                return consent
+            }
+            override suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean {
+                heard += "paused:$bytes:$mobile"
                 return consent
             }
             override fun onReady() { heard += "ready" }
@@ -106,6 +113,22 @@ class VoiceFrontPrepareTest {
         voice.prepare()
         assertEquals(listOf("consent:330000000:true"), heard.toList())
         assertEquals("nothing was fetched", 0, ensured)
+    }
+
+    @Test fun `a download stopped by a metered network asks again, and a yes resumes it`() = runBlocking<Unit> {
+        stopFirstFetch = true
+        voice.prepare() // starts on Wi-Fi; then the network turns to mobile data and the fetch is stopped
+        assertEquals("asked once, as a pause with what is left", "paused:100000000:true", heard.first())
+        assertEquals("fetched again after the yes", 2, ensured)
+        assertTrue(heard.last().contains("not reached in these tests"))
+    }
+
+    @Test fun `a download stopped by a metered network and then refused fetches no more`() = runBlocking<Unit> {
+        stopFirstFetch = true
+        consent = false
+        voice.prepare()
+        assertEquals(listOf("paused:100000000:true"), heard.toList())
+        assertEquals("only the first fetch", 1, ensured)
     }
 
     @Test fun `a yes on a metered network fetches`() = runBlocking<Unit> {

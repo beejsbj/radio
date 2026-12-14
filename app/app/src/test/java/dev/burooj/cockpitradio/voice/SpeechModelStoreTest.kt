@@ -95,6 +95,74 @@ class SpeechModelStoreTest {
         assertNull(store.consentNeeded(app, engine))
     }
 
+    // T-258: the phone leaves Wi-Fi while a download runs.
+
+    /** A download that fetches a "megabyte" every few milliseconds until stopped; [fetched] counts them. */
+    private fun slowDownload(fetched: java.util.concurrent.atomic.AtomicInteger) {
+        platform.ensure = { _, onPercent ->
+            while (true) {
+                kotlinx.coroutines.delay(5)
+                onPercent(fetched.incrementAndGet().coerceAtMost(99))
+            }
+            @Suppress("UNREACHABLE_CODE") "dir"
+        }
+    }
+
+    private suspend fun awaitWatching() = withTimeout(2_000) { while (platform.changes.subscriptionCount.value == 0) kotlinx.coroutines.yield() }
+
+    @Test fun `a download not agreed to stops when the network becomes metered, and asks again`() = runBlocking<Unit> {
+        val fetched = java.util.concurrent.atomic.AtomicInteger()
+        slowDownload(fetched)
+        platform.bytes = 330_000_000L
+        val download = store.fetch(app, engine)
+        awaitWatching()
+        withTimeout(2_000) { while (fetched.get() == 0) kotlinx.coroutines.yield() }
+
+        platform.network = ModelNetwork.Mobile
+        platform.changes.emit(ModelNetwork.Mobile)
+
+        val failure = runCatching { withTimeout(2_000) { download.await() } }.exceptionOrNull()
+        assertTrue("the download stopped asking for consent: $failure", failure is DownloadNeedsConsent)
+        val atStop = fetched.get()
+        Thread.sleep(100)
+        assertEquals("no more was fetched once it stopped", atStop, fetched.get())
+        assertFalse("it is no longer running", store.downloading(engine))
+        val ask = store.consentNeeded(app, engine)
+        assertEquals(StoreConsent(330_000_000L, mobile = true), ask?.let { StoreConsent(it.bytes, it.mobile) })
+    }
+
+    @Test fun `a download Burooj agreed to carries on when the network is metered`() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        platform.ensure = { _, _ -> release.await(); "dir" }
+        platform.bytes = 330_000_000L
+        platform.network = ModelNetwork.Mobile
+        store.consentGiven(engine)
+        val download = store.fetch(app, engine)
+        awaitWatching()
+
+        platform.changes.emit(ModelNetwork.OtherMetered)
+        platform.changes.emit(ModelNetwork.Mobile)
+        Thread.sleep(50)
+        assertTrue("still running, no second ask", store.downloading(engine))
+        assertNull(store.consentNeeded(app, engine))
+
+        release.complete(Unit)
+        assertEquals("dir", download.await())
+    }
+
+    @Test fun `a download on Wi-Fi is not stopped by Wi-Fi coming back`() = runBlocking<Unit> {
+        val release = CompletableDeferred<Unit>()
+        platform.ensure = { _, _ -> release.await(); "dir" }
+        val download = store.fetch(app, engine)
+        awaitWatching()
+
+        platform.changes.emit(ModelNetwork.Unmetered)
+        Thread.sleep(50)
+        assertTrue(store.downloading(engine))
+        release.complete(Unit)
+        assertEquals("dir", download.await())
+    }
+
     private data class StoreConsent(val bytes: Long, val mobile: Boolean)
 
     private class FakePlatform : ModelPlatform {
@@ -103,6 +171,8 @@ class SpeechModelStoreTest {
         @Volatile var ensure: suspend (VoiceEngine, (Int) -> Unit) -> String = { _, _ -> "dir" }
         override fun bytesToFetch(context: Context, engine: VoiceEngine) = bytes
         override fun network(context: Context) = network
+        val changes = kotlinx.coroutines.flow.MutableSharedFlow<ModelNetwork>(extraBufferCapacity = 8)
+        override fun networkChanges(context: Context): kotlinx.coroutines.flow.Flow<ModelNetwork> = changes
         override suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit) = ensure(engine, onPercent)
     }
 }
