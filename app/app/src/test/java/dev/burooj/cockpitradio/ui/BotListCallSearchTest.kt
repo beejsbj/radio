@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.store.BotSummary
@@ -118,10 +119,22 @@ class BotListCallSearchTest {
         compose.onAllNodesWithText("Call Otto", useUnmergedTree = true).assertCountEquals(1)
     }
 
-    @Test fun `no call button without a default bot, while loading, or when the list failed`() {
+    @Test fun `no call button without a default bot`() {
         show(loaded(12, withDefault = false))
         compose.onAllNodesWithContentDescription("Call Otto").assertCountEquals(0)
         compose.onAllNodes(hasContentDescription("Call", substring = true) and hasClickAction()).assertCountEquals(0)
+    }
+
+    @Test fun `a scrolled list stays where it was when the activity is recreated, on rotation, a theme switch or a font change`() {
+        val restorer = StateRestorationTester(compose)
+        restorer.setContent { RadioTheme { home(loaded(12), hint = false) } }
+        compose.waitForIdle()
+        compose.onNodeWithTag("bots").performScrollToIndex(11)
+        compose.waitForIdle()
+        rowOf("Nora").assertIsDisplayed()
+        restorer.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        rowOf("Nora").assertIsDisplayed()
     }
 
     @Test fun `no call button while the bots are loading`() {

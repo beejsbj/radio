@@ -163,8 +163,12 @@ fun BotListContent(
     }
     BackHandler(enabled = searching, onBack = closeSearch)
     val listState = rememberLazyListState()
-    // Rows keep their place by key, so a list narrowed to Klaw and widened again would stay scrolled to Klaw: back to the top.
-    LaunchedEffect(searching, query) { listState.scrollToItem(0) }
+    // Rows keep their place by key, so a list narrowed to Klaw and widened again would stay scrolled to Klaw: back to the
+    // top when the search or its text changes. Not on the first run, or a rotation, a theme switch or a font change
+    // (which recreate the activity) would send a scrolled list to the top: the restored state is the first value.
+    // (An effect after composition, not a snapshotFlow: it must run once the filtered rows are in place.)
+    val firstRun = remember { booleanArrayOf(true) }
+    LaunchedEffect(searching, query) { if (firstRun[0]) firstRun[0] = false else listState.scrollToItem(0) }
     val botCount = (state as? BotsState.Loaded)?.bots?.size ?: 0
     // The call button: the default bot, once the list is there. It steps aside while Burooj searches.
     val callBot = if (onCall != null && !searching) (state as? BotsState.Loaded)?.bots?.firstOrNull { it.isDefault } else null

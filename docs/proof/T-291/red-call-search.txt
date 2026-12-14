@@ -6,7 +6,7 @@ pass  no call button while the bots are loading
       
 RED   typing filters the list by name, ignoring case, and clearing brings every bot back
       java.lang.AssertionError: Failed to inject touch input.
-pass  no call button without a default bot, while loading, or when the list failed
+pass  no call button without a default bot (the name then also claimed "while loading, or when the list failed"; it is now two tests)
       
 RED   the call button calls the default bot, not the bot at the top of the list
       java.lang.AssertionError: Failed to inject touch input.

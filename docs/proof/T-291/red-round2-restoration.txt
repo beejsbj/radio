@@ -1,0 +1,4 @@
+T-291 round 2, red at ff6f072 (merged with main): BotListCallSearchTest
+
+RED  a scrolled list stays where it was when the activity is recreated, on rotation, a theme switch or a font change
+     java.lang.AssertionError: Assert failed: The component with is Nora's row is not displayed!
