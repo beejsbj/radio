@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import dev.burooj.cockpitradio.settings.RadioSettings
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
@@ -64,6 +65,9 @@ class CallServiceCallAudioTest {
         CallService.voiceLookup = ::lookupVoice
         CallService.afterPhoneCall = { Calls.current.value?.resumeAfterHold() }
         resetCalls()
+        // A call that began here built the process's RadioSettings over this test's context; leaving it would hand
+        // RadioSettingsTest a store over a context that is gone (CI, PR #8 round 4).
+        RadioSettings.forgetForTest()
     }
 
     private fun starting(): ServiceController<CallService> =
