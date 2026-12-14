@@ -47,3 +47,15 @@ On head `c3ac2cc` (this branch with builder C's branch, #49's final head `96a0ba
 - `assembleDebug`, as its own run: BUILD SUCCESSFUL.
 
 One earlier full run (before C's merge) had `ChatLookTest` fail with `UncaughtExceptionsBeforeTest`. The exception was the known leak from `CallServiceTest` ("an Error from a start's voice lookup is not swallowed"), not this branch's code; `ChatLookTest` alone was green, and the next full run was green.
+
+## Review round 2
+
+The review of 863b0ef (claude-sonnet-5-5) found that an approval could show a command that meant something else than what runs, and touch targets under 48 dp.
+- Red first: the new and changed tests on 310213b, before the fix, failed 10 of 22, each at its assertion (`round2-red.txt`).
+- The fix, at acee964:
+  - the wrapper is dropped only for exactly `bash -c '…'` or `sh -c '…'` with nothing after it;
+  - `~` is used only for the bot's own home, which the app doesn't know yet, so never today;
+  - "Show as written" reveals the exact command, and the receipt names it as written;
+  - the jump button, answer chips, receipt rows and the work-log header are 48 dp targets.
+- Targeted tests (`ui.feed.*`, `FeedScreenTest`, `Conversation*`): 54 tests, 0 failures.
+- Full lane at f1e8c62: 682 app, 161 call and 17 speech tests, with 0 failures and 0 skipped. The app tests ran fresh; `:call` and `:speech` were up to date.
