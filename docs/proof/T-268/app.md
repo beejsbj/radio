@@ -21,6 +21,34 @@ The first run of these tests (29 with the UI tests) failed 10. Seven of those we
 
 The first screenshots (`w400dp-h900dp-xhdpi`) showed a refused message's "Try again" with no width beside its long reason, and the reason pushed well below the bubble. The screen test still passed, because it checked only that the node existed, and at its own density and height the button shows. With the screenshot test asked to check the button is visible and at least 40 dp wide before the picture: 2 tests, 2 failed (`Actual width is 5.0.dp, expected at least 40.0.dp`). The reason and the button are now stacked, not side by side.
 
+## Review round 2: red first
+
+Two reviews of ed93755 (Sonnet; the Opus stand-in) and the orchestrator's extras. The tests were written first, in two sets, each run on the Mac Gradle lane (`:app:testDebugUnitTest` limited to the Bot Chat tests and `OutboxLeaseTest`) before its fix.
+
+Set 1, at e3e476c (compile stubs only): 31 tests, 11 failed, each for the reason it names:
+
+```
+BotChatOutboxTest > a send the busy session's owner may have taken is marked forwarded and never sent again: expected FORWARDED, was NOT_SENT
+BotChatModelTest > a send the busy session's owner may have taken offers no retry, and its stored copy replaces it: expected Forwarded, was NotSent(...SESSION_OWNER_UNCONFIRMED...)
+BotChatModelTest > a send accepted before the screen opened never shows as sending, even outside the newest page: expected 0, was 1
+BotChatModelTest > a forwarded send stored under a row id shows once, as stored: expected [Stored], was [Stored, Sending]
+BotChatModelTest > a send accepted while the screen is open shows without Sending until the session is read again: expected [Stored], was [Sending]
+BotChatModelTest > a send is handed to the system as it is queued: expected 1, was 0
+BotChatModelTest > a stream that drops before any event reconnects without after: was [null, StreamCursor(ep1, 0)]
+BotChatModelTest > a second resync in a row waits before reconnecting: no tight loop, expected 2, was 3
+OutboxLeaseTest > stopping the app schedules a delivery for a Bot Chat send waiting on its own: expected 1, was 0
+BotChatScreenTest > the other bot's name is readable in light and dark: contrast 2.80 on the light background
+BotChatScreenTest > Burooj's sends show on their way, ...: no 'Passed on while Otto was busy. ...' line
+```
+
+Set 2, the Opus stand-in's blockers, at 00ef816 with set 1's fixes and compile stubs only (`run()` split into `deliverWhileShown()` and a public `follow()`, behaviour unchanged): RED_B_COUNTS
+
+```
+RED_B_LINES
+```
+
+The first targeted run of the fixes (98ab304: 36 tests, 3 failed) found three test bugs, not fix bugs: the refusal test still expected Sending after a retry the backend took (it now shows as said); the compaction test counted the fixture's own `c_ask`; the lifecycle screen test used the JDBC database, which Robolectric can't load. Fixed in 53f807a; the targeted run there: 36 tests, 0 failed.
+
 ## Green
 
 - Full lane on the Mac Gradle lane at 9ddffc6 (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 655, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Daytona was blocked by stale jobs.
