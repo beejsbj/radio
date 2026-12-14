@@ -1,0 +1,26 @@
+# Targeted: ChatLookReviewTest and ChatLookTest at fdadb5a (the fixes), Mac lane
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-619482b1-4bd77ee37429c8f8: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.ui.ChatLookReviewTest --tests dev.burooj.cockpitradio.ui.ChatLookTest
+BUILD SUCCESSFUL in 23s
+ChatLookTest: 2 tests, 0 failures; ChatLookReviewTest: 4 tests, 0 failures
+[radio-mac-gradle] exit 0, elapsed 23s
+
+# Full run at 290bf2c (after merging origin/main), Mac lane: :app:testDebugUnitTest :call:test :speech:testDebugUnitTest --continue
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-619482b1-4bd77ee37429c8f8: :app:testDebugUnitTest :call:test :speech:testDebugUnitTest --continue
+> Task :call:test
+> Task :speech:testDebugUnitTest
+> Task :app:testDebugUnitTest
+BUILD SUCCESSFUL in 1m 8s
+[radio-mac-gradle] exit 0, elapsed 69s
+app: 621 tests, call: 161, speech: 17; 0 skipped, 0 failures, 0 errors (from the JUnit XML)
+
+# Suites of note in that run
+testsuite name="dev.burooj.cockpitradio.NoticesTest" tests="4" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ChatLookTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ChatLookReviewTest" tests="4" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScreenshotTest" tests="3" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationReviewTest" tests="10" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScrollBackTest" tests="6" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.AttachmentsScreenTest" tests="8" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.VoiceMessageScreenTest" tests="9" skipped="0" failures="0" errors="0"
