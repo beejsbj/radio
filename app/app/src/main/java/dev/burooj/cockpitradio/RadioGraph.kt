@@ -14,6 +14,7 @@ import dev.burooj.cockpitradio.store.AndroidSqlDatabase
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.Outbox
 import dev.burooj.cockpitradio.store.OutboxScheduler
+import dev.burooj.cockpitradio.store.SqlDatabase
 import dev.burooj.cockpitradio.work.WorkManagerOutboxScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,17 +49,27 @@ class RadioGraph(
             instance = graph
         }
 
-        private fun build(context: Context): RadioGraph {
+        /**
+         * Builds the graph on the calling thread. [openDatabase] and [scope] are seams for tests (T-279): the start-up
+         * sweep below runs on [scope], and a test that holds it back (or only watches which thread [openDatabase] is
+         * called on) is not at the mercy of how soon a background thread gets to it.
+         */
+        internal fun build(
+            context: Context,
+            openDatabase: (Context) -> SqlDatabase = { AndroidSqlDatabase.open(it) },
+            scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        ): RadioGraph {
             val vault = DeviceKeyVault(context)
             val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key, log = { Log.w("CockpitRadio", it) })
             // get() may run on the main thread (an activity, a receiver). Opening radio.db is disk work, so the
             // store opens it on its own worker thread when it is first used, not here (T-229).
-            val store = ConversationStore.opening({ AndroidSqlDatabase.open(context) })
+            val store = ConversationStore.opening({ openDatabase(context) })
             val files = AttachmentFiles(java.io.File(context.filesDir, "outgoing"))
             val graph = RadioGraph(
                 store, backend, Outbox(store, backend), WorkManagerOutboxScheduler(context),
                 stager = AndroidAttachmentStager(context.contentResolver, files),
                 images = BackendAttachmentImages(backend),
+                scope = scope,
             )
             // A file the phone holds that no queued message needs (a draft the process died on) is not kept. This is a
             // read like any other, so it is the store's own worker that opens the database for it, not this thread.

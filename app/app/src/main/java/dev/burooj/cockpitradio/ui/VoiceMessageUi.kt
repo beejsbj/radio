@@ -7,6 +7,12 @@ import android.content.res.Configuration
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -242,23 +249,33 @@ fun WithVoicePlayback(voice: VoiceMessages, content: @Composable () -> Unit) {
 }
 
 /**
- * The microphone beside the attach button. Tap to start and tap to stop; hold to talk and let go to send. It is the
- * same control: the recorder tells them apart by how long the press lasted. For TalkBack, activating it is a tap.
+ * The microphone: the composer's round button while the field is empty. Tap to start and tap to stop; hold to talk
+ * and let go to send. It is the same control: the recorder tells them apart by how long the press lasted. For
+ * TalkBack, activating it is a tap. Idle it is a tonal circle with the mic; recording, it fills with the accent,
+ * shows a stop square, and a soft halo breathes around it.
  */
 @Composable
 fun MicControl(voice: VoiceMessages, modifier: Modifier = Modifier) {
     val recording = voice.ui.status.phase == RecorderPhase.Recording
     val label = if (recording) "Stop and send the voice message" else "Record a voice message"
-    val tint = if (recording) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val scheme = MaterialTheme.colorScheme
+    val fill by animateColorAsState(
+        if (recording) scheme.primary else scheme.secondaryContainer,
+        MaterialTheme.motionScheme.fastEffectsSpec(), label = "mic fill",
+    )
+    val tint = if (recording) scheme.onPrimary else scheme.onSecondaryContainer
     // The gesture below is one coroutine that lives for the whole hold. The screen recomposes when recording
     // starts, and the lambdas in [voice] can be new each time: keying the gesture on them would cancel it
     // mid-hold, and the release would never be heard. So it reads the latest ones when it needs them.
     val press by rememberUpdatedState(voice.press)
     val release by rememberUpdatedState(voice.release)
+    val halo = if (recording) {
+        val breathing = rememberInfiniteTransition(label = "mic halo")
+        breathing.animateFloat(1f, 1.22f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "halo").value
+    } else 1f
     Box(
         modifier
             .size(48.dp)
-            .background(if (recording) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, CircleShape)
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     press()
@@ -274,40 +291,40 @@ fun MicControl(voice: VoiceMessages, modifier: Modifier = Modifier) {
             .testTag("mic"),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        if (recording) Box(Modifier.size(40.dp).scale(halo).background(scheme.primary.copy(alpha = 0.18f), CircleShape))
+        Box(Modifier.size(40.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(
+                painterResource(if (recording) R.drawable.ic_stop else R.drawable.ic_mic),
+                contentDescription = null, tint = tint,
+                modifier = Modifier.size(if (recording) 18.dp else 22.dp),
+            )
+        }
     }
 }
 
-/** What the recorder is doing, in words, above the composer: nothing at all when it is off and there is nothing to say. */
+/**
+ * What the recorder is doing when it isn't recording, in one quiet line above the composer: getting ready, or
+ * listening for the phrase; and a problem, with OK. While Burooj records, the composer itself shows the waveform and
+ * the words ([Composer]). Nothing at all when there is nothing to say.
+ */
 @Composable
-fun RecordingStrip(bot: Bot, voice: VoiceMessages) {
+fun VoiceStatusLine(bot: Bot, voice: VoiceMessages) {
     val status = voice.ui.status
     val line = when {
         voice.ui.preparing -> "Getting ready to listen…"
-        status.phase == RecorderPhase.Recording -> if (status.text.isEmpty()) "Listening… say “send now” or tap the mic when you're done." else null
-        status.phase == RecorderPhase.Finishing -> "Finishing the last words…"
         status.phase == RecorderPhase.Armed -> "Listening for “Hey ${bot.name}, message:”"
         else -> null
     }
-    val words = status.text.takeIf { it.isNotEmpty() && (status.phase == RecorderPhase.Recording || status.phase == RecorderPhase.Finishing) }
-    if (line == null && words == null && voice.notice == null) return
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("recording-strip"),
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            if (words != null) Text("“$words”", style = MaterialTheme.typography.bodyLarge)
-            if (line != null) Text(line, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-            voice.notice?.let { notice ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = voice.dismissNotice) { Text("OK") }
-                }
-            }
-            if (status.phase == RecorderPhase.Recording) {
-                TextButton(onClick = voice.cancel, modifier = Modifier.testTag("cancel-recording")) { Text("Cancel and throw it away") }
+    if (line == null && voice.notice == null) return
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 6.dp).testTag("recording-strip")) {
+        if (line != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            Text(line, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        voice.notice?.let { notice ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = voice.dismissNotice) { Text("OK") }
             }
         }
     }

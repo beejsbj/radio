@@ -24,6 +24,8 @@ import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.push.BotFaces
 import dev.burooj.cockpitradio.voice.FileInput
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
+import dev.burooj.cockpitradio.voice.OwnVoiceStore
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.CoroutineScope
@@ -147,7 +149,7 @@ class CallService : Service() {
 
     /**
      * [voice] is the bot's voice for [engine], when the app already holds the bot list (the call
-     * button does), so the call starts at once. Without it (an adb or proof start) the bot list is
+     * button does), so the call needn't wait for the bot list. Without it (an adb or proof start) the bot list is
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
@@ -177,13 +179,12 @@ class CallService : Service() {
         }
         val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback)
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
-        if (voice != null) {
-            begin(backend, botId, botName, voice, engine, proof)
-            return
-        }
         startJob = scope.launch {
             try {
-                begin(backend, botId, botName, withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }, engine, proof)
+                // Burooj's voice print is a file: read off the main thread (PR #45 round 2, Hydrogen 7).
+                val print = withContext(Dispatchers.IO) { OwnVoiceStore.of(applicationContext).usable() }
+                val spoken = voice ?: withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }
+                begin(backend, botId, botName, spoken, engine, proof, print)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -198,7 +199,8 @@ class CallService : Service() {
     /** How a call starts: hands-free or not, and, for T-213's debug proof, the audio to play. */
     private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false)
 
-    private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof) {
+    private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
+                      ownVoice: OwnVoiceProfile?) {
         val proofFiles = proof.files
         // A file input has no microphone to keep the CPU awake while the screen is off.
         proofWake = proofFiles?.let {
@@ -219,6 +221,7 @@ class CallService : Service() {
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
             dryRun = proofFiles != null,
             feedbackInDryRun = proof.feedback,
+            ownVoice = ownVoice,
         )
         Calls.started(runtime)
         // A switch moves the call to another bot (the call screen follows); the notification does too.

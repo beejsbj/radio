@@ -1,0 +1,33 @@
+# Round 2, red first: the new tests against round 1's code with #35 merged (trimmed to test results).
+# Assertion messages, from the test reports:
+#   "send now" from another voice, hit after its segment: expected sends at [5400] but was [5100]
+#   "hold on" from another voice, hit after its segment: expected [5400] but was [] (held)
+#   interleaved, start/end/start/complete: "what's the weather" expected Burooj, was SomeoneElse
+#   both ended first: "and now the news" expected SomeoneElse, was Burooj
+#   31 s stretch: expected Unjudged, was Burooj; transcript before its pause: expected Unjudged, was Burooj
+#   printer: "the printer is loading" never reached (the hands-free models loaded first and failed on
+#     the JVM); the leak itself is shown red in mutations.txt
+#   "Burooj's own send now" (a control) failed on the test's own timing: his stretch began on the
+#     tick that ended the turn; the test was corrected (4.6 s start), not the code.
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :call:test --tests dev.burooj.cockpitradio.call.OwnVoiceGateTimelineTest :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.VoiceFrontOwnVoiceTest --tests dev.burooj.cockpitradio.voice.VoiceFrontLoadTest --continue
+> Task :call:test FAILED
+OwnVoiceGateTimelineTest > another voice's "send now" sends nothing, its hit before its segment or after FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:275
+OwnVoiceGateTimelineTest > Burooj's own "send now" just after another voice still sends FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:312
+OwnVoiceGateTimelineTest > another voice's "hold on" holds nothing, its hit before its segment or after FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:285
+18 tests completed, 3 failed
+VoiceFrontLoadTest > ending the call while the voice printer loads closes the printer FAILED
+    java.lang.AssertionError at VoiceFrontLoadTest.kt:173
+VoiceFrontOwnVoiceTest > both stretches ended before either transcript is in FAILED
+    java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:148
+VoiceFrontOwnVoiceTest > a stretch that starts before the last transcript is in doesn't take its audio FAILED
+    java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:125
+VoiceFrontOwnVoiceTest > a stretch longer than the audio kept for it is unjudged FAILED
+    java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:192
+VoiceFrontOwnVoiceTest > a transcript with no stretch of its own is unjudged FAILED
+    java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:170
+13 tests completed, 5 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 41s

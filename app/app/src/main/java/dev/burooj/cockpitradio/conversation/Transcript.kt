@@ -99,6 +99,11 @@ data class ChatMessage(
     val problem: String? = null,
     /** What Burooj attached to this message (T-223). */
     val attachments: List<MessageAttachment> = emptyList(),
+    /**
+     * The turn this row belongs to: for Burooj's message, the turn the bot ran for it; for a turn's notice, that
+     * turn. It lets a failed turn's Retry ask again the question that turn was for (T-269).
+     */
+    val turn: String? = null,
 )
 
 /**
