@@ -1,0 +1,146 @@
+package dev.burooj.cockpitradio.calling
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+import android.media.AudioManager.MODE_IN_COMMUNICATION
+import android.media.AudioManager.MODE_NORMAL
+import android.media.AudioManager.MODE_RINGTONE
+import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
+import org.robolectric.annotation.Config
+
+/**
+ * T-273, PR #55 review (Sonnet 1, Opus 5): the call service gives the phone's audio back on every way a
+ * call stops: End, the service destroyed, the call's own end, and a start that fails. And a phone call
+ * holds the call in its notification and, when it ends, the call picks up again.
+ *
+ * A call that is still looking up its bot's voice is already a call to Android, so these drive the service
+ * through that start with a fake [CallAudioDevices]; a real [CallRuntime] would need a backend and the
+ * speech models. The call's own end is [CallService.callEnded], which the runtime's onEnded posts.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CallServiceCallAudioTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private val audio = FakeCallAudio()
+    private val lookup = CompletableDeferred<String>()
+    private var resumed = 0
+
+    private fun resetCalls() { Calls.starting(false); Calls.ended() }
+
+    @Before fun swapIn() {
+        resetCalls()
+        CallService.callAudioDevices = { audio }
+        CallService.voiceLookup = { _, _, _ -> lookup.await() }
+        CallService.afterPhoneCall = { resumed++ }
+    }
+
+    @After fun swapBack() {
+        lookup.cancel()
+        CallService.callAudioDevices = ::PlatformCallAudio
+        CallService.voiceLookup = ::lookupVoice
+        CallService.afterPhoneCall = { Calls.current.value?.resumeAfterHold() }
+        resetCalls()
+    }
+
+    private fun starting(): ServiceController<CallService> =
+        Robolectric.buildService(CallService::class.java, CallService.startIntent(context, "otto", "Otto", null))
+            .create().startCommand(0, 1)
+            .also {
+                assertEquals("a starting call is already in communication mode", MODE_IN_COMMUNICATION, audio.mode)
+                assertEquals("on the loudspeaker", TYPE_BUILTIN_SPEAKER, audio.routed?.type)
+            }
+
+    private fun assertAudioGivenBack() {
+        assertEquals("Radio's mode request withdrawn", MODE_NORMAL, audio.radioRequest)
+        assertNull("the route cleared", audio.routed)
+        assertEquals("nothing left listening", 0, audio.modeWatchers.size + audio.outputWatchers.size)
+    }
+
+    private val shownNotification: Notification?
+        get() = shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(21)
+
+    @Test fun `End gives the audio back`() {
+        val controller = starting()
+
+        controller.withIntent(Intent().setAction(CallService.ACTION_END)).startCommand(0, 2)
+
+        assertAudioGivenBack()
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+    }
+
+    @Test fun `the service destroyed gives the audio back`() {
+        val controller = starting()
+
+        controller.destroy()
+
+        assertAudioGivenBack()
+    }
+
+    @Test fun `the call's own end gives the audio back, and a phone call reported after it posts nothing`() {
+        val service = starting().get()
+        Calls.starting(false)
+
+        service.callEnded()
+
+        assertAudioGivenBack()
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertTrue(shadowOf(service).isForegroundStopped)
+        // A mode change Android queued before the call stopped arrives now (Sonnet 4, Opus 2): a CallStyle
+        // notification posted from a service that is no longer foreground is refused, and the app would crash.
+        audio.everModeWatchers.forEach { it(MODE_RINGTONE) }
+        assertNull("nothing posted after the end", shownNotification)
+    }
+
+    @Test fun `the runtime's end reaches the service on the main thread`() {
+        val service = starting().get()
+        Calls.starting(false)
+
+        Thread { service.whenEnded { null }() }.apply { start(); join() }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertAudioGivenBack()
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test fun `a start that fails gives the audio back`() {
+        CallService.voiceLookup = { _, _, _ -> throw IllegalStateException("the lookup broke") }
+        val service = starting().get()
+
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!shadowOf(service).isStoppedBySelf && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertAudioGivenBack()
+    }
+
+    @Test fun `a phone call holds the call in its notification, and its end picks the call up again`() {
+        starting()
+
+        audio.phone(MODE_RINGTONE)
+        assertEquals("On hold: phone call", shownNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(0, resumed)
+
+        audio.phone(MODE_NORMAL)
+        assertEquals("Ongoing call", shownNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals("the call picks up once", 1, resumed)
+        assertEquals(MODE_IN_COMMUNICATION, audio.mode)
+    }
+}

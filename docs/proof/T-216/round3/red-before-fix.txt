@@ -1,0 +1,48 @@
+# PR #45 round 3, red first: the new tests against round 2's code (3032094 + main), trimmed to test results.
+# The app half first failed to compile on a merge break (SpeechModels.network, fixed in bfe0f74) and a missing test import; it was re-run after both.
+# :call failure messages:
+#   a spotter hit in another voice's stretch is ignored even when its span came out backwards 
+#      java.lang.AssertionError: expected:<[5400]> but was:<[4100]>
+#   Burooj carrying on before another voice's segment is in keeps his turn whole 
+#      java.lang.AssertionError: expected:<[add to my list milk]> but was:<[add to my list, milk]>
+#   "hold on" still holds through two other voices in a row 
+#      java.lang.AssertionError: expected:<[add to my list buy batteries]> but was:<[add to my list, buy batteries]>
+#   a second other voice's "send now", heard before the first one's segment, sends nothing 
+#      java.lang.AssertionError: hit inside the second stretch expected:<[5400: SendVoiceTurn(bot=CallBot(id=otto, name=Otto, voice=am_michael), text=add to my list, clientTurnId=call-1-turn-1)]> but was:<[5200: SendVoiceTurn(bot=CallBot(id=otto, name=Otto, voice=am_
+#   a second other voice's "hold on", heard before the first one's segment, holds nothing 
+#      java.lang.AssertionError: expected:<[5400: SendVoiceTurn(bot=CallBot(id=otto, name=Otto, voice=am_michael), text=add to my list, clientTurnId=call-1-turn-1)]> but was:<[32400: SendVoiceTurn(bot=CallBot(id=otto, name=Otto, voice=am_michael), text=add to my list
+# :app failure messages:
+#   stretches waiting for transcripts that never come keep only a few seconds of audio 
+#      java.lang.AssertionError: 12 stretches' audio kept
+#   a stretch open when the gate shut doesn't stop the next one being captured 
+#      java.lang.NullPointerException
+#   a stretch too long to check says so 
+#      java.lang.AssertionError: told: null
+#   after the gate opens again, a stretch from before it never puts the TV on Burooj's audio 
+#      java.lang.AssertionError: the TV's words are not passed as Burooj's: Burooj
+#   a stretch whose transcript never comes doesn't lend its audio to the next 
+#      java.lang.AssertionError: the TV's words are not passed as Burooj's: Burooj
+#   a transcript for a stretch still open is reported with a span that runs forwards 
+#      java.lang.AssertionError: started 102800, ended 101500
+#   ten seconds on, a stretch left without its transcript no longer counts 
+#      java.lang.AssertionError: expected:<(what's the weather, Burooj)> but was:<(what's the weather, SomeoneElse)>
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :call:test --tests dev.burooj.cockpitradio.call.OwnVoiceGateTimelineTest :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.VoiceFrontOwnVoiceTest --tests dev.burooj.cockpitradio.voice.StretchAudioTest --continue
+> Task :call:test FAILED
+OwnVoiceGateTimelineTest > a spotter hit in another voice's stretch is ignored even when its span came out backwards FAILED
+OwnVoiceGateTimelineTest > Burooj carrying on before another voice's segment is in keeps his turn whole FAILED
+OwnVoiceGateTimelineTest > "hold on" still holds through two other voices in a row FAILED
+OwnVoiceGateTimelineTest > a second other voice's "send now", heard before the first one's segment, sends nothing FAILED
+OwnVoiceGateTimelineTest > a second other voice's "hold on", heard before the first one's segment, holds nothing FAILED
+23 tests completed, 5 failed
+BUILD FAILED in 24s
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.VoiceFrontOwnVoiceTest --tests dev.burooj.cockpitradio.voice.StretchAudioTest --continue
+StretchAudioTest > stretches waiting for transcripts that never come keep only a few seconds of audio FAILED
+StretchAudioTest > a stretch open when the gate shut doesn't stop the next one being captured FAILED
+VoiceFrontOwnVoiceTest > a stretch too long to check says so FAILED
+VoiceFrontOwnVoiceTest > after the gate opens again, a stretch from before it never puts the TV on Burooj's audio FAILED
+VoiceFrontOwnVoiceTest > a stretch whose transcript never comes doesn't lend its audio to the next FAILED
+VoiceFrontOwnVoiceTest > a transcript for a stretch still open is reported with a span that runs forwards FAILED
+VoiceFrontOwnVoiceTest > ten seconds on, a stretch left without its transcript no longer counts FAILED
+22 tests completed, 7 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 30s

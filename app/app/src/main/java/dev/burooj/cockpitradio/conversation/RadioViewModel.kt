@@ -187,6 +187,24 @@ class RadioViewModel(
     }
 
     /**
+     * Asks again what a failed turn was asked (T-269): [text] goes out as a new message, a voice message if
+     * [voiceMessage]. Unlike [send] it carries no files and leaves the draft alone.
+     */
+    fun resend(botId: String, text: String, voiceMessage: Boolean) {
+        if (voiceMessage) return sendVoiceMessage(botId, text)
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val clientMessageId = "c_" + UUID.randomUUID().toString().replace("-", "").take(16)
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                store.queueSend(botId, trimmed, clientMessageId, emptyList())
+                scheduler.schedule()
+            }
+            runner.kick()
+        }
+    }
+
+    /**
      * A recording that did not end in a send (the screen was left, the microphone was taken): its words go to [botId]'s
      * composer, after any words already waiting to be taken, so they are not lost and not sent unasked (T-224).
      */

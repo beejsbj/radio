@@ -1,0 +1,9 @@
+Regression introduced on purpose, then reverted: in RadioGraph.build, `ConversationStore.opening({ openDatabase(context) })`
+became `ConversationStore(openDatabase(context))`, so build() opens radio.db on the calling thread.
+Run: :app:testDebugUnitTest --tests '*RadioGraphOpenTest' (Mac lane)
+
+building the graph opens nothing, and the first use opens radio db off the building thread FAILED
+    java.lang.AssertionError: radio.db was opened while the graph was built on the calling thread expected:<[]> but was:<[Thread[SDK 34 Main Thread,5,SDK 34]]>
+a start-up sweep that has already opened radio db did so off the building thread FAILED
+    java.lang.AssertionError: radio.db was opened on the thread that built the graph. Actual: Thread[SDK 34 Main Thread,5,SDK 34]
+2 tests completed, 2 failed

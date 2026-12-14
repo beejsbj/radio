@@ -197,7 +197,7 @@ object ContractCodec {
             "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at,
+                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at, d.string("client_message_id"),
             )
             "tool.started" -> ConversationEvent.ToolStarted(
                 seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,

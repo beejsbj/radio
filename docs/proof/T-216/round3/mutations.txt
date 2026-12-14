@@ -1,0 +1,7 @@
+# Mutation: VoiceFront.releaseMic without stretch.shut(), and close() without stretch.clear(). Reverted after this run. Only the two close-path tests fail.
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.VoiceFrontOwnVoiceTest --continue
+VoiceFrontOwnVoiceTest > when the gate shuts, the audio held for the check is let go FAILED
+VoiceFrontOwnVoiceTest > when the call ends, the audio held for the check is let go FAILED
+15 tests completed, 2 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 31s
