@@ -66,6 +66,18 @@ class CardTextTest {
 
     @Test fun `with no command the first line stays, since it is all there is`() {
         assertEquals("Otto needs your OK to restart nginx.", CardText.approvalBody("Otto needs your OK to restart nginx.", null))
+        // A missing command reaches the store as "" (the Opus re-check of #3): that's no command too.
+        assertEquals("Otto needs your OK to restart nginx.", CardText.approvalBody("Otto needs your OK to restart nginx.", ""))
+    }
+
+    @Test fun `every invisible character in a command is shown as its code`() {
+        assertEquals("echo ok⟨U+202E⟩txt.sh", CardText.visible("echo ok‮txt.sh")) // a right-to-left override
+        assertEquals("rm -rf /tmp/x⟨U+000D⟩", CardText.visible("rm -rf /tmp/x\r"))
+        assertEquals("a⟨U+200B⟩b⟨U+2066⟩c⟨U+0007⟩", CardText.visible("a​b⁦c\u0007"))
+        assertEquals("x⟨U+2028⟩y", CardText.visible("x y"))
+        assertEquals("⟨U+E0041⟩", CardText.visible(String(Character.toChars(0xE0041)))) // a tag character
+        // What a reader sees anyway stays as it is: new lines, tabs and ordinary text.
+        assertEquals("cd /tmp &&\n\tmake «all»", CardText.visible("cd /tmp &&\n\tmake «all»"))
     }
 
     private val choices = ConversationFixture.approvalChoices

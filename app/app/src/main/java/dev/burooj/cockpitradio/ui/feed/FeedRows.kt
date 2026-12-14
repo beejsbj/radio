@@ -33,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
@@ -82,6 +83,12 @@ import java.time.format.DateTimeFormatter
 val LocalFeedClock = staticCompositionLocalOf<() -> Instant> { { Instant.now() } }
 
 /** The time now, once a second while [ticking]. */
+/** The feed's quiet text: step counts, step times, a receipt's command. Stub (red first). */
+internal fun metaText(scheme: ColorScheme): Color = scheme.outline
+
+/** The activity line while the bot waits on Burooj. Stub (red first). */
+internal fun waitingText(scheme: ColorScheme): Color = scheme.tertiary
+
 @Composable
 private fun rememberNow(ticking: Boolean): Instant {
     val clock = LocalFeedClock.current

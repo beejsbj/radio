@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.text.font.FontFamily
@@ -152,7 +153,7 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
             if (command != null) {
                 val written = card.command!!.trim()
                 var asWritten by rememberSaveable(message.id) { mutableStateOf(false) }
-                Surface(shape = RoundedCornerShape(12.dp), color = scheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = scheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().testTag("command")) {
                     SelectionContainer {
                         Text(
                             if (asWritten) written else command,

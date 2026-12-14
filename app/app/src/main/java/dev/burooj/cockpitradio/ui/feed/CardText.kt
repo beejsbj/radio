@@ -30,6 +30,9 @@ object CardText {
         return if (home.isNullOrEmpty() || home == "/") inner else tilde(inner, home.trimEnd('/'))
     }
 
+    /** [command] for display, with every invisible character shown. Stub: unchanged (red first). */
+    fun visible(command: String): String = command
+
     /** [home] as `~` where the shell would expand `~` to it: a word's start, outside quotes, ending the path segment. */
     private fun tilde(text: String, home: String): String {
         val out = StringBuilder()
