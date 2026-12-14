@@ -290,17 +290,22 @@ def test_finding_a_bot_chat_reads_the_row_titled_bot_chat_and_resolves_its_tip(m
 
 # Hidden, not broken, when an internal is missing ---------------------------------------------------------
 
-def test_a_hermes_agent_missing_an_internal_hides_bot_chat_and_nothing_fails(test_home, tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("module,names,gone", [
+    ("hermes_cli.gateway_client", ("GatewayClient", "renamed_helper"), "hermes_cli.gateway_client.renamed_helper"),
+    ("hermes_cli.moved_gateway_client", ("GatewayClient",), "hermes_cli.moved_gateway_client"),
+], ids=["a name renamed", "a module moved"])
+def test_a_hermes_agent_missing_an_internal_hides_bot_chat_and_nothing_fails(test_home, tmp_path, monkeypatch, caplog,
+                                                                            module, names, gone):
     from cockpit import botchat_link
     from .test_adapter_hermes import _build_adapter, _client_for
 
-    monkeypatch.setitem(botchat_link.REQUIRED, "hermes_cli.gateway_client", ("GatewayClient", "renamed_helper"))
-    assert botchat_link.missing() == "hermes_cli.gateway_client.renamed_helper"
+    monkeypatch.setitem(botchat_link.REQUIRED, module, names)
+    assert botchat_link.missing() == gone
     with caplog.at_level(logging.WARNING):
         adapter = _build_adapter(test_home, tmp_path)
     try:
         assert adapter.bot_chats.available is False
-        assert any("Bot Chat is hidden" in r.getMessage() and "renamed_helper" in r.getMessage() for r in caplog.records)
+        assert any("Bot Chat is hidden" in r.getMessage() and gone in r.getMessage() for r in caplog.records)
         key = adapter.keys.issue("radio-test")
 
         async def go():
