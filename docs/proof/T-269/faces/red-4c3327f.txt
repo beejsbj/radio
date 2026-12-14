@@ -1,0 +1,26 @@
+Red run at 4c3327f (stubs): FaceShapesTest, FaceChoicesTest, FaceScreenshotTest on the Mac lane
+FaceChoicesTest > a picked face is kept across a restart FAILED
+FaceChoicesTest > a bot starts on its default face FAILED
+FaceChoicesTest > reset to default forgets the pick, also after a restart FAILED
+FaceChoicesTest > a stored face this version doesn't know falls back to the default FAILED
+FaceScreenshotTest > a long press on a bot in the list opens the picker, and a pick is kept FAILED
+FaceScreenshotTest > the picker shows every face in the bot's colour, and offers reset once one is picked FAILED
+FaceShapesTest > the library keeps every basic shape and adds characters and spirits FAILED
+FaceShapesTest > every outline fits the face's square, at every moment FAILED
+FaceShapesTest > the default is a gentle name match, else the shape the bot's id picks FAILED
+FaceShapesTest > every shape keeps its eyes inside its body in every presence FAILED
+12 tests completed, 10 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 41s
+
+Failure messages:
+- the library keeps every basic shape and adds characters and spirits :: java.lang.AssertionError
+- every outline fits the face's square, at every moment :: java.lang.AssertionError: squircle reaches 1.0868837, past 1.0400001
+- the default is a gentle name match, else the shape the bot's id picks :: org.junit.ComparisonFailure: expected:<[toque]> but was:<[hex]>
+- every shape keeps its eyes inside its body in every presence :: java.lang.AssertionError: spark Waiting at frame 0: an eye is -2.5 from the edge
+- a picked face is kept across a restart :: org.junit.ComparisonFailure: expected:<[octopus]> but was:<[hex]>
+- a bot starts on its default face :: org.junit.ComparisonFailure: expected:<[toque]> but was:<[hex]>
+- reset to default forgets the pick, also after a restart :: org.junit.ComparisonFailure: expected:<[toque]> but was:<[hex]>
+- a stored face this version doesn't know falls back to the default :: org.junit.ComparisonFailure: expected:<[toque]> but was:<[hex]>
+- a long press on a bot in the list opens the picker, and a pick is kept :: java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'Face for Cook' (ignoreCase: false) is not displayed!
+- the picker shows every face in the bot's colour, and offers reset once one is picked :: java.lang.AssertionError: Assert failed: The component with TestTag = 'face-octopus' is not displayed!

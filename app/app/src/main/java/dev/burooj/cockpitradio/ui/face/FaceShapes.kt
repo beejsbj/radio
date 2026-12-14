@@ -209,6 +209,12 @@ private fun still(
     return FaceShape(name, label, kind, outline, anchor, lines)
 }
 
+/** [outline], scaled down if it reaches past the ball's edge (a squircle's corners, a drop's tip), so it fits the square. */
+private fun fitted(outline: Outline): Outline {
+    val widest = (0 until 720).maxOf { outline.radius(it / 720f * TAU, 0f) }
+    return if (widest <= 1f) outline else Outline { a, t -> outline.radius(a, t) / widest }
+}
+
 private val HULL by lazy { eyeHull() }
 
 /** The largest eyes, at the centre, that stay clear of the [outline]'s edge in every presence. */
@@ -418,7 +424,10 @@ private fun materials(): List<FaceShape> = listOf(
 
 /** Every face a bot can wear, in the picker's order. */
 val FACE_LIBRARY: List<FaceShape> = characters() + spirits() +
-    BASIC_LABELS.map { (name, label) -> FaceShape(name, label, FaceKind.Basic, BASIC_OUTLINES.getValue(name), fitEyes(BASIC_OUTLINES.getValue(name))) } +
+    BASIC_LABELS.map { (name, label) ->
+        val outline = fitted(BASIC_OUTLINES.getValue(name))
+        FaceShape(name, label, FaceKind.Basic, outline, fitEyes(outline))
+    } +
     materials()
 
 private val BY_NAME = FACE_LIBRARY.associateBy { it.name }
