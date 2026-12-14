@@ -1,0 +1,6 @@
+Full Mac lane on 3eb6229a (round 2, after merging main with #48): :app:testDebugUnitTest :call:test :speech:testDebugUnitTest
+app 673, call 161, speech 17 tests; 0 failures, 0 skipped. Targeted run first (calling.*, push.*): BUILD SUCCESSFUL.
+
+[radio-mac-gradle] lock held; building /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-98cf0ea3-235166411fe737aa/6f51685d-5287-4fec-827e-a724cd1b588e/scratchpad/lane55: :app:testDebugUnitTest :call:test :speech:testDebugUnitTest
+BUILD SUCCESSFUL in 54s
+[radio-mac-gradle] exit 0, elapsed 54s
