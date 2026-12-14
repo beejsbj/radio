@@ -13,7 +13,7 @@
 #   3. the plan (ab-plan.sh) runs through app/proof/locked-speech-probe.sh;
 #   4. whatever the probe's exit code, and on INT, TERM and HUP, the original is copied back, the adapter's weights file is removed,
 #      and the live graph's hash is compared with the pin. A mismatch prints RESTORE FAILED and exits 9;
-#   5. the probe's log must hold two AB_SWAPPED_OK lines and one AB_RESTORED_OK line, whole lines (else exit 8: an arm did not run as planned, the run is not an A/B).
+#   5. the probe's log must hold two AB_SWAPPED_OK lines and two AB_RESTORED_OK lines (the restore between B1 and A2, and the plan's `finally`), whole lines (else exit 8: an arm did not run as planned, the run is not an A/B).
 # Only when the restore is verified are files/ab-orig and the staged files deleted.
 # --restore: with a saved copy, it checks the copy against the pin, copies it back and checks the live graph; with no saved
 # copy and the live graph at the pin, it says "the phone is as found" and exits 0, so it is safe as the closing step of every run
@@ -64,11 +64,15 @@ restore() {
         dev "rm -f $dir/$arm.onnx.data" >/dev/null 2>&1
         say "the phone is as found: no saved copy, and the live graph is the pinned original"; return 0
       fi
-      say "RESTORE FAILED: there is no saved copy (files/ab-orig) and the live graph hashes to '${live_hash:-nothing}', not to the pin."
+      if [[ -z $live_hash ]]; then
+        say "RESTORE FAILED: could not read the live graph's hash (no answer from adb), and there is no saved copy. This command changed nothing. Re-run ab-run.sh --restore."
+        return 1
+      fi
+      say "RESTORE FAILED: there is no saved copy (files/ab-orig) and the live graph hashes to $live_hash, not to the pin."
       say "the phone's graph is left as it is. See the README, 'Manual restore': fetch the pinned file, check its hash, and copy it in."
       return 1 ;;
     *)
-      say "RESTORE FAILED: could not read the phone (no answer from adb); nothing was changed. Try again, or see the README, 'Manual restore'."
+      say "RESTORE FAILED: could not read the phone (no answer from adb). This command changed nothing, so whatever a run left on the phone is still there, possibly the adapter. Re-run ab-run.sh --restore."
       return 1 ;;
   esac
 }
@@ -127,7 +131,7 @@ dev "rm -rf files/ab-orig" >/dev/null; "${adb[@]}" shell "rm -rf $stage" >/dev/n
 # 5. did both arms run as planned?
 # Whole lines only: the probe also prints each plan command, and every swap and restore command contains its own marker text.
 swapped=$(tr -d '\r' < "$out/ab-run.log" | grep -cx AB_SWAPPED_OK); restored=$(tr -d '\r' < "$out/ab-run.log" | grep -cx AB_RESTORED_OK)
-if (( swapped != 2 || restored < 1 )); then
-  say "an arm did not run as planned (AB_SWAPPED_OK $swapped of 2, AB_RESTORED_OK $restored of at least 1): this is not an A/B"; exit 8
+if (( swapped != 2 || restored != 2 )); then
+  say "an arm did not run as planned (AB_SWAPPED_OK $swapped of 2, AB_RESTORED_OK $restored of 2): this is not an A/B"; exit 8
 fi
 exit "$probe_rc"

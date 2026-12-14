@@ -124,7 +124,7 @@ flock -w 1800 $HOME/.cache/cockpit-radio/phone.lock docs/proof/T-231/adapter-ab/
    closes the voice and frees the speech pipeline, so the next call loads the graph that is there; no force-stop);
 4. **whatever the probe's exit code, and on Ctrl-C, SIGTERM and a closing SSH session**, copies the original back, removes the adapter's weights file, and compares the live
    graph's hash with the pin. A mismatch prints `RESTORE FAILED` and exits 9, leaving `files/ab-orig` in place;
-5. counts the markers in the probe's log **as whole lines** (the probe also prints each plan command, and every swap and restore command contains its own marker text): two `AB_SWAPPED_OK` and at least one `AB_RESTORED_OK`, else exit 8 ("an arm did not run as planned; this is not an A/B").
+5. counts the markers in the probe's log **as whole lines** (the probe also prints each plan command, and every swap and restore command contains its own marker text): two `AB_SWAPPED_OK` and exactly two `AB_RESTORED_OK` (the restore between B1 and A2, and the plan's `finally` line; with only one, a lost restore could leave A2 running on the adapter), else exit 8 ("an arm did not run as planned; this is not an A/B").
 
 The probe's own `finally` line is kept as a second restore, but the probe skips it when it exits early (for instance `exit 4` from `restart-call` if a call record is still
 there), which is why the wrapper restores too. The probe ignores adb exit codes, so the markers and the wrapper's hash checks are what fail closed.
@@ -133,7 +133,7 @@ there), which is why the wrapper restores too. The probe ignores adb exit codes,
 live graph against the pin. With no saved copy and the live graph at the pin, it says "the phone is as found" and exits 0. With no saved copy and a live graph that is **not** the pin,
 it exits 9, says what hash is there, and changes nothing. A killed run (`kill -9`, a power cut at bjslab, a runner timeout that escalates to KILL) is the one path that skips the
 restore, so this closing step is what catches it. After a kill, also check the media volume against `phone-settings.log`: the probe puts it back on every catchable exit, and after a KILL
-it stays at 0, which is the safe direction. Re-running `ab-run.sh` without `--restore` after a kill is refused (exit 3), so a second run can never save the adapter as "the original".
+it stays at 0, which is the safe direction. A run that dies after the swap leaves about 310 MB behind (the adapter's weights in `files/models`, and the staged copy in `/data/local/tmp/t231-ab`) until `--restore` removes them. Re-running `ab-run.sh` without `--restore` after a kill is refused (exit 3), so a second run can never save the adapter as "the original".
 
 **Manual restore** (the saved copy is gone, and the live graph is not the pin, which `--restore` reports as exit 9): fetch the pinned original, check it, and copy it in. The phone's
 own graph is never deleted to get there.
@@ -159,10 +159,10 @@ library change (new speech-core mode, first native build from source) is not wor
   sound as the phone's does (same voice vector, same durations), but that was not compared by ear or by sample.
 
 The guards are tested without a phone: `test-ab-guards.sh` runs `ab-run.sh` against a fake phone (a folder) and a fake probe that prints each plan command as the real probe does.
-25 cases: a full run (the adapter live during B, the original during A and afterwards); a graph that is not the pin; an early probe exit; a damaged saved original; a re-run after a
+29 checks: a full run (the adapter live during B, the original during A and afterwards); a graph that is not the pin; an early probe exit; a damaged saved original; a re-run after a
 killed run; `--restore` in each state (a saved copy, a damaged copy, an unchanged phone, a foreign graph with no copy), with no message advising a delete; tampered adapter files; both
 swaps refused (must exit 8, never 0); a `cp` that writes wrong bytes on a restore and on a swap (the phone-side hash checks); a dropped adb call on the saved-original check in a killed run's
-state; and `pidof -s`. As a check that each can fail, a guard was removed from a copy of the scripts for each case, and the cases it should turn red did: counting markers as raw
+state; a lost B1-to-A2 restore (A, B, B, B: exit 8); the messages after a dropped call (they say to re-run `--restore`, and that the adapter may be live); and `pidof -s`. As a check that each can fail, a guard was removed from a copy of the scripts for each case, and the cases it should turn red did: counting markers as raw
 lines (3 cases red), `--restore` failing on an unchanged phone (1), advising a delete (1), the restore's post-copy hash (1), the swap's post-copy hash (1), plain `pidof` (1), the wrapper's marker
 check, the unconditional restore, the refusal of an existing `ab-orig` and the plan's swap guard (each, as in round 2). **Removing the start-of-run pin check alone leaves every case green, by design:**
 the fail-closed existence check and the save's refusal to overwrite a copy stop the same double fault (a killed run's state plus a dropped adb call); removing all three turns the dropped-call case red.

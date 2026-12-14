@@ -52,7 +52,7 @@ ADB
 cat > "$work/fake-probe" <<'PROBE'
 #!/usr/bin/env bash
 # fake locked-speech-probe.sh: PROBE - PLAN OUT_DIR
-plan=$2; out=$3; undo=(); restarts=0
+plan=$2; out=$3; undo=(); restarts=0; adbn=0
 live=$FAKE_ROOT/app/files/models/kokoro-e2e-realtime.onnx
 sha() { sha256sum "$1" | cut -c1-64; }
 while read -r -u 3 kind rest; do
@@ -60,7 +60,9 @@ while read -r -u 3 kind rest; do
   case $kind in
     finally) undo+=("${rest#adb }") ;;
     # the real probe prints each plan command before running it (step "adb shell $rest"), and each undo
-    adb) printf '\n== now  adb shell %s\n' "$rest"; "$ADB" shell $rest ;;
+    adb) adbn=$((adbn + 1)); printf '\n== now  adb shell %s\n' "$rest"
+         # FAKE_DROP_PLAN_ADB=n: the nth adb line of the plan is printed but its call is lost (the probe ignores adb's exit codes)
+         [[ ${FAKE_DROP_PLAN_ADB:-} == "$adbn" ]] || "$ADB" shell $rest ;;
     restart-call) restarts=$((restarts + 1)); [[ ${FAKE_EXIT_AT_RESTART:-} == "$restarts" ]] && { echo "probe: a call is already running: stopping"; exit 4; } ;;
     run) tag=${rest%% *}
          [[ ${FAKE_RM_STAGE:-} == "$tag" ]] && rm -rf "$FAKE_ROOT/tmp/t231-ab"   # an app that cannot read the staged files
@@ -169,6 +171,20 @@ cp "$adir/adapter_ref.onnx" "$root/$live_file"; cp "$adir/adapter_ref.onnx.data"
 FAKE_ADB_FAIL_NTH=1 run_ab "$root/out"
 check "a dropped adb call on the saved-original check refuses (exit 3) and leaves everything" \
   bash -c "[[ $rc -eq 3 ]] && [[ \$(cat $root/app/files/ab-orig/kokoro-e2e-realtime.onnx) == THE-PHONES-OWN-GRAPH ]] && [[ \$(cat $root/$live_file) == THE-ADAPTER-GRAPH ]]"
+
+# 13. A, B, B, B: the restore between B1 and A2 is lost (the 4th adb line of the plan), so A2 would run on the adapter. The plan's `finally`
+#     line still prints one AB_RESTORED_OK, so "at least one" is not enough: a valid run has exactly two
+new_world; FAKE_DROP_PLAN_ADB=4 run_ab "$root/out"
+check "a lost B1-to-A2 restore: not an A/B (exit 8), whatever the markers add up to" test $rc -eq 8
+check "a lost B1-to-A2 restore: the original is back at the end" bash -c "$(declare -f sha live_is_original no_adapter_left); root=$root; live_file=$live_file; pin=$pin; PATH=$PATH; live_is_original && no_adapter_left"
+
+# 14. the messages say what is on the phone, not 'nothing' or 'nothing was changed' when a run may have left the adapter live
+new_world; cp "$adir/adapter_ref.onnx" "$root/$live_file"; FAKE_ADB_FAIL_NTH=1 run_ab --restore       # the first call (the saved-copy check) is dropped
+check "--restore after a dropped call says to re-run it, and that a run may have left the adapter" \
+  bash -c "[[ $rc -eq 9 ]] && grep -qi 're-run' $root/out.txt && grep -q 'adapter' $root/out.txt && ! grep -q 'nothing was changed' $root/out.txt"
+new_world; cp "$adir/adapter_ref.onnx" "$root/$live_file"; FAKE_ADB_FAIL_NTH=2 run_ab --restore       # the second call (the live hash) is dropped
+check "--restore with an unreadable live hash does not say it hashes to 'nothing'" \
+  bash -c "[[ $rc -eq 9 ]] && ! grep -q \"'nothing'\" $root/out.txt && grep -q 'could not read' $root/out.txt && grep -qi 're-run' $root/out.txt"
 
 # 12. the plan reads one PID when the app has several
 check "the maps check takes the first PID (pidof -s)" bash -c "ARM_SHA256=x $ab/ab-plan.sh | grep -c '/proc/.(pidof -s' | grep -qx 2"
