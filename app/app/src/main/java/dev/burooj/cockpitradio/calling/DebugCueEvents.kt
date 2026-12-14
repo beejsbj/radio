@@ -4,6 +4,7 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.RunEvent
 
@@ -17,7 +18,8 @@ import dev.burooj.cockpitradio.call.RunEvent
  * the real [CallRuntime] plays it.
  */
 object DebugCueEvents {
-    class Script(val before: List<CallEvent>, val event: CallEvent)
+    /** [measured] is the cue the event is for: the event may bring others (the judge's answer also sends the turn, so "heard you"). */
+    class Script(val before: List<CallEvent>, val event: CallEvent, val measured: Cue)
 
     val names = listOf("heard_you", "working", "done", "switching", "needs_yes_or_no", "switched_to_direct", "no_signal")
 
@@ -37,13 +39,24 @@ object DebugCueEvents {
             CallEvent.Run(2_000, RunEvent.BotMessage(current.id, "t_1", "m_1", "Debug reply.", complete = true)),
         )
         return when (name) {
-            "heard_you" -> Script(listOf(start) + turn, CallEvent.EndOfTurn(1_300))
-            "working" -> Script(listOf(start) + sent + started, tool)
-            "done" -> Script(listOf(start) + sent + started + tool + reply, CallEvent.Run(2_100, RunEvent.TurnCompleted(current.id, "t_1", null, "success")))
-            "switching" -> Script(listOf(start), CallEvent.JudgeAnswered(500, "dbg-q", JudgeAnswer.Addressed(to.id)))
-            "needs_yes_or_no" -> Script(listOf(start), CallEvent.Run(500, RunEvent.ApprovalRequested(current.id, "dbg-req", "add a debug item")))
-            "switched_to_direct" -> Script(listOf(start.copy(mode = CallMode.Live)), CallEvent.Credit(500, liveAvailable = false))
-            "no_signal" -> Script(listOf(start), CallEvent.Connectivity(500, online = false))
+            "heard_you" -> Script(listOf(start) + turn, CallEvent.EndOfTurn(1_300), Cue.HeardYou)
+            "working" -> Script(listOf(start) + sent + started, tool, Cue.Working)
+            "done" -> Script(listOf(start) + sent + started + tool + reply, CallEvent.Run(2_100, RunEvent.TurnCompleted(current.id, "t_1", null, "success")), Cue.Done)
+            // A turn that calls the other bot by name waits for the judge (T-215); its answer is the event.
+            "switching" -> Script(
+                listOf(
+                    start,
+                    CallEvent.TalkPressed(100),
+                    CallEvent.SpeechSegment(1_000, 150, 900, "${to.name}, debug cue turn"),
+                    CallEvent.TalkReleased(1_000),
+                    CallEvent.EndOfTurn(1_300),
+                ),
+                CallEvent.JudgeAnswered(1_600, "dbg-judge-1", JudgeAnswer.Addressed(to.id)),
+                Cue.Switching,
+            )
+            "needs_yes_or_no" -> Script(listOf(start), CallEvent.Run(500, RunEvent.ApprovalRequested(current.id, "dbg-req", "add a debug item")), Cue.NeedsYesOrNo)
+            "switched_to_direct" -> Script(listOf(start.copy(mode = CallMode.Live)), CallEvent.Credit(500, liveAvailable = false), Cue.SwitchedToDirect)
+            "no_signal" -> Script(listOf(start), CallEvent.Connectivity(500, online = false), Cue.NoSignal)
             else -> null
         }
     }

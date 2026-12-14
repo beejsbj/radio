@@ -16,10 +16,26 @@ here="$(cd "$(dirname "$0")" && pwd)"
 hermes_home="${HERMES_HOME:-$HOME/.hermes}"
 python="${COCKPIT_PYTHON:-$hermes_home/hermes-agent/venv/bin/python}"
 
-for profile in $("$python" "$here/sync-routes.py" --profiles "$hermes_home/config.yaml"); do
+# Read the list first, on its own line, so a crash in sync-routes.py stops the script (set -e). Inside the
+# `for ... in $(...)` it would leave an empty list, run the loop zero times and report success, and the
+# doubled tool lines would come back with nothing saying why (T-246).
+profiles="$("$python" "$here/sync-routes.py" --profiles "$hermes_home/config.yaml")"
+
+failed=0
+for profile in $profiles; do
+  # A route can name a profile that has no folder (deleted, or not made yet). Say so and go on: one missing
+  # profile must not skip the rest, or install's core-checkout check after this (T-246).
+  if [ ! -d "$hermes_home/profiles/$profile" ]; then
+    echo "profile-display: a cockpit route names profile '$profile', which has no folder under $hermes_home/profiles; skipped" >&2
+    continue
+  fi
   if [ "${1:-}" = "--remove" ]; then
-    hermes -p "$profile" config unset display.platforms.cockpit || true
-  else
-    hermes -p "$profile" config set display.platforms.cockpit.tool_progress off
+    # Only the key install added. A user's own display.platforms.cockpit.* settings stay (T-246).
+    # Only "the key isn't set" is fine; a real failure is reported and fails the script (T-246).
+    "$here/unset-config-key.sh" display.platforms.cockpit.tool_progress "$profile" || failed=1
+  elif ! hermes -p "$profile" config set display.platforms.cockpit.tool_progress off; then
+    echo "profile-display: could not set tool_progress for profile '$profile'" >&2
+    failed=1
   fi
 done
+exit "$failed"

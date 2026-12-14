@@ -116,7 +116,7 @@ def test_revoking_a_key_closes_its_open_streams(tmp_path):
 
 
 def test_the_info_route_names_the_contract_and_the_backend(tmp_path):
-    app, _keys, key, _hub, _bridge = _setup(tmp_path)
+    app, _keys, key, hub, _bridge = _setup(tmp_path)
 
     async def go():
         client = await _client(app)
@@ -126,7 +126,26 @@ def test_the_info_route_names_the_contract_and_the_backend(tmp_path):
         finally:
             await client.close()
 
-    assert run(go()) == (200, {"contract": "v0", "backend": "hermes-agent", "epoch": FIXED_EPOCH})
+    # log_id names the history log (T-229): a client that sees it change starts its history sync over.
+    assert run(go()) == (200, {"contract": "v0", "backend": "hermes-agent", "epoch": FIXED_EPOCH, "log_id": hub.log.log_id})
+
+
+def test_the_info_route_lists_bots_whose_tools_could_not_be_mirrored(tmp_path):
+    """T-245: a bridge that knows its bots run with no tools says so on the info route, and a bridge that
+    doesn't (this scripted one) leaves the field out, so older bridges and clients are unaffected."""
+    app, _keys, key, hub, bridge = _setup(tmp_path)
+    bridge.tools_mirror_failing = lambda: ["otto"]
+
+    async def go():
+        client = await _client(app)
+        try:
+            resp = await client.get("/cockpit/v0", headers=auth(key))
+            return resp.status, await resp.json()
+        finally:
+            await client.close()
+
+    assert run(go()) == (200, {"contract": "v0", "backend": "hermes-agent", "epoch": FIXED_EPOCH,
+                               "log_id": hub.log.log_id, "tools_mirror_failing": ["otto"]})
 
 
 def test_errors_aiohttp_raises_itself_keep_the_contracts_shape(tmp_path):
@@ -225,6 +244,31 @@ def test_a_voice_turn_is_accepted_as_its_own_kind(tmp_path):
     assert bridge.sent == [("otto", "what time is it", "v1", "voice_turn")]
     assert events[0]["data"]["kind"] == "voice_turn"
     check_fixture("voice-turn-accepted.json", body)
+
+
+def test_a_voice_message_is_accepted_as_its_own_kind(tmp_path):
+    """T-224: a voice message is its own kind, so the bot, the history and the phone can tell it from a
+    call's turn or typed text. It holds the transcript Burooj's phone recognised, and nothing else."""
+    app, _keys, key, _hub, bridge = _setup(tmp_path)
+
+    async def go():
+        client = await _client(app)
+        try:
+            stream = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+            resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key),
+                                     json={"text": "remind me to buy cat food", "client_message_id": "vm1",
+                                           "kind": "voice_message"})
+            accepted = (resp.status, await resp.json())
+            events, _raw = await read_events(stream, 1)
+            return accepted, events
+        finally:
+            await client.close()
+
+    (status, body), events = run(go())
+    assert status == 202 and body["kind"] == "voice_message"
+    assert bridge.sent == [("otto", "remind me to buy cat food", "vm1", "voice_message")]
+    assert events[0]["data"]["kind"] == "voice_message"
+    check_fixture("voice-message-accepted.json", body)
 
 
 def test_bad_sends_are_refused_with_reasons(tmp_path):

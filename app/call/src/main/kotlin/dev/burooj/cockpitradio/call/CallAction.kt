@@ -68,6 +68,13 @@ sealed interface CallAction {
      *  audio. */
     data class AppendTranscript(val line: TranscriptLine) : CallAction
 
+    /** Burooj said "Radio, that felt off" (T-214): save [mark] to the feedback intake. The phrase
+     *  itself is never sent to the bot. */
+    data class MarkFeltOff(val mark: FeltOffMark) : CallAction
+
+    /** A turn's timings are complete (T-214): its reply began to play, or never will. */
+    data class RecordTiming(val timing: TurnTiming) : CallAction
+
     data class EndCall(val reason: EndReason) : CallAction
 
     /** Feed the engine a [CallEvent.Tick] at [at] (call time), so a timed rule can fire then

@@ -18,7 +18,7 @@ class DebugCueEventsTest {
         val script = DebugCueEvents.script(name, otto, rose, settings)!!
         val engine = CallEngine("dbg")
         script.before.forEach { engine.handle(it) }
-        return engine.handle(script.event).filterIsInstance<CallAction.PlayCue>()
+        return engine.handle(script.event).filterIsInstance<CallAction.PlayCue>().filter { it.cue == script.measured }
     }
 
     @Test

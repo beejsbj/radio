@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "audio_refused",
+    "message": "The feedback intake never takes audio."
+  }
+}

@@ -1,0 +1,26 @@
+Red run, review round 2: the new tests against the merge commit b93171c, with only the two new fields added
+(ChatMessage.turn and TurnCompleted.clientMessageId, both unused). Mac lane, :app:testDebugUnitTest,
+ComposerActionsTest and ConversationScreenTest. 30 tests, 4 failed.
+
+   FAIL Edit takes a refused message's words back to the composer, and lets the refused message go
+         java.lang.AssertionError: expected:<[edit hello, discard c1]> but was:<[edit hello]>
+   FAIL with two questions sent, Retry asks again the one whose turn failed, not the latest
+         java.lang.AssertionError: expected:<TurnRetry(noticeId=turn:t1, text=first, voiceMessage=false)> but was:<TurnRetry(noticeId=turn:t1, text=second, voiceMessage=false)>
+   FAIL with two questions sent, the failed turn's Retry asks the one whose turn failed   (ConversationScreenTest, real store)
+         java.lang.AssertionError: expected:<[first, second, first]> but was:<[first, second, second]>
+   FAIL a restart's notice offers Ask again, which says what it does
+         java.lang.AssertionError: Failed to assert count of nodes. (Retry was there; Ask again was not)
+
+   pass Edit on a refused message with files only refills the composer, so the files aren't lost
+         (a guard: the old Edit already only refilled)
+   pass an unsent message says why, and offers Retry, Edit and Discard
+         (the merge already put Discard there)
+   pass Send is a full 48 dp touch target, though the round button drawn is 40
+         The reviewer's finding was already met: Compose widens the 40 dp button's touch area to the 48 dp minimum,
+         and the 48 dp slot around it leaves that room. A stricter check of the laid-out size (48 dp) failed on the
+         old code, but also on every change tried (dropping the size, adding minimumInteractiveComponentSize):
+         Material3 1.5 keeps the button's laid-out size at 40 and only widens its touch area. So no code changed for
+         this finding; the test stays as the proof of the touch area.
+
+Not in this run: HermesBackendTest's check that client_message_id is read off turn.completed (added afterwards;
+without the codec change the field would stay null).

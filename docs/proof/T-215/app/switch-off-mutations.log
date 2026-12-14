@@ -1,0 +1,45 @@
+=== MUTATION: no fallback to the phone's rules: a failed chain answers 'no bot'
+> Task :call:test FAILED
+SwitchingBotsTimelineTest > "Rose, what's for dinner" moves the call to Rose, in her voice and her conversation FAILED
+SwitchingBotsTimelineTest > hands-free, "Rose, what's for dinner" moves the call to Rose FAILED
+SwitchingBotsTimelineTest > after a switch, naming Otto moves the call back FAILED
+SwitchingBotsTimelineTest > an unreachable plugin falls back to the phone's rules FAILED
+SwitchingBotsTimelineTest > the roster can arrive after the call starts FAILED
+12 tests completed, 5 failed
+BUILD FAILED in 12s
+=== MUTATION: no judge timeout: a judge that never answers holds the turn
+> Task :call:test FAILED
+SwitchingBotsTimelineTest > a judge that never answers leaves the phone's rules to decide FAILED
+12 tests completed, 1 failed
+BUILD FAILED in 12s
+=== MUTATION (dropped): possessives count as calling the bot
+BUILD SUCCESSFUL in 10s
+(This switch guards nothing in the timeline tests: "tell Rose's sister" is not a call because the
+name is not where a call goes, before or after the possessive check. Replaced by the next mutation.)
+=== MUTATION: the engine never moves the call (no SwitchBot, the bot stays)
+> Task :call:test FAILED
+SwitchingBotsTimelineTest > a second turn spoken while the judge is still thinking waits its turn and keeps its order FAILED
+SwitchingBotsTimelineTest > a judge that never answers leaves the phone's rules to decide FAILED
+SwitchingBotsTimelineTest > "Rose, what's for dinner" moves the call to Rose, in her voice and her conversation FAILED
+SwitchingBotsTimelineTest > hands-free, "Rose, what's for dinner" moves the call to Rose FAILED
+SwitchingBotsTimelineTest > after a switch, naming Otto moves the call back FAILED
+SwitchingBotsTimelineTest > an unreachable plugin falls back to the phone's rules FAILED
+SwitchingBotsTimelineTest > the roster can arrive after the call starts FAILED
+12 tests completed, 7 failed
+BUILD FAILED in 16s
+=== MUTATION (dropped): the phone's rules treat any mention of a bot as calling it, possessives still excluded
+BUILD SUCCESSFUL in 15s
+(The possessive check alone still keeps "tell Rose's sister" with Otto; the two guards back each
+other up, so the next mutation removes both.)
+=== MUTATION: the phone's rules treat any mention of a bot, possessives included, as calling it
+> Task :call:test FAILED
+SwitchingBotsTimelineTest > "tell Rose's sister I'm late" stays with Otto FAILED
+12 tests completed, 1 failed
+BUILD FAILED in 10s
+=== MUTATION: the app's call judge is the plugin alone, with no fallback to the phone's rules
+> Task :app:testDebugUnitTest FAILED
+CallJudgeTest > a backend with no judge at all leaves it to the phone's rules FAILED
+CallJudgeTest > with the plugin's chain off, the phone's rules decide FAILED
+CallJudgeTest > with the plugin unreachable, the phone's rules decide, and the line is never logged FAILED
+4 tests completed, 3 failed
+BUILD FAILED in 13s

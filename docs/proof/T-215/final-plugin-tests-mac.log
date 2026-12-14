@@ -1,0 +1,2 @@
+commit fc5309e; plugin/test.sh on the Mac (Hermes Agent absent: its adapter test skips)
+179 passed, 1 skipped in 13.53s

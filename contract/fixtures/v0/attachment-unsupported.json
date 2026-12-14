@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "unsupported_type",
+    "message": "Radio can send photos (JPEG, PNG, WebP or GIF), PDFs and plain text files. That file is none of those."
+  }
+}

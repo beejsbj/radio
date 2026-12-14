@@ -8,7 +8,6 @@ import dev.burooj.cockpitradio.calling.Calls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.map
 
 /** The process's one [Updater], so its state survives the screen being recreated. */
 object Updates {
@@ -30,7 +29,8 @@ object Updates {
             cacheDir = context.cacheDir,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             pending = PreferencesPendingInstall(context),
-            callActive = Calls.current.map { it != null },
+            callActive = Calls.active,
+            playProtectHint = PreferencesOneTimeHint(context, "play_protect_scan"),
         ).also {
             it.noteEarlierInstall()
             Log.i("CockpitRadioUpdate", "updater ready, installed version ${packageInfo().longVersionCode}")
@@ -59,5 +59,16 @@ class PreferencesPendingInstall(context: Context) : PendingInstallStore {
     private companion object {
         const val CODE = "pending_version_code"
         const val NAME = "pending_version_name"
+    }
+}
+
+/** A [OneTimeHint] remembered in its own SharedPreferences file (not the pending-install one, which is cleared). */
+class PreferencesOneTimeHint(context: Context, private val key: String) : OneTimeHint {
+    private val prefs = context.getSharedPreferences("updater_hints", Context.MODE_PRIVATE)
+
+    @Synchronized override fun take(): Boolean {
+        if (prefs.getBoolean(key, false)) return false
+        prefs.edit().putBoolean(key, true).commit()
+        return true
     }
 }

@@ -1,0 +1,2 @@
+# plugin/test.sh on bjslab, scratch clone of 2899bd6 (branch t-246-profile-display), via `cockpit resources run --profile local-small`
+154 passed in 23.25s   (exit 0; the one test skipped on the Mac runs there)

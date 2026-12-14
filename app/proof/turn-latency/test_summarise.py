@@ -73,5 +73,27 @@ class SpotterHits(unittest.TestCase):
         self.assertEqual(rows, ["| turnproof_keywords | hit at 2700 | the one before | 700 | - |"])
 
 
+class MissingCallHeader(unittest.TestCase):
+    # T-241 (Sonnet's delta check of PR #12, finding 5): a log cut by hand, or from an older recipe,
+    # has hits but no `call with proof audio files/` header. It used to print nothing about them.
+    HITS_WITHOUT_HEADER = "\n".join([
+        "== 2026-12-13T13:02:36Z  turn ends, turn-model verdicts and keyword hits",
+        vf("speech started atMs=1000"), vf("pause atMs=3000"), vf("keyword SendNow atMs=3650"),
+    ])
+
+    def test_hits_without_a_call_header_say_so(self):
+        out = summarise(self.HITS_WITHOUT_HEADER)
+        self.assertIn("WARNING", out)
+        self.assertIn("1 spotter hit", out)
+        self.assertEqual(hit_rows(out), [])
+
+    def test_a_log_without_hits_says_nothing_about_them(self):
+        self.assertNotIn("WARNING", summarise(call("turnproof_keywords", ["pause atMs=2000"])))
+
+    def test_a_log_with_its_header_has_no_warning(self):
+        out = summarise(call("turnproof_keywords", ["pause atMs=2000", "keyword atMs=2700"]))
+        self.assertNotIn("WARNING", out)
+
+
 if __name__ == "__main__":
     unittest.main()

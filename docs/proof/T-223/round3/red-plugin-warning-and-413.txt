@@ -1,0 +1,8 @@
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an invalid extended file name-first]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[an invalid extended file name-later]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[a repeated parameter-first]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[a repeated parameter-later]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[a parameter that is not a token-first]
+FAILED cockpit/tests/test_attachments.py::test_a_bad_content_disposition_is_a_plain_400_and_no_warning_carries_the_file_name_out[a parameter that is not a token-later]
+FAILED cockpit/tests/test_attachments.py::test_a_field_that_takes_the_body_over_its_size_limit_is_a_413_like_any_other_part
+7 failed, 1 passed, 35 deselected, 4 warnings in 0.24s

@@ -1,0 +1,16 @@
+FAILED cockpit/tests/test_feedback.py::test_prose_with_data_colon_is_words_and_is_stored[the metadata: field was wrong]
+FAILED cockpit/tests/test_feedback.py::test_prose_with_data_colon_is_words_and_is_stored[Data: it said the data: was fine]
+FAILED cockpit/tests/test_feedback.py::test_prose_with_data_colon_is_words_and_is_stored[send the data: now, please]
+FAILED cockpit/tests/test_feedback.py::test_prose_with_data_colon_is_words_and_is_stored[metadata:,something]
+FAILED cockpit/tests/test_feedback.py::test_json_that_cant_be_read_safely_is_a_bad_request_not_a_crash[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[
+FAILED cockpit/tests/test_feedback.py::test_json_that_cant_be_read_safely_is_a_bad_request_not_a_crash[{"kind": "tap", "record_id": "fb_tap_0001", "call_id": "c
+FAILED cockpit/tests/test_feedback.py::test_json_that_cant_be_read_safely_is_a_bad_request_not_a_crash[{"kind": "tap", "record_id": "fb_tap_0001", "call_id": "c
+FAILED cockpit/tests/test_feedback.py::test_json_that_cant_be_read_safely_is_a_bad_request_not_a_crash[{"kind": "tap", "record_id": "fb_tap_0001", "call_id": "c
+FAILED cockpit/tests/test_feedback.py::test_json_that_cant_be_read_safely_is_a_bad_request_not_a_crash[{"kind": "tap", "record_id": "fb_tap_0001", "call_id": "c
+FAILED cockpit/tests/test_feedback.py::test_json_that_cant_be_read_safely_is_a_bad_request_not_a_crash[{"kind": "tap", "record_id": "fb_tap_0001", "call_id": "c
+FAILED cockpit/tests/test_feedback.py::test_the_timing_exemption_holds_only_inside_turns
+FAILED cockpit/tests/test_feedback.py::test_prune_leaves_symlinks_and_other_names_alone
+FAILED cockpit/tests/test_feedback.py::test_a_failed_write_leaks_no_file_descriptor
+FAILED cockpit/tests/test_feedback.py::test_past_the_daily_quota_the_intake_says_so_and_stores_nothing
+FAILED cockpit/tests/test_feedback.py::test_the_quota_is_per_day - AttributeE...
+15 failed, 5 passed, 45 deselected in 0.37s

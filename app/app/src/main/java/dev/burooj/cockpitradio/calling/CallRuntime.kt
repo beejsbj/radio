@@ -4,9 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
-import dev.burooj.cockpitradio.backend.BackendException
-import dev.burooj.cockpitradio.backend.ConversationEvent
-import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -15,7 +12,9 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
@@ -25,6 +24,7 @@ import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.AudioInput
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.TurnModel
@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /** What the call screen shows. */
@@ -59,13 +60,18 @@ data class CallUiState(
     val handsFree: Boolean = false,
     val lines: List<TranscriptLine> = emptyList(),
     val problem: String? = null,
+    /** Each bot's name by id, for the transcript's bot lines once the call can move (T-215). */
+    val botNames: Map<String, String> = emptyMap(),
 )
 
 sealed interface CallPhase {
     /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
     data class Preparing(val percent: Int) : CallPhase
     /** The models must download on a metered network: about [megabytes] MB. Waits for a tap. */
-    data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean) : CallPhase
+    /** Waiting for a yes to download; [paused] when a download already under way stopped because the network turned metered. */
+    data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean, val paused: Boolean = false) : CallPhase
+    /** The speech models couldn't be fetched or loaded (the problem says why): this call has no voice. */
+    data object VoiceFailed : CallPhase
     /** The voice is ready but the bot's stream hasn't opened yet. */
     data object Connecting : CallPhase
     data object Ready : CallPhase
@@ -75,6 +81,8 @@ sealed interface CallPhase {
     data object Speaking : CallPhase
     /** The bot didn't answer the last turn (CallAction.NoAnswer); Burooj can ask again. */
     data object NoAnswer : CallPhase
+    /** The own-voice gate closed (T-216): only a line that calls a bot by name goes now. */
+    data object GateClosed : CallPhase
     data object Ended : CallPhase
 }
 
@@ -88,6 +96,15 @@ sealed interface CallPhase {
  * [settings] say whether the call is hands-free (T-213, the default) or push-to-talk, and how
  * turns end. [input], for debug proofs only, makes an audio source to use in place of the
  * microphone. With [dryRun] (debug proofs only) turns are timed and logged but never sent to the bot.
+ *
+ * Switching bots (T-215): the call learns the backend's bot list, each bot with its voice for this
+ * [voiceEngine], and the engine may move the call to one of them. [judge] answers the engine's
+ * questions: the plugin's chain, or the phone's rules when that fails. Once the call has moved to a
+ * bot, it follows that bot's stream too, so the bot's replies reach the engine.
+ *
+ * Feel feedback (T-214): "Radio, that felt off" goes to the backend's feedback intake as it is said,
+ * and the call's turn timings when it ends ([CallFeedback]); not in a dry run unless a proof asks. [endedCall] says
+ * what the after-call tap is about.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallRuntime(
@@ -95,22 +112,35 @@ class CallRuntime(
     private val backend: Backend,
     private val bot: CallBot,
     private val onEnded: () -> Unit,
-    voiceEngine: VoiceEngine = VoiceEngine.Default,
+    private val voiceEngine: VoiceEngine = VoiceEngine.Default,
     private val settings: CallSettings = CallSettings(handsFree = true),
     input: ((clock: () -> Long, endCall: () -> Unit) -> AudioInput)? = null,
     private val dryRun: Boolean = false,
+    private val judge: Judge = callJudge(backend) { Log.i(TAG, it) },
+    /** Debug proofs only: send the call's feedback even in a [dryRun] (T-214's marker proof). */
+    feedbackInDryRun: Boolean = false,
+    /** Burooj's voice print, when he has enrolled (T-216): a hands-free call then runs the own-voice gate. */
+    private val ownVoice: OwnVoiceProfile? = null,
 ) {
     private val radio = RadioSettings.of(context)
 
     /** The settings the engine has now: [settings] with the cues switch as it stands. Serial queue only. */
-    private var callSettings = settings.copy(cues = radio.cuesEnabled.value)
+    private var callSettings = startingSettings(settings, radio)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Sends Burooj's turns. Ending the call does not cancel it, so a turn sent as the call ends
+     *  (the engine sends held turns on End call) still reaches its bot; the backend's own
+     *  timeouts bound it. */
+    private val sends = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val startedAt = SystemClock.elapsedRealtime()
     private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
 
-    private val engine = CallEngine("c_" + UUID.randomUUID().toString().replace("-", "").take(12))
+    private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
+    private val engine = CallEngine(callId)
+    private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
+    private val feedback = FeedbackSender(backend, sends, log = { Log.i(TAG, it) })
+    private val sendsFeedback = !dryRun || feedbackInDryRun
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
     val state: StateFlow<CallUiState> = _state.asStateFlow()
@@ -123,6 +153,8 @@ class CallRuntime(
     private var downloadConsent: CompletableDeferred<Boolean>? = null
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
+    // The bots whose streams this call follows: its own, and each one it has moved to.
+    private val followed = mutableSetOf<String>()
 
     private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
@@ -135,17 +167,16 @@ class CallRuntime(
     /** [System.nanoTime] when the event being handled was received: where a cue's latency starts. */
     private var eventNs = 0L
 
-    private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
-        override fun onModelsProgress(percent: Int) = serially { preparing = CallPhase.Preparing(percent) }
+    /** The own-voice gate runs in hands-free calls only, once Burooj has enrolled (T-216). */
+    private val checksVoice = ownVoice != null && settings.handsFree
 
-        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
-            val answer = CompletableDeferred<Boolean>()
-            serially {
-                downloadConsent = answer
-                preparing = CallPhase.NeedsDownloadConsent((bytes + 999_999) / 1_000_000, mobile)
-            }
-            return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
-        }
+    private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
+        // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
+        override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
+
+        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean = askDownload(bytes, mobile, paused = false)
+
+        override suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean = askDownload(bytes, mobile, paused = true)
 
         override fun onReady() = serially {
             voiceReady = true
@@ -155,6 +186,8 @@ class CallRuntime(
         }
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) =
             post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript) }
+        override fun onSegment(startedAt: Long, endedAt: Long, transcript: String, ownVoice: OwnVoice) =
+            post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript, ownVoice) }
         override fun onEndOfTurn() = post { CallEvent.EndOfTurn(now()) }
         override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {
             val playback = when {
@@ -169,6 +202,10 @@ class CallRuntime(
             post { interruption(settings.handsFree, engine.status, now()) }
         }
         override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
+        override fun onModelsFailed(message: String) {
+            _state.update { it.copy(problem = message) }
+            serially { preparing = CallPhase.VoiceFailed }
+        }
         override fun onSpeechStarted(at: Long) = post { CallEvent.SpeechStarted(at) }
         override fun onTurnModel(pausedAt: Long, probability: Float) = post {
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
@@ -179,11 +216,13 @@ class CallRuntime(
             val at = now()
             post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty()) }
         }
-    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput)
+    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
+        ownVoice = ownVoice.takeIf { checksVoice })
 
     fun start() {
-        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, callSettings, roster = cueBots().map { CallBot(it.id, it.name) }) }
+        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, callSettings, ownVoice = checksVoice) }
         scope.launch { voice.prepare() }
+        scope.launch { learnRoster() }
         // Cues are prepared at the start, again when the voice or the backend's bot list changes, and
         // when the models arrive; the voice is the one that came with the change, never a stale read.
         scope.launch {
@@ -201,7 +240,7 @@ class CallRuntime(
                 }
             }
         }
-        if (!dryRun) scope.launch { followBot() }
+        if (!dryRun) serially { follow(bot.id) }
         scope.launch {
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
             while (isActive) {
@@ -278,7 +317,7 @@ class CallRuntime(
             }
             val engine = CallEngine("dbg")
             script.before.forEach { engine.handle(it) }
-            val cues = engine.handle(script.event).filterIsInstance<CallAction.PlayCue>()
+            val cues = engine.handle(script.event).filterIsInstance<CallAction.PlayCue>().filter { it.cue == script.measured }
             Log.i(TAG, "debug_cue event=$name received_ns=$receivedNs cues=${cues.map { it.cue }}")
             for (cue in cues) playCue(cue, receivedNs)
         }
@@ -290,7 +329,20 @@ class CallRuntime(
         voice.cues.play(key, key, receivedNs)
     }
 
+    /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
+    fun resumeAfterHold() = post { afterHold(settings.handsFree, engine.micOpen, now()) }
+
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
+    /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
+    private suspend fun askDownload(bytes: Long, mobile: Boolean, paused: Boolean): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        serially {
+            downloadConsent = answer
+            preparing = CallPhase.NeedsDownloadConsent((bytes + 999_999) / 1_000_000, mobile, paused)
+        }
+        return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
+    }
+
     private fun serially(block: () -> Unit) {
         scope.launch(serial) {
             block()
@@ -335,13 +387,39 @@ class CallRuntime(
                 post { CallEvent.Tick(now()) }
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
+            is CallAction.AskJudge -> scope.launch {
+                val answer = try {
+                    judge.answer(action.question)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // No answer at all: the engine's own time limit hands the turn to the phone's rules.
+                    Log.w(TAG, "judge: no answer (${e::class.simpleName})")
+                    null
+                }
+                if (answer != null) post { CallEvent.JudgeAnswered(now(), action.questionId, answer) }
+            }
+            is CallAction.SwitchBot -> {
+                Log.i(TAG, "the call moves to ${action.bot.id}")
+                _state.update { it.copy(botId = action.bot.id, botName = action.bot.name) }
+                if (!dryRun) follow(action.bot.id)
+            }
             CallAction.StopPlayback -> voice.stopPlayback()
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            is CallAction.MarkFeltOff -> {
+                Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
+                if (sendsFeedback) feedback.send(feel.marker(action.mark))
+            }
+            is CallAction.RecordTiming -> action.timing.let {
+                // Numbers only: what was said is never logged.
+                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
+                feel.timing(it)
+            }
             is CallAction.EndCall -> finish()
             // Not emitted by any rule yet (see CallAction).
-            else -> Log.w(TAG, "no adapter for $action yet")
+            else -> Log.w(TAG, unhandled(action))
         }
     }
 
@@ -359,7 +437,7 @@ class CallRuntime(
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
             return
         }
-        scope.launch {
+        sends.launch {
             try {
                 backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
             } catch (e: CancellationException) {
@@ -381,42 +459,53 @@ class CallRuntime(
             !streamOpen -> CallPhase.Connecting
             else -> phaseOf(status)
         }
-        _state.update { it.copy(phase = phase, gateOpen = status.talking && !ended) }
+        _state.update { it.copy(phase = phase, gateOpen = engine.micOpen && !ended) }
     }
 
-    /** Follow the bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot() {
-        var after: StreamCursor? = null
-        var epoch: String? = null
-        var backoffMs = 1_000L
-        while (scope.isActive && !ended) {
-            try {
-                backend.events(bot.id, after).collect { event ->
-                    backoffMs = 1_000L
-                    if (event is ConversationEvent.StreamOpened) {
-                        epoch = event.epoch
-                        serially { streamOpen = true }
-                    } else {
-                        after = StreamCursor(epoch, event.seq)
-                    }
-                    event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: BackendException.Unauthorized) {
-                _state.update { it.copy(problem = e.message) }
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "bot stream dropped: ${e.message}")
-            }
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
-        }
+    /**
+     * The bots the call can move to, each with its voice for this call's engine, from the backend's
+     * bot list (T-215). Without it the call stays with its bot: the engine moves only to a bot it knows.
+     */
+    private suspend fun learnRoster() {
+        val bots = try {
+            withTimeoutOrNull(ROSTER_TIMEOUT_MS) { backend.listBots() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "no bot list for switching bots: ${e.message}")
+            null
+        } ?: return
+        val roster = bots.map { if (it.id == bot.id) bot else CallBot(it.id, it.name, voiceEngine.voiceFor(it)) }
+        _state.update { state -> state.copy(botNames = roster.associate { it.id to it.name }) }
+        post { CallEvent.Roster(now(), roster) }
     }
+
+    /** Follow [botId]'s stream from now until the call ends, once per bot. Serial queue only. */
+    private fun follow(botId: String) {
+        if (followed.add(botId)) scope.launch { followBot(botId) }
+    }
+
+    /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
+    private suspend fun followBot(botId: String) = BotStreamFollower(
+        backend, botId,
+        isDone = { !scope.isActive || ended },
+        onOpened = { serially { streamOpen = true } },
+        onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
+        onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
+        log = { Log.w(TAG, it) },
+    ).run()
+
+    /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
+     *  or its bot's stream never opened and no turn was sent. */
+    @Volatile var endedCall: EndedCall? = null
+        private set
 
     private fun finish() {
         if (ended) return
         ended = true
+        val last = _state.value
+        if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback.send(it) }
+        if (voiceReady && sendsFeedback) endedCall = feel.ended(last.botId, last.botName, settings, now(), streamOpen)
         refresh()
         voice.close()
         scope.cancel()
@@ -427,6 +516,7 @@ class CallRuntime(
         private const val TAG = "RadioCall"
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
+        private const val ROSTER_TIMEOUT_MS = 10_000L
 
         /**
          * What an interruption (a phone call, another app's audio, a dead microphone) tells the
@@ -434,12 +524,28 @@ class CallRuntime(
          * the turn. Push-to-talk only while talking. Hands-free the gate stays open while a reply
          * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
          */
+        /** What a call starts with: [base] and the cues switch as it stands in [radio] (off, on a fresh install). */
+        fun startingSettings(base: CallSettings, radio: RadioSettings): CallSettings = base.copy(cues = radio.cuesEnabled.value)
+
         /** The settings after the cues switch becomes [on], or null if it already is: nothing to tell the engine. */
         fun settingsWithCues(current: CallSettings, on: Boolean): CallSettings? =
             if (current.cues == on) null else current.copy(cues = on)
 
+        /**
+         * What the end of a phone call that held the call tells the engine (T-273): hands-free, the
+         * talk control's press, so the microphone comes back as the interruption had shut it. Not if
+         * the microphone is somehow still open, where a press would send the turn; push-to-talk waits
+         * for Burooj's own press.
+         */
+        fun afterHold(handsFree: Boolean, micOpen: Boolean, at: Long): CallEvent? =
+            if (handsFree && !micOpen) CallEvent.TalkPressed(at) else null
+
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
+
+        /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
+         *  question carries what Burooj said). */
+        fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
 
         /** The screen's phase for the engine's [status], once the voice and the stream are up. */
         fun phaseOf(status: CallStatus): CallPhase = when {
@@ -448,6 +554,7 @@ class CallRuntime(
             status.speaking -> CallPhase.Speaking
             status.asking -> CallPhase.Waiting
             status.unanswered != null -> CallPhase.NoAnswer
+            status.gateClosed -> CallPhase.GateClosed
             else -> CallPhase.Ready
         }
     }

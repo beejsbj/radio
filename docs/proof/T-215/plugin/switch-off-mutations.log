@@ -1,0 +1,29 @@
+=== MUTATION: fallback on doubt: a low-confidence answer is retried at the next provider
+>       assert (verdict.bot, verdict.confidence, verdict.provider) == ("rose", 0.34, "gemini-paid")
+E       AssertionError: assert (None, 0.99, 'jev') == ('rose', 0.34, 'gemini-paid')
+E         
+E         At index 0 diff: None != 'rose'
+E         Use -v to get more diff
+cockpit/tests/test_judge.py:91: AssertionError
+FAILED cockpit/tests/test_judge.py::test_a_low_confidence_answer_is_returned_as_it_is_not_retried_elsewhere
+1 failed, 171 deselected in 0.23s
+=== MUTATION: no fallback on failure: the first provider's failure ends the chain
+E           cockpit.judge.NoJudge: failed
+FAILED cockpit/tests/test_judge.py::test_a_failing_first_provider_hands_over_to_the_next
+1 failed, 171 deselected in 0.19s
+=== MUTATION: chain on by default: no config line turns on the ticket's chain
+>       assert not chain.on
+E       assert not True
+E        +  where True = <cockpit.judge.JudgeChain object at 0x1091367d0>.on
+cockpit/tests/test_judge.py:176: AssertionError
+FAILED cockpit/tests/test_judge.py::test_out_of_the_box_the_chain_is_off - as...
+1 failed, 171 deselected in 0.17s
+=== MUTATION: the chain off still asks a provider (off ignored)
+        assert not chain.on
+E       cockpit.judge.NoJudge: failed
+        assert not chain.on
+>           assert no.reason == "off"
+E           AssertionError: assert 'failed' == 'off'
+E             
+E             - off
+E             + failed

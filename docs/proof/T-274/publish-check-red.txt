@@ -1,0 +1,5 @@
+FAILED cockpit/tests/test_app_builds.py::test_publish_script_refuses_an_apk_built_with_the_placeholder_backend
+FAILED cockpit/tests/test_app_builds.py::test_publish_script_refuses_an_apk_that_does_not_say_its_backend
+FAILED cockpit/tests/test_app_builds.py::test_publish_script_refuses_an_apk_built_for_another_backend_than_this_machine_names
+FAILED cockpit/tests/test_app_builds.py::test_publish_script_refuses_when_this_machine_has_no_backend_setting
+4 failed, 6 passed, 11 deselected in 5.09s

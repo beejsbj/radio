@@ -1,0 +1,16 @@
+ShareIntentsTest > reads a real ACTION_SEND intent with one stream FAILED
+ShareIntentsTest > a link shared from Chrome becomes the message text, with the page title above it FAILED
+ShareIntentsTest > several shared items keep their order, and a caption comes along FAILED
+ShareIntentsTest > reads a real ACTION_SEND_MULTIPLE intent with its stream list FAILED
+ShareIntentsTest > reads a real ACTION_SEND intent from a browser FAILED
+ShareIntentsTest > one shared image becomes one attachment to stage FAILED
+ShareIntentsTest > a title the text already holds is not repeated FAILED
+ShareIntentsTest > plain text with no title is the text as it came, trimmed FAILED
+AttachmentOutboxTest > a file the backend refuses is marked not sent with its reason, keeps the file for a retry, and does not block the next message FAILED
+AttachmentOutboxTest > an attachment with no words is delivered, and several attachments go in the order they were attached FAILED
+AttachmentOutboxTest > a file that is no longer on the phone marks the message not sent instead of retrying for ever FAILED
+AttachmentOutboxTest > the backend's echo or history saying it has the message also lets the phone's copy go FAILED
+AttachmentOutboxTest > a photo queued on bad signal is delivered later, after the app was closed, and then the phone's copy is deleted FAILED
+16 tests completed, 13 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 26s

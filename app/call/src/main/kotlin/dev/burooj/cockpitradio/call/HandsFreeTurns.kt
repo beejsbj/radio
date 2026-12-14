@@ -20,9 +20,13 @@ package dev.burooj.cockpitradio.call
  *  - A command phrase counts when the keyword spotter hears it, or when Burooj says it on its own
  *    after a pause (a stretch whose whole transcript is the phrase). A transcript that merely ends
  *    in one waits up to [KEYWORD_WAIT_MS] for the spotter to confirm it; unconfirmed, the words
- *    are Burooj's and stay in the turn. Provisional (T-213 review): losing his words is worse than
- *    missing a command now and then.
- *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot.
+ *    are Burooj's and stay in the turn, though a hit that still comes while the turn is open acts,
+ *    and takes the phrase off the text if it comes within [LATE_HIT_MS] of the transcript (later,
+ *    it can't be told from another phrase, and the words stay). Provisional (T-213 review): losing
+ *    his words is worse than missing a command now and then.
+ *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot. (Not one
+ *    that comes more than [LATE_HIT_MS] after the transcript: a "send now" that late still acts, but its
+ *    words stay.)
  *  - The spotter lags the speech, so a hit is first placed by when it came: [MIN_PHRASE_MS] or
  *    more into the stretch being said, it is that stretch's; otherwise it is the stretch before's,
  *    the only one whose trailing phrase it can confirm. A hit for a turn that has ended is dropped
@@ -31,15 +35,22 @@ package dev.burooj.cockpitradio.call
  *    trailing phrase stops waiting for the spotter once a later stretch with speech has ended.
  *  - Speech that starts while a reply is playing is not taken as a turn, and command phrases heard
  *    then are ignored (barge-in is T-217's).
+ *  - A stretch the own-voice gate turns away (T-216, [otherVoice]) leaves the turn as it was before
+ *    the stretch began: no words, no new pause, and a "hold on" still holds.
  *
  * Time only moves when an event arrives, so the rules ask for a [CallEvent.Tick] at the moment a
  * pause would run out; a tick that arrives after the turn has moved on changes nothing.
  */
 internal class HandsFreeTurns(var settings: CallSettings) {
-    /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended. */
-    data class Step(val tickAt: Long? = null, val turn: String? = null, val quiet: Boolean = false)
+    /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
+     *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214).
+     *  [quiet]: the turn was made only of what a cue's echo can be, so it is sent without cues (T-219). */
+    data class Step(val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null, val quiet: Boolean = false)
 
     private val heard = mutableListOf<String>()
+
+    /** When the last stretch that added words to [heard] ended (T-214's timings). */
+    private var heardEndedAt: Long? = null
     private var speaking = false
     private var stretchStartedAt = 0L
     private var ignoringStretch = false
@@ -48,6 +59,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private val completePauses = mutableSetOf<Long>()
     private var sendNow = false
     private var holding = false
+
+    /** [holding] as it was when the stretch being said began, for a stretch that proves to be
+     *  someone else's (T-216). */
+    private var holdingBefore = false
 
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
     private var spotted: Keyword? = null
@@ -59,6 +74,12 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var unconfirmedSince = 0L
     private var unconfirmedStretchStartedAt = 0L
 
+    /** A trailing phrase whose wait ran out unconfirmed, and where it is in [heard]: a hit that comes
+     *  late, while the turn is still open and no later stretch has had speech, is still its hit. */
+    private var lapsed: Keyword? = null
+    private var lapsedIndex = -1
+    private var lapsedSince = 0L
+
     private var tickAskedFor: Long? = null
 
     /** Whether any stretch of this turn was Burooj's own, not made only while a cue sounded (see [segment]). */
@@ -69,6 +90,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             ignoringStretch = true
             return Step()
         }
+        // Burooj carries on after "hold on": the usual rules apply from the next pause. Kept from
+        // before a stretch still awaiting its verdict, so two other voices in a row restore it (PR #45 round 3).
+        if (!speaking) holdingBefore = holding
         speaking = true
         stretchStartedAt = at
         // Nothing else changes until the transcript is in and known to be his (see [segment]): the
@@ -104,27 +128,57 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
         // spotter: that phrase stays Burooj's words, and a hit from now on is for this stretch.
-        if (text.isNotEmpty()) unconfirmed = null
+        if (text.isNotEmpty()) {
+            unconfirmed = null
+            lapsed = null
+        }
         when {
             // Said on its own after a pause: a command, with or without the spotter.
             alone != null -> act(alone)
             // The spotter heard this stretch's phrase before its transcript came in.
             trailing != null && trailing == spottedHere -> {
-                strip(text, trailing).takeIf { it.isNotEmpty() }?.let { heard += it }
+                strip(text, trailing).takeIf { it.isNotEmpty() }?.let {
+                    heard += it
+                    heardEndedAt = event.endedAt
+                }
                 act(trailing)
             }
             trailing != null -> {
                 heard += text
+                heardEndedAt = event.endedAt
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
                 unconfirmedSince = event.at
                 unconfirmedStretchStartedAt = event.startedAt
             }
-            text.isNotEmpty() -> heard += text
+            text.isNotEmpty() -> {
+                heard += text
+                heardEndedAt = event.endedAt
+            }
         }
         // The spotter heard a command the transcript missed.
         if (spottedHere != null && alone == null && trailing != spottedHere) act(spottedHere)
         return decide(event.at)
+    }
+
+    /**
+     * The stretch that just ended was someone else's, or couldn't be judged (T-216): it adds nothing,
+     * its pause is not Burooj's, and a command the spotter heard in it is dropped.
+     */
+    fun otherVoice(at: Long, endedAt: Long): Step {
+        if (ignoringStretch) {
+            ignoringStretch = false
+            return Step()
+        }
+        if (!speaking) return decide(at)
+        // A newer stretch began after this one ended, and is still under way: what is being said
+        // now, and any command heard in it, waits for its own verdict (PR #45 round 3, Sonnet 1,
+        // Hydrogen 3; the approach from Sonnet's probe).
+        if (stretchStartedAt > endedAt) return decide(at)
+        speaking = false
+        spotted = null
+        holding = holdingBefore
+        return decide(at)
     }
 
     fun verdict(event: CallEvent.TurnModelVerdict): Step {
@@ -146,13 +200,18 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             if (!saidBefore) return Step()
         }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
+        // A phrase that has waited out its time is expired first, as a tick at this very moment would:
+        // the hit and the tick can arrive in either order, and the turn must come out the same.
+        if (unconfirmed != null && at - unconfirmedSince >= KEYWORD_WAIT_MS) decide(at).takeIf { it.turn != null }?.let { return it }
         // First, which stretch the hit belongs to, by when it came; only then what it matches.
         when {
             // Said in the stretch Burooj is saying: it counts once that stretch's transcript is in,
             // whether that comes before or after this hit.
             speaking && at - stretchStartedAt >= MIN_PHRASE_MS -> spotted = keyword
             // The phrase the last stretch's transcript ended with: confirmed.
-            unconfirmed == keyword -> {
+            // (Up to the same limit as [decide]'s, so a hit at the very end of the wait is not confirmed
+            // or missed according to whether it or the tick is handled first.)
+            unconfirmed == keyword && at - unconfirmedSince < KEYWORD_WAIT_MS -> {
                 val stripped = strip(heard[unconfirmedIndex], keyword)
                 if (stripped.isEmpty()) heard.removeAt(unconfirmedIndex) else heard[unconfirmedIndex] = stripped
                 unconfirmed = null
@@ -160,10 +219,24 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             }
             // Said in an earlier stretch of a turn that has since ended.
             heard.isEmpty() -> return Step()
-            // Said in this turn, and missed by its transcript.
-            else -> act(keyword)
+            // Said in this turn: missed by its transcript, or heard after the wait for it was over, in
+            // which case the phrase the transcript did have comes off the text like a confirmed one's (T-259).
+            else -> {
+                // Only a hit soon after the transcript is that phrase's: a later one can't be told from another's.
+                if (lapsed == keyword && at - lapsedSince < LATE_HIT_MS) stripAt(lapsedIndex)
+                lapsed = null
+                act(keyword)
+            }
         }
         return decide(at)
+    }
+
+    /** Take the phrase that lapsed off the end of [heard]'s entry [i]; an entry left empty goes. */
+    private fun stripAt(i: Int) {
+        val phrase = lapsed ?: return
+        if (i !in heard.indices) return
+        val stripped = strip(heard[i], phrase)
+        if (stripped.isEmpty()) heard.removeAt(i) else heard[i] = stripped
     }
 
     /** The talk control, in a hands-free call: send the turn now. Nothing was said aloud. */
@@ -177,11 +250,35 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun tick(at: Long): Step = decide(at)
 
+    /** The words of the turn so far, not yet sent (T-214: a mark keeps them). */
+    fun pending(): String = heard.joinToString(" ")
+
+    /** Rewrite the last stretch of the turn not yet sent (T-214: the start of a marker split by a
+     *  pause comes off it). A stretch left empty is dropped. */
+    fun editLast(edit: (String) -> String) {
+        val i = heard.lastIndex
+        if (i < 0) return
+        val edited = edit(heard[i])
+        if (edited == heard[i]) return
+        if (edited.isNotBlank()) {
+            heard[i] = edited
+            return
+        }
+        heard.removeAt(i)
+        if (unconfirmedIndex == i) {
+            unconfirmed = null
+            unconfirmedIndex = -1
+        }
+        if (lapsedIndex == i) lapsed = null
+        if (heard.isEmpty()) heardEndedAt = null
+    }
+
     /** The call stopped listening: what was heard so far is the turn. */
     fun flush(): Step = if (heard.isEmpty()) Step().also { reset() } else finish()
 
     fun reset() {
         heard.clear()
+        heardEndedAt = null
         speaking = false
         stretchStartedAt = 0L
         ignoringStretch = false
@@ -189,9 +286,12 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         completePauses.clear()
         sendNow = false
         holding = false
+        holdingBefore = false
         spotted = null
         unconfirmed = null
         unconfirmedIndex = -1
+        lapsed = null
+        lapsedIndex = -1
         tickAskedFor = null
         ownSpeech = false
     }
@@ -216,7 +316,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         if (unconfirmed != null) {
             val until = unconfirmedSince + KEYWORD_WAIT_MS
             if (now < until) return ask(until)
-            // Never confirmed: the words were Burooj's, not a command.
+            // Never confirmed: the words were Burooj's, not a command (unless a hit still comes).
+            lapsed = unconfirmed
+            lapsedIndex = unconfirmedIndex
+            lapsedSince = unconfirmedSince
             unconfirmed = null
         }
         if (sendNow) return finish()
@@ -241,14 +344,18 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private fun finish(): Step {
         val text = heard.joinToString(" ")
         val quiet = !ownSpeech
+        val endedAt = heardEndedAt
         reset()
-        return Step(turn = text.ifEmpty { null }, quiet = quiet)
+        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
     }
 
     companion object {
         /** How long a transcript that ends in a command phrase waits for the spotter to confirm it.
          *  On the S23+ the spotter reported phrases about 650 ms after they were said. */
         const val KEYWORD_WAIT_MS = 1_000L
+
+        /** A "send now" heard after its wait came off the text only if it comes this soon after the transcript. */
+        const val LATE_HIT_MS = 2_000L
 
         /** The least time from the start of a stretch of speech to a spotter hit for a phrase said
          *  in it: the phrase takes time to say, and the spotter lags. An earlier hit was said before. */

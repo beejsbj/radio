@@ -6,6 +6,7 @@ import audio.soniqo.speech.SpeechSynthesizer
 import audio.soniqo.speech.SpeechSynthesizerConfig
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.SpeechModels
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,7 +46,7 @@ object CueLibrary {
                     Log.i(TAG, "cues not rendered yet: speech models aren't on the phone")
                     return@withLock emptyList()
                 }
-                val modelDir = SpeechModels.fetch(context).await()
+                val modelDir = SpeechModels.store.fetch(context, VoiceEngine.Default).await()
                 val startedAt = System.nanoTime()
                 // A standalone synthesizer on the same model files the call uses: no second download.
                 val synth = SpeechSynthesizer(SpeechSynthesizerConfig(modelDir = modelDir))

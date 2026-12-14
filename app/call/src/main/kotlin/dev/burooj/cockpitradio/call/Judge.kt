@@ -5,8 +5,8 @@ package dev.burooj.cockpitradio.call
  *
  * The engine never calls it directly. It emits [CallAction.AskJudge]; the app's runtime puts the
  * question to a [Judge] and feeds the answer back as [CallEvent.JudgeAnswered]. That keeps the
- * engine synchronous and lets a timeline test script the judge. The plugin-backed judge chain and
- * its on-phone fallback rules arrive with T-215; push-to-talk asks nothing.
+ * engine synchronous and lets a timeline test script the judge. A call's judge is a
+ * [FallbackJudge]: the plugin's judge chain when it answers, the phone's own rules otherwise (T-215).
  */
 fun interface Judge {
     suspend fun answer(question: JudgeQuestion): JudgeAnswer
@@ -14,8 +14,8 @@ fun interface Judge {
 
 /** The spec's closed questions. */
 sealed interface JudgeQuestion {
-    /** Was this addressed to a bot, and which one? */
-    data class Addressed(val transcript: String, val currentBotId: String) : JudgeQuestion
+    /** Was this addressed to a bot, and which one? [bots] are the bots the call can move to. */
+    data class Addressed(val transcript: String, val currentBotId: String, val bots: List<CallBot> = emptyList()) : JudgeQuestion
 
     /** Is it an ask or a change, or just talk? */
     data class AskOrChange(val transcript: String) : JudgeQuestion
@@ -31,9 +31,45 @@ sealed interface JudgeQuestion {
 }
 
 sealed interface JudgeAnswer {
-    data class Addressed(val botId: String?) : JudgeAnswer
+    /**
+     * [botId] is the bot Burooj spoke to by name, or null when he named none: the call stays with
+     * the bot it is with. [toABot] says whether the line was meant for the call at all, rather than
+     * for someone in the room; the gate (T-216) will use it.
+     */
+    data class Addressed(val botId: String?, val toABot: Boolean = true) : JudgeAnswer
     data class AskOrChange(val isAskOrChange: Boolean) : JudgeAnswer
     enum class Interruption : JudgeAnswer { Stop, Backchannel, OtherSpeaker }
     enum class YesOrNo : JudgeAnswer { Yes, No, Unclear }
     enum class ReplyLength : JudgeAnswer { Short, Long }
+}
+
+/**
+ * The judge a call uses (T-215): [chain], the plugin's judge chain, when it answers; the phone's
+ * own rules ([AddressingRules]) when it fails in any way: the plugin can't be reached, its chain is
+ * off (the default), or every provider in it failed. [onFallback] hears why, as an exception's class
+ * name only: what Burooj said is never logged.
+ *
+ * Only a failure falls back. An answer from the chain, however unsure, is the answer.
+ */
+class FallbackJudge(
+    val chain: Judge?,
+    private val onFallback: (reason: String) -> Unit = {},
+) : Judge {
+    override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
+        val failure = try {
+            chain?.let { return it.answer(question) } ?: "NoChain"
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e::class.simpleName ?: "Exception"
+        }
+        return when (question) {
+            is JudgeQuestion.Addressed -> {
+                onFallback(failure)
+                AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
+            }
+            // The phone has rules for addressing only; the other questions arrive with later tickets.
+            else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")
+        }
+    }
 }

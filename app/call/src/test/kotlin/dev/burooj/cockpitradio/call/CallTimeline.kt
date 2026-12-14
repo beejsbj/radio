@@ -1,6 +1,9 @@
 package dev.burooj.cockpitradio.call
 
 import java.util.PriorityQueue
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 /**
  * Seam 1 of the spec's Testing Decisions: a scripted call, played through the real [CallEngine].
@@ -37,7 +40,11 @@ class CallTimeline(val engine: CallEngine) {
     val burooj = ScriptedBurooj()
     val backend = ScriptedBackend()
     val speaker = ScriptedSpeaker()
-    val judge = ScriptedJudge()
+    /** The call's judge. A [ScriptedJudge] by default; T-215's tests give it the real
+     *  [FallbackJudge] over a scripted chain. Its answer arrives [judgeLatencyMs] after the question
+     *  (by default the [ScriptedJudge]'s own latency, if there is one, else 400 ms). */
+    var judge: Judge = ScriptedJudge()
+    var judgeLatencyMs: Long? = null
 
     val transcript: List<TranscriptLine>
         get() = actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }
@@ -86,8 +93,8 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
             is CallAction.AskJudge -> {
-                val answer = judge.answerNow(action.question)
-                at(now + judge.latencyMs) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
+                val answer = answerNow(judge, action.question)
+                at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
@@ -103,6 +110,20 @@ class CallTimeline(val engine: CallEngine) {
             }
             else -> Unit
         }
+    }
+
+    private fun latencyOf(judge: Judge): Long = judgeLatencyMs
+        ?: (judge as? ScriptedJudge)?.latencyMs
+        ?: ((judge as? FallbackJudge)?.chain as? ScriptedJudge)?.latencyMs
+        ?: 400L
+
+    /** The harness plays the timeline without coroutines: every judge it is given answers without
+     *  suspending, so its answer is there as soon as it is asked. */
+    private fun answerNow(judge: Judge, question: JudgeQuestion): JudgeAnswer {
+        var result: Result<JudgeAnswer>? = null
+        val block: suspend () -> JudgeAnswer = { judge.answer(question) }
+        block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
+        return checkNotNull(result) { "the judge suspended; a timeline judge must answer at once" }.getOrThrow()
     }
 }
 
@@ -124,6 +145,10 @@ enum class TurnModelSays { Complete, Incomplete }
  *   end is confirmed [pauseConfirmMs] after Burooj stops (the detector's own silence), and then
  *   the transcript follows [sttMs] later and the turn model's verdict [turnModelMs] later.
  *
+ * The own-voice check (T-216): with [checksVoice] on, the front marks each stretch as Burooj's
+ * ([says]) or someone else's ([someoneElseSays]), as a call with an enrolled voice does. Off, as for
+ * an unenrolled call, every stretch arrives [OwnVoice.Unchecked], whoever said it.
+ *
  * [leakMs] models a front that also hears speech from before the gate opened (a recogniser that
  * kept running, or a long pre-speech ring): it reports what was said up to that long before the
  * press, with the times it was really spoken. The engine's window rule must keep it out.
@@ -136,7 +161,13 @@ class ScriptedBurooj(
     var pauseConfirmMs: Long = 300,
     var turnModelMs: Long = 100,
 ) {
-    private data class Utterance(val text: String, val fromMs: Long, val toMs: Long, val turnModel: TurnModelSays)
+    private data class Utterance(
+        val text: String,
+        val fromMs: Long,
+        val toMs: Long,
+        val turnModel: TurnModelSays,
+        val buroojs: Boolean = true,
+    )
 
     private val utterances = mutableListOf<Utterance>()
     private var openedAt: Long? = null
@@ -144,10 +175,25 @@ class ScriptedBurooj(
     /** Hands-free: the gate stays open and stretches of speech are reported as they happen. */
     var handsFree = false
 
+    /** The own-voice check runs (T-216): Burooj has enrolled his voice. */
+    var checksVoice = false
+
     /** Burooj says [text] from [fromMs] to [toMs]; hands-free, the turn model then judges the
      *  pause after it as [turnModel]. */
     fun says(text: String, fromMs: Long, toMs: Long, turnModel: TurnModelSays = TurnModelSays.Complete) {
         utterances += Utterance(text, fromMs, toMs, turnModel)
+    }
+
+    /** Someone else near the phone (a person in the room, the TV) says [text] from [fromMs] to
+     *  [toMs] (T-216). The microphone hears it like Burooj's own speech. */
+    fun someoneElseSays(text: String, fromMs: Long, toMs: Long, turnModel: TurnModelSays = TurnModelSays.Complete) {
+        utterances += Utterance(text, fromMs, toMs, turnModel, buroojs = false)
+    }
+
+    private fun voiceOf(u: Utterance): OwnVoice = when {
+        !checksVoice -> OwnVoice.Unchecked
+        u.buroojs -> OwnVoice.Burooj
+        else -> OwnVoice.SomeoneElse
     }
 
     /** Hands-free: the utterances already reported, so a gate that opens again doesn't repeat them. */
@@ -156,15 +202,21 @@ class ScriptedBurooj(
     internal fun gateOpened(now: Long): List<Pair<Long, (Long) -> CallEvent>> {
         openedAt = now
         if (!handsFree) return emptyList()
-        return utterances.filter { it.fromMs >= now && reported.add(it) }.flatMap { stretch(it.text, it.fromMs, it.toMs, it.turnModel) }
+        return utterances.filter { it.fromMs >= now && reported.add(it) }.flatMap { stretch(it.text, it.fromMs, it.toMs, it.turnModel, voiceOf(it)) }
     }
 
     /** The events one hands-free stretch of speech makes: its start, its transcript, the turn model's verdict. */
-    internal fun stretch(text: String, fromMs: Long, toMs: Long, turnModel: TurnModelSays = TurnModelSays.Complete): List<Pair<Long, (Long) -> CallEvent>> {
+    internal fun stretch(
+        text: String,
+        fromMs: Long,
+        toMs: Long,
+        turnModel: TurnModelSays = TurnModelSays.Complete,
+        voice: OwnVoice = OwnVoice.Unchecked,
+    ): List<Pair<Long, (Long) -> CallEvent>> {
         val confirmed = toMs + pauseConfirmMs
         return listOf(
             fromMs to { t: Long -> CallEvent.SpeechStarted(t) },
-            confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, fromMs, toMs, text) },
+            confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, fromMs, toMs, text, voice) },
             confirmed + turnModelMs to { t: Long ->
                 CallEvent.TurnModelVerdict(t, pausedAt = toMs, complete = turnModel == TurnModelSays.Complete)
             },
@@ -179,7 +231,7 @@ class ScriptedBurooj(
         val ready = now + sttMs
         val segments = heard.map { u ->
             val from = if (leakMs > 0) u.fromMs else maxOf(u.fromMs, opened)
-            ready to { t: Long -> CallEvent.SpeechSegment(t, from, minOf(u.toMs, now), u.text) }
+            ready to { t: Long -> CallEvent.SpeechSegment(t, from, minOf(u.toMs, now), u.text, voiceOf(u)) }
         }
         return if (losesEndOfTurn) segments else segments + (ready to { t: Long -> CallEvent.EndOfTurn(t) })
     }
@@ -295,10 +347,7 @@ class ScriptedJudge(var latencyMs: Long = 400) : Judge {
         answers[question] = answer
     }
 
-    override suspend fun answer(question: JudgeQuestion): JudgeAnswer = answerNow(question)
-
-    /** The harness plays the timeline without coroutines, so it asks synchronously. */
-    internal fun answerNow(question: JudgeQuestion): JudgeAnswer {
+    override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
         asked += question
         return answers[question.javaClass] ?: error("The judge was asked $question, which the test did not script")
     }

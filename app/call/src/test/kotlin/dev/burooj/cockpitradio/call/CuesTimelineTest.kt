@@ -51,8 +51,12 @@ class CuesTimelineTest {
 
     private fun done() = working()
 
-    private fun switching() = call().apply {
-        at(5_000) { CallEvent.JudgeAnswered(it, "q1", JudgeAnswer.Addressed("rose")) }
+    /** Burooj calls Rose by name; the judge hears it as meant for her (T-215), and the call moves to her. */
+    private fun switching(answer: String? = "rose") = call().apply {
+        judge = ScriptedJudge().apply { answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed(answer)) }
+        backend.answers("otto", "It's twenty past three.", afterMs = 1_200)
+        backend.answers("rose", "It's twenty past three.", afterMs = 1_200)
+        askOtto("Rose, what time is it")
         run()
     }
 
@@ -75,7 +79,7 @@ class CuesTimelineTest {
         Cue.HeardYou to ::heardYou,
         Cue.Working to ::working,
         Cue.Done to ::done,
-        Cue.Switching to ::switching,
+        Cue.Switching to { switching() },
         Cue.NeedsYesOrNo to ::needsYesOrNo,
         Cue.SwitchedToDirect to ::switchedToDirect,
         Cue.NoSignal to ::noSignal,
@@ -141,21 +145,18 @@ class CuesTimelineTest {
     fun `switching names the bot the call moves to`() {
         val call = switching()
 
-        assertEquals(listOf(Timed(5_000L, CallAction.PlayCue(Cue.Switching, rose))), call.cues())
+        assertEquals(listOf(CallAction.PlayCue(Cue.Switching, rose)), call.cues().map { it.value }.filter { it.cue == Cue.Switching })
         assertTrue(CallAction.SwitchBot(rose) in call.actions.map { it.value })
     }
 
     @Test
     fun `an answer that names the current bot or nobody plays no switching cue`() {
-        val call = call().apply {
-            at(5_000) { CallEvent.JudgeAnswered(it, "q1", JudgeAnswer.Addressed("otto")) }
-            at(6_000) { CallEvent.JudgeAnswered(it, "q2", JudgeAnswer.Addressed(null)) }
-            at(7_000) { CallEvent.JudgeAnswered(it, "q3", JudgeAnswer.Addressed("nobody-we-know")) }
-            run()
-        }
+        listOf("otto", null).forEach { answer ->
+            val call = switching(answer)
 
-        assertEquals(emptyList<Cue>(), call.cueNames())
-        assertEquals(emptyList<CallAction>(), call.actions.map { it.value })
+            assertEquals("answer $answer", emptyList<Cue>(), call.cueNames().filter { it == Cue.Switching })
+            assertTrue(call.actions.none { it.value is CallAction.SwitchBot })
+        }
     }
 
     @Test
@@ -342,12 +343,12 @@ class CuesTimelineTest {
         val call = handsFreeCall().apply {
             backend.answers("otto", "Added it.", afterMs = 20_000)
             at(500) { CallEvent.CueSounding(it, true, "Working on it.") }
-            burooj.says("tell Rose the meeting moved", fromMs = 7_000, toMs = 8_000, turnModel = TurnModelSays.Incomplete)
+            burooj.says("tell the depot the meeting moved", fromMs = 7_000, toMs = 8_000, turnModel = TurnModelSays.Incomplete)
             at(9_000) { CallEvent.KeywordHit(it, Keyword.SendNow) }
             run()
         }
 
-        assertEquals("send now was taken", listOf("tell Rose the meeting moved"), call.backend.received.map { it.text })
+        assertEquals("send now was taken", listOf("tell the depot the meeting moved"), call.backend.received.map { it.text })
         assertTrue("sent at the keyword, not at the turn model's limit (${call.backend.received.single().at})", call.backend.received.single().at <= 9_100)
     }
 
@@ -456,7 +457,7 @@ class CuesTimelineTest {
     @Test
     fun `a trailing hold on the spotter confirms while a cue sounds still holds the turn`() {
         val call = handsFreeCall().apply {
-            burooj.says("tell Rose the meeting moved, hold on", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
+            burooj.says("tell the depot the meeting moved, hold on", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
             // Another turn's "working" starts to sound at 2.6 s, before the spotter's hit at 2.7 s.
             at(2_600) { CallEvent.CueSounding(it, true, "Working on it.") }
             at(2_700) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
@@ -465,7 +466,7 @@ class CuesTimelineTest {
             run()
         }
 
-        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
         assertTrue("held until he carried on", call.backend.received.single().at > 7_000)
     }
 
@@ -492,7 +493,7 @@ class CuesTimelineTest {
     @Test
     fun `an echo that is all the cue's words does not undo a hold on`() {
         val call = handsFreeCall().apply {
-            burooj.says("tell Rose the meeting moved, hold on", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
+            burooj.says("tell the depot the meeting moved, hold on", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Complete)
             at(2_700) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
             // Otto's "working on it" sounds at 5.9 s and the microphone hears it, 6.0 s to 6.6 s.
             at(5_900) { CallEvent.CueSounding(it, true, "Working on it.") }
@@ -502,7 +503,7 @@ class CuesTimelineTest {
             run()
         }
 
-        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
     }
 
     // A leak the recogniser only half catches ("you") is still a stretch of speech to the bot, once.
@@ -600,14 +601,14 @@ class CuesTimelineTest {
             at(2_000) { CallEvent.Connectivity(it, online = true) }
             // Said before the next "no signal" (3.0 s, sounding 3.04 s to 3.94 s), and the spotter's hit
             // lands while it sounds: his command.
-            burooj.says("tell Rose the meeting moved, send now", fromMs = 2_500, toMs = 3_300, turnModel = TurnModelSays.Incomplete)
+            burooj.says("tell the depot the meeting moved, send now", fromMs = 2_500, toMs = 3_300, turnModel = TurnModelSays.Incomplete)
             at(3_000) { CallEvent.Connectivity(it, online = false) }
             at(3_400) { CallEvent.KeywordHit(it, Keyword.SendNow) }
             run(untilMs = 20_000)
         }
 
         val sent = call.backend.received.single()
-        assertEquals("tell Rose the meeting moved", sent.text)
+        assertEquals("tell the depot the meeting moved", sent.text)
         assertTrue("sent by send now, not at the turn model's limit (${sent.at})", sent.at < 4_500)
     }
 
@@ -639,7 +640,7 @@ class CuesTimelineTest {
             backend.answers("otto", "Sure.", afterMs = 30_000)
             backend.answers("otto", "Sure.", afterMs = 30_000)
             ticks(everyMs = 500, untilMs = 20_000)
-            burooj.says("tell Rose the meeting", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            burooj.says("tell the depot the meeting", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
             burooj.says("moved, hold on", fromMs = 3_000, toMs = 4_000)
             at(3_900) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
             cueEcho("Working on it.", from = 4_320, heard = "working on it", heardFrom = 4_400, heardTo = 4_900)
@@ -647,7 +648,7 @@ class CuesTimelineTest {
             run(untilMs = 20_000)
         }
 
-        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
     }
 
     // A leak that comes back with every cue, and a bot that uses a tool in every turn: the quiet turn
@@ -697,7 +698,7 @@ class CuesTimelineTest {
         at(1_000) { CallEvent.Connectivity(it, online = false) } // "no signal", skipped (or played)
         at(2_000) { CallEvent.Connectivity(it, online = true) }
         at(60_000) { CallEvent.Connectivity(it, online = false) } // "no signal" again: plays, sounding 60.04 s to 60.94 s
-        burooj.says("tell Rose the meeting moved, hold on", fromMs = 59_000, toMs = 60_000, turnModel = TurnModelSays.Complete)
+        burooj.says("tell the depot the meeting moved, hold on", fromMs = 59_000, toMs = 60_000, turnModel = TurnModelSays.Complete)
         // The spotter's hit comes after the cue's stop report (60.94 s): the stale window of the skipped
         // cue is the only thing that could make it an echo's.
         at(61_200) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
@@ -709,14 +710,14 @@ class CuesTimelineTest {
     fun `R6 a skipped cue long ago does not take his hold on for the next one's voice`() {
         val call = skippedThenAgain(skipped = true)
 
-        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
     }
 
     @Test
     fun `R6 control the same without a skipped cue holds`() {
         val call = skippedThenAgain(skipped = false)
 
-        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
     }
 
     // A follow-up of his that begins while "heard you" sounds is a real turn: it gets its "heard you".
@@ -784,7 +785,7 @@ class CuesTimelineTest {
         val call = handsFreeCall().apply {
             backend.answers("otto", "Sure.", afterMs = 30_000)
             ticks(everyMs = 500, untilMs = 40_000)
-            burooj.says("tell Rose the meeting moved", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            burooj.says("tell the depot the meeting moved", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
             burooj.says("hold on", fromMs = 2_500, toMs = 3_000)
             at(3_500) { CallEvent.CueSounding(it, true, "Working on it.") }
             at(4_400) { CallEvent.CueSounding(it, false, "Working on it.") }
@@ -793,7 +794,7 @@ class CuesTimelineTest {
             run(untilMs = 40_000)
         }
 
-        assertEquals(listOf("tell Rose the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
+        assertEquals(listOf("tell the depot the meeting moved to Thursday at ten"), call.backend.received.map { it.text })
     }
 
     // The report is stamped late and recognition is slow: the echo's transcript still arrives after the

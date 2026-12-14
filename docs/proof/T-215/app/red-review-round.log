@@ -1,0 +1,5 @@
+> Task :call:test FAILED
+SwitchingBotsTimelineTest > talk about a bot, quoted or relational, stays with Otto FAILED
+SwitchingBotsTimelineTest > ending the call while the judge is deciding still sends the turn, where the rules say FAILED
+74 tests completed, 2 failed
+BUILD FAILED in 12s

@@ -1,0 +1,12 @@
+== HEAD e9ed1c6 full plugin suite ==
+184 passed in 17.10s
+== switch-off: adapter stops attaching media ==
+FAILED cockpit/tests/test_attachments_hermes.py::test_a_photo_reaches_the_bot_as_a_photo_the_vision_tools_can_open
+FAILED cockpit/tests/test_attachments_hermes.py::test_a_photo_alone_reaches_the_bot_with_no_text
+FAILED cockpit/tests/test_attachments_hermes.py::test_a_pdf_reaches_the_bot_as_a_document_with_its_name
+FAILED cockpit/tests/test_attachments_hermes.py::test_a_small_text_file_is_read_into_the_message_after_burooj_words
+FAILED cockpit/tests/test_attachments_hermes.py::test_several_attachments_arrive_in_order
+5 failed, 2 passed in 1.58s
+cockpit resources: rj-20261213-210121-30d398: command-failed (exit 1): command exit 1
+== restored ==
+7 passed in 2.81s

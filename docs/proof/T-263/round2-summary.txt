@@ -1,0 +1,20 @@
+# T-263 round 2: summary of the Gradle runs (the full logs were trimmed; the Mac lane ran them one at a time)
+
+## Red, on the round-1 code with the round-2 tests added: 2 of 12 failed, for the stated reasons
+ReplyPlaybackServiceTest > a malformed start while a reply is playing leaves it playing, and the service still stops when it is done FAILED
+ReplyPlayerTest > a hush from another thread waits while the voice is being started, then stops it, so it never lands in between FAILED
+12 tests completed, 2 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 30s
+
+## Green, round-2 code: app 562, call 142, speech 15, 0 failures (`:app:testDebugUnitTest :call:test :speech:test`)
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-417c7347-fc3b70df65de7f93: :app:testDebugUnitTest :call:test :speech:test
+BUILD SUCCESSFUL in 58s
+[radio-mac-gradle] exit 0, elapsed 59s
+
+## assembleDebug, its own run
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-417c7347-fc3b70df65de7f93: assembleDebug
+BUILD SUCCESSFUL in 14s
+[radio-mac-gradle] exit 0, elapsed 15s

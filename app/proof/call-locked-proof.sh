@@ -15,10 +15,12 @@ set -uo pipefail
 
 apk=${1:?usage: call-locked-proof.sh APK [HOLD_SECONDS]}
 hold=${2:-45}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 adb=(adb -s "$serial")
+# shellcheck source=private-files.sh
+source "$(dirname "${BASH_SOURCE[0]}")/private-files.sh"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
 locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
@@ -62,7 +64,7 @@ step "holding the call ${hold}s; model download so far"
 sleep "$hold"
 locked
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services)"
-"${adb[@]}" shell run-as "$package" sh -c 'du -sk files/models 2>/dev/null; ls files 2>/dev/null' || true
+private_files_summary
 "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'
 
 step "end the call"
@@ -75,8 +77,10 @@ step "Radio's log"
   | grep -v -i 'key' | tail -40
 
 step "no audio stored: Radio's private files"
-"${adb[@]}" shell run-as "$package" sh -c 'find files cache -type f 2>/dev/null | grep -Ei "\.(wav|pcm|mp3|m4a|ogg|opus|aac|amr|3gp)$" || echo "no audio files"'
+check_no_audio_files || audio_failed=1
 
 step "phone left locked, screen as it was"
 locked
 "${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+
+if [ "${audio_failed:-0}" != 0 ]; then echo "PROOF FAILED: the no-audio check failed (see above)"; exit 1; fi

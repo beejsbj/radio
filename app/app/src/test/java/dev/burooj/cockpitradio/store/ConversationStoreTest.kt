@@ -518,8 +518,8 @@ class ConversationStoreTest {
     @Test fun `the database carries a schema version for the first migration to start from`() = runTest {
         val phone = phone(backend())
 
-        // T-222's columns were that first migration: 1 became 2.
-        assertEquals(2L, phone.db.query("PRAGMA user_version").single().values.single())
+        // T-222's columns were that first migration (1 became 2); T-229's gap and log id made it 3; T-269's read marks, 4.
+        assertEquals(4L, phone.db.query("PRAGMA user_version").single().values.single())
     }
 
     @Test fun `a version 1 database gains T-222's columns and keeps every message`() = runTest {
@@ -533,7 +533,7 @@ class ConversationStoreTest {
 
         val upgraded = phone(backend)
 
-        assertEquals(2L, upgraded.db.query("PRAGMA user_version").single().values.single())
+        assertEquals(4L, upgraded.db.query("PRAGMA user_version").single().values.single())
         assertEquals(past, upgraded.messages().map { it.text })
         assertTrue(upgraded.messages().all { it.kind == MessageKind.Text && it.card == null })
     }
@@ -550,12 +550,68 @@ class ConversationStoreTest {
         val rows = upgraded.db.query("SELECT * FROM message ORDER BY rowid")
         upgraded.close()
 
-        // The second start finds version 2 and must not try to add the columns again.
+        // The second start finds version 4 and must not try to add the columns again.
         val again = phone(backend)
 
-        assertEquals(2L, again.db.query("PRAGMA user_version").single().values.single())
+        assertEquals(4L, again.db.query("PRAGMA user_version").single().values.single())
         assertEquals(columns, again.db.query("PRAGMA table_info(message)").map { it["name"] })
         assertEquals(rows, again.db.query("SELECT * FROM message ORDER BY rowid"))
         assertEquals(past, again.messages().map { it.text })
+    }
+
+    @Test fun `a version 2 database gains T-229's gap and log id columns and keeps its sync progress`() = runTest {
+        val backend = backend()
+        val first = phone(backend, pageSize = 3)
+        first.sync.catchUp("otto")
+        val progress = first.store.syncState("otto")
+        // Make it the database T-222 shipped: version 2, no gap or log id.
+        listOf("gap_floor", "gap_cursor", "log_id").forEach { first.db.execute("ALTER TABLE sync_state DROP COLUMN $it") }
+        first.db.execute("PRAGMA user_version = 2")
+        first.close()
+
+        val upgraded = phone(backend, pageSize = 3)
+
+        assertEquals(4L, upgraded.db.query("PRAGMA user_version").single().values.single())
+        // What was synced is kept (the log's id is not known until the next page names it), and no gap is invented.
+        assertEquals(progress.copy(logId = null), upgraded.store.syncState("otto"))
+        assertEquals(past.drop(1), upgraded.messages().map { it.text })
+        assertTrue(upgraded.sync.loadOlder("otto"))
+        assertEquals(past, upgraded.messages().map { it.text })
+    }
+
+    @Test fun `a 0_1_41 database keeps everything it holds, and nothing in it shows as unread`() = runTest {
+        val backend = backend()
+        val first = phone(backend)
+        first.store.saveBots(backend.listBots())
+        first.sync.catchUp("otto")
+        first.store.markHeard("otto", "heard-1")
+        first.store.queueSend("otto", "still on its way", "c_pending")
+        first.db.execute(
+            "INSERT INTO attachment (bot, message_id, idx, name, type, size, path) VALUES ('otto', 'c_pending', 0, 'a.txt', 'text/plain', 1, '/held/a.txt')",
+        )
+        val progress = first.store.syncState("otto")
+        val tables = listOf("message", "attachment", "heard_reply", "bot", "sync_state")
+        val before = tables.associateWith { first.db.query("SELECT * FROM $it ORDER BY rowid") }
+        // Make it the database 0.1.41 shipped: version 3, and no read marks at all.
+        first.db.execute("DROP TABLE read_mark")
+        first.db.execute("PRAGMA user_version = 3")
+        first.close()
+
+        val upgraded = phone(backend)
+
+        assertEquals(4L, upgraded.db.query("PRAGMA user_version").single().values.single())
+        tables.forEach { assertEquals(it, before.getValue(it), upgraded.db.query("SELECT * FROM $it ORDER BY rowid")) }
+        assertEquals(progress, upgraded.store.syncState("otto"))
+        assertEquals("c_pending", upgraded.store.nextPending("otto")?.id)
+        assertTrue(upgraded.store.isHeard("otto", "heard-1"))
+        // Opened offline, before the bot list is fetched again: what was stored before the update is all read.
+        val summaries = upgraded.store.summaries().first()
+        assertTrue(summaries.isNotEmpty())
+        assertTrue(summaries.values.all { it.unread == 0 })
+        // And a reply after the update is new.
+        upgraded.store.apply(
+            HistoryPage("otto", listOf(HistoryMessage(1_000, "after-update", false, "fresh", complete = true, createdAt = "2030-01-01T00:00:00.000Z")), null),
+        )
+        assertEquals(1, upgraded.store.summaries().first().getValue("otto").unread)
     }
 }

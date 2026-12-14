@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "attachment_too_large",
+    "message": "Each attachment can be up to 20 MB, and a message up to 40 MB in all."
+  }
+}

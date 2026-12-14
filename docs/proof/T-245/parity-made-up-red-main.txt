@@ -1,0 +1,14 @@
+# RED: same six profiles, main's adapter.py (889f0b9)
+default      same     2 toolsets, 6 tools
+no-mcp       DIFFERS  telegram 2 toolsets / 6 tools, cockpit 3 / 6
+    toolsets only on cockpit: alpha
+null-cockpit-row DIFFERS  telegram 3 toolsets / 8 tools, cockpit 1 / 0
+    toolsets only on telegram: file, terminal, web
+    toolsets only on cockpit: hermes-cockpit
+    tools only on telegram: patch, process_manage, read_file, search_files, terminal, web_extract, web_search, write_file
+one-server   same     2 toolsets, 2 tools
+plain        same     17 toolsets, 23 tools
+switched-off-server DIFFERS  telegram 1 toolsets / 2 tools, cockpit 2 / 2
+    toolsets only on cockpit: alpha
+3/6 profiles match; 3 differ
+exit=1

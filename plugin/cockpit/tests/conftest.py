@@ -13,6 +13,14 @@ from pathlib import Path
 _TEST_HOME = Path(tempfile.mkdtemp(prefix="cockpit-test-hermes-home-"))
 os.environ["HERMES_HOME"] = str(_TEST_HOME)
 os.environ.pop("HERMES_PROFILE", None)
+# T-274: scripts read bjslab's address and Bitwarden ids from the machine-local settings. Tests use their own
+# stand-in file, never the real ~/.cockpit-radio/local.properties.
+_TEST_SETTINGS = _TEST_HOME / "cockpit-radio-local.properties"
+_TEST_SETTINGS.write_text("cockpit.backendUrl=http://192.0.2.10:8643/cockpit/v0\n"
+                          "bws.ntfyTokenSecretId=11111111-1111-4111-8111-111111111111\n")
+os.environ["COCKPIT_RADIO_CONFIG"] = str(_TEST_SETTINGS)
+for _name in ("COCKPIT_BACKEND_URL", "COCKPIT_HOST", "COCKPIT_NTFY_TOKEN_SECRET_ID"):
+    os.environ.pop(_name, None)
 # Importing gateway.run runs Hermes Agent's launch check (hermes_bootstrap), which may sync or relaunch
 # the install under its managed interpreter, where pytest and aiohttp are missing: the run then dies
 # without a word. Tests must change nothing and never relaunch.
@@ -28,6 +36,7 @@ import pytest  # noqa: E402
 
 FIXED_AT = "2026-12-13T00:00:00.000Z"
 FIXED_EPOCH = "testepoch000"
+FIXED_LOG_ID = "testlog00000"
 
 
 def fixed_clock() -> str:

@@ -1,0 +1,6 @@
+# These three lines were at the end of parity-green-branch.txt but are not from that run (T-245 item 4).
+# They are the tail of a separate run of `toolset-parity.py --installed` against the plugin installed from main
+# (0/9 match). The top of that run's output was not kept, so only this tail is recorded here.
+    tools only on telegram: browser_cdp, browser_dialog, browser_exec, browser_vault, clarify, computer_use, cronjob_manage, delegate_task, image_generate, manage_connections, memory, patch, process_manage, read_file, search_files, session_search, skill_manage, skill_view, skills_list, terminal, text_to_speech, todo_list, vision_analyze, web_extract, web_search, write_file
+0/9 profiles match; 9 differ
+installed-main exit=0

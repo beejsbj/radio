@@ -12,8 +12,10 @@ sealed interface CallEvent {
     val at: Long
 
     /**
-     * The call opened with [bot] in [mode]. Always the first event. [settings] are the Feel
-     * settings it opens with; [roster] is every bot the call can move to (T-215 fills it in).
+     * The call opened with [bot] in [mode], with the Feel [settings]. Always the first event.
+     * [roster] is every bot the call can move to (T-215), when it is known at the start.
+     * [ownVoice] says Burooj has enrolled his voice, so the audio front checks every stretch of a
+     * hands-free call against it and the own-voice gate runs (T-216). Without it, nothing changes.
      */
     data class CallStarted(
         override val at: Long,
@@ -21,7 +23,12 @@ sealed interface CallEvent {
         val mode: CallMode,
         val settings: CallSettings = CallSettings(),
         val roster: List<CallBot> = emptyList(),
+        val ownVoice: Boolean = false,
     ) : CallEvent
+
+    /** The backend's bot list arrived: [bots] are the bots the call can move to from now on, each
+     *  with its voice (T-215). It replaces the roster the call had. */
+    data class Roster(override val at: Long, val bots: List<CallBot>) : CallEvent
 
     /** Burooj tapped the talk control on (pressed) or off (released). The runtime also reports an
      *  interruption (a phone call, another app's audio, a dead microphone) as a release. In a
@@ -35,7 +42,8 @@ sealed interface CallEvent {
     /**
      * A stretch of speech the audio front heard and recognised. [startedAt] and [endedAt] say when
      * it was spoken; [at] is when its transcript was ready, which is later.
-     * [ownVoice] is the own-voice check's answer (T-216 fills it in).
+     * [ownVoice] is the own-voice check's answer on the stretch's audio (T-216): [OwnVoice.Unchecked]
+     * when the call has no enrolled voice to check against.
      */
     data class SpeechSegment(
         override val at: Long,
@@ -67,7 +75,7 @@ sealed interface CallEvent {
         val probability: Float = if (complete) 1f else 0f,
     ) : CallEvent
 
-    /** A wake phrase or command phrase was heard (T-213, T-220). */
+    /** A wake phrase or command phrase was heard (T-213, T-220; "Radio, that felt off" is T-214's). */
     data class KeywordHit(override val at: Long, val keyword: Keyword) : CallEvent
 
     /** Playback of a [CallAction.Speak] or a cue changed state. */
@@ -110,7 +118,12 @@ data class CallBot(val id: String, val name: String, val voice: String = "")
 
 enum class CallMode { Direct, Live }
 
-enum class OwnVoice { Unchecked, Burooj, SomeoneElse }
+/**
+ * The own-voice check's answer on a stretch of speech (T-216). [Unchecked]: the call checks no voice
+ * (none is enrolled). [Unjudged]: it should have, and couldn't (too little audio, the model failed);
+ * the gate treats that like [SomeoneElse], so it fails closed.
+ */
+enum class OwnVoice { Unchecked, Burooj, SomeoneElse, Unjudged }
 
 enum class Keyword { WakePhrase, SendNow, HoldOn, ThatFeltOff }
 
@@ -167,6 +180,9 @@ sealed interface LiveVoiceEvent
  *   saying the speech sounds unfinished. Past it the turn ends anyway, so a wrong "unfinished"
  *   never leaves Burooj waiting.
  * - [holdOnMaxMs]: after "hold on", the longest silence the turn stays open through.
+ * - [gateQuietMs]: with an enrolled voice (T-216), how long a hands-free conversation may go quiet
+ *   (no word from Burooj, no reply awaited or playing) before the gate closes and the next line
+ *   must call a bot by name.
  */
 data class CallSettings(
     val cues: Boolean = true,
@@ -175,6 +191,7 @@ data class CallSettings(
     val pauseMs: Long = 1_200,
     val turnModelMaxPauseMs: Long = 3_000,
     val holdOnMaxMs: Long = 30_000,
+    val gateQuietMs: Long = 60_000,
 )
 
 enum class EndOfTurnMethod { TurnModel, Pause }

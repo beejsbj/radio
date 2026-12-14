@@ -1,0 +1,28 @@
+{
+  "bot": "otto",
+  "contract": "v0",
+  "epoch": "testepoch000",
+  "log_id": "testlog00000",
+  "messages": [
+    {
+      "attachments": [
+        {
+          "id": "a_000000000001",
+          "name": "IMG_0042.jpg",
+          "sha256": "e18c0b18f9b9365462d42c67c95d83be1b87cbfbe737831a6c7865ff7b7f7274",
+          "size": 49,
+          "type": "image/jpeg"
+        }
+      ],
+      "client_message_id": "c1",
+      "complete": true,
+      "created_at": "2026-12-13T00:00:00.000Z",
+      "kind": "text",
+      "message_id": "c1",
+      "position": 1,
+      "role": "user",
+      "text": "what is this?"
+    }
+  ],
+  "next_before": null
+}

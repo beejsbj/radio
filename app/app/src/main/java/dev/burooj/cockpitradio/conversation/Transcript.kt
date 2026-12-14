@@ -17,6 +17,12 @@ enum class MessageKind {
     /** One of Burooj's turns in a call: the transcript of what he said (T-211). */
     VoiceTurn,
 
+    /** A message Burooj recorded outside a call: the transcript of what he said, never the audio (T-224). */
+    VoiceMessage,
+
+    /** A bot's reply to a [VoiceMessage]: text on the screen, and spoken when Burooj hears replies (T-224). */
+    VoiceReply,
+
     /** The "working" line: a tool the bot is using ([ChatMessage.streaming] while it runs). */
     Tool,
 
@@ -62,6 +68,23 @@ data class Card(
     val answers: List<String> = emptyList(),
 )
 
+/**
+ * A file attached to a message (T-223). While the message is queued the phone holds it at [localPath];
+ * once the backend has the message that copy is deleted, and the conversation shows it from the backend
+ * by [remoteId] for as long as the backend keeps it.
+ */
+data class MessageAttachment(
+    val name: String,
+    val type: String,
+    val size: Long,
+    val remoteId: String? = null,
+    val localPath: String? = null,
+    /** Stable for this attachment of this message for as long as the app lives, whether it is a local file or the backend's. */
+    val key: String = "",
+) {
+    val isImage: Boolean get() = type.startsWith("image/")
+}
+
 data class ChatMessage(
     val id: String,
     val author: Author,
@@ -74,6 +97,19 @@ data class ChatMessage(
     val card: Card? = null,
     /** Why a message was not sent, in plain words, when the backend refused it for good. */
     val problem: String? = null,
+    /** What Burooj attached to this message (T-223). */
+    val attachments: List<MessageAttachment> = emptyList(),
+    /**
+     * When it happened, ISO-8601, as the store keeps it (T-269): the backend's time, or the phone's until the
+     * backend confirms a send. Empty when nobody said.
+     */
+    val at: String = "",
+    /**
+     * The turn this row belongs to: for Burooj's message, the turn the bot ran for it; for a turn's notice, that
+     * turn. It lets a failed turn's Retry ask again the question that turn was for, and the work log fold a
+     * turn's tools (T-269).
+     */
+    val turn: String? = null,
 )
 
 /**

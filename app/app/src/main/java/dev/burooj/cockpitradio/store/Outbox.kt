@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.store
 
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ContractCodec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -85,8 +86,19 @@ class Outbox(private val store: ConversationStore, private val backend: Backend)
         while (true) {
             // Read the queue again each time: an echo or history page may have confirmed the message meanwhile.
             val next = store.nextPending(botId) ?: return Drain.Done
+            if (next.missingAttachment) {
+                // The phone no longer has a file this message was queued with (cleared storage, a bug):
+                // sending the rest would silently drop it, and waiting would never help.
+                store.markNotSent(botId, next.id, "A file attached to this message is no longer on this phone.")
+                continue
+            }
             try {
-                backend.sendText(botId, next.text, next.id)
+                when {
+                    // A recording sent as what it is (T-224), in the same queue and the same order as typed messages.
+                    next.kind == ContractCodec.VOICE_MESSAGE -> backend.sendVoiceMessage(botId, next.text, next.id)
+                    next.attachments.isEmpty() -> backend.sendText(botId, next.text, next.id)
+                    else -> backend.sendMessage(botId, next.text, next.id, next.attachments)
+                }
                 store.markSent(botId, next.id)
             } catch (e: CancellationException) {
                 throw e

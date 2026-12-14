@@ -1,0 +1,15 @@
+# Round 2 red run: the app fixes reverted (sentence-start rule, split detection, prompt gate, prompt expiry, fitting), new tests run
+> Task :call:test FAILED
+FeelTimelineTest > a marker split by a pause never reaches the bot, and marks the moment once FAILED
+FeelTimelineTest > the phrase said mid-sentence is Burooj's words, not the marker FAILED
+FeelTimelineTest > a pause split marker in a push-to-talk call never reaches the bot FAILED
+FeelTimelineTest > a marker split after "Radio, that" comes off both stretches, and the turn's next words still go FAILED
+FeltOffTest > a phrase split by a pause is found at each word boundary FAILED
+FeltOffTest > the phrase mid-sentence stays, and is known as such FAILED
+93 tests completed, 6 failed
+> Task :app:testDebugUnitTest FAILED
+CallFeedbackTest > the largest marker the app can build fits the intake's 64 KiB, keeping the newest lines FAILED
+CallFeedbackTest > a call whose bot never answered the phone asks nothing, and one that talked does FAILED
+CallFeedbackTest > the largest timings the app can build fit the intake's 64 KiB, keeping the newest turns FAILED
+CallFeedbackTest > the tap is asked for fifteen minutes after the call, not hours later FAILED
+10 tests completed, 4 failed

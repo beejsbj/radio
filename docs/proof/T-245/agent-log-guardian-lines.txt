@@ -1,0 +1,10 @@
+# Excerpt of bjslab ~/.hermes/profiles/otto/logs/agent.log.1 (timestamps are local, EST = UTC-5; the probe's
+# stream times in docs/proof/T-236/approval-probe-live-otto.txt are UTC, so 11:51:48 here is 16:51:48Z there).
+# The two 'Auxiliary approval' lines are the only lines between 11:51 and 11:53 that name the approval guardian.
+# The probe message text is elided. Read-only copy; nothing was changed on bjslab.
+2026-12-13 11:51:48,769 INFO [20261213_020605_a61220b1] agent.turn_context: conversation turn: session=20261213_020605_a61220b1 model=claude-opus-5-5 provider=anthropic platform=cockpit history=18 msg=<probe message, elided>
+2026-12-13 11:51:53,065 INFO agent.auxiliary_client: Auxiliary approval: using anthropic (claude-opus-5-5) at https://api.anthropic.com
+2026-12-13 11:51:55,980 INFO [20261213_020605_a61220b1] agent.tool_executor: tool terminal completed (3.73s, 139 chars)
+2026-12-13 11:52:37,159 INFO [20261213_020605_a61220b1] agent.turn_context: conversation turn: session=20261213_020605_a61220b1 model=claude-opus-5-5 provider=anthropic platform=cockpit history=22 msg=<probe message, elided>
+2026-12-13 11:52:38,692 INFO agent.auxiliary_client: Auxiliary approval: using anthropic (claude-opus-5-5) at https://api.anthropic.com
+2026-12-13 11:52:39,984 INFO [20261213_020605_a61220b1] agent.tool_executor: tool terminal completed (1.34s, 139 chars)

@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+from unittest import mock
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract
@@ -19,7 +21,7 @@ from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
 from cockpit.server import BotNotRouted, UnknownBot, create_app
 
-from .conftest import FIXED_EPOCH, check_fixture, fixed_clock, run
+from .conftest import FIXED_EPOCH, FIXED_LOG_ID, check_fixture, fixed_clock, run
 
 BOTS = [contract.bot("otto", "Otto", is_default=True), contract.bot("rose", "Rose")]
 
@@ -70,7 +72,7 @@ class Rig:
         self.start()
 
     def start(self):
-        self.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(self.history_path))
+        self.hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(self.history_path, log_id=FIXED_LOG_ID))
         self.bridge = ScriptedBridge(self.hub)
         self.app = create_app(self.bridge, self.keys, self.hub, heartbeat_seconds=0.2)
 
@@ -96,7 +98,8 @@ def _talk(rig: Rig):
     """Two exchanges with Otto, one with Rose."""
     for n, (user, bot) in enumerate([("first question", "first answer"), ("second question", "second answer")], 1):
         rig.hub.publish("otto", contract.MESSAGE_USER, {
-            "message_id": f"c{n}", "client_message_id": f"c{n}", "text": user})
+            "message_id": f"c{n}", "client_message_id": f"c{n}", "text": user,
+            "kind": "voice_turn" if n == 2 else "text"})  # one voice turn, so the fixture shows one
         rig.reply("otto", f"m{n}", bot)
     rig.hub.publish("rose", contract.MESSAGE_USER, {"message_id": "r1", "client_message_id": "r1", "text": "hello Rose"})
 
@@ -740,3 +743,205 @@ def test_a_duplicate_echoes_the_originals_kind_not_the_retrys(tmp_path):
     assert typed_retry[1]["kind"] == "text", "the duplicate echoed the retry's kind, not the original's"
     # Each message reached the bot once, whatever kind its retry claimed.
     assert [(t, c) for _b, t, c in rig.bridge.sent] == [("what time is it", "v1"), ("thanks", "t1")]
+
+
+# The log's id (T-229) --------------------------------------------------------------------------
+
+def test_every_history_page_names_the_log_it_came_from(tmp_path):
+    rig = Rig(tmp_path)
+    _talk(rig)
+
+    async def go():
+        client = await rig.client()
+        try:
+            return await _get(client, rig, "otto/history?limit=3"), await _get(client, rig, "otto/history")
+        finally:
+            await client.close()
+
+    (status, small), (_, whole) = run(go())
+    assert status == 200
+    assert small["log_id"] == whole["log_id"] == FIXED_LOG_ID
+    assert rig.hub.log.log_id == FIXED_LOG_ID
+
+
+def test_the_log_keeps_its_id_across_restarts_and_a_new_file_gets_another(tmp_path):
+    path = tmp_path / "history.db"
+    first = MessageLog(path)
+    first_id = first.log_id
+    first.close()
+    again = MessageLog(path)
+    assert again.log_id == first_id, "a restart must not change the log's id: phones would start over"
+    again.close()
+
+    path.unlink()
+    recreated = MessageLog(path)
+    recreated.close()
+    assert recreated.log_id != first_id, "a recreated history.db is a different log: positions start over in it"
+    assert len(first_id) >= 12
+
+
+def test_a_t210_database_without_an_id_gets_one_and_keeps_it(tmp_path):
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute("INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+                    "('otto', 'c1', 'user', 'hi', 1, '2026-12-13T08:00:00.000Z')")
+    log = MessageLog(path)
+    first_id = log.log_id
+    log.close()
+    log = MessageLog(path)
+    assert log.log_id == first_id
+    assert run(log.page("otto"))["log_id"] == first_id
+    log.close()
+
+
+def test_two_starts_racing_to_migrate_an_old_database_neither_crashes(tmp_path):
+    """T-234: the column check and the ALTER are two steps, so a second process can add ``kind`` between
+    them. Simulated here: the first start's column check runs, then another connection adds the column
+    before the first start's ALTER. The first start must carry on, not die on "duplicate column name"."""
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute("INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+                    "('otto', 'c1', 'user', 'what time is it', 1, '2026-12-13T08:00:00.000Z')")
+
+    real_connect = sqlite3.connect
+    rival_ran = []
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith("PRAGMA table_info") and not rival_ran:
+                rival_ran.append(True)
+                cursor = list(cursor.fetchall())  # the first start has now read "no kind column"
+                with real_connect(str(path)) as rival:  # ... and the other process migrates first
+                    rival.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
+                return iter(cursor)
+            return cursor
+
+    def connect(*args, **kwargs):
+        return real_connect(*args, factory=RacingConnection, **kwargs)
+
+    with mock.patch("cockpit.history.sqlite3.connect", connect):
+        log = MessageLog(path)  # must not raise sqlite3.OperationalError
+    log.close()
+
+    assert rival_ran, "the simulated rival never ran: the test is not exercising the race"
+    with sqlite3.connect(str(path)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    assert "kind" in columns and _row_count(path) == 1
+
+
+def test_two_starts_racing_to_add_the_attachments_column_neither_crashes(tmp_path):
+    """T-223 carries T-234's guard to its new column: a second process adds ``attachments`` between the first
+    start's column check and its ALTER, and the first start carries on."""
+    path = tmp_path / "history.db"
+    with sqlite3.connect(str(path)) as old:
+        old.executescript(T210_SCHEMA)
+        old.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")  # a T-232 database
+        old.execute("INSERT INTO messages (bot, message_id, role, text, complete, created_at) VALUES "
+                    "('otto', 'c1', 'user', 'hello', 1, '2026-12-13T08:00:00.000Z')")
+
+    real_connect = sqlite3.connect
+    rival_ran = []
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith("PRAGMA table_info") and not rival_ran:
+                rival_ran.append(True)
+                cursor = list(cursor.fetchall())  # the first start has now read "no attachments column"
+                with real_connect(str(path)) as rival:  # ... and the other process migrates first
+                    rival.execute("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
+                return iter(cursor)
+            return cursor
+
+    def connect(*args, **kwargs):
+        return real_connect(*args, factory=RacingConnection, **kwargs)
+
+    with mock.patch("cockpit.history.sqlite3.connect", connect):
+        log = MessageLog(path)  # must not raise sqlite3.OperationalError
+    log.close()
+
+    assert rival_ran, "the simulated rival never ran: the test is not exercising the race"
+    with sqlite3.connect(str(path)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+    assert "attachments" in columns and _row_count(path) == 1
+
+
+def test_a_different_migration_error_is_not_swallowed(tmp_path):
+    """Only "duplicate column name" is ignored; any other failure of the ALTER still surfaces."""
+    from cockpit import history
+    db = sqlite3.connect(":memory:")
+    db.executescript(T210_SCHEMA)
+    db.execute("PRAGMA query_only = ON")  # the ALTER now fails with "attempt to write a readonly database"
+    with pytest.raises(sqlite3.OperationalError):
+        history._migrate(db)
+
+
+def test_two_starts_racing_to_name_a_log_neither_crashes_and_both_agree(tmp_path):
+    """T-229 with T-234: the first start after this deploys finds no id in any existing history.db. Two plugin
+    processes starting together must not crash one of them on the id's insert, and must serve the same id.
+    Simulated: the first start has read "no id yet", then a rival finishes its whole start, then the first inserts."""
+    path = tmp_path / "history.db"
+    MessageLog(path).close()
+    with sqlite3.connect(str(path)) as db:  # a pre-T-229 file: no id yet
+        db.execute("DELETE FROM log_meta")
+    real_connect = sqlite3.connect
+    rival = []
+
+    class RacingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith("SELECT value FROM log_meta") and not rival:
+                rows = cursor.fetchall()  # this start has now read "no id yet"
+                rival.append(None)
+                with mock.patch("cockpit.history.sqlite3.connect", real_connect):
+                    other = MessageLog(path)  # ... and another process finishes its start first
+                rival[0] = other.log_id
+                other.close()
+
+                class Rows:
+                    def fetchone(self):
+                        return rows[0] if rows else None
+
+                return Rows()
+            return cursor
+
+    def connect(*args, **kwargs):
+        return real_connect(*args, factory=RacingConnection, **kwargs)
+
+    with mock.patch("cockpit.history.sqlite3.connect", connect):
+        log = MessageLog(path)  # must not raise sqlite3.IntegrityError
+    assert rival and rival[0], "the simulated rival never ran: the test is not exercising the race"
+    assert log.log_id == rival[0], "the two processes serve different log ids for one file"
+    log.close()
+
+
+# T-224: a reply to a voice message is a voice reply --------------------------------------------
+
+def test_a_bots_reply_keeps_its_kind_in_history_so_a_phone_that_was_away_still_knows_it_was_spoken(tmp_path):
+    rig = Rig(tmp_path)
+    rig.hub.publish("otto", contract.MESSAGE_USER, {
+        "message_id": "vm1", "client_message_id": "vm1", "text": "remind me", "kind": "voice_message"})
+    for kind, message_id in ((contract.VOICE_REPLY, "m1"), (None, "m2")):
+        data = {"message_id": message_id, "turn_id": "t1", "role": "assistant", "text": "ok " + message_id}
+        if kind:
+            data["kind"] = kind
+        rig.hub.publish("otto", contract.MESSAGE_DELTA, {**data, "delta": data["text"]})
+        rig.hub.publish("otto", contract.MESSAGE_COMPLETED, data)
+
+    async def go():
+        client = await rig.client()
+        try:
+            return await _get(client, rig, "otto/history")
+        finally:
+            await client.close()
+
+    status, page = run(go())
+    assert status == 200
+    assert [(m["message_id"], m["role"], m["kind"]) for m in page["messages"]] == [
+        ("vm1", "user", "voice_message"), ("m1", "assistant", "voice_reply"), ("m2", "assistant", "text")]
+    rig.restart()  # the kind is in the file, not only in memory
+    status, page = run(go())
+    assert [m["kind"] for m in page["messages"]] == ["voice_message", "voice_reply", "text"]

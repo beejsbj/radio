@@ -4,6 +4,7 @@ import dev.burooj.cockpitradio.ui.ConversationFixture
 import dev.burooj.cockpitradio.ui.markdown.MarkdownParser.Block
 import dev.burooj.cockpitradio.ui.markdown.MarkdownParser.Span
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The reply parser (T-222): Markdown bots write in chat, including while it is still streaming in. */
@@ -122,7 +123,39 @@ class MarkdownParserTest {
         }
     }
 
+    // quote() has its own hostile inputs (T-246): 100,000 characters, each in under 50 ms once the JVM is warm.
+    // It is the best of five runs after three warm-ups, so one slow turn on a busy machine (other builds run
+    // here) doesn't fail it, while a parse that is truly slower, or quadratic, still does: the quadratic
+    // mutant this was checked against (docs/proof/T-246) takes seconds.
+    @Test fun `quote lines of 100k hostile characters parse in under 50 ms`() {
+        val inputs = mapOf(
+            "one long quote line" to ">" + "a".repeat(100_000),
+            "a run of markers" to ">".repeat(100_000),
+            "marker, spaces, then a stray line separator" to "> " + " ".repeat(100_000) + "\u0085x",
+            "spaces before a marker that is too deep" to " ".repeat(100_000) + ">x",
+            "many short quote lines" to "> a\n".repeat(25_000),
+            "many quote lines split by bare carriage returns" to "> a\r".repeat(25_000),
+            "many quote lines split by U+2028" to ">a\u2028".repeat(33_334),
+        )
+        for ((name, text) in inputs) {
+            repeat(3) { MarkdownParser.parse(text) }
+            val best = (1..5).minOf { measureMs { MarkdownParser.parse(text) } }
+            assertTrue("$name took $best ms for ${text.length} characters", best < QUOTE_BOUND_MS)
+        }
+        // And the answers are the right ones, so a fast wrong parse can't pass.
+        assertEquals("a".repeat(100_000), plain((MarkdownParser.parse(">" + "a".repeat(100_000)).single() as Block.Quote).text))
+        assertEquals(Block.Quote::class, MarkdownParser.parse("> a\r".repeat(3)).first()::class)
+        assertEquals(Block.Paragraph::class, MarkdownParser.parse(" ".repeat(10) + ">x").single()::class)
+    }
+
+    private fun measureMs(block: () -> Unit): Long {
+        val start = System.nanoTime()
+        block()
+        return (System.nanoTime() - start) / 1_000_000
+    }
+
     private companion object {
         const val BOUND_MS = 2_000L
+        const val QUOTE_BOUND_MS = 50L
     }
 }

@@ -1,0 +1,6 @@
+Temporary test (not committed): the OLD test's assertion, "radio.db does not exist right after the graph is built",
+with the start-up sweep (graph scope on Dispatchers.IO) allowed to finish first, which is the interleaving CI run 49333159697 hit.
+Run on the T-279 head before the assertion was changed (Mac lane, :app:testDebugUnitTest):
+
+TmpOldAssertionTest > oldAssertionWithSweepFirst FAILED
+    java.lang.AssertionError: radio.db was created while the graph was built on the main thread

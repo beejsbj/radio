@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.backend
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
  * The system that hosts the bots and their conversations (glossary: Backend).
@@ -13,9 +14,10 @@ import kotlinx.coroutines.flow.Flow
  * spec's later needs arrive as further contract versions and land here as new members, in roughly
  * this order:
  *  - voice messages (transcript only);
- *  - attachment upload;
  *  - memory summaries; appending a call transcript without running a turn;
- *  - the live-voice credential, read tools, the judge, and feedback intake.
+ *  - the live-voice credential and read tools.
+ * The judge's addressing question arrived with T-215 ([judgeAddressed]), the feedback intake with
+ * T-214 ([sendFeedback]).
  */
 interface Backend {
     /** Every bot the backend serves, in display order. */
@@ -31,11 +33,34 @@ interface Backend {
     suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt
 
     /**
+     * Hand [text] and [attachments] to [botId]'s conversation as one message (T-223), with the same
+     * [clientMessageId] rules as [sendText]: a repeat of the same id, text and files is answered as the
+     * first was and reaches the bot once. [text] may be empty when there is an attachment. A file the
+     * backend refuses for good (too large, a type it doesn't take) fails with [BackendException.Http]
+     * 413 or 415, which retrying won't fix.
+     */
+    suspend fun sendMessage(botId: String, text: String, clientMessageId: String, attachments: List<OutgoingAttachment>): SendReceipt =
+        if (attachments.isEmpty()) sendText(botId, text, clientMessageId)
+        else throw BackendException.Http(501, "This backend can't take attachments.")
+
+    /** The bytes of attachment [attachmentId] of [botId]'s conversation, or null when the backend no longer keeps it. */
+    suspend fun attachment(botId: String, attachmentId: String): ByteArray? = null
+
+    /**
      * Hand one of Burooj's call turns to [botId] as a voice turn: the [transcript] recognised on
      * the phone, never audio. The bot treats it as spoken (on Hermes Agent, a voice message), so
      * its reply is phrased to be heard. Replies arrive on [events] like any other.
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
+
+    /**
+     * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
+     * recognised, never audio, with the same [clientMessageId] and idempotency rules as [sendText]. The bot
+     * treats it as spoken and its reply comes back as a voice reply ([HistoryMessage.kind], [ConversationEvent.BotText.kind]).
+     * A backend that has no voice messages refuses it, and the message is marked not sent.
+     */
+    suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        throw BackendException.Http(501, "This backend can't take voice messages.")
 
     /**
      * [botId]'s live events. With [after] the stream first replays what the backend still holds
@@ -85,10 +110,58 @@ interface Backend {
 
     /** [botId]'s face as an image, or null when it has none. */
     suspend fun face(botId: String): ByteArray? = null
+
+    /**
+     * The judge (T-215): was [transcript], said on a call with [currentBotId], meant for a bot, and
+     * which bot did Burooj speak to by name? Fails with [BackendException.NoJudge] when the backend
+     * has no judge to ask (its chain is off, the default, or every provider in it failed), and the
+     * caller then uses the phone's own rules. A backend without a judge says so.
+     */
+    suspend fun judgeAddressed(transcript: String, currentBotId: String): Addressing =
+        throw BackendException.NoJudge("This backend has no judge.")
+
+    /**
+     * Keep [record] in the backend's feedback intake (T-214): a tap after a call, the spoken marker,
+     * or a call's timings. Never audio. Sending the same record again is harmless (its record id). A
+     * backend that keeps no feedback drops it.
+     */
+    suspend fun sendFeedback(record: FeedbackRecord) {}
+
+    /**
+     * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
+     * older than position [before], oldest first. Fails with [BackendException.NoBotChat] when the bot has none.
+     */
+    suspend fun botChatHistory(botId: String, before: Long? = null, limit: Int = 50): BotChatPage =
+        throw BackendException.NoBotChat(botId)
+
+    /**
+     * [botId]'s Bot Chat as it changes, like [events]: [BotChatEvent.Opened] first, then each new message once,
+     * with its sender. Open it, then read [botChatHistory]: nothing stored between the two is missed.
+     */
+    fun botChatEvents(botId: String, after: StreamCursor? = null): Flow<BotChatEvent> =
+        flow { throw BackendException.NoBotChat(botId) }
+
+    /**
+     * Hand [text] to [botId]'s Bot Chat, with the same [clientMessageId] rules as [sendText]. A refusal for good
+     * is [BackendException.Http] 422 (or 409), which is never retried; 503 is.
+     */
+    suspend fun sendBotChat(botId: String, text: String, clientMessageId: String): SendReceipt =
+        throw BackendException.NoBotChat(botId)
 }
 
-/** One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start. */
-data class HistoryPage(val botId: String, val messages: List<HistoryMessage>, val nextBefore: Long?)
+/**
+ * The judge's answer to "whom is Burooj speaking to?". [botId] is the bot he spoke to by name, or
+ * null when he named none. [toABot] says whether the line was meant for a bot at all. [confidence]
+ * is the answering [provider]'s own, on its own scale.
+ */
+data class Addressing(val toABot: Boolean, val botId: String?, val confidence: Double?, val provider: String)
+
+/**
+ * One page of history. [nextBefore] is the `before` that fetches the page after this one, or null at the start.
+ * [logId] names the backend's log the positions belong to (T-229): positions only mean something inside one
+ * log, so a different id than last time means numbering started over. Null from a backend that names none.
+ */
+data class HistoryPage(val botId: String, val messages: List<HistoryMessage>, val nextBefore: Long?, val logId: String? = null)
 
 data class HistoryMessage(
     /** The message's place in the backend's log; only grows, so it can order and page. */
@@ -99,8 +172,13 @@ data class HistoryMessage(
     /** False while a bot message is still being written. */
     val complete: Boolean,
     val createdAt: String,
-    /** `text`, or `voice_turn` for one of Burooj's call turns. */
+    /**
+     * Burooj's message: `text`, `voice_turn` (one of his call turns) or `voice_message`. A bot's message:
+     * `text`, or `voice_reply` when it answers a voice message (T-224).
+     */
     val kind: String = ContractCodec.TEXT,
+    /** What Burooj attached (T-223); empty for a bot's message and for a message without any. */
+    val attachments: List<AttachmentInfo> = emptyList(),
 )
 
 /**
@@ -122,6 +200,8 @@ data class Bot(
      * the bot in the engine's default voice.
      */
     val voice: Map<String, String> = emptyMap(),
+    /** Whether the bot has a Bot Chat (T-268): its Hermes Agent session where it can message other bots. */
+    val botChat: Boolean = false,
 )
 
 data class SendReceipt(val botId: String, val clientMessageId: String, val messageId: String)
@@ -139,6 +219,8 @@ sealed class BackendException(message: String) : Exception(message) {
     class Unauthorized : BackendException("The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.") { override val retryable = false }
     class NoKey : BackendException("Radio has no key for the backend yet.") { override val retryable = false }
     class UnknownBot(botId: String) : BackendException("No bot \"$botId\" on the backend.") { override val retryable = false }
+    /** The bot has no Bot Chat, or this backend can't reach Bot Chats (T-268). Radio never makes one. */
+    class NoBotChat(botId: String) : BackendException("\"$botId\" has no Bot Chat.") { override val retryable = false }
     class NotRouted(botId: String) : BackendException("\"$botId\" isn't routed for Radio yet.") { override val retryable = true }
     class Http(val status: Int, message: String) : BackendException(message) {
         override val retryable get() = status >= 500 || status == 408 || status == 429
@@ -148,6 +230,9 @@ sealed class BackendException(message: String) : Exception(message) {
      * card is still open and the bot's run still waiting, for an answer given where it was asked.
      */
     class NotPermitted(message: String) : BackendException(message) { override val retryable = false }
+    /** The backend has no judge to ask (T-215): its chain is off, or every provider failed. The
+     *  phone's rules decide instead; asking again won't help until the backend's config changes. */
+    class NoJudge(message: String) : BackendException(message) { override val retryable = false }
     class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
 
     /**

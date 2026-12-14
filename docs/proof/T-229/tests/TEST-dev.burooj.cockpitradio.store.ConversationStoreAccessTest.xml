@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.burooj.cockpitradio.store.ConversationStoreAccessTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-13T21:02:22.243Z" hostname="Buroojs-MacBook-Pro.local" time="0.442">
+  <properties/>
+  <testcase name="the database is opened on a worker thread, and only when first needed" classname="dev.burooj.cockpitradio.store.ConversationStoreAccessTest" time="0.002"/>
+  <testcase name="reads and writes from many threads never overlap inside the database" classname="dev.burooj.cockpitradio.store.ConversationStoreAccessTest" time="0.44"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

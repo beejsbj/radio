@@ -1,0 +1,3 @@
+# GREEN (review round): full plugin suite, Mac
+.................                                                        [100%]
+160 passed, 1 skipped in 20.99s

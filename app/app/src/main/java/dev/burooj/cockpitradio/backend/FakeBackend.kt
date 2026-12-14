@@ -37,6 +37,9 @@ class FakeBackend(
     /** The backend's run id; [restart] gives it a new one. */
     private var epoch: String = epoch
 
+    /** The id of the history log (T-229): the plugin's, from the fixtures, until [recreateLog] makes a new one. */
+    private var logId: String? = historyFixtures.firstNotNullOfOrNull { ContractCodec.decodeHistory(it).logId }
+
     /** Call turns handed over with [sendVoiceTurn]: (bot, transcript, client message id). */
     val voiceTurns = mutableListOf<Triple<String, String, String>>()
 
@@ -86,6 +89,14 @@ class FakeBackend(
         duringRegisterPush?.invoke()
     }
 
+    /** Feedback records the intake kept (T-214), each once by its record id, in arrival order. */
+    val feedback = mutableListOf<FeedbackRecord>()
+
+    override suspend fun sendFeedback(record: FeedbackRecord) {
+        online()
+        synchronized(feedback) { if (feedback.none { it.recordId == record.recordId }) feedback += record }
+    }
+
     override suspend fun unregisterPush() {
         online()
         failNextPush?.let { failNextPush = null; throw it }
@@ -104,7 +115,7 @@ class FakeBackend(
         private set
 
     /** What the bots actually received, in order: the proof of "delivered once". */
-    data class Delivered(val botId: String, val clientMessageId: String, val text: String)
+    data class Delivered(val botId: String, val clientMessageId: String, val text: String, val kind: String = ContractCodec.TEXT)
     val delivered = mutableListOf<Delivered>()
 
     /** Older shape kept for the walking-skeleton tests: (bot, text, client message id). */
@@ -137,7 +148,14 @@ class FakeBackend(
         return ContractCodec.decodeBots(botsJson)
     }
 
-    override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt {
+    override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt =
+        receive(botId, text, clientMessageId, ContractCodec.TEXT)
+
+    /** A voice message (T-224): kept as its own kind in the echo and the log, as the plugin does. */
+    override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        receive(botId, transcript, clientMessageId, ContractCodec.VOICE_MESSAGE)
+
+    private fun receive(botId: String, text: String, clientMessageId: String, kind: String): SendReceipt {
         online()
         failNextSend?.let { failNextSend = null; throw it }
         if (ContractCodec.decodeBots(botsJson).none { it.id == botId }) throw BackendException.UnknownBot(botId)
@@ -146,8 +164,8 @@ class FakeBackend(
             throw BackendException.Http(409, "client_message_id was already used for a different message.")
         }
         if (earlier == null) {
-            delivered += Delivered(botId, clientMessageId, text)
-            userEcho(botId, clientMessageId, text)
+            delivered += Delivered(botId, clientMessageId, text, kind)
+            userEcho(botId, clientMessageId, text, kind)
         }
         if (dropNextResponse) {
             dropNextResponse = false
@@ -270,7 +288,17 @@ class FakeBackend(
         val older = mine.filter { before == null || it.position < before }
         val page = older.takeLast(limit.coerceIn(1, 100))
         val more = older.size > page.size
-        return HistoryPage(botId, page, if (more) page.first().position else null)
+        return HistoryPage(botId, page, if (more) page.first().position else null, logId)
+    }
+
+    /**
+     * The history file is made afresh (deleted, or restored from elsewhere): it is empty, numbering
+     * starts over, and it has a new id. The stream's epoch is a separate thing and does not change.
+     */
+    fun recreateLog(newLogId: String) {
+        log.clear()
+        positions = 0
+        logId = newLogId
     }
 
     // The bot side, for tests ---------------------------------------------------------------------
@@ -278,13 +306,16 @@ class FakeBackend(
     private fun nextAt() = "2026-12-13T09:00:00.%03dZ".format(++clock)
 
     /** The echo of Burooj's message, as the plugin publishes it when the bot receives one. */
-    fun userEcho(botId: String, messageId: String, text: String) = publish(
-        ConversationEvent.UserMessage(++seq, botId, messageId, messageId, text, nextAt()),
+    fun userEcho(botId: String, messageId: String, text: String, kind: String = ContractCodec.TEXT) = publish(
+        ConversationEvent.UserMessage(++seq, botId, messageId, messageId, text, nextAt(), kind),
     )
 
     /** A bot message as it grows ([complete] false) and when it is final. */
-    fun botSays(botId: String, messageId: String, text: String, complete: Boolean = true, turnId: String = "t1") = publish(
-        ConversationEvent.BotText(++seq, botId, messageId, turnId, text, complete, nextAt()),
+    fun botSays(
+        botId: String, messageId: String, text: String, complete: Boolean = true, turnId: String = "t1",
+        kind: String = ContractCodec.TEXT,
+    ) = publish(
+        ConversationEvent.BotText(++seq, botId, messageId, turnId, text, complete, nextAt(), kind),
     )
 
     /** The bot started working on Burooj's message [clientMessageId]. */
@@ -310,12 +341,12 @@ class FakeBackend(
     fun publish(event: ConversationEvent) {
         when (event) {
             is ConversationEvent.UserMessage -> if (log.none { it.botId == event.botId && it.message.messageId == event.messageId }) {
-                log += Stored(event.botId, HistoryMessage(++positions, event.messageId, true, event.text, true, event.at))
+                log += Stored(event.botId, HistoryMessage(++positions, event.messageId, true, event.text, true, event.at, event.kind))
             }
             is ConversationEvent.BotText -> {
                 val stored = log.firstOrNull { it.botId == event.botId && it.message.messageId == event.messageId }
                 if (stored == null) {
-                    log += Stored(event.botId, HistoryMessage(++positions, event.messageId, false, event.text, event.complete, event.at))
+                    log += Stored(event.botId, HistoryMessage(++positions, event.messageId, false, event.text, event.complete, event.at, event.kind))
                 } else if (!stored.message.complete) {
                     stored.message = stored.message.copy(text = event.text, complete = event.complete)
                 }

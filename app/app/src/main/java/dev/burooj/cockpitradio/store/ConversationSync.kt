@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.store
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.HistoryPage
 import dev.burooj.cockpitradio.backend.StreamCursor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -34,12 +35,19 @@ class ConversationSync(
     private val backend: Backend,
     private val store: ConversationStore,
     private val pageSize: Int = 50,
+    /** Where a walk through history reports itself: positions and counts only, never message text. */
+    private val log: (String) -> Unit = {},
 ) {
     /** One walk through history at a time: a catch-up and a "load older" both read and write the sync progress. */
     private val historyLock = Mutex()
 
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    /** The followed conversation has closed: its status goes with it, so the next one doesn't open showing it. */
+    fun forget() {
+        _status.value = SyncStatus()
+    }
 
     /**
      * Follows [botId] until cancelled: connects, catches up, merges the stream, and reconnects with
@@ -95,38 +103,86 @@ class ConversationSync(
     }
 
     /**
-     * Pulls history pages newest-first until they reach what an earlier catch-up already stored, however
-     * many pages that takes, so the stored conversation has no hole however long the phone was away. The
-     * first catch-up for a bot takes just the newest page; [loadOlder] walks further back on demand.
+     * Brings the stored conversation up to date from history, newest page first, however many pages that
+     * takes, so there is no hole however long the phone was away. The first catch-up for a bot takes just the
+     * newest page; [loadOlder] walks further back on demand.
+     *
+     * The progress is saved with every page, so a connection that dies part-way is carried on by the next
+     * one, not started again from the newest page (T-229). The sync state holds:
+     *  - the **watermark**: the newest position stored;
+     *  - the **gap**: while a walk is unfinished, the range below the watermark that it has not yet reached,
+     *    from [Gap.cursor] (the `before` that fetches its next page) down to [Gap.floor] (the newest position
+     *    stored below it).
+     *
+     * A catch-up first fetches whatever is newer than the watermark. If that is cut short, it moves the
+     * watermark up and widens the gap over the part still missing (a refetch of what lies inside is
+     * harmless: pages merge by message id). It then resumes the gap.
      */
-    suspend fun catchUp(botId: String) = historyLock.withLock {
-        val state = store.syncState(botId)
+    suspend fun catchUp(botId: String) = historyLock.withLock { catchUpLocked(botId) }
+
+    private suspend fun catchUpLocked(botId: String) {
+        // A history file made afresh is seen at the first page it answers; the walk then starts over, once.
+        repeat(2) { if (walk(botId)) return }
+        throw IllegalStateException("The backend's history log changed twice during one catch-up")
+    }
+
+    /** One catch-up. False when the page's log was not the one synced from: progress is forgotten, run it again. */
+    private suspend fun walk(botId: String): Boolean {
+        var state = store.syncState(botId)
+        // The newest part: pages from the top down until they reach what is already stored.
+        // What this walk must reach: the newest position stored before it began (the walk itself moves the watermark).
+        val stored = state.watermark
+        val gapAtStart = state.gap
+        val belowNewest = gapAtStart?.floor ?: stored
         var before: Long? = null
         var newest: Long? = null
-        var oldestCursor: Long? = null
-        var reachedStart = false
         while (true) {
             val page = backend.history(botId, before, pageSize)
-            store.apply(page)
+            if (logChanged(botId, state, page)) return false
+            state = state.copy(logId = state.logId ?: page.logId)
             if (newest == null) newest = page.messages.lastOrNull()?.position
-            oldestCursor = page.nextBefore
-            reachedStart = page.nextBefore == null
             val lowest = page.messages.firstOrNull()?.position
-            val reachedWatermark = state.watermark != null && (lowest == null || lowest <= state.watermark)
-            if (state.watermark == null || reachedWatermark || page.nextBefore == null) break
+            val first = stored == null
+            val joined = stored != null && (lowest == null || lowest <= stored)
             // Each page must reach further back than the last, or this would never end.
-            if (before != null && page.nextBefore >= before) break
+            val stuck = page.nextBefore == null || (before != null && page.nextBefore >= before)
+            state = when {
+                first -> state.copy(watermark = newest, olderCursor = page.nextBefore, atStart = page.nextBefore == null)
+                // Joined: the part this walk was missing is now stored, so the gap it was building goes away and an
+                // older one (from an earlier walk) is what is left.
+                joined || stuck -> state.copy(watermark = newest ?: stored, gap = gapAtStart)
+                else -> state.copy(watermark = newest, gap = Gap(floor = belowNewest!!, cursor = page.nextBefore))
+            }
+            store.apply(page, state)
+            log("newer page before=$before got=${page.messages.size} lowest=$lowest watermark=${state.watermark} gap=${state.gap}")
+            if (first || joined || stuck) break
             before = page.nextBefore
         }
-        val firstSync = state.watermark == null
-        store.saveSyncState(
-            botId,
-            SyncState(
-                watermark = newest ?: state.watermark,
-                olderCursor = if (firstSync) oldestCursor else state.olderCursor,
-                atStart = if (firstSync) reachedStart else state.atStart,
-            ),
-        )
+        // What an earlier, unfinished walk left: carry on from its cursor.
+        while (true) {
+            val gap = state.gap ?: break
+            val page = backend.history(botId, gap.cursor, pageSize)
+            if (logChanged(botId, state, page)) return false
+            val lowest = page.messages.firstOrNull()?.position
+            val done = lowest == null || lowest <= gap.floor || page.nextBefore == null || page.nextBefore >= gap.cursor
+            state = state.copy(gap = if (done) null else Gap(gap.floor, page.nextBefore))
+            store.apply(page, state)
+            log("resuming gap cursor=${gap.cursor} floor=${gap.floor} got=${page.messages.size} lowest=$lowest left=${state.gap}")
+            if (done) break
+        }
+        return true
+    }
+
+    /**
+     * Whether [page] comes from another history log than the one [state] was synced from. If so, the
+     * positions held are forgotten (the messages stay) and the caller starts over. A page that names no
+     * log, or progress that names none yet, never counts as a change.
+     */
+    private suspend fun logChanged(botId: String, state: SyncState, page: HistoryPage): Boolean {
+        val id = page.logId
+        if (id == null || state.logId == null || id == state.logId) return false
+        store.forgetHistoryPositions(botId, id)
+        return true
     }
 
     /** Fetches the next older page into the store. Returns false when there is nothing older. */
@@ -135,8 +191,12 @@ class ConversationSync(
         val cursor = state.olderCursor
         if (state.atStart || cursor == null) return@withLock false
         val page = backend.history(botId, cursor, pageSize)
-        store.apply(page)
-        store.saveSyncState(botId, state.copy(olderCursor = page.nextBefore, atStart = page.nextBefore == null))
+        if (logChanged(botId, state, page)) {
+            // The cursor meant a place in the old log; sync again from the newest page of the new one.
+            catchUpLocked(botId)
+            return@withLock true
+        }
+        store.apply(page, state.copy(olderCursor = page.nextBefore, atStart = page.nextBefore == null, logId = state.logId ?: page.logId))
         true
     }
 

@@ -1,0 +1,2 @@
+E       sqlite3.OperationalError: duplicate column name: attachments
+1 failed, 29 deselected in 0.27s

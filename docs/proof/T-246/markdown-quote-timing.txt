@@ -1,0 +1,6 @@
+# MarkdownParserTest `quote lines of 100k hostile characters parse in under 50 ms` (T-246 item 5)
+# Seven inputs of ~100,000 characters each (one long quote line; a run of '>'; spaces then U+0085; spaces before
+# a too-deep marker; 25,000 short quote lines split by \n, by bare \r, by U+2028). Each: 3 warm-ups, best of 5.
+GREEN  0a2e2ae   :app:testDebugUnitTest --tests '*MarkdownParserTest*'   16 tests, 0 failures. quote() already met the bound: no parser change.
+RED    mutant    quote() rebuilt its text one character at a time (quadratic; reverted, not committed):
+         AssertionError: one long quote line took 519 ms for 100001 characters   (16 tests, 1 failed)

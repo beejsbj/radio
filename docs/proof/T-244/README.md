@@ -1,0 +1,26 @@
+# T-244: T-212 follow-ups
+
+Six items from the final reviews of PR #6. Each is fixed with a test that went red first, or the
+reason it has no test is given. Phone proofs: **not run: no ADB (phone off Wi-Fi)**; none is needed
+for any item below.
+
+| # | Item | Result | Test (red before the fix because…) |
+|---|---|---|---|
+| 1 | The 3 s voice-lookup timeout couldn't interrupt the blocking bot-list request (an adb or proof start could wait up to 70 s) | fixed: `HermesBackend.listBots` closes its OkHttp call when the coroutine is cancelled, and reports the closed call as the cancellation, not as "unreachable". All of it, the device-key read included, runs on `Dispatchers.IO` (round 2: the first version built the request on the caller's thread, which is the main thread from `RadioViewModel.refreshBots()`) | `HermesBackendTest` "a bot list that is given up on stops waiting for the backend at once": the server delays its headers 8 s; `withTimeoutOrNull(300)` returned only after the delay, then threw `Unreachable`. Round 2: "the bot list is requested, key and all, off the caller's thread" and "giving up on the bot list doesn't run its cancellation on the caller's thread either" (both red: the key was read, and the call cancelled, on the `pretend-main` thread) |
+| 2a | The voice fallback line in `VoiceFront.speak` had no test | extracted `VoiceChoice?.speakIn`; before the voices are known the reply is spoken in the default voice | `VoiceChoiceTest` (stub that returned the requested voice unchecked: red) |
+| 2b | The voice passed at call start (`MainActivity`) had no test | extracted `CallService.startIntentFor(context, bot)` / `start(context, bot)`; the call button now hands over the bot's voice for the default engine, and "" (not an absent extra, which sends the service to look it up) for a bot with none | `CallServiceTest` (stub that handed over no voice: red) |
+| 3 | The model's hash was checked after the rename into place, so a crash in between left an unchecked file accepted on size alone | fixed: `downloadFile` checks the `.tmp` before the rename; a mismatch deletes it and fails at once (no retry: the same bytes would come back). `UPSTREAM.md` updated | `SupertonicDownloadTest` "a download that doesn't match its hash never reaches its final name": the file was in place after the call returned. That test alone passes with the check after the rename too (a mismatch is deleted either way), so round 2 added "the hash is checked on the partial file, before the rename into place", which records what `downloadFile` is checking and whether the final name exists yet; it is red with the check moved after the rename (shown by moving it) |
+| 4 | A Talk during an adb start's voice lookup stopped the service and cancelled the start | fixed: Talk and stray intents leave a start that is still looking up the voice; End still stops it. New seam `CallService.voiceLookup` (internal, `@VisibleForTesting`) so a test can hold the lookup still. Round 2: the notification keeps the bot's name while the lookup runs (a Talk used to re-post it as "Call with your bot"), and a start job that dies with anything but a cancellation stops the service rather than leaving it foreground with no call (it would also have crashed the app: nothing above the job catches it). Tests red first: the notification title, and "a start whose voice lookup throws stops the service". Round 3: the job catches `Exception`, not `Throwable`, so an `Error` (running out of memory, a missing library) still reaches the uncaught-exception handler as it did before this PR; "an Error from a start's voice lookup is not swallowed" was red (nothing reached the handler). `startingName` is also cleared in `begin()`; the four older changed spots in `ModelManager.kt` (the Supertonic pin, the `hadMarkers` guard's use, the `downloadMissingModels` comment and `expectedBytes`'s visibility) carry the "Cockpit Radio change" marker `UPSTREAM.md` promises | `CallServiceTest` "a Talk that comes while an adb start is looking up the voice leaves the start running" (service stopped itself) |
+| 5 | `VoiceBenchmarkService.renderSamples` closed the pipeline outside its `finally` | fixed: `try`/`finally` around the samples. **No test**: debug-only foreground service over the native pipeline; `assembleDebug` compiles it | none |
+| 6 | `test_adapter_hermes.py`: a log file left open | fixed: two tests left their history log open (the voice-config test and the push-notifier test); the `adapter` fixture now closes its log too. An autouse fixture fails any test in the file that leaves a `MessageLog` open | the guard failed both tests before they were fixed (`2 errors`) |
+
+## Declined / decisions
+
+- Item 1 covers `listBots` only. The sends (`sendText`, `sendMessage`) are not cancelled with their coroutine on purpose: a send closed mid-flight may or may not have reached the backend, and the retry path (idempotent by `client_message_id`) is the one that handles that. Reverse by wrapping them the same way.
+- Item 4 keeps `stopNow()` on End, so End during the lookup still stops the start (that is what the existing comment promises).
+
+## Proof (final commit)
+
+- `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`: BUILD SUCCESSFUL.
+- `assembleDebug` (its own run): BUILD SUCCESSFUL.
+- `plugin/test.sh`: 288 passed, 1 skipped.

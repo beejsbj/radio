@@ -1,0 +1,17 @@
+RED   size limit not enforced (neither on arrival nor afterwards)  -> test_a_file_over_the_size_limit_is_refused_and_nothing_is_kept
+RED   every file counts as plain text  -> test_other_types_are_refused_with_a_plain_error_and_nothing_is_kept[run.exe-MZ-application/x-msdownload]
+RED   type taken from the declared type, not the bytes  -> test_a_photo_with_a_caption_is_accepted_stored_and_handed_to_the_bot
+RED   file count not limited (neither on arrival nor afterwards)  -> test_too_many_files_in_one_message_are_refused
+RED   uploads and downloads skip the device key  -> test_an_upload_without_a_valid_key_is_refused_before_anything_is_read_or_kept
+RED   retention never deletes  -> test_uploads_are_deleted_after_the_retention_period_and_not_before
+RED   uploads world-readable  -> test_uploads_are_kept_owner_only_under_a_random_name_never_the_file_name
+RED   file name used in the stored path  -> test_downloading_an_attachment_needs_the_key_too
+RED   file name logged  -> test_nothing_about_a_file_reaches_the_log_even_when_it_is_refused
+RED   a failed send keeps the files  -> test_an_unknown_bot_keeps_nothing
+RED   a retry stores the file again  -> test_sending_the_same_message_and_files_again_is_a_duplicate_and_keeps_nothing_new
+RED   other files under the same id are not a conflict  -> test_the_same_id_with_other_files_is_a_conflict
+RED   history forgets attachments  -> test_an_expired_attachment_is_gone_but_the_message_still_names_it
+RED   a voice turn may carry attachments  -> test_a_voice_turn_cannot_carry_attachments
+RED   an attachment of another bot is served  -> test_an_attachment_can_be_fetched_back_by_the_bot_it_was_sent_to_only
+
+survivors (tests that guard nothing): none

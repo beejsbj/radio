@@ -1,0 +1,9 @@
+# RED: new tests against main's history.py (889f0b9)
+>       cursor = super().execute(sql, *args)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       sqlite3.OperationalError: duplicate column name: kind
+
+cockpit/tests/test_history.py:763: OperationalError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_history.py::test_two_starts_racing_to_migrate_an_old_database_neither_crashes
+1 failed, 1 passed, 147 deselected in 0.47s

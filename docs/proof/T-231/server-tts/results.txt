@@ -1,0 +1,173 @@
+# T-231 server-TTS spike: raw output, 2026-12-14 (UTC ~15:53-16:40), bjslab, 'cockpit resources run --profile local-small' (3 CPUs, 2 GiB)
+# Runs 1-3 are tts_bench.py. Their fixed-graph ('realtime', 'full') rows feed whole sentences to the graph and overstate retries; run 4 (sdk_bench.py) chunks the way speech-core does and is the one the note uses for the phone's graphs.
+# Run 1: the phone's fixed-shape graph, first try (script before the dynamic graphs and the reply simulation were added)
+ 10:54:41 up 7 days, 12:17,  8 users,  load average: 7.51, 5.69, 5.46
+{"graph": "realtime", "threads": 4, "spinners": 0, "load_before": ["8.11", "6.26", "5.68"], "load_after": ["10.22", "7.26", "6.08"], "model_load_s": 5.65, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                2950            2950     2.45     1.204
+   2     9      1       0                3055            3055     2.85     1.072
+   3    13      2       1                7798           11952     4.33     2.763
+   4    10      1       0                3531            3531      2.6     1.358
+   5    13      2       1                6298            9256     4.35     2.128
+   6    18      2       1                5909            8929     5.05     1.768
+   7    18      2       1                7986           11135     5.05     2.205
+   8    27      3       2                6203           14389     7.12     2.019
+   9     5      1       0                2813            2813      1.8     1.563
+  10    28      4       2                7855           28377     9.43     3.011
+ALL  first_audio_ms median 6056 worst 7986  rtf median 1.893 worst 3.011
+
+[exited with code 0]
+
+# Run 2: dynamic and fixed graphs, per sentence
+=== dyn 3 3  uptime: load average: 7.64, 7.30, 6.25
+{"graph": "dyn", "threads": 3, "spinners": 0, "load_before": ["7.16", "7.21", "6.23"], "load_after": ["7.18", "7.38", "6.44"], "model_load_s": 6.57, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                2513            2513     3.42     0.734
+   2     9      2       0                2563            3769     4.92     0.765
+   3    13      2       0                2319            4279     5.67     0.754
+   4    10      2       0                1880            2906     4.47     0.649
+   5    13      2       0                2066            3646      5.4     0.675
+   6    18      2       0                2088            4862     6.65     0.731
+   7    18      2       0                1877            5228      7.1     0.736
+   8    27      2       0                1330            6989     8.78     0.796
+   9     5      1       0                1438            1438     2.17     0.661
+  10    28      2       0                2059            7938    10.55     0.752
+ALL  first_audio_ms median 2077 worst 4929  rtf median 0.736 worst 1.625
+=== dynint8 3 3  uptime: load average: 7.18, 7.38, 6.44
+{"graph": "dynint8", "threads": 3, "spinners": 0, "load_before": ["7.18", "7.37", "6.45"], "load_after": ["8.55", "8.03", "6.83"], "model_load_s": 3.14, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                2453            2453      3.4     0.722
+   2     9      2       0                2282            3479     4.97     0.699
+   3    13      2       0                1882            4016     5.67     0.708
+   4    10      2       0                2004            3556     4.47     0.795
+   5    13      2       0                2623            3993     5.38     0.743
+   6    18      2       0                1760            4632      6.6     0.702
+   7    18      2       0                2179            5996     7.08     0.847
+   8    27      2       0                1413            6952      8.8     0.790
+   9     5      1       0                1430            1430     2.12     0.673
+  10    28      2       0                2224            6993    10.45     0.669
+ALL  first_audio_ms median 2082 worst 3645  rtf median 0.732 worst 1.091
+=== dyn 1 2  uptime: load average: 8.55, 8.03, 6.83
+{"graph": "dyn", "threads": 1, "spinners": 0, "load_before": ["8.02", "7.93", "6.81"], "load_after": ["5.49", "7.06", "6.67"], "model_load_s": 2.7, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                4340            4340     3.42     1.267
+   2     9      2       0                4390            6699     4.92     1.360
+   3    13      2       0                4004            7578     5.67     1.335
+   4    10      2       0                3772            5844     4.47     1.306
+   5    13      2       0                4651            7410      5.4     1.373
+   6    18      2       0                4659           11052     6.65     1.662
+   7    18      2       0                3451            9425      7.1     1.328
+   8    27      2       0                2454           11589     8.78     1.321
+   9     5      1       0                2968            2968     2.17     1.365
+  10    28      2       0                3812           14746    10.55     1.397
+ALL  first_audio_ms median 3883 worst 5453  rtf median 1.343 worst 2.005
+=== dyn 2 2  uptime: load average: 5.49, 7.06, 6.67
+{"graph": "dyn", "threads": 2, "spinners": 0, "load_before": ["5.45", "7.03", "6.66"], "load_after": ["7.61", "7.52", "6.89"], "model_load_s": 1.96, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                2774            2774     3.42     0.809
+   2     9      2       0                2648            4128     4.92     0.838
+   3    13      2       0                2541            5250     5.67     0.925
+   4    10      2       0                2468            3643     4.47     0.814
+   5    13      2       0                2821            4564      5.4     0.846
+   6    18      2       0                2938            6425     6.65     0.966
+   7    18      2       0                2498            6849      7.1     0.964
+   8    27      2       0                1696            7710     8.78     0.879
+   9     5      1       0                1868            1868     2.17     0.859
+  10    28      2       0                3664           11380    10.55     1.079
+ALL  first_audio_ms median 2560 worst 5068  rtf median 0.881 worst 1.198
+=== realtime 3 2  uptime: load average: 7.40, 7.47, 6.88
+{"graph": "realtime", "threads": 3, "spinners": 0, "load_before": ["6.89", "7.37", "6.85"], "load_after": ["8.53", "7.71", "7.04"], "model_load_s": 4.73, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                2322            2322     2.45     0.948
+   2     9      1       0                2370            2370     2.85     0.832
+   3    13      2       1                4481            6797     4.33     1.571
+   4    10      1       0                2182            2182      2.6     0.839
+   5    13      2       1                4904            7092     4.35     1.630
+   6    18      2       1                5761            8793     5.05     1.741
+   7    18      2       1                4842            7402     5.05     1.466
+   8    27      3       2                4803           13960     7.12     1.959
+   9     5      1       0                2219            2219      1.8     1.233
+  10    28      4       2                4532           14551     9.43     1.544
+ALL  first_audio_ms median 4422 worst 6009  rtf median 1.542 worst 2.207
+=== full 3 1  uptime: load average: 8.53, 7.71, 7.04
+{"graph": "full", "threads": 3, "spinners": 0, "load_before": ["8.22", "7.67", "7.03"], "load_after": ["7.11", "7.47", "7.00"], "model_load_s": 5.76, "missing_words": ["comments", "degrees"]}
+sent words chunks retries  first_audio_ms(med)  compute_ms(med)  audio_s  RTF(med)
+   1     8      1       0                4040            4040     2.45     1.649
+   2     9      1       0                3421            3421     2.85     1.200
+   3    13      1       0                3529            3529     3.45     1.023
+   4    10      1       0                3765            3765      2.6     1.448
+   5    13      1       0                5165            5165     3.02     1.707
+   6    18      1       0                5118            5118     3.77     1.356
+   7    18      1       0                3874            3874     3.83     1.013
+   8    27      2       1                8072           11938     6.17     1.933
+   9     5      1       0                3447            3447      1.8     1.915
+  10    28      2       0                3771            7059     7.35     0.960
+ALL  first_audio_ms median 3822 worst 8072  rtf median 1.402 worst 1.933
+
+[exited with code 0]
+
+# Run 3: replies of one to three sentences (final script)
+=== dyn 3 3  uptime: load average: 6.92, 7.36, 6.99
+{"graph": "dyn", "threads": 3, "spinners": 0, "load_before": ["7.97", "7.57", "7.06"], "load_after": ["11.81", "9.38", "7.94"], "model_load_s": 1.46, "missing_words": ["comments", "degrees"]}
+reply        first_audio_ms(med)  audio_s  render_s  stalls(med)  stalled_s(med)
+A(1+3)                     2638      9.1       8.7            0             0.0
+B(5+6)                     2869     12.1      10.3            0             0.0
+C(7+8)                     1996     15.9      15.7            2             4.7
+D(2+4+9)                   2813     11.6      10.9            0             0.0
+E(10)                      3376     10.6      10.1            1             3.4
+REPLIES stalls per reply median 1 worst 2; first_audio median 2813 ms
+=== realtime 3 3  uptime: load average: 11.81, 9.38, 7.94
+{"graph": "realtime", "threads": 3, "spinners": 0, "load_before": ["12.41", "9.60", "8.03"], "load_after": ["10.21", "10.44", "9.11"], "model_load_s": 5.33, "missing_words": ["comments", "degrees"]}
+reply        first_audio_ms(med)  audio_s  render_s  stalls(med)  stalled_s(med)
+A(1+3)                     2813      6.8      11.2            2             3.6
+B(5+6)                     7458      9.4      18.8            3             4.6
+C(7+8)                     5166     12.2      24.0            4             9.5
+D(2+4+9)                   2740      7.2       9.0            1             0.3
+E(10)                      6073      9.4      19.3            3             6.4
+REPLIES stalls per reply median 3 worst 4; first_audio median 5166 ms
+
+[exited with code 0]
+
+# Run 4: the phone's two graphs, chunked the way speech-core chunks (sdk_bench.py), 2 repeats
+=== realtime 3 2  uptime: load average: 4.23, 6.13, 7.56
+{"graph": "realtime", "threads": 3, "profile": {"budget": 28, "hard": 33, "window": 72000, "safe": 67200}, "load_before": ["4.21", "6.03", "7.51"]}
+--- sentences: first audio, stalls, chunks and retries per sentence (median of 2)  [token counts of the first run's calls]
+s1        words   8  chunks 3 retries 0  first   1895 ms  audio   4.8 s  render   6.3 s  stalls  2 (1.2 s)  tokens [5, 25, 12]
+s2        words   9  chunks 2 retries 0  first   4293 ms  audio   4.1 s  render   7.5 s  stalls  1 (1.2 s)  tokens [28, 27]
+s3        words  13  chunks 3 retries 0  first   2277 ms  audio   5.4 s  render   7.0 s  stalls  2 (1.2 s)  tokens [26, 5, 33]
+s4        words  10  chunks 3 retries 0  first   4238 ms  audio   4.9 s  render   9.6 s  stalls  2 (2.0 s)  tokens [6, 28, 14]
+s5        words  13  chunks 2 retries 0  first   2554 ms  audio   4.2 s  render   4.9 s  stalls  1 (0.3 s)  tokens [26, 33]
+s6        words  18  chunks 3 retries 0  first   2358 ms  audio   6.1 s  render   6.8 s  stalls  2 (0.4 s)  tokens [25, 27, 32]
+s7        words  18  chunks 4 retries 0  first   2564 ms  audio   7.1 s  render   9.1 s  stalls  2 (1.4 s)  tokens [28, 27, 8, 26]
+s8        words  27  chunks 5 retries 0  first   2638 ms  audio   9.5 s  render  13.7 s  stalls  3 (3.3 s)  tokens [16, 26, 27, 27, 19]
+s9        words   5  chunks 1 retries 0  first   2268 ms  audio   1.8 s  render   2.2 s  stalls  0 (0.0 s)  tokens [21]
+s10       words  28  chunks 7 retries 0  first   2441 ms  audio  12.8 s  render  16.3 s  stalls  6 (2.9 s)  tokens [25, 12, 22, 17, 27, 25, 14]
+--- replys: first audio, stalls, chunks and retries per reply (median of 2)  [token counts of the first run's calls]
+A(1+3)    words  21  chunks 6 retries 0  first   3154 ms  audio  10.2 s  render  16.9 s  stalls  5 (5.6 s)  tokens [5, 25, 12, 26, 5, 33]
+B(5+6)    words  31  chunks 6 retries 0  first   2410 ms  audio  11.4 s  render  14.8 s  stalls  5 (3.0 s)  tokens [26, 25, 7, 25, 27, 32]
+C(7+8)    words  45  chunks 9 retries 0  first   2104 ms  audio  16.6 s  render  20.9 s  stalls  7 (3.9 s)  tokens [28, 27, 8, 26, 16, 26, 27, 27, 19]
+D(2+4+9)  words  24  chunks 6 retries 0  first   3152 ms  audio  10.8 s  render  17.9 s  stalls  5 (5.7 s)  tokens [28, 27, 6, 28, 14, 21]
+E(10)     words  28  chunks 7 retries 0  first   2152 ms  audio  12.8 s  render  19.3 s  stalls  6 (6.0 s)  tokens [25, 12, 22, 17, 27, 25, 14]
+load_after ['10.79', '8.53', '8.15']
+=== full 3 2  uptime: load average: 10.79, 8.53, 8.15
+{"graph": "full", "threads": 3, "profile": {"budget": 56, "hard": 64, "window": 120000, "safe": 115200}, "load_before": ["9.75", "8.41", "8.11"]}
+--- sentences: first audio, stalls, chunks and retries per sentence (median of 2)  [token counts of the first run's calls]
+s1        words   8  chunks 1 retries 0  first   5466 ms  audio   2.5 s  render   5.5 s  stalls  0 (0.0 s)  tokens [44]
+s2        words   9  chunks 1 retries 0  first   4552 ms  audio   2.9 s  render   4.5 s  stalls  0 (0.0 s)  tokens [56]
+s3        words  13  chunks 2 retries 0  first   4518 ms  audio   4.3 s  render   8.2 s  stalls  1 (1.4 s)  tokens [32, 33]
+s4        words  10  chunks 1 retries 0  first   4792 ms  audio   2.6 s  render   4.8 s  stalls  0 (0.0 s)  tokens [50]
+s5        words  13  chunks 1 retries 0  first   9068 ms  audio   3.0 s  render   9.1 s  stalls  0 (0.0 s)  tokens [60]
+s6        words  18  chunks 2 retries 0  first   4505 ms  audio   4.9 s  render   8.7 s  stalls  1 (1.4 s)  tokens [53, 32]
+s7        words  18  chunks 3 retries 0  first   4424 ms  audio   6.1 s  render  13.7 s  stalls  2 (5.0 s)  tokens [56, 8, 26]
+s8        words  27  chunks 3 retries 0  first   5747 ms  audio   7.2 s  render  14.8 s  stalls  2 (4.4 s)  tokens [16, 54, 47]
+s9        words   5  chunks 1 retries 0  first   6698 ms  audio   1.8 s  render   6.7 s  stalls  0 (0.0 s)  tokens [21]
+s10       words  28  chunks 4 retries 0  first   4894 ms  audio   9.2 s  render  20.6 s  stalls  3 (8.4 s)  tokens [38, 40, 53, 14]
+--- replys: first audio, stalls, chunks and retries per reply (median of 2)  [token counts of the first run's calls]
+A(1+3)    words  21  chunks 3 retries 0  first   4212 ms  audio   6.8 s  render  13.1 s  stalls  2 (4.2 s)  tokens [44, 32, 33]
+B(5+6)    words  31  chunks 4 retries 0  first   4288 ms  audio   9.1 s  render  17.9 s  stalls  3 (6.7 s)  tokens [52, 7, 53, 32]
+C(7+8)    words  45  chunks 6 retries 0  first   5641 ms  audio  13.2 s  render  34.0 s  stalls  5 (17.8 s)  tokens [56, 8, 26, 16, 54, 47]
+D(2+4+9)  words  24  chunks 3 retries 0  first   5840 ms  audio   7.2 s  render  21.8 s  stalls  2 (10.5 s)  tokens [56, 50, 21]
+E(10)     words  28  chunks 4 retries 0  first   4212 ms  audio   9.2 s  render  18.3 s  stalls  3 (6.7 s)  tokens [38, 40, 53, 14]
+load_after ['12.08', '10.72', '9.27']
+
+[exited with code 0]

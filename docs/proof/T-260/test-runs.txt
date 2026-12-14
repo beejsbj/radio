@@ -1,0 +1,37 @@
+Run on bjslab through cockpit resources run, commit c3912c0 (T-260 on main cd81f2b), scratch clone of the bundle
+c3912c0 Merge origin/main into t-260-block-voice-mode
+--- GREEN: new tests, guard in place
+17 passed in 2.83s
+--- GREEN: full plugin suite
+371 passed in 65.37s (0:01:05)
+--- RED: guard removed (adapter.py restored to origin/main), same tests; every failure is voice mode set in Hermes state or the command reaching the gateway
+      4 E       AssertionError: assert {'otto:cockpi... 'voice_only'} == {}
+      4 E       AssertionError: assert {'otto:cockpit:otto': 'all'} == {}
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_spoken_on_a_call_is_declined_too
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/voice tts]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/voice status]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/voice@otto tts]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/VOICE on]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/voice on]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/voice off]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[  /voice enable]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[/voice]
+      1 FAILED cockpit/tests/test_voice_guard_hermes.py::test_a_voice_command_from_a_radio_chat_leaves_voice_mode_off_and_speaks_nothing[@image:/tmp/x.png\n/voice tts]
+      1 E       AssertionError: assert {'otto:cockpit:otto': 'off'} == {}
+      1 E       AssertionError: assert [MessageEvent...filenames=[])] == []
+      1 cockpit resources: rj-20261214-004630-1df0a0: command-failed (exit 1): command exit 1
+      1 10 failed, 7 passed in 3.23s
+scratch removed
+
+== Round 2 (fix round after reviews 6323420088 and 6323428298), on bjslab via cockpit resources run, scratch clone of main cd81f2b + this branch ==
+RED: the round-2 tests against the round-1 source (voice_guard.py and adapter.py as in 8194a20): 6 failed, 34 passed
+  assert (409 == 202)    test_a_voice_command_with_a_photo_keeps_the_photo_referenced_and_its_retry_is_a_duplicate  [x2 keys]
+  AssertionError: assert ['message.delta'] == ['message.delta', 'message.completed']
+                         test_the_notice_is_its_own_complete_message_even_while_the_bot_is_busy  [x2 keys]
+  assert (202 == 503)    test_a_voice_command_to_a_bot_with_no_route_is_refused_like_any_other_text  [x2 keys]
+GREEN: new file with the round-2 source: 40 passed (20 tests, each run under 2 voice-key shapes)
+GREEN: full plugin suite on bjslab: 394 passed. Mac plugin/test.sh (Hermes-free): 393 passed, 1 skipped.
+
+== Round 3 (wording: the notice says the message wasn't sent to the bot; contract says cleanup is by age), on bjslab via cockpit resources run ==
+RED: the new notice assertion against the round-2 notice: 18 failed, 22 passed (the 9 command variants x 2 voice-key shapes)
+GREEN: test_voice_guard_hermes.py 40 passed; full plugin suite 394 passed. Mac plugin/test.sh (Hermes-free): 393 passed, 1 skipped.

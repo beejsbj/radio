@@ -25,8 +25,9 @@ import sentencepiece as spm
 STEM = "epoch-12-avg-2-chunk-16-left-64"
 CHUNK = 16  # decode chunk of 16 encoder frames (32 feature frames + 13 of right context)
 
-# Radio's command phrases (spec user story 17). Wake phrases arrive with T-220.
-PHRASES = ["SEND NOW", "HOLD ON"]
+# Radio's command phrases (spec user story 17), and the Feel marker (story 66, T-214). Wake phrases
+# arrive with T-220.
+PHRASES = ["SEND NOW", "HOLD ON", "RADIO THAT FELT OFF"]
 
 
 def pin_batch(value_info):

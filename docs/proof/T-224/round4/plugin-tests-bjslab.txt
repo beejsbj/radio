@@ -1,0 +1,17 @@
+cockpit resources: queued as rj-20261214-031912-614f85 (local-small); nothing has started
+cockpit resources: waiting (position 2, 2 s): local slot held by rj-20261214-031529-197625 (merge34-164871b4526a, started 2026-12-14T03:15:32Z)
+cockpit resources: waiting (position 2, 19 s): local slot held by rj-20261214-031529-197625 (merge34-164871b4526a, started 2026-12-14T03:15:32Z)
+cockpit resources: waiting (position 2, 36 s): local slot held by rj-20261214-031529-197625 (merge34-164871b4526a, started 2026-12-14T03:15:32Z)
+cockpit resources: waiting (position 2, 53 s): local slot held by rj-20261214-031529-197625 (merge34-164871b4526a, started 2026-12-14T03:15:32Z)
+cockpit resources: waiting (position 1, 60 s): local slot held by rj-20261214-031750-673c70 (t257-sonnet-153058268, started 2026-12-14T03:20:12Z)
+cockpit resources: waiting (position 1, 64 s): local slot held by rj-20261214-031750-673c70 (t257-sonnet-153058268, started 2026-12-14T03:20:14Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261214-031912-614f85.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261214-031912-614f85
+........................................................................ [ 17%]
+........................................................................ [ 35%]
+........................................................................ [ 52%]
+........................................................................ [ 70%]
+........................................................................ [ 88%]
+.................................................                        [100%]
+409 passed in 61.60s (0:01:01)
+cockpit resources: rj-20261214-031912-614f85: completed (exit 0)
+ssh-done

@@ -1,0 +1,2 @@
+# plugin/test.sh on bjslab, scratch clone (scratch/t245-fix-<random>) of daca5f4, via cockpit resources run --profile local-small
+169 passed in 36.42s (exit 0)

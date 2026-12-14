@@ -146,4 +146,28 @@ class ReplyNotifierTest {
 
         assertTrue(shown().isEmpty())
     }
+
+    @Test fun `a voice reply's notification still plays on tap, with its Open action, after the face or full text is filled in`() {
+        val voice = PushPayload("otto", "m_1", "Two meetings today.", null, truncated = true, voice = true)
+        notifier.showReply(voice, otto, faces.face("otto", otto), playOnTap = true)
+        fun taps() = shadowOf(shown().single().contentIntent).savedIntent
+        assertEquals("m_1", taps().getStringExtra(dev.burooj.cockpitradio.voice.ReplyPlaybackService.EXTRA_MESSAGE_ID))
+
+        // The follow-up job redraws it with the picture it fetched and the rest of a cut-short reply.
+        notifier.refresh("otto", "Otto", faces.face("otto", otto), messageId = "m_1", fullText = "Two meetings today, then lunch with Rose.")
+
+        val after = shown().single()
+        val intent = shadowOf(after.contentIntent).savedIntent
+        assertEquals(dev.burooj.cockpitradio.voice.ReplyPlaybackService::class.java.name, intent.component?.className)
+        assertEquals("it speaks the whole reply, not the cut-short one", "Two meetings today, then lunch with Rose.", intent.getStringExtra(dev.burooj.cockpitradio.voice.ReplyPlaybackService.EXTRA_TEXT))
+        assertEquals(listOf("Reply", "Open"), after.actions.map { it.title.toString() })
+    }
+
+    @Test fun `a plain reply's notification still opens Radio after a refresh`() {
+        show("The build is green.")
+        notifier.refresh("otto", "Otto", faces.face("otto", otto))
+        val after = shown().single()
+        assertEquals(dev.burooj.cockpitradio.MainActivity::class.java.name, shadowOf(after.contentIntent).savedIntent.component?.className)
+        assertEquals(listOf("Reply"), after.actions.map { it.title.toString() })
+    }
 }

@@ -1,0 +1,2 @@
+# plugin/test.sh on bjslab, scratch clone of 9c23d50, via `cockpit resources run --profile local-small`
+149 passed in 50.90s   (exit 0; the one test skipped on the Mac runs there)

@@ -1,0 +1,5 @@
+commit 839fb3a, Mac: radio-mac-gradle assembleDebug
+BUILD SUCCESSFUL in 20s
+[radio-mac-gradle] exit 0, elapsed 21s
+assemble exit 0
+Signer #1 certificate SHA-256 digest: 8063da543d9e65ccf8ec4267e0710439f67af51d4990720f0ae36bef236a98ca

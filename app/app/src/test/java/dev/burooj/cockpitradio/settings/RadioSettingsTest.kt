@@ -16,11 +16,12 @@ class RadioSettingsTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
 
     @Test
-    fun `cues are on and in the engine's default voice until changed`() {
-        context.getSharedPreferences("radio_settings", Context.MODE_PRIVATE).edit().clear().commit()
-        val settings = RadioSettings.of(context)
+    fun `cues are off and in the engine's default voice until changed`() {
+        // Empty preferences, not the process's shared store: another test may have changed it.
+        val prefs = context.getSharedPreferences("radio_settings_fresh", Context.MODE_PRIVATE).also { it.edit().clear().commit() }
+        val settings = RadioSettings.create(prefs)
 
-        assertEquals(true, settings.cuesEnabled.value)
+        assertEquals(false, settings.cuesEnabled.value)
         assertEquals(RadioSettings.DEFAULT_CUE_VOICE, settings.cueVoice.value)
     }
 
@@ -38,7 +39,7 @@ class RadioSettingsTest {
         assertEquals("af_bella", prefs.getString("cue_voice", null))
         assertEquals(listOf("otto", "rose"), settings.knownBots().map { it.id })
         assertEquals("Rose", settings.knownBots().last().name)
-        settings.setCuesEnabled(true)
+        settings.setCuesEnabled(false)
         settings.setCueVoice("")
     }
 

@@ -12,14 +12,18 @@ as contract events on the bot's stream.
 
 No Hermes Agent core file is changed. Imports from Hermes Agent are limited to the platform
 adapter surface (``gateway.platforms.base``, ``gateway.platforms.event``, ``gateway.config``)
-plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcut note there).
+plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcut note there), and,
+for Bot Chat (T-268), the gateway client internals ``botchat_link.py`` names and pins.
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import logging
+import re
+import secrets
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,12 +35,17 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
-from . import contract, voices
+from . import contract, feedback, judge, voices
+from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
+from .botchat import BotChats
+from .botchat_link import HermesBotChatLink
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
 from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
+from . import private
+from .replyform import ReplyForms
 from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
 
 logger = logging.getLogger(__name__)
@@ -71,6 +80,19 @@ def _default_history_store() -> Path:
     return _default_device_store().with_name("history.db")
 
 
+def _is_toolset_row(value: Any) -> bool:
+    """Whether Hermes Agent reads ``value`` as a saved toolset list: a list, or a string holding a list
+    literal (older ``hermes config set`` builds stored one that way). Everything else is no row."""
+    if isinstance(value, list):
+        return True
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            return isinstance(ast.literal_eval(value.strip()), list)
+        except Exception:
+            return False
+    return False
+
+
 def mirrored_toolsets(profile: Optional[str]) -> Optional[list[str]]:
     """The toolsets ``profile`` has on its Telegram platform, as Hermes Agent resolves them, or None
     when the profile gives the ``cockpit`` platform a ``platform_toolsets`` row of its own.
@@ -81,22 +103,38 @@ def mirrored_toolsets(profile: Optional[str]) -> Optional[list[str]]:
     only its MCP servers and the plugin's own tools (no terminal, files, web, memory...).
     Resolving the Telegram selection and handing back the names it expands to gives the same tools
     on both, follows each profile's config on every turn, and covers a profile made tomorrow.
-    A profile that wants Radio to differ adds ``platform_toolsets.cockpit`` and this steps aside.
+    A profile that wants Radio to differ adds ``platform_toolsets.cockpit`` and this steps aside (a
+    ``cockpit:`` row with no value is "no row", as Hermes Agent reads it).
+    When Telegram's selection includes no MCP server, ``no_mcp`` is added to the answer so Radio does not
+    fall through to every enabled server.
     """
-    # shortcut: tools.toolsets._get_platform_tools and hermes_cli.config_effective are not on Hermes
-    # Agent's published plugin API list. It is the resolver the gateway itself calls for each turn
-    # (gateway/run_turn.py), so parity here is parity there. Move to a ctx method when Hermes Agent
-    # publishes one.
+    # shortcut: tools.toolsets._get_platform_tools, tools.toolsets.enabled_mcp_server_names and
+    # hermes_cli.config_effective are not on Hermes Agent's published plugin API list. _get_platform_tools
+    # is the resolver the gateway itself calls for each turn (gateway/run_turn.py), so parity here is parity
+    # there. Move to a ctx method when Hermes Agent publishes one. The row check below repeats the rule of
+    # hermes_cli.toolset_validation.parse_platform_toolsets_value, so a renamed helper in tools.toolsets
+    # can't take a profile's own row down with it.
     from hermes_cli.config_effective import load_user_config_effective
     from hermes_cli.profiles import get_profile_dir
-    from tools.toolsets import _get_platform_tools
 
     home = get_profile_dir(profile or "default")
     config = load_user_config_effective(Path(home) / "config.yaml")
     rows = config.get("platform_toolsets")
-    if isinstance(rows, dict) and PLATFORM_NAME in rows:
+    # The bot configured Radio itself only if Hermes Agent would read its ``cockpit`` row as a list. Anything
+    # else (null, ``{}``, a number, text that isn't a list) is "no row" to Hermes Agent, which then gives the
+    # platform default: more tools than Telegram's row may have (T-245).
+    if isinstance(rows, dict) and _is_toolset_row(rows.get(PLATFORM_NAME)):
         return None
-    return sorted(_get_platform_tools(config, MIRRORED_PLATFORM))
+    from tools.toolsets import _get_platform_tools, enabled_mcp_server_names
+
+    toolsets = sorted(_get_platform_tools(config, MIRRORED_PLATFORM))
+    # Hermes Agent's answer lists the MCP servers Telegram gets by name and drops the ``no_mcp`` sentinel.
+    # Handed back as a row, a list naming no server means "every enabled server", so a Telegram row with
+    # ``no_mcp``, or one naming only switched-off servers, would give Radio MCP tools Telegram never has.
+    # When Telegram gets no MCP server, say so with the sentinel (T-245).
+    if not set(toolsets) & enabled_mcp_server_names(config):
+        toolsets.append("no_mcp")
+    return toolsets
 
 
 def _bot_id_for_profile(profile: str) -> str:
@@ -173,6 +211,13 @@ class CockpitAdapter(BasePlatformAdapter):
         for problem in configured.problems:
             logger.warning("cockpit: ignoring a voice in the plugin's configuration: %s", problem)
         self._voices = configured.voices
+        # The judge chain (T-215): off unless ``judge_chain`` names its providers.
+        self.judge, judge_problems = judge.from_config(extra.get("judge_chain"), extra.get("judge_timeout"),
+                                                       extra.get("judge_allow_training_provider", False))
+        for problem in judge_problems:
+            logger.warning("cockpit: ignoring part of the judge's configuration: %s", problem)
+        logger.info("cockpit: the judge chain is %s",
+                    ", ".join(self.judge.names) if self.judge.on else "off; the phone's rules judge every line")
         allow = list(extra.get("allow_from") or [])
         if RADIO_USER_ID not in allow:
             allow.append(RADIO_USER_ID)
@@ -181,8 +226,33 @@ class CockpitAdapter(BasePlatformAdapter):
         history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
         self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
+        # T-257: the data folder holds Burooj's conversations and keys, and Hermes Agent makes it with the umask.
+        # Only that folder: a configured ``device_store`` can sit anywhere, and its folder is not ours to change.
+        if not extra.get("device_store"):
+            try:
+                private.tighten_dir(self.keys.path.parent)
+            except OSError as exc:
+                logger.warning("cockpit: could not make the data folder private: %s", exc.strerror)
+        else:
+            logger.info("cockpit: a device_store is configured, so its folder is left as it is (not made private)")
+        # What Burooj attaches to a message (T-223), beside the device keys, deleted after its retention period.
+        self.attachments = AttachmentStore(
+            Path(extra["upload_store"]) if extra.get("upload_store") else self.keys.path.parent / "uploads",
+            retention_days=int(extra.get("attachment_days") or RETENTION_DAYS), own_root=not extra.get("upload_store"))
+        if extra.get("upload_store"):
+            logger.info("cockpit: an upload_store is configured, so its folder keeps its own mode (files in it are 600)")
+        self._purge_task: Optional[asyncio.Task] = None
         # Radio builds the updater offers (plugin/publish-app.sh fills it), beside the device keys.
         self.app_dir = Path(extra["app_dir"]) if extra.get("app_dir") else self.keys.path.parent / "app"
+        # The feedback intake (T-214), beside the device keys: Burooj's words, so mode 600 and a retention limit.
+        retention, retention_problems = feedback.retention_from_config(extra.get("feedback_retention_days"))
+        for problem in retention_problems:
+            logger.warning("cockpit: ignoring part of the feedback configuration: %s", problem)
+        self.feedback = feedback.FeedbackStore(
+            Path(extra["feedback_store"]) if extra.get("feedback_store") else self.keys.path.parent / "feedback",
+            retention_days=retention, own_root=not extra.get("feedback_store"))
+        if extra.get("feedback_store"):
+            logger.info("cockpit: a feedback_store is configured, so its folder keeps its own mode (files in it are 600)")
         # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
         self._ntfy_base_url = str(extra["ntfy_base_url"]).rstrip("/") if extra.get("ntfy_base_url") else None
         self.push = PushRegistry(_default_device_store().with_name("push.json") if not extra.get("device_store")
@@ -196,8 +266,11 @@ class CockpitAdapter(BasePlatformAdapter):
             self.hub.add_listener(self.notifier.on_event)
         self._web_runner: Optional[web.AppRunner] = None
         # Per bot: the messages of the current turn that may still be edited, by id -> text.
+        self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
+        # T-224: which turn answers a voice message, so its replies are marked as voice replies.
+        self._reply_forms = ReplyForms()
         self._working: set[str] = set()
         # The event loop the hub publishes on; the gateway calls some hooks from the agent's thread.
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -211,13 +284,28 @@ class CockpitAdapter(BasePlatformAdapter):
         # scroll-back), and before a push notification may announce a card (T-221): a phone woken by
         # one must be able to fetch the card it names, even after the buffer has moved on.
         self._cards: dict[str, _Card] = {}
+        # Each bot's Bot Chat, as one more conversation (T-268, ADR 0006). Hidden when this Hermes Agent lacks
+        # what the link uses.
+        self._bot_chat_link = HermesBotChatLink(self._homes_by_bot)
+        self._bot_chats: Optional[BotChats] = None
+
+    @property
+    def bot_chats(self) -> BotChats:
+        """The Bot Chat conversations, published on this adapter's hub."""
+        if self._bot_chats is None or self._bot_chats.hub is not self.hub:
+            self._bot_chats = BotChats(self._bot_chat_link, self.hub, self.list_bots)
+        return self._bot_chats
+
+    async def _homes_by_bot(self) -> dict[str, Path]:
+        return {_bot_id_for_profile(profile): Path(home) for profile, home in await self._served()}
 
     # Lifecycle -------------------------------------------------------------------------------
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
-                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir)
+                         ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, attachments=self.attachments,
+                         judge=self.judge, feedback=self.feedback)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:
@@ -229,14 +317,33 @@ class CockpitAdapter(BasePlatformAdapter):
             self._web_runner = None
             return False
         logger.info("cockpit: contract %s listening on %s:%s", contract.CONTRACT_VERSION, self._host, self._port)
+        self._purge_task = asyncio.create_task(self._purge_uploads_forever())
         self._mark_connected()
         return True
 
+    PURGE_EVERY_SECONDS = 6 * 3600
+
+    async def _purge_uploads_forever(self) -> None:
+        """Deletes uploads past their retention period: once now, then every few hours."""
+        while True:
+            try:
+                await asyncio.to_thread(self.attachments.purge)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("cockpit: could not purge expired uploads", exc_info=True)
+            await asyncio.sleep(self.PURGE_EVERY_SECONDS)
+
     async def disconnect(self) -> None:
+        if self._purge_task is not None:
+            self._purge_task.cancel()
+            self._purge_task = None
         # Stop serving first, so no request is mid-way when the log closes (it finishes its queued writes).
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        if self._bot_chats is not None:
+            await self._bot_chats.close()  # the watchers, cancelled and waited for before the loop goes
         if self.notifier is not None:
             await self.notifier.close()
         await asyncio.to_thread(self.hub.log.close)
@@ -247,13 +354,27 @@ class CockpitAdapter(BasePlatformAdapter):
     def toolsets_for_source(self, source) -> Optional[list[str]]:
         """Hermes Agent asks every adapter, per turn, for a toolset list that replaces
         ``platform_toolsets.<platform>``. Radio answers with the bot's Telegram toolsets. If that cannot be
-        worked out the turn runs with the platform default (fewer tools, never more) and the log says why."""
+        worked out the turn runs with no tools at all, and the log says why. The platform default is not a
+        safe fallback: on the default profile it adds tools Telegram's row may not have (the ``kanban_*``
+        tools, and everything when the Telegram row is narrower than the default), and Radio must never
+        give a bot more than Telegram does (T-245)."""
+        profile = getattr(source, "profile", None)
+        bot = _bot_id_for_profile(profile or "default")
         try:
-            return mirrored_toolsets(getattr(source, "profile", None))
+            toolsets = mirrored_toolsets(profile)
         except Exception:
-            logger.warning("cockpit: could not mirror the %s toolsets for profile %r; using the platform default",
-                           MIRRORED_PLATFORM, getattr(source, "profile", None), exc_info=True)
-            return None
+            # Most likely cause: a Hermes Agent update renamed a private helper, and then every bot on Radio
+            # has no tools. ERROR, not WARNING, and GET /cockpit/v0 lists the bots it is happening to.
+            logger.error("cockpit: could not mirror the %s toolsets for profile %r; this turn has no tools",
+                         MIRRORED_PLATFORM, profile, exc_info=True)
+            self._mirror_failing.add(bot)
+            return []
+        self._mirror_failing.discard(bot)
+        return toolsets
+
+    def tools_mirror_failing(self) -> list[str]:
+        """Bots whose latest turn could not work out their Telegram tools, so ran with none (T-245)."""
+        return sorted(self._mirror_failing)
 
     # Bridge: what the HTTP surface asks of Hermes Agent ----------------------------------------
 
@@ -297,7 +418,8 @@ class CockpitAdapter(BasePlatformAdapter):
         return await asyncio.to_thread(self._served_profiles)
 
     async def send_text(self, bot_id: str, text: str, client_message_id: str,
-                        kind: str = contract.DEFAULT_MESSAGE_KIND) -> dict[str, Any]:
+                        kind: str = contract.DEFAULT_MESSAGE_KIND,
+                        attachments: Optional[list[Stored]] = None) -> dict[str, Any]:
         bots = {b["id"]: b for b in await self.list_bots()}
         if bot_id not in bots:
             raise UnknownBot(bot_id)
@@ -314,36 +436,129 @@ class CockpitAdapter(BasePlatformAdapter):
         if (source.profile or None) != expected or getattr(source, "profile_route_rejected", False):
             logger.warning("cockpit: bot %s has no profile route for the cockpit platform", bot_id)
             raise BotNotRouted(bot_id)
-        # A voice turn is a voice message holding only its transcript: no media, so the gateway has
-        # nothing to transcribe, and its VOICE type is the marker spoken-style and the
-        # auxiliary.voice_chat route read.
+        from .voice_guard import decline, is_voice_command  # T-260: Hermes Agent's /voice never reaches the gateway
+        if is_voice_command(text):
+            return await decline(self, bot_id, text, client_message_id, kind, attachments)
+        # A voice turn, and a voice message (T-224), is a voice message holding only its transcript: no
+        # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
+        # and the auxiliary.voice_chat route read.
         event = MessageEvent(
             text=text,
-            message_type=MessageType.VOICE if kind == "voice_turn" else MessageType.TEXT,
+            message_type=MessageType.VOICE if kind in contract.SPOKEN_KINDS else MessageType.TEXT,
             source=source,
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
         )
-        await self.handle_message(event)
+        if attachments:
+            await self._attach(event, attachments)
+        # Noted before the gateway has the message: its busy handling awaits, and the turn this message
+        # starts can begin (on_processing_start reads this) before handle_message returns.
+        self._reply_forms.note(client_message_id, kind)
+        try:
+            await self.handle_message(event)
+        except BaseException:
+            self._reply_forms.forget(client_message_id)
+            raise
         # handle_message returns once the gateway has taken the message (and started its turn in
         # the background), or having dropped it. Only a message it took is echoed and logged: a
         # row for a dropped one would make every retry answer "already have it".
-        if getattr(event, "_gateway_accepted", False) is not True:
+        #
+        # A bot that is busy takes a message another way too (T-267): in interrupt mode the gateway's
+        # busy-session handler admits the message (``_bot_loop_admitted``) and redirects the running turn
+        # onto it, and nothing marks the event accepted. Read as "dropped", that answered 503 "send it
+        # again", and each retry redirected Otto's work once more. A message the gateway admitted has been
+        # acted on, so it counts as taken; one it turned away before admitting it (not an authorized
+        # user, the bot-loop budget) does not, and its retry gets another try. Admitted is not the same as
+        # acted on, though: while the gateway drains for a restart, interrupt mode drops the message with a
+        # "restarting" notice after admitting it. That one is not taken: a 503 is a few notices while Radio
+        # retries until the restart is over, and "accepted" would lose the message for good.
+        # Known and left alone: a full busy queue (32 waiting) also drops an admitted message; a muted bot
+        # drops one on purpose, and is answered accepted.
+        # shortcut: reads two private markers of Hermes Agent's event; a test pins that the busy handler
+        # still sets the second, and the day Hermes Agent marks redirects accepted this can go.
+        draining = getattr(self.gateway_runner, "_draining", False) is True
+        taken = (getattr(event, "_gateway_accepted", False) is True
+                 or (getattr(event, "_bot_loop_admitted", False) is True and not draining))
+        if not taken:
+            self._reply_forms.forget(client_message_id)
             logger.warning("cockpit: the gateway did not take a message for bot %s", bot_id)
             raise NotAccepted(bot_id)
-        self.hub.publish(bot_id, contract.MESSAGE_USER, {
+        echo: dict[str, Any] = {
             "message_id": client_message_id,
             "client_message_id": client_message_id,
             "text": text,
             "kind": kind,
-        })
-        return {"client_message_id": client_message_id, "message_id": client_message_id}
+        }
+        receipt = {"client_message_id": client_message_id, "message_id": client_message_id}
+        if attachments:
+            echo["attachments"] = receipt["attachments"] = [a.public() for a in attachments]
+        self.hub.publish(bot_id, contract.MESSAGE_USER, echo)
+        return receipt
+
+    # Attachments go to the bot the way Hermes Agent's other platforms hand it media (Telegram's
+    # photo and document handlers): each file is cached by the gateway's own media cache, and the event
+    # carries the cached paths, their types and the message type, so an image reaches the bot as an
+    # image its vision tools see, and a document as a file with a note saying where it is.
+    INLINE_TEXT_LIMIT = 100 * 1024
+
+    async def _attach(self, event: MessageEvent, attachments: list[Stored]) -> None:
+        from gateway.platforms.base import cache_media_bytes_async
+        urls: list[str] = []
+        types: list[str] = []
+        names: list[str] = []
+        inlined: list[Optional[bool]] = []
+        inlined_text: list[str] = []
+        any_image = False
+        for item in attachments:
+            data = await asyncio.to_thread(item.path.read_bytes)
+            try:
+                cached = await cache_media_bytes_async(data, filename=item.name, mime_type=item.type)
+            except Exception:
+                # No file name or content in the log: only that a file could not be cached.
+                logger.warning("cockpit: Hermes Agent could not cache an attachment", exc_info=False)
+                cached = None
+            if cached is None:
+                raise UnsupportedType("Hermes Agent could not read that file.")
+            text_like = item.type.startswith("text/") or item.type in ("application/json", "application/xml",
+                                                                      "application/yaml", "application/toml")
+            urls.append(cached.path)
+            # Hermes Agent's note to the bot ("its content is included below", "not inlined here, read
+            # it yourself") is written for text/* types, and it calls any other document a binary format.
+            # A JSON or YAML file is text, so the gateway is told so, and the note matches what the bot gets.
+            types.append("text/plain" if text_like and not cached.media_type.startswith("text/") else cached.media_type)
+            names.append(item.name)
+            any_image = any_image or cached.kind == "image"
+            # A small text file is also put into the message, as Telegram does, so the bot reads it
+            # without a tool call. It goes after Burooj's own words, so a leading /command still leads.
+            if text_like and item.size <= self.INLINE_TEXT_LIMIT:
+                display = re.sub(r"[^\w.\- ]", "_", item.name)
+                # The text is a file's, not Burooj's, so it is fenced. The closing line is random for each
+                # upload and named in the opening line, so a file can't end itself early and go on in his voice.
+                closing = f"[End of {display} #{secrets.token_hex(4)}]"
+                inlined_text.append(f'[Content of {display} (ends at the line "{closing}")]:\n'
+                                    f"{data.decode('utf-8', errors='replace').rstrip()}\n{closing}")
+                inlined.append(True)
+            else:
+                inlined.append(False)
+        event.media_urls = urls
+        event.media_types = types
+        event.media_filenames = names
+        event.media_text_inlined = inlined
+        event.message_type = MessageType.PHOTO if any_image else MessageType.DOCUMENT
+        if inlined_text:
+            event.text = "\n\n".join(part for part in [event.text, *inlined_text] if part)
 
     # Gateway -> contract events ----------------------------------------------------------------
 
     def _turn_id(self, bot_id: str) -> Optional[str]:
         return self._turn_ids.get(bot_id)
+
+    def _reply_kind(self, bot_id: str) -> dict[str, str]:
+        """``{"kind": "voice_reply"}`` while the turn answers a voice message, else nothing: a reply to
+        typed text carries no kind, so it reads as text everywhere (stream, history, push)."""
+        kind = self._reply_forms.reply_kind(bot_id)
+        return {"kind": kind} if kind else {}
 
     def _publish_text(self, bot_id: str, message_id: str, text: str, previous: str) -> None:
         self.hub.publish(bot_id, contract.MESSAGE_DELTA, {
@@ -352,6 +567,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "role": "assistant",
             "text": text,
             "delta": contract.appended_suffix(previous, text),
+            **self._reply_kind(bot_id),
         })
 
     def _complete(self, bot_id: str, message_id: str, text: str) -> None:
@@ -360,6 +576,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "turn_id": self._turn_id(bot_id),
             "role": "assistant",
             "text": text,
+            **self._reply_kind(bot_id),
         })
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,
@@ -415,6 +632,7 @@ class CockpitAdapter(BasePlatformAdapter):
         bot_id = str(event.source.chat_id)
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
+        self._reply_forms.start(bot_id, event.message_id)
         self._open_messages[bot_id] = {}
         self.hub.publish(bot_id, contract.TURN_STARTED, {
             "turn_id": turn_id, "client_message_id": event.message_id})
@@ -434,6 +652,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome": getattr(outcome, "value", str(outcome)),
         })
         self._turn_ids.pop(bot_id, None)
+        self._reply_forms.end(bot_id)
 
     # Tool lines (T-222) -----------------------------------------------------------------------
 

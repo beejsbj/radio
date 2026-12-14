@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.burooj.cockpitradio.ui.ConversationScrollBackTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-13T21:02:27.558Z" hostname="Buroojs-MacBook-Pro.local" time="0.271">
+  <properties/>
+  <testcase name="reaching the top loads the next older page above, and the message being read stays where it was" classname="dev.burooj.cockpitradio.ui.ConversationScrollBackTest" time="0.131"/>
+  <testcase name="scrolling back through the whole conversation ends at its start and asks for nothing more" classname="dev.burooj.cockpitradio.ui.ConversationScrollBackTest" time="0.138"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

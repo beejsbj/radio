@@ -1,0 +1,5 @@
+E       AssertionError: jev (pid 86159) is still running after the chain gave up on it
+E       AssertionError: jev (pid 86166) is still running after its request was cancelled
+FAILED cockpit/tests/test_judge.py::test_a_jev_too_slow_for_the_chain_is_killed_not_left_running
+FAILED cockpit/tests/test_judge.py::test_a_jev_whose_request_is_cancelled_is_killed
+2 failed, 2 passed, 171 deselected in 1.33s

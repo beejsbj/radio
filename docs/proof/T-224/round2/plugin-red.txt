@@ -1,0 +1,9 @@
+E       AssertionError: assert [('eager reply', None)] == [('eager repl...voice_reply')]
+E         
+E         At index 0 diff: ('eager reply', None) != ('eager reply', 'voice_reply')
+E         Use -v to get more diff
+E       AttributeError: 'ReplyForms' object has no attribute 'forget'
+FAILED cockpit/tests/test_adapter_hermes.py::test_a_turn_the_gateway_starts_before_it_returns_is_still_marked_as_a_voice_reply
+FAILED cockpit/tests/test_replyform.py::test_a_forgotten_message_is_answered_as_text
+2 failed, 1 passed, 301 deselected in 1.54s
+cockpit resources: rj-20261214-004133-fa6052: command-failed (exit 1): command exit 1

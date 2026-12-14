@@ -1,0 +1,10 @@
+# RED: the new toolset tests against main's adapter.py (889f0b9); full list of failures
+FAILED cockpit/tests/test_toolsets.py::test_when_the_telegram_toolsets_cannot_be_worked_out_the_turn_has_no_tools_and_says_why
+FAILED cockpit/tests/test_toolsets.py::test_a_telegram_row_with_no_mcp_gives_radio_no_mcp_servers_either
+FAILED cockpit/tests/test_toolsets.py::test_a_telegram_row_naming_only_a_switched_off_mcp_server_gives_radio_no_mcp_servers
+FAILED cockpit/tests/test_toolsets.py::test_a_null_cockpit_row_is_not_the_bot_configuring_radio
+FAILED cockpit/tests/test_toolsets.py::test_when_mirroring_fails_the_turn_gets_no_more_than_telegram_has[narrow-platform_toolsets:\n  telegram: [file]\n]
+FAILED cockpit/tests/test_toolsets.py::test_when_mirroring_fails_the_turn_gets_no_more_than_telegram_has[plain-]
+FAILED cockpit/tests/test_toolsets.py::test_when_mirroring_fails_the_turn_gets_no_more_than_telegram_has[None-platform_toolsets:\n  telegram: [file]\n]
+FAILED cockpit/tests/test_toolsets.py::test_when_mirroring_fails_the_turn_gets_no_more_than_telegram_has[None-]
+FAILED cockpit/tests/test_toolsets.py::test_toolset_parity_holds_for_six_made_up_profiles

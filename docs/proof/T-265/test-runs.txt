@@ -1,0 +1,43 @@
+T-265: install-on-phone.sh key drop follow-ups (from the reviews of #40). A dummy key only; the stand-in phone only.
+No adb, no phone, no real key was used. `INSTALL=<script>` points the test at another copy of install-on-phone.sh.
+
+Criterion -> proof
+ 1 drop file removed on every failure path   "exec-in failing part-way: no drop file left", "am start failing: no drop file left"
+ 2 refused run-as never prints key imported  "run-as refusing the look: does not say the key imported" (+ non-zero, says why)
+ 3 the key is in no adb argument             "the key is in no adb argument" (the stand-in adb logs argv; the log must show the exec-in call)
+ 4 600 does not depend on the caller's umask the test runs the script under umask 022; "the drop file was made 600"
+ 5 comment narrowed; ${work:?} guard         bash -n on both scripts; the test's rm -rf paths use ${work:?}
+
+== RED 1: main's script (9fd40d9), Mac (the three that are red; the rest pass) ==
+FAIL install-on-phone: exec-in failing part-way: no drop file left: expected [none], got [left]
+FAIL install-on-phone: am start failing: no drop file left: expected [none], got [left]
+FAIL install-on-phone: run-as refusing the look: does not say the key imported: expected [no such message], got [key imported: the app took the key and deleted the drop file
+run-as: package not debuggable: dev.burooj.cockpitradio
+the app holds no stored key]
+3 failed
+
+== RED 2: mutants of the fixed script, on bjslab (Linux), via cockpit resources run ==
+mutant key-in-argv: the key goes in the exec-in argument:  echo $(cat "$keyfile") > files/provision.key, no stdin redirect
+mutant no-umask:    'umask 077 &&' removed from the line sent to run-as
+== INSTALL=mut-key-in-argv
+FAIL install-on-phone: the key is in no adb argument: expected [no key in argv], got [key in argv]
+1 failed
+cockpit resources: rj-20261214-042835-eb4226: command-failed (exit 1): command exit 1
+== INSTALL=mut-no-umask
+FAIL install-on-phone: the drop file was made 600 (umask 077 ran inside run-as, caller's umask 022): expected [600], got [644]
+1 failed
+cockpit resources: rj-20261214-042839-70ba94: command-failed (exit 1): command exit 1
+
+== RED 3 (Linux) main's script ==
+== INSTALL=main-install
+FAIL install-on-phone: exec-in failing part-way: no drop file left: expected [none], got [left]
+FAIL install-on-phone: am start failing: no drop file left: expected [none], got [left]
+FAIL install-on-phone: run-as refusing the look: does not say the key imported: expected [no such message], got [key imported: the app took the key and deleted the drop file
+run-as: package not debuggable: dev.burooj.cockpitradio
+the app holds no stored key]
+3 failed
+cockpit resources: rj-20261214-042831-9b03dc: command-failed (exit 1): command exit 1
+
+== GREEN: the fixed script ==
+Mac (this worktree): bash -n both scripts: ok; app/proof/test-private-files.sh: all passed (50 checks ok, 0 failed)
+bjslab (Linux, bash 5, via cockpit resources run --profile local-small): bash -n both: SYNTAX-OK; all passed

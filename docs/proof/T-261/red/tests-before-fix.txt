@@ -1,0 +1,14 @@
+# T-261 red run: the new tests on origin/main's code (cd81f2b)
+> Task :call:test FAILED
+FeelTimelineTest > "Okay, Radio, that felt off" marks the moment and nothing reaches the bot FAILED
+FeelTimelineTest > an unpunctuated marker at the end of a turn comes off it FAILED
+FeelTimelineTest > a spotter hit with no stretch of its own does not mark a later, unrelated one FAILED
+FeelTimelineTest > a spotter hit just after its stretch's transcript still marks, when the recogniser garbled Radio FAILED
+FeltOffTest > a lead-in before a split marker comes off too FAILED
+FeltOffTest > lead-in words before Radio are the marker's, and come off with it FAILED
+FeltOffTest > Radio said straight after other words, with no punctuation, is still the marker FAILED
+108 tests completed, 7 failed
+> Task :app:testDebugUnitTest FAILED
+CallFeedbackTest > a marker trimmed to fit keeps the reply that was playing and the newest lines FAILED
+CallFeedbackTest > a marker over 60 lines keeps the reply that was playing too FAILED
+12 tests completed, 2 failed

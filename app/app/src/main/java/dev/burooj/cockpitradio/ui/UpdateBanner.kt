@@ -88,11 +88,13 @@ internal fun bannerContent(state: UpdateState, actions: UpdateActions): BannerCo
         "Downloading update (${state.build.shortSha})",
         body = "${megabytes(state.bytes)} of ${megabytes(state.build.size)} MB",
         progress = if (state.build.size > 0) (state.bytes.toFloat() / state.build.size).coerceIn(0f, 1f) else -1f,
+        secondary = "Cancel update" to actions.onCancel,
     )
     is UpdateState.Installing -> if (state.needsConfirmation) {
         BannerContent(
             "Confirm the update",
-            body = "Android is asking you to confirm. Tap Update on the screen that opened (or show it again if it went away). Radio closes while it installs; open it again afterwards.",
+            body = "Android is asking you to confirm. Tap Update on the screen that opened (or show it again if it went away). Radio closes while it installs; open it again afterwards." +
+                scanHint(state.playProtectHint),
             progress = -1f,
             primary = "Show the confirmation" to actions.onShowConfirmation,
             secondary = "Cancel update" to actions.onCancel,
@@ -100,7 +102,7 @@ internal fun bannerContent(state: UpdateState, actions: UpdateActions): BannerCo
     } else {
         BannerContent(
             "Installing update (${state.build.shortSha})",
-            body = "Downloaded and checked. Radio closes while Android installs it; open it again afterwards.",
+            body = "Downloaded and checked. Radio closes while Android installs it; open it again afterwards." + scanHint(state.playProtectHint),
             progress = -1f,
         )
     }
@@ -118,5 +120,8 @@ internal fun bannerContent(state: UpdateState, actions: UpdateActions): BannerCo
     )
     is UpdateState.Updated -> BannerContent("Radio updated", body = "Now on ${state.versionName}.", dismissable = true)
 }
+
+/** The Play Protect step, said once, on the first install: Google may show its own scan screen in place of Android's prompt. */
+private fun scanHint(show: Boolean) = if (show) " Android may ask to scan the app. Choose Install without scanning." else ""
 
 private fun megabytes(bytes: Long): String = "%.1f".format(bytes / 1_048_576.0)

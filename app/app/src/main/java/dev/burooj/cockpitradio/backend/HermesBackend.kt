@@ -5,6 +5,8 @@ import dev.burooj.cockpitradio.update.UpdateSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +17,9 @@ import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -44,15 +49,77 @@ class HermesBackend(
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    // A read that can be given up on (the call's voice lookup does, after 3 s): the network call is
+    // cancelled with the coroutine, so the caller isn't held until the request's own timeout. All of it,
+    // reading the device key (SharedPreferences, the keystore) and closing the call included, is on IO:
+    // the caller may be the main thread.
     override suspend fun listBots(): List<Bot> = withContext(Dispatchers.IO) {
-        exchange(request("bots").get().build(), botId = null) { ContractCodec.decodeBots(it) }
+        val call = http.newCall(request("bots").get().build())
+        coroutineScope {
+            val read = async {
+                try {
+                    exchange(call, botId = null) { ContractCodec.decodeBots(it) }
+                } catch (e: BackendException) {
+                    // A call closed on purpose fails as "unreachable"; that is the caller's cancellation, not news.
+                    if (call.isCanceled()) throw CancellationException("bot list given up on").apply { initCause(e) }
+                    throw e
+                }
+            }
+            try {
+                read.await()
+            } catch (e: CancellationException) {
+                // The blocking read can't see the cancellation; closing its call is what ends it.
+                call.cancel()
+                throw e
+            }
+        }
     }
 
     override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, text, clientMessageId, ContractCodec.TEXT)
 
+    override suspend fun sendMessage(
+        botId: String, text: String, clientMessageId: String, attachments: List<OutgoingAttachment>,
+    ): SendReceipt {
+        if (attachments.isEmpty()) return sendText(botId, text, clientMessageId)
+        return withContext(Dispatchers.IO) {
+            // The same fields as the JSON body, as form parts, and each file as an `attachment` part
+            // (contract: POST /bots/{bot}/messages with multipart/form-data). The file's own name is
+            // only a label the backend shows back; it never becomes a path there.
+            val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("client_message_id", clientMessageId)
+                .apply { if (text.isNotEmpty()) addFormDataPart("text", text) }
+                .apply {
+                    attachments.forEach { a ->
+                        addFormDataPart("attachment", a.name, a.file.asRequestBody(a.type.toMediaTypeOrNull()))
+                    }
+                }
+                .build()
+            exchange(request("bots", botId, "messages").post(form).build(), botId) { ContractCodec.decodeReceipt(it) }
+        }
+    }
+
+    override suspend fun attachment(botId: String, attachmentId: String): ByteArray? = withContext(Dispatchers.IO) {
+        val response = try {
+            checked(http.newCall(request("bots", botId, "attachments", attachmentId).get().build()), botId)
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) return@withContext null // no longer kept
+            throw e
+        }
+        response.use {
+            try {
+                it.body.bytes()
+            } catch (e: IOException) {
+                throw BackendException.Unreachable(e)
+            }
+        }
+    }
+
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
+
+    override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_MESSAGE)
 
     private suspend fun sendMessage(botId: String, text: String, clientMessageId: String, kind: String): SendReceipt =
         withContext(Dispatchers.IO) {
@@ -152,6 +219,20 @@ class HermesBackend(
         exchange(request("push").delete().build(), botId = null) { }
     }
 
+    override suspend fun judgeAddressed(transcript: String, currentBotId: String): Addressing =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeJudgeAddressed(transcript, currentBotId).toRequestBody(JSON)
+            // A call waits on this answer, so it gives up quickly; the phone's rules answer instead.
+            val call = http.newCall(request("judge", "addressed").post(body).build())
+                .apply { timeout().timeout(JUDGE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+            exchange(call, currentBotId) { ContractCodec.decodeJudgeAddressed(it) }
+        }
+
+    override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
+        val body = FeedbackCodec.encode(record).toRequestBody(JSON)
+        checked(http.newCall(request("feedback").post(body).build()), null).close()
+    }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)
@@ -168,13 +249,55 @@ class HermesBackend(
         }
     }
 
-    override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = channelFlow {
+    override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> =
+        stream(botId, arrayOf("bots", botId, "events"), after,
+            opened = { seq, epoch, restarted -> ConversationEvent.StreamOpened(seq, botId, epoch, restarted) },
+            decode = { frame -> decode(botId, frame) })
+
+    // Bot Chat (T-268) ---------------------------------------------------------------------------
+
+    override suspend fun botChatHistory(botId: String, before: Long?, limit: Int): BotChatPage =
+        withContext(Dispatchers.IO) {
+            val url = url("bots", botId, "bot-chat", "history").newBuilder()
+                .addQueryParameter("limit", limit.toString())
+                .apply { if (before != null) addQueryParameter("before", before.toString()) }
+                .build()
+            exchange(request(url).get().build(), botId) { BotChatCodec.decodePage(it) }
+        }
+
+    override fun botChatEvents(botId: String, after: StreamCursor?): Flow<BotChatEvent> =
+        stream(botId, arrayOf("bots", botId, "bot-chat", "events"), after,
+            opened = { seq, epoch, restarted -> BotChatEvent.Opened(seq, epoch, restarted) },
+            decode = { frame ->
+                try {
+                    BotChatCodec.decodeEvent(frame.data)
+                } catch (e: Exception) {
+                    // Never the frame or the decoder's message: either may hold what someone wrote.
+                    log("skipped an unreadable frame (id ${frame.id}) on $botId's Bot Chat stream")
+                    frame.id?.toLongOrNull()?.let { BotChatEvent.Other(it) }
+                }
+            })
+
+    override suspend fun sendBotChat(botId: String, text: String, clientMessageId: String): SendReceipt =
+        withContext(Dispatchers.IO) {
+            val body = ContractCodec.encodeSend(text, clientMessageId).toRequestBody(JSON)
+            exchange(request("bots", botId, "bot-chat", "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
+        }
+
+    /** A server-sent event stream at [segments], resumed from [after], as [E]s: [opened] first, then each frame. */
+    private fun <E> stream(
+        botId: String,
+        segments: Array<String>,
+        after: StreamCursor?,
+        opened: (Long, String?, Boolean) -> E,
+        decode: (SseParser.Frame) -> E?,
+    ): Flow<E> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
         // the next line (up to a heartbeat) or a connect to an unreachable backend ends at once.
         val inFlight = AtomicReference<Call?>(null)
         val reader = launch(Dispatchers.IO) {
             try {
-                follow(botId, after, inFlight) { event -> send(event) }
+                follow(botId, segments, after, inFlight, opened, decode) { event -> send(event) }
             } catch (e: BackendException.Unreachable) {
                 // Cancelling the call to stop the stream fails its read; that is not an error.
                 ensureActive()
@@ -185,15 +308,18 @@ class HermesBackend(
         awaitClose { inFlight.get()?.cancel() }
     }
 
-    /** Opens [botId]'s stream (again from 0 after a backend restart) and hands each event to [emit]. */
-    private suspend fun follow(
+    /** Opens the stream at [segments] (again from 0 after a backend restart) and hands each event to [emit]. */
+    private suspend fun <E> follow(
         botId: String,
+        segments: Array<String>,
         after: StreamCursor?,
         inFlight: AtomicReference<Call?>,
-        emit: suspend (ConversationEvent) -> Unit,
+        opened: (Long, String?, Boolean) -> E,
+        decode: (SseParser.Frame) -> E?,
+        emit: suspend (E) -> Unit,
     ) {
         var from = after?.seq
-        var response = openStream(botId, from, inFlight)
+        var response = openStream(botId, segments, from, inFlight)
         val epoch = response.header(EPOCH_HEADER)
         // Each bot's cursor carries the epoch its seq counts in. A different epoch means the
         // backend restarted and numbers from 1 again: the old seq would skip events, so replay
@@ -202,9 +328,9 @@ class HermesBackend(
         if (restarted) {
             response.close()
             from = 0
-            response = openStream(botId, 0, inFlight)
+            response = openStream(botId, segments, 0, inFlight)
         }
-        emit(ConversationEvent.StreamOpened(from ?: 0, botId, epoch, restarted))
+        emit(opened(from ?: 0, epoch, restarted))
         response.use {
             val source = it.body.source()
             val parser = SseParser()
@@ -215,7 +341,7 @@ class HermesBackend(
                     throw BackendException.Unreachable(e)
                 } ?: break
                 val frame = parser.feed(line) ?: continue
-                decode(botId, frame)?.let { event -> emit(event) }
+                decode(frame)?.let { event -> emit(event) }
             }
         }
     }
@@ -239,8 +365,8 @@ class HermesBackend(
         return frame.id?.toLongOrNull()?.let { ConversationEvent.Unknown(it, botId, frame.event ?: "unreadable") }
     }
 
-    private fun openStream(botId: String, after: Long?, inFlight: AtomicReference<Call?>): Response {
-        val url = url("bots", botId, "events").newBuilder()
+    private fun openStream(botId: String, segments: Array<String>, after: Long?, inFlight: AtomicReference<Call?>): Response {
+        val url = url(*segments).newBuilder()
             .apply { if (after != null) addQueryParameter("after", after.toString()) }
             .build()
         val call = http.newCall(request(url).header("Accept", "text/event-stream").get().build())
@@ -260,7 +386,10 @@ class HermesBackend(
 
     /** Runs a short request and reads its whole body with [read]. */
     private fun <T> exchange(request: Request, botId: String?, read: (String) -> T): T =
-        checked(http.newCall(request), botId).use {
+        exchange(http.newCall(request), botId, read)
+
+    private fun <T> exchange(call: Call, botId: String?, read: (String) -> T): T =
+        checked(call, botId).use {
             val body = try {
                 it.body.string()
             } catch (e: IOException) {
@@ -292,7 +421,9 @@ class HermesBackend(
         throw when {
             response.code == 401 -> BackendException.Unauthorized()
             code == "unknown_bot" -> BackendException.UnknownBot(botId ?: "?")
+            code == "no_bot_chat" -> BackendException.NoBotChat(botId ?: "?")
             code == "bot_not_routed" -> BackendException.NotRouted(botId ?: "?")
+            code == "no_judge" -> BackendException.NoJudge(ContractCodec.errorMessage(body) ?: "The backend has no judge.")
             code == "not_permitted" -> BackendException.NotPermitted(
                 ContractCodec.errorMessage(body) ?: "Hermes Agent doesn't take this answer from Radio.",
             )
@@ -306,5 +437,8 @@ class HermesBackend(
     private companion object {
         val JSON = "application/json".toMediaType()
         const val EPOCH_HEADER = "X-Cockpit-Epoch"
+
+        /** How long the judge may take, end to end, before the phone's rules decide (T-215). */
+        const val JUDGE_TIMEOUT_MS = 3_000L
     }
 }

@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
@@ -107,6 +109,9 @@ class HermesBackendTest {
         assertEquals(listOf(false, false, false, true), texts.map { it.complete })
         assertEquals(1, texts.map { it.messageId }.distinct().size)
         assertEquals((1L..9L).toList(), events.map { it.seq })
+        // Both ends of the turn name the message it was for, so a failed turn's Retry can ask that one again (T-269).
+        assertEquals("c1", events.filterIsInstance<ConversationEvent.TurnStarted>().single().clientMessageId)
+        assertEquals("c1", events.filterIsInstance<ConversationEvent.TurnCompleted>().single().clientMessageId)
     }
 
     @Test fun `a quiet stream shows as open before any event arrives`() = runTest {
@@ -159,6 +164,59 @@ class HermesBackendTest {
 
         withTimeout(3_000) { job.cancelAndJoin() }
         assertTrue(job.isCancelled)
+    }
+
+    @Test fun `a bot list that is given up on stops waiting for the backend at once`() = runBlocking<Unit> {
+        // T-244: the call's 3 s voice lookup gives up through the coroutine, but the blocking request
+        // under it used to run to its own timeout (up to 70 s), and withContext waited for it.
+        server.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "application/json")
+                .body(Fixtures.read("bots.json")).headersDelay(8, TimeUnit.SECONDS).build(),
+        )
+        val started = System.nanoTime()
+
+        val bots = withTimeoutOrNull(300) { backend.listBots() }
+
+        val tookMs = (System.nanoTime() - started) / 1_000_000
+        assertNull(bots)
+        assertTrue("gave up after ${tookMs} ms, not at the backend's pace", tookMs < 3_000)
+    }
+
+    // PR #32 round 2: the key (SharedPreferences, keystore) and the call's cancellation must not run on
+    // the caller's thread, which for the bot list is the main thread.
+    @Test fun `the bot list is requested, key and all, off the caller's thread`() {
+        server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(Fixtures.read("bots.json")).build())
+        val keyReadOn = java.util.concurrent.atomic.AtomicReference<String>()
+        val onIo = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { keyReadOn.set(Thread.currentThread().name); "cpr_test" })
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pretend-main") }
+        try {
+            runBlocking(main.asCoroutineDispatcher()) { onIo.listBots() }
+        } finally {
+            main.shutdown()
+        }
+
+        assertTrue("the key was read on ${keyReadOn.get()}", !keyReadOn.get().startsWith("pretend-main"))
+    }
+
+    @Test fun `giving up on the bot list doesn't run its cancellation on the caller's thread either`() {
+        server.enqueue(
+            MockResponse.Builder().code(200).addHeader("Content-Type", "application/json")
+                .body(Fixtures.read("bots.json")).headersDelay(8, TimeUnit.SECONDS).build(),
+        )
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pretend-main") }
+        val cancelledOn = java.util.concurrent.atomic.AtomicReference<String>()
+        // The listener sees the call end: OkHttp reports a cancelled call on the thread that cancelled it.
+        val client = okhttp3.OkHttpClient.Builder().eventListener(object : okhttp3.EventListener() {
+            override fun canceled(call: okhttp3.Call) { cancelledOn.set(Thread.currentThread().name) }
+        }).build()
+        val observed = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "cpr_test" }, client = client)
+        try {
+            runBlocking(main.asCoroutineDispatcher()) { withTimeoutOrNull(300) { observed.listBots() } }
+        } finally {
+            main.shutdown()
+        }
+
+        assertTrue("cancelled on ${cancelledOn.get()}", cancelledOn.get() != null && !cancelledOn.get().startsWith("pretend-main"))
     }
 
     @Test fun `a connection dropped mid-stream is reported as unreachable`() = runTest {
@@ -234,6 +292,14 @@ class HermesBackendTest {
         assertEquals("3", first.url.queryParameter("limit"))
         assertEquals(null, first.url.queryParameter("before"))
         assertEquals("2", server.takeRequest().url.queryParameter("before"))
+    }
+
+    @Test fun `a history page names the log it came from, and a page from a backend that names none reads as no log`() = runTest {
+        respond(200, Fixtures.read("history-newest-page.json"))
+        respond(200, """{"bot":"otto","messages":[],"next_before":null}""")
+
+        assertEquals("testlog00000", backend.history("otto").logId)
+        assertEquals(null, backend.history("otto").logId)
     }
 
     @Test fun `a repeated send is answered like the first, and a conflicting one is a permanent refusal`() = runTest {
@@ -315,6 +381,30 @@ class HermesBackendTest {
         val request = server.takeRequest()
         assertEquals("DELETE", request.method)
         assertEquals("/cockpit/v0/push", request.url.encodedPath)
+    }
+
+    @Test fun `asks the judge whom a line was addressed to, with the line and the call's bot`() = runTest {
+        respond(200, Fixtures.read("judge-addressed.json"))
+
+        val answer = backend.judgeAddressed("Rose, what's for dinner", "otto")
+
+        assertEquals(Addressing(toABot = true, botId = "rose", confidence = 0.81, provider = "jev"), answer)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/cockpit/v0/judge/addressed", request.url.encodedPath)
+        assertEquals("Bearer cpr_test", request.headers["Authorization"])
+        assertEquals("""{"transcript":"Rose, what's for dinner","current_bot":"otto"}""", request.body!!.utf8())
+    }
+
+    @Test fun `a backend whose judge chain is off says there is no judge`() = runTest {
+        respond(503, Fixtures.read("no-judge.json"))
+
+        try {
+            backend.judgeAddressed("Rose, what's for dinner", "otto")
+            fail("expected NoJudge")
+        } catch (e: BackendException.NoJudge) {
+            assertFalse(e.retryable)
+        }
     }
 
     @Test fun `fetches a bot's face as bytes, and a bot with none as null`() = runTest {

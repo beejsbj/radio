@@ -1,0 +1,10 @@
+# toolset-parity.py over six MADE-UP profiles (tmp home built by test_toolsets._made_up_home; Burooj's profiles not touched)
+# GREEN: this branch, c306ab2
+default      same     2 toolsets, 6 tools
+no-mcp       same     2 toolsets, 6 tools
+null-cockpit-row same     3 toolsets, 8 tools
+one-server   same     2 toolsets, 2 tools
+plain        same     17 toolsets, 23 tools
+switched-off-server same     1 toolsets, 2 tools
+6/6 profiles match
+exit=0

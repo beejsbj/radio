@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.backend
 import dev.burooj.cockpitradio.update.AppBuild
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -35,6 +36,7 @@ object ContractCodec {
                     ?.mapNotNull { (engine, voice) -> (voice as? JsonPrimitive)?.contentOrNull?.let { engine to it } }
                     ?.toMap()
                     .orEmpty(),
+                botChat = bot.bool("bot_chat") ?: false,
             )
         }
     }
@@ -48,9 +50,15 @@ object ContractCodec {
         )
     }
 
-    /** Message kinds a send can carry. [VOICE_TURN] holds a call turn's transcript. */
+    /**
+     * Message kinds a send can carry. [VOICE_TURN] holds a call turn's transcript, [VOICE_MESSAGE] (T-224) a
+     * message Burooj recorded outside a call: a transcript too, never audio. [VOICE_REPLY] is a bot's message
+     * that answers a voice message.
+     */
     const val TEXT = "text"
     const val VOICE_TURN = "voice_turn"
+    const val VOICE_MESSAGE = "voice_message"
+    const val VOICE_REPLY = "voice_reply"
 
     fun encodeSend(text: String, clientMessageId: String, kind: String = TEXT): String =
         JsonObject(
@@ -89,14 +97,33 @@ object ContractCodec {
                 createdAt = m.string("created_at") ?: "",
                 // T-232 adds it; a page from before then has none, and its messages are plain text.
                 kind = m.string("kind") ?: TEXT,
+                attachments = decodeAttachments(m["attachments"]),
             )
         }
         return HistoryPage(
             botId = root.string("bot")!!,
             messages = messages,
             nextBefore = (root["next_before"] as? JsonPrimitive)?.longOrNull,
+            // T-229 adds it; a backend that names no log is taken to have one log.
+            logId = root.string("log_id"),
         )
     }
+
+    /** The `attachments` of a message (T-223): empty when the field is missing or a part of it is unreadable. */
+    fun decodeAttachments(element: JsonElement?): List<AttachmentInfo> =
+        (element as? JsonArray).orEmpty().mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            AttachmentInfo(
+                id = o.string("id") ?: return@mapNotNull null,
+                name = o.string("name") ?: "attachment",
+                type = o.string("type") ?: "application/octet-stream",
+                size = (o["size"] as? JsonPrimitive)?.longOrNull ?: 0L,
+            )
+        }
+
+    /** The receipt of a send, with the attachments the backend kept (T-223). */
+    fun decodeReceiptAttachments(body: String): List<AttachmentInfo> =
+        decodeAttachments(json.parseToJsonElement(body).jsonObject["attachments"])
 
     /** `GET /app/latest` (T-235). */
     fun decodeBuild(body: String): AppBuild {
@@ -115,6 +142,21 @@ object ContractCodec {
             sha256 = (root.string("sha256") ?: missing("sha256")).lowercase(),
             size = number("size"),
             summary = root.string("summary") ?: "",
+        )
+    }
+
+    /** `POST /judge/addressed` (T-215). */
+    fun encodeJudgeAddressed(transcript: String, currentBotId: String): String =
+        JsonObject(mapOf("transcript" to JsonPrimitive(transcript), "current_bot" to JsonPrimitive(currentBotId))).toString()
+
+    fun decodeJudgeAddressed(body: String): Addressing {
+        val root = json.parseToJsonElement(body).jsonObject
+        val provider = root.string("provider") ?: throw IllegalArgumentException("the judge's answer names no provider")
+        return Addressing(
+            toABot = root.bool("addressed_to_bot") ?: true,
+            botId = root.string("bot"),
+            confidence = (root["confidence"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull(),
+            provider = provider,
         )
     }
 
@@ -140,20 +182,23 @@ object ContractCodec {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
                 kind = d.string("kind") ?: TEXT,
+                attachments = decodeAttachments(d["attachments"]),
             )
             "turn.started" -> ConversationEvent.TurnStarted(
                 seq, bot, d.string("turn_id") ?: "", d.string("client_message_id"), at,
             )
             "message.delta" -> ConversationEvent.BotText(
                 seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = false, at = at,
+                kind = d.string("kind") ?: TEXT,
             )
             "message.completed" -> ConversationEvent.BotText(
                 seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = true, at = at,
+                kind = d.string("kind") ?: TEXT,
             )
             "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at,
+                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at, d.string("client_message_id"),
             )
             "tool.started" -> ConversationEvent.ToolStarted(
                 seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,

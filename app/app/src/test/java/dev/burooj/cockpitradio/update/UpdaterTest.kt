@@ -66,7 +66,15 @@ class UpdaterTest {
         var cancelled = false
         override fun canInstall() = allowed
         override fun abandonStaleSessions() { staleSweeps++ }
-        override suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit): UpdateFailure? {
+        /** Runs while the file is being copied into Android's session, before the install asks whether it may commit. */
+        var whileCopying: (() -> Unit)? = null
+        var abandoned = 0
+        override suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit, mayCommit: suspend () -> Boolean): UpdateFailure? {
+            whileCopying?.let { whileCopying = null; it() }
+            if (!mayCommit()) {
+                abandoned++
+                return UpdateFailure.CallStarted()
+            }
             installed += apk.readBytes()
             checksums += sha256
             if (waitsForConfirmation) {
@@ -83,7 +91,9 @@ class UpdaterTest {
 
     private class MemoryPending : PendingInstallStore {
         var held: Pair<Long, String>? = null
-        override fun remember(versionCode: Long, versionName: String) { held = versionCode to versionName }
+        /** Runs inside remember(): a tap on Cancel landing at that instant. */
+        var onRemember: (() -> Unit)? = null
+        override fun remember(versionCode: Long, versionName: String) { held = versionCode to versionName; onRemember?.invoke() }
         override fun recall() = held
         override fun forget() { held = null }
     }
@@ -101,13 +111,14 @@ class UpdaterTest {
         source: FakeSource = FakeSource(null, apkBytes),
         installer: FakeInstaller = FakeInstaller(),
         callActive: Flow<Boolean> = flowOf(false),
+        hint: OneTimeHint = OneTimeHint.Never,
     ): Rig {
         val cache = tmp.newFolder()
         val pending = MemoryPending()
         val dispatcher = StandardTestDispatcher(testScheduler)
         val updater = Updater(
             source, installer, { installedCode }, { "0.1.$installedCode+0000000" }, cache,
-            scope = this, pending = pending, io = dispatcher, callActive = callActive,
+            scope = this, pending = pending, io = dispatcher, callActive = callActive, playProtectHint = hint,
         )
         return Rig(source, installer, pending, updater, cache)
     }
@@ -180,7 +191,7 @@ class UpdaterTest {
         assertTrue("Android's installer was never reached", r.installer.installed.isEmpty())
         assertTrue("the bad download is deleted", r.leftovers().isEmpty())
         assertNull("nothing is remembered as installing", r.pending.held)
-        assertEquals("the build is kept, so Try again is one tap", build(12), failed.build)
+        assertEquals("the build's details are kept (the download is deleted and redone), so Try again is one tap", build(12), failed.build)
     }
 
     @Test fun `an apk of the wrong size is refused and never installed`() = runTest {
@@ -508,5 +519,110 @@ class UpdaterTest {
         assertEquals(UpdateState.Idle, r.updater.state.value)
         assertTrue(r.installer.installed.isEmpty())
         assertTrue(r.leftovers().isEmpty())
+    }
+
+    // T-247 (Opus, PR #16): the hold on a running call was checked once, before the file was copied into
+    // Android's install session. A call that started during the copy was not held, and the install ended it.
+    @Test fun `a call that starts while the file is being copied holds the install, and nothing is committed`() = runTest {
+        val call = MutableStateFlow(false)
+        val r = rig(source = FakeSource(build(12), apkBytes), callActive = call)
+        r.installer.whileCopying = { call.value = true }
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+
+        r.updater.install()
+        advanceUntilIdle()
+
+        assertTrue("nothing was committed while the call ran", r.installer.installed.isEmpty())
+        assertEquals("the session was given up", 1, r.installer.abandoned)
+        assertEquals(UpdateState.WaitingForCall(build(12)), r.updater.state.value)
+
+        call.value = false
+        advanceUntilIdle()
+
+        assertEquals("installed once the call ended", 1, r.installer.installed.size)
+        assertEquals(UpdateState.Updated("0.1.12+4ea73ca"), r.updater.state.value)
+    }
+
+    // T-247 item 4: a job that Cancel has replaced must not change the state afterwards.
+    @Test fun `a refusal that arrives after Cancel does not bring a failure back onto the screen`() = runTest {
+        val r = rig(source = FakeSource(build(12), apkBytes), installer = FakeInstaller(refusal = UpdateFailure.InstallRefused("no")))
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        // Cancel lands while the install is being handed over.
+        r.pending.onRemember = { r.updater.cancel() }
+
+        r.updater.install()
+        advanceUntilIdle()
+
+        assertEquals("what Cancel said stands", UpdateState.Idle, r.updater.state.value)
+    }
+
+    // T-247 item 4, round 2 (Opus): the test above goes green without the generation check, because the job is
+    // cancelled at the next suspension point before its refusal comes back. Here Cancel lands inside install()
+    // and the refusal returns with no suspension after it, so only the generation check keeps it off the screen.
+    @Test fun `a refusal that comes back after Cancel, with no suspension after it, stays off the screen`() = runTest {
+        lateinit var updater: Updater
+        val installer = object : ApkInstaller {
+            override fun canInstall() = true
+            override suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit, mayCommit: suspend () -> Boolean): UpdateFailure? {
+                updater.cancel()
+                return UpdateFailure.InstallRefused("no")
+            }
+            override fun abandonStaleSessions() {}
+        }
+        updater = Updater(
+            FakeSource(build(12), apkBytes), installer, { 10L }, { "0.1.10+0000000" }, tmp.newFolder(),
+            scope = this, pending = MemoryPending(), io = StandardTestDispatcher(testScheduler),
+        )
+        updater.check(manual = true)
+        advanceUntilIdle()
+
+        updater.install()
+        advanceUntilIdle()
+
+        assertEquals(UpdateState.Idle, updater.state.value)
+    }
+
+    // T-272: Play Protect's "App scan recommended" replaced Android's install prompt; "Don't install app" aborts the
+    // session. The banner said Android hadn't answered, which was wrong: the install was declined, not unanswered.
+    @Test fun `an install that was aborted says it was cancelled, not that Android didn't answer, and Try again is one tap`() = runTest {
+        val aborted = installFailure(android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED, "INSTALL_FAILED_ABORTED: User rejected permissions")
+        val r = rig(source = FakeSource(build(12), apkBytes), installer = FakeInstaller(refusal = aborted))
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+
+        val failed = r.updater.state.value as UpdateState.Failed
+        assertEquals("Install cancelled. Tap Try again to install it.", failed.failure.message)
+        assertFalse("not a timeout", failed.failure is UpdateFailure.TimedOut)
+        assertEquals("the build's details are kept (the download is deleted and redone), so Try again is one tap", build(12), failed.build)
+    }
+
+    // T-272: the Play Protect step is explained once, on the first install, not on every update.
+    @Test fun `the first install says Android may ask to scan the app, and later installs don't`() = runTest {
+        val installer = FakeInstaller().apply { waitsForConfirmation = true }
+        val r = rig(source = FakeSource(build(12), apkBytes), installer = installer, hint = FirstTimeOnly())
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Installing(build(12), needsConfirmation = true, playProtectHint = true), r.updater.state.value)
+
+        r.updater.cancel()
+        advanceUntilIdle()
+        r.updater.check(manual = true)
+        advanceUntilIdle()
+        r.updater.install()
+        advanceUntilIdle()
+        assertEquals(UpdateState.Installing(build(12), needsConfirmation = true, playProtectHint = false), r.updater.state.value)
+        r.updater.cancel() // the fake install waits for Android for ever; end it so the test can finish
+        advanceUntilIdle()
+    }
+
+    private class FirstTimeOnly : OneTimeHint {
+        private var shown = false
+        override fun take() = !shown.also { shown = true }
     }
 }
