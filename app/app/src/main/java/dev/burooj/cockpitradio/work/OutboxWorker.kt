@@ -18,11 +18,13 @@ import dev.burooj.cockpitradio.store.Drain
  */
 class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val outbox = RadioGraph.get(applicationContext).outbox
+        val graph = RadioGraph.get(applicationContext)
         // Anything the pass itself throws (a database error, say) must not end the chain of passes
         // and strand what is queued: ask to be run again, as for an unreachable backend (T-238 F8).
         val drained = try {
-            outbox.drainAll()
+            // Bot Chat sends too (T-268): either one still waiting asks for another pass.
+            val botChat = graph.botChatOutbox?.drainAll() ?: Drain.Done
+            graph.outbox.drainAll().takeIf { it is Drain.WillRetry } ?: botChat
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -66,6 +66,7 @@ import dev.burooj.cockpitradio.push.PushSetup
 import dev.burooj.cockpitradio.push.SetupController
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.store.scheduleIfPending
+import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
@@ -143,7 +144,15 @@ class MainActivity : ComponentActivity() {
         // From the process's own scope, not the activity's: onDestroy cancels the activity's within
         // moments, and a cancelled check would leave a queued message for the next app open (T-238 F3).
         val graph = RadioGraph.get(this)
-        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store) }
+        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store, graph.botChatSends) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // A Bot Chat send queued before Radio was last killed goes out now, without opening its Bot Chat (T-268):
+        // the worker drains it. (The Radio conversation's own runner drains its queue when its screen starts.)
+        val graph = RadioGraph.get(this)
+        graph.scope.launch { graph.botChatSends?.let { graph.scheduler.scheduleIfPending(graph.store, it) } }
     }
 
     companion object {
@@ -218,6 +227,7 @@ private fun Radio(
         if (confirming) lifecycleOwner.lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { InstallConfirmations.show(activity) }
     }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
+    var openBotChat by rememberSaveable { mutableStateOf<String?>(null) }
     // Warm the pictures once the bot list is known, so a push with Radio closed already has faces.
     val knownBots by model.bots.collectAsStateWithLifecycle()
     LaunchedEffect(knownBots) {
@@ -277,6 +287,7 @@ private fun Radio(
         pendingShare != null -> "share"
         showFeel -> "feel"
         showSetup -> "setup"
+        openBotChat != null -> "botchat:$openBotChat"
         botId == null -> "home"
         else -> "bot:$botId"
     }
@@ -348,6 +359,10 @@ private fun Radio(
             )
         }
         SetupScreen(setupState, controller)
+    } else if (shown.startsWith("botchat:")) {
+        // A bot's Bot Chat (T-268); leaving it closes its stream. Drawn from the key, so it still shows while it fades.
+        BackHandler { openBotChat = null }
+        BotChatRoute(model, shown.removePrefix("botchat:"), onBack = { openBotChat = null })
     } else if (shown == "home") {
         val pushSettings = remember { PushSettings(context) }
         BotListScreen(
@@ -359,6 +374,7 @@ private fun Radio(
             showSetupHint = !pushSettings.setupDone,
             onSetup = { showSetup = true },
             onFeel = { showFeel = true },
+            onOpenBotChat = { openBotChat = it },
         )
     } else if (shown.startsWith("bot:")) {
         val shownBot = shown.removePrefix("bot:")

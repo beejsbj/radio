@@ -2,6 +2,7 @@
 //   apps/mobile/src/features/threads/ThreadFeed.tsx (Burooj's message, lines 2623-2905; the bot's reply,
 //     2914-2986; the entrance, 437)
 //   apps/mobile/src/features/threads/thread-work-log.tsx and work-log-layout.tsx (the tool row's sizes)
+//   apps/mobile/src/features/threads/floating-working-control.tsx (jump to latest: 44 dp, slides in over 240 ms)
 // MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
@@ -71,6 +72,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +100,31 @@ import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.store.Conversation
 import dev.burooj.cockpitradio.store.SyncStatus
 import dev.burooj.cockpitradio.ui.markdown.Markdown
+import dev.burooj.cockpitradio.ui.feed.ACTIVITY_HOLD_MS
+import dev.burooj.cockpitradio.ui.feed.ActivityRow
+import dev.burooj.cockpitradio.ui.feed.ApprovalCard
+import dev.burooj.cockpitradio.ui.feed.FeedRow
+import dev.burooj.cockpitradio.ui.feed.MessageRow
+import dev.burooj.cockpitradio.ui.feed.QuestionCard
+import dev.burooj.cockpitradio.ui.feed.WorkLog
+import dev.burooj.cockpitradio.ui.feed.WorkLogRow
+import dev.burooj.cockpitradio.ui.feed.activityOf
+import dev.burooj.cockpitradio.ui.feed.feedRows
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 
@@ -247,6 +275,7 @@ fun ConversationContent(
                     onLoadOlder = onLoadOlder,
                     loaded = loaded,
                     modifier = Modifier.weight(1f),
+                    working = stream.working,
                 )
                 }
             }
@@ -282,9 +311,44 @@ private fun Messages(
     onLoadOlder: () -> Unit,
     loaded: Boolean,
     modifier: Modifier,
+    working: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
+    // T-269 wave 2: a turn's tools fold into one work-log row, so the list draws rows, not messages.
+    val rows = remember(messages) { feedRows(messages) }
+    // The living activity row: kept ACTIVITY_HOLD_MS after the work ends, fading, so a quick gap between
+    // tools doesn't make it blink and the list doesn't jump.
+    val live = remember(messages, working, bot.name) { activityOf(messages, working, bot.name) }
+    var activity by remember { mutableStateOf(live) }
+    LaunchedEffect(live) {
+        if (live != null) activity = live
+        else if (activity != null) {
+            delay(ACTIVITY_HOLD_MS)
+            activity = null
+        }
+    }
+    // Burooj's own message is pinned just under the top bar while the reply grows into the room below it
+    // (gap slice 4; OpenBot's idea, from the clean-room description). The room is a spacer at the list's end.
+    var pinned by remember { mutableStateOf<String?>(null) }
+    val lastKey by rememberUpdatedState(if (activity != null) ACTIVITY else rows.lastOrNull()?.key)
+    // The room is copied into its own state only when it changes: the list's item builder reads it, and a value
+    // derived straight from the list's layout would rebuild the items, and so measure again, on every frame.
+    var room by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val key = pinned ?: return@snapshotFlow 0
+            val info = listState.layoutInfo
+            val shown = info.visibleItemsInfo
+            val mine = shown.firstOrNull { it.key == key } ?: return@snapshotFlow 0
+            // Only once the end is in view: until then what is below may be taller than the screen.
+            if (shown.none { it.key == lastKey }) return@snapshotFlow 0
+            val end = shown.filter { it.key != PIN_ROOM }.maxOf { it.offset + it.size }
+            val height = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
+            (height - (end - mine.offset)).coerceAtLeast(0)
+        }.collect { room = it }
+    }
+    val items = rows.size + (if (activity != null) 1 else 0) + (if (room > 0) 1 else 0)
     // Follow the end as messages arrive and as a streaming reply grows, but only while Burooj is at
     // the end: once they scroll back to read, the list stays where they put it until they return or
     // send something.
@@ -298,6 +362,14 @@ private fun Messages(
             if (!scrolling) following = !listState.canScrollForward
         }
     }
+    // The keyboard (or anything else) shrinking the list lifts it only when Burooj is at the end; scrolled
+    // up, what he is reading stays where it is.
+    val lastItem by rememberUpdatedState(items - 1)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.viewportSize.height }.drop(1).collect {
+            if (following && lastItem >= 0) listState.scrollToEnd(lastItem)
+        }
+    }
     // Burooj's own new message brings the list back to the end, even from far up (T-222 review):
     // they are looking at what they just sent, and the reply comes in under it.
     var lastId by remember { mutableStateOf(last?.id) }
@@ -306,12 +378,15 @@ private fun Messages(
     // That is safe for scroll-back because the effect only moves the list while it is following the end, and
     // the list keeps the message being read in place as older ones are added above it (items are keyed by id).
     var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(last?.id, last?.text?.length, messages.size) {
+    LaunchedEffect(last?.id, last?.text?.length, messages.size, items, room) {
         if (last?.id != lastId) {
             lastId = last?.id
-            if (last?.author == Author.Burooj) following = true
+            if (last?.author == Author.Burooj) {
+                following = true
+                pinned = last.id
+            }
         }
-        if (following && messages.isNotEmpty()) listState.scrollToEnd(messages.lastIndex)
+        if (following && items > 0) listState.scrollToEnd(items - 1)
         if (messages.isNotEmpty()) placed = true
     }
     // Reaching the top asks for the next older page, once the list has been placed (a list that has only
@@ -325,24 +400,41 @@ private fun Messages(
     // Only rows that arrive while the screen is open fade in, as T3 Code's fresh rows do (T-269): not what
     // the phone already held when it opened, and not older pages loaded above.
     val arrivals = rememberArrivals(messages, loaded)
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
     Box(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("messages"),
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            itemsIndexed(messages, key = { _, it -> it.id }, contentType = { _, it -> it.kind }) { index, message ->
+            itemsIndexed(rows, key = { _, it -> it.key }, contentType = { _, it -> if (it is MessageRow) it.message.kind else "work" }) { index, row ->
+                val firstId = when (row) {
+                    is MessageRow -> row.message.id
+                    is WorkLog -> row.steps.first().id
+                }
                 Box(
                     Modifier
                         .animateItem(
-                            fadeInSpec = if (message.id in arrivals) tween(ENTRANCE_MS) else null,
+                            fadeInSpec = if (firstId in arrivals) tween(ENTRANCE_MS) else null,
                             placementSpec = null,
                             fadeOutSpec = null,
                         )
-                        .padding(bottom = gapAfter(message, messages.getOrNull(index + 1))),
+                        .padding(bottom = gapAfter(row, rows.getOrNull(index + 1))),
                 ) {
-                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
+                    when (row) {
+                        is MessageRow -> Item(bot, row.message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
+                        is WorkLog -> WorkLogRow(row)
+                    }
                 }
+            }
+            activity?.let { shown ->
+                item(key = ACTIVITY, contentType = ACTIVITY) {
+                    ActivityRow(bot, shown, leaving = live == null, modifier = Modifier.animateItem(placementSpec = null))
+                }
+            }
+            if (room > 0) item(key = PIN_ROOM, contentType = PIN_ROOM) {
+                Spacer(Modifier.height(with(LocalDensity.current) { room.toDp() }))
             }
         }
         if (loadingOlder) {
@@ -356,7 +448,58 @@ private fun Messages(
                 Text("Loading earlier messages…", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
+        // Jump to latest (gap slice 4, T3 Code's floating control): a 44 dp button that slides in while
+        // Burooj is away from the end, and takes him back with a selection tick.
+        val away by remember { derivedStateOf { !following && listState.canScrollForward } }
+        AnimatedVisibility(
+            visible = away,
+            enter = slideInVertically(tween(JUMP_MS)) { it } + fadeIn(tween(JUMP_MS)),
+            exit = slideOutVertically(tween(JUMP_MS)) { it } + fadeOut(tween(JUMP_MS)),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        ) {
+            // A 48 dp target around the 44 dp button (review of #64).
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        following = true
+                        scope.launch { if (items > 0) listState.animateToEnd(items - 1) }
+                    }
+                    .semantics { contentDescription = "Jump to latest" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shadowElevation = 3.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_arrow_downward), contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
     }
+}
+
+/** The list's own items after the feed rows. */
+private const val ACTIVITY = "activity"
+private const val PIN_ROOM = "pin-room"
+
+/** T3 Code's jump-to-latest slides in over 240 ms. */
+private const val JUMP_MS = 240
+
+/** Like [scrollToEnd], animated: the jump button's way back. */
+private suspend fun LazyListState.animateToEnd(lastIndex: Int) {
+    // From far up, a short hop first, so the animation isn't a long blur of history.
+    if (lastIndex - firstVisibleItemIndex > 12) scrollToItem(lastIndex - 6)
+    animateScrollToItem(lastIndex)
+    scrollToEnd(lastIndex)
 }
 
 /** T3 Code's entrance: a new row fades in over 220 ms. */
@@ -412,6 +555,19 @@ private fun gapAfter(message: ChatMessage, next: ChatMessage?): Dp {
     }
 }
 
+/** The space under a feed row: a work log sits close to what follows it; a message keeps its turn rhythm. */
+private fun gapAfter(row: FeedRow, next: FeedRow?): Dp = when (row) {
+    is WorkLog -> 4.dp
+    is MessageRow -> gapAfter(
+        row.message,
+        when (next) {
+            is MessageRow -> next.message
+            is WorkLog -> ChatMessage(next.key, Author.Bot, "", kind = MessageKind.Tool)
+            null -> null
+        },
+    )
+}
+
 /** To the very end of the last item, which may be taller than the screen (a long reply streaming in). */
 private suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
     scrollToItem(lastIndex)
@@ -433,7 +589,8 @@ private fun Item(
 ) {
     when {
         message.author == Author.Notice -> ConversationNotice(message)
-        message.kind == MessageKind.Tool -> ToolLine(bot, message)
+        // Tools reach the list folded into work-log rows; one on its own is drawn the same way.
+        message.kind == MessageKind.Tool -> WorkLogRow(feedRows(listOf(message)).single() as WorkLog)
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
         message.kind == MessageKind.VoiceTurn -> HoldForActions(message) { VoiceTurnBubble(message) }
@@ -501,233 +658,27 @@ private fun BotReply(message: ChatMessage) {
 }
 
 /**
- * The "working" line: what the bot is doing with a tool, at T3 Code's quiet work-row size (at least 28 dp
- * tall, a 14 dp mark in a 21 dp slot, text 14/19), with the expressive loading shape while it runs.
- * shortcut: one row per tool; slice 2 folds a turn's tools into one "Worked for" row.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ToolLine(bot: Bot, message: ChatMessage) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier.heightIn(min = 28.dp).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(21.dp), contentAlignment = Alignment.CenterStart) {
-            if (message.streaming) {
-                LoadingIndicator(Modifier.size(14.dp), color = scheme.tertiary)
-            } else {
-                Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(6.dp).background(scheme.outline, CircleShape))
-                }
-            }
-        }
-        Text(
-            androidx.compose.ui.text.buildAnnotatedString {
-                if (message.streaming) {
-                    pushStyle(androidx.compose.ui.text.SpanStyle(color = scheme.onSurface, fontWeight = FontWeight.Medium))
-                    append("Working… ")
-                    pop()
-                }
-                append("${bot.name} ")
-                append(message.text)
-            },
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
-            color = scheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun CardHeader(kind: String, bot: Bot, hint: String?, accent: Color) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "$kind · ${bot.name}".uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = accent,
-            modifier = Modifier.weight(1f),
-        )
-        if (hint != null) {
-            Text(hint.uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, color = accent)
-        }
-    }
-}
-
-/** An approval the bot's run is waiting on. A tap answers it through the outbox. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
-@Composable
-private fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> Unit) {
-    val card = message.card ?: Card(emptyList())
-    val scheme = MaterialTheme.colorScheme
-    val open = card.state == CardState.Open
-    // "Always" changes what Hermes Agent asks from then on, so it takes a second, deliberate tap.
-    var confirmingAlways by rememberSaveable(message.id) { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = scheme.surfaceContainerLowest,
-        border = BorderStroke(2.dp, if (open) scheme.primary else scheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(18.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CardHeader("Approval", bot, hint = null, accent = if (open) scheme.primary else scheme.onSurfaceVariant)
-            Markdown(message.text)
-            when {
-                open && confirmingAlways -> AlwaysAllowConfirmation(
-                    onConfirm = {
-                        confirmingAlways = false
-                        onAnswer(message.id, ALWAYS)
-                    },
-                    onCancel = { confirmingAlways = false },
-                )
-                open -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    card.choices.forEach { choice ->
-                        ApprovalButton(choice) {
-                            if (choice.choice == ALWAYS) confirmingAlways = true else onAnswer(message.id, choice.choice)
-                        }
-                    }
-                }
-                else -> CardOutcome(card, labelOf = { answer -> card.choices.firstOrNull { it.choice == answer }?.label ?: answer })
-            }
-        }
-    }
-}
-
-/** The approval choice that stops Hermes Agent asking about commands like this one. */
-private const val ALWAYS = "always"
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun AlwaysAllowConfirmation(onConfirm: () -> Unit, onCancel: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Always allow? Hermes Agent will stop asking before commands like this one, from now on.",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onConfirm, shapes = ButtonDefaults.shapes()) { Text("Yes, always allow") }
-            OutlinedButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ApprovalButton(choice: CardChoice, onClick: () -> Unit) {
-    when (choice.style) {
-        "primary" -> Button(onClick = onClick, shapes = ButtonDefaults.shapes()) { Text(choice.label) }
-        "danger" -> OutlinedButton(
-            onClick = onClick,
-            shapes = ButtonDefaults.shapes(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        ) { Text(choice.label) }
-        else -> FilledTonalButton(onClick = onClick, shapes = ButtonDefaults.shapes()) { Text(choice.label) }
-    }
-}
-
-/** What happened to a card once it stopped taking taps. */
-@Composable
-private fun CardOutcome(card: Card, labelOf: (String) -> String) {
-    val scheme = MaterialTheme.colorScheme
-    val (text, color) = when (card.state) {
-        CardState.Sending -> "Sending “${labelOf(card.answer.orEmpty())}”…" to scheme.primary
-        CardState.Answered -> (card.answer?.let { "Answered: ${labelOf(it)}" } ?: "Answered elsewhere") to LocalRadioColors.current.gateOpen
-        CardState.Closed -> (if (card.answer != null) "Too late: it had already closed" else "Closed without an answer") to scheme.onSurfaceVariant
-        CardState.Refused -> ("Radio isn't allowed to answer this one, so “${labelOf(card.answer.orEmpty())}” wasn't sent. " +
-            "Hermes Agent is still waiting: answer it where it was asked.") to scheme.error
-        CardState.Open -> "" to scheme.onSurface
-    }
-    Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = color)
-}
-
-/**
- * A question from the bot: its choices start unanswered (PICK.md #7); the chosen one stays marked. A
- * multi-select question takes several: taps choose, and Send answers with them all.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
-@Composable
-private fun QuestionCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> Unit, onAnswerChoices: (String, List<String>) -> Unit) {
-    val card = message.card ?: Card(emptyList())
-    val scheme = MaterialTheme.colorScheme
-    val open = card.state == CardState.Open
-    val multi = card.multiSelect && card.choices.isNotEmpty()
-    var chosen by rememberSaveable(message.id) { mutableStateOf(emptyList<String>()) }
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = scheme.surfaceContainer,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(18.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val hint = when {
-                !open -> null
-                card.choices.isEmpty() -> "Reply below"
-                multi -> "Choose any, then send"
-                else -> "Tap to answer"
-            }
-            CardHeader("Question", bot, hint = hint, accent = scheme.onSurfaceVariant)
-            Markdown(message.text)
-            if (card.choices.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    card.choices.forEach { choice ->
-                        OutlinedToggleButton(
-                            checked = when {
-                                !multi -> card.answer == choice.choice
-                                open -> choice.choice in chosen
-                                else -> choice.choice in card.answers
-                            },
-                            onCheckedChange = {
-                                if (!multi) onAnswer(message.id, choice.choice)
-                                else chosen = if (choice.choice in chosen) chosen - choice.choice else chosen + choice.choice
-                            },
-                            enabled = open,
-                        ) { Text(choice.label) }
-                    }
-                }
-            }
-            if (multi && open) {
-                Button(
-                    // In the order the question offered them, whatever order they were tapped in.
-                    onClick = { onAnswerChoices(message.id, card.choices.map { it.choice }.filter { it in chosen }) },
-                    enabled = chosen.isNotEmpty(),
-                    shapes = ButtonDefaults.shapes(),
-                ) { Text("Send answers") }
-            }
-            if (!open) CardOutcome(card, labelOf = { it })
-        }
-    }
-}
-
-/**
- * One of Burooj's turns in a call, as its transcript (T-211's voice turns). Expressive Pulse's voice
- * bubble; no audio is kept, so its round badge marks speech rather than offering playback.
+ * One of Burooj's turns in a call, as its transcript (T-211's voice turns). Since T-269 wave 2 it wears the
+ * same quiet bubble as his typed message, marked "Said in a call" with a small mic; no audio is kept.
  * shortcut: no play control, because no audio is kept; add one if a call ever keeps its audio.
  */
 @Composable
 private fun VoiceTurnBubble(message: ChatMessage) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.widthIn(max = 320.dp).padding(start = 48.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = if (MY_BUBBLE_ON_ACCENT) scheme.primary else scheme.surfaceContainerHigh,
+            contentColor = if (MY_BUBBLE_ON_ACCENT) scheme.onPrimary else scheme.onSurface,
+            modifier = Modifier.maxWidthFraction(0.85f),
         ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp))
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                    Text("Said in a call", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold, color = scheme.onSurfaceVariant)
                 }
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text("Said in a call", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary)
-                    Text("“${message.text}”", style = MaterialTheme.typography.bodyLarge)
-                }
+                Text("“${message.text}”", style = MaterialTheme.typography.bodyLarge)
             }
         }
     }

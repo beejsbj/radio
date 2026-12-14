@@ -100,8 +100,14 @@ data class ChatMessage(
     /** What Burooj attached to this message (T-223). */
     val attachments: List<MessageAttachment> = emptyList(),
     /**
+     * When it happened, ISO-8601, as the store keeps it (T-269): the backend's time, or the phone's until the
+     * backend confirms a send. Empty when nobody said.
+     */
+    val at: String = "",
+    /**
      * The turn this row belongs to: for Burooj's message, the turn the bot ran for it; for a turn's notice, that
-     * turn. It lets a failed turn's Retry ask again the question that turn was for (T-269).
+     * turn. It lets a failed turn's Retry ask again the question that turn was for, and the work log fold a
+     * turn's tools (T-269).
      */
     val turn: String? = null,
 )

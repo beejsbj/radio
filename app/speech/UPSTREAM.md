@@ -25,9 +25,22 @@ Not changed: a Supertonic file already on the phone is not hashed again. Only fi
 
 The own-voice gate uses upstream's `SpeakerEmbedder` (ReDimNet2-B6, MIT, 51.2 MB), which upstream already pins to commit `e911e3f063899805f3d94ee5d1db53fff8e9f3e8` but does not hash. Here its two files carry `REDIMNET_SHA256`: the graph's Hugging Face LFS hash, and the licence file's hash computed from the file at that commit. A mismatch deletes the file and fails the download, as for Supertonic. `src/test/kotlin/audio/soniqo/speech/SpeakerEmbeddingDownloadTest.kt` covers it. The changed spot is marked "Cockpit Radio change".
 
+### 4. The event log line carries no message text (T-282)
+
+`src/main/cpp/jni_bridge.cpp`, `dispatch_event`: upstream logs each pipeline event at INFO with `text='%.60s'`, which put the first 60 characters of every transcript and reply in logcat. Here the line logs `text_len=%zu` (`event.text.size()`) in place of the text. The file has a modification notice at the top. `src/test/kotlin/audio/soniqo/speech/NativeLogTest.kt` covers it. This copy's C++ is not compiled by this build (see "How it builds"), so the change reaches a phone only when the native libraries are built from source. Upstream's prebuilt `libspeech_android.so` in the 0.0.29 AAR still has the old format string. Carry this change forward on every update.
+
 ## How it builds
 
 The Kotlin layer compiles from this copy. The native libraries (`libspeech_android.so`, `libonnxruntime.so`, `libLiteRt.so`, `libc++_shared.so`, arm64-v8a only) come from soniqo's published `audio.soniqo:speech:0.0.29` AAR, the build of the same tag. The `extractSoniqoNative` task checks the AAR's SHA-256 before unpacking it. `src/main/cpp` is kept for reference and is not compiled.
+
+### The prebuilt binary is modified (T-284)
+
+`libspeech_android.so` in the packaged app is **not** byte-identical to the AAR's. soniqo's 0.0.29 binary logs the first 60 characters of every transcript and reply to logcat (the format string `text='%.60s'` in the JNI bridge's event line), and this module's own fix to `jni_bridge.cpp` (T-282) never reaches the phone because the bridge is not compiled here. So `extractSoniqoNative` rewrites those 12 bytes in the library after unpacking it: `text='%.60s'` becomes `text='%.0s' ` (the same length, so nothing in the ELF file moves; `%.0s` consumes the argument and prints nothing). The change is 4 bytes in one place in each library.
+
+- The build fails unless the original string occurs **exactly once** in each `libspeech_android.so` it unpacks (`buildSrc/.../NativeLogPatch.kt`, tested by `src/test/kotlin/audio/soniqo/speech/NativeLogPatchTest.kt`), so an AAR upgrade that moves the string, doubles it or fixes it stops the build and someone looks again.
+- `:app:verify<Variant>SpeechLogPatched` reads each built APK back, scans every `lib/<abi>/libspeech_android.so`, and fails unless the original is absent and the patched string is present once. It runs after `package<Variant>`, so `assembleDebug` runs it.
+- This is the Apache-2.0 section 4(b) statement that the binary was changed. `NOTICE` says it too. Proof: `docs/proof/T-284/`.
+- `shortcut:` the patch stands in for building the native code from source. Upgrade path: build `speech-core` and the bridge from source (above), where `jni_bridge.cpp` already logs `text_len`, then delete the patch step in `build.gradle.kts`, `NativeLogPatch.kt`, its test, and the APK check in `app/app/build.gradle.kts`.
 
 To build the native code from source instead: add `speech-core` at the commit above, run soniqo's `setup.sh` (ONNX Runtime 1.27.0, LiteRT 2.4.1), install NDK `29.0.14206865` and CMake `4.1.2`, and restore upstream's `externalNativeBuild` block. That needs more memory than bjslab's 2 GiB job slot; use Daytona.
 
@@ -37,4 +50,4 @@ Downloaded on the phone at the first call by `ModelManager.ensureModels` into th
 
 ## Updating
 
-Copy the new tag's `sdk/src/main` over `src/main`, bump `soniqoSpeech` in `gradle/libs.versions.toml`, and update the SHA-256 in `build.gradle.kts`, this file and `NOTICE`.
+Copy the new tag's `sdk/src/main` over `src/main`, bump `soniqoSpeech` in `gradle/libs.versions.toml`, and update the SHA-256 in `build.gradle.kts`, this file and `NOTICE`. The build then runs the binary patch above: if it fails because `text='%.60s'` is missing or appears twice, read the new binary's event log line (`strings -a libspeech_android.so | grep "event type"`) before changing the patch. If the new release no longer prints transcript text, delete the patch instead.

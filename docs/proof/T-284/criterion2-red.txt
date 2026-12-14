@@ -1,0 +1,27 @@
+# T-284 criterion 2, RED: NativeLogPatchTest against a stub NativeLogPatch that patches nothing and checks nothing
+# command: radio-mac-gradle <worktree> :speech:testDebugUnitTest --tests '*NativeLogPatchTest*'
+> Task :speech:testDebugUnitTest
+NativeLogPatchTest > every_other_byte_is_untouched FAILED
+    java.lang.AssertionError at NativeLogPatchTest.kt:46
+NativeLogPatchTest > the_original_and_patched_strings_have_the_same_length FAILED
+    org.junit.internal.ArrayComparisonFailure at NativeLogPatchTest.kt:27
+        Caused by: java.lang.AssertionError at NativeLogPatchTest.kt:27
+NativeLogPatchTest > requirePatched_accepts_a_patched_library_only FAILED
+    java.lang.AssertionError at NativeLogPatchTest.kt:87
+NativeLogPatchTest > two_occurrences_fail_the_build FAILED
+    java.lang.AssertionError at NativeLogPatchTest.kt:87
+NativeLogPatchTest > an_already_patched_library_fails_patch_because_the_original_is_gone FAILED
+    java.lang.AssertionError at NativeLogPatchTest.kt:87
+NativeLogPatchTest > zero_occurrences_fail_the_build_and_name_the_file FAILED
+    java.lang.AssertionError at NativeLogPatchTest.kt:87
+NativeLogPatchTest > one_occurrence_is_rewritten_in_place_with_the_length_kept FAILED
+    java.lang.AssertionError at NativeLogPatchTest.kt:36
+8 tests completed, 7 failed
+> Task :speech:testDebugUnitTest FAILED
+FAILURE: Build failed with an exception.
+* What went wrong:
+Execution failed for task ':speech:testDebugUnitTest'.
+> There were failing tests. See the report at: file://<worktree>/app/speech/build/reports/tests/testDebugUnitTest/index.html
+* Try:
+BUILD FAILED in 46s
+19 actionable tasks: 19 executed

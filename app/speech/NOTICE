@@ -18,6 +18,12 @@ Apache-2.0). Those libraries bundle:
   - the LLVM libc++ runtime (Apache-2.0 with LLVM exception)
 See speech-core's THIRD-PARTY-NOTICES.md for the full list.
 
+Modification (Apache License 2.0, section 4(b)): Cockpit Radio changes the packaged libspeech_android.so.
+At build time it rewrites the 12 bytes of the format string text='%.60s' to text='%.0s' (followed by a
+space), four bytes in one place and the same file length, so that the library no longer writes the first 60
+characters of a transcript or reply to the device log. No other byte of any bundled native library is
+changed. See app/speech/UPSTREAM.md, "The prebuilt binary is modified".
+
 Models are not part of this repository. The app downloads them from Hugging Face on first use:
   - Silero VAD v5 (soniqo/Silero-VAD-v5-ONNX): MIT, Copyright (c) Silero Team
   - Parakeet realtime EOU 120M (soniqo/Parakeet-EOU-120M-ONNX-INT8, from

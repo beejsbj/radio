@@ -1,0 +1,93 @@
+diff --git a/app/app/src/main/java/dev/burooj/cockpitradio/ui/ConversationScreen.kt b/app/app/src/main/java/dev/burooj/cockpitradio/ui/ConversationScreen.kt
+index 6fa1f28..d0c91f5 100644
+--- a/app/app/src/main/java/dev/burooj/cockpitradio/ui/ConversationScreen.kt
++++ b/app/app/src/main/java/dev/burooj/cockpitradio/ui/ConversationScreen.kt
+@@ -342,7 +342,6 @@ private fun Messages(
+     LaunchedEffect(live) {
+         if (live != null) activity = live
+         else if (activity != null) {
+-            delay(ACTIVITY_HOLD_MS)
+             activity = null
+         }
+     }
+@@ -401,7 +400,6 @@ private fun Messages(
+             lastId = last?.id
+             if (last?.author == Author.Burooj) {
+                 following = true
+-                pinned = last.id
+             }
+         }
+         if (following && items > 0) listState.scrollToEnd(items - 1)
+@@ -470,7 +468,7 @@ private fun Messages(
+         // Burooj is away from the end, and takes him back with a selection tick.
+         val away by remember { derivedStateOf { !following && listState.canScrollForward } }
+         AnimatedVisibility(
+-            visible = away,
++            visible = false,
+             enter = slideInVertically(tween(JUMP_MS)) { it } + fadeIn(tween(JUMP_MS)),
+             exit = slideOutVertically(tween(JUMP_MS)) { it } + fadeOut(tween(JUMP_MS)),
+             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+diff --git a/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/CardText.kt b/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/CardText.kt
+index e8a7391..4705fd3 100644
+--- a/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/CardText.kt
++++ b/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/CardText.kt
+@@ -22,6 +22,7 @@ object CardText {
+      * Anything it can't read for certain stays as written.
+      */
+     fun cleanCommand(command: String): String {
++        if (true) return command
+         var text = command.trim()
+         WRAPPER.matchEntire(text)?.let { match ->
+             val inner = match.groupValues[1].trim()
+@@ -41,6 +42,7 @@ object CardText {
+      * OK"), which the card's title says, and the fenced block that only repeats [command].
+      */
+     fun approvalBody(text: String, command: String?): String {
++        if (true) return text
+         var body = text.trim()
+         val firstBreak = body.indexOf("\n\n")
+         val first = if (firstBreak < 0) body else body.substring(0, firstBreak)
+@@ -53,7 +55,7 @@ object CardText {
+     }
+ 
+     /** The one line a settled approval shrinks to, from the choice Burooj made. Null while it still needs him. */
+-    fun approvalReceipt(card: Card, labelOf: (String) -> String): String? = when (card.state) {
++    fun approvalReceipt(card: Card, labelOf: (String) -> String): String? = if (true) null else when (card.state) {
+         CardState.Answered -> when (val answer = card.answer) {
+             null -> "Answered elsewhere"
+             "once" -> "Allowed once"
+@@ -67,7 +69,7 @@ object CardText {
+     }
+ 
+     /** The one line a settled question shrinks to. Null while it still needs Burooj. */
+-    fun questionReceipt(card: Card): String? = when (card.state) {
++    fun questionReceipt(card: Card): String? = if (true) null else when (card.state) {
+         CardState.Answered -> {
+             val answer = card.answers.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: card.answer
+             if (answer.isNullOrBlank()) "Answered elsewhere" else "Answered “${clip(answer)}”"
+diff --git a/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Feed.kt b/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Feed.kt
+index 9f4f53e..bb3aa29 100644
+--- a/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Feed.kt
++++ b/app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Feed.kt
+@@ -52,7 +52,7 @@ fun feedRows(messages: List<ChatMessage>): List<FeedRow> {
+     var i = 0
+     while (i < messages.size) {
+         val first = messages[i]
+-        if (first.kind != MessageKind.Tool) {
++        if (true) {
+             rows += MessageRow(first)
+             i++
+             continue
+diff --git a/app/app/src/main/java/dev/burooj/cockpitradio/ui/markdown/StreamingMarkdown.kt b/app/app/src/main/java/dev/burooj/cockpitradio/ui/markdown/StreamingMarkdown.kt
+index 41a8157..853b3da 100644
+--- a/app/app/src/main/java/dev/burooj/cockpitradio/ui/markdown/StreamingMarkdown.kt
++++ b/app/app/src/main/java/dev/burooj/cockpitradio/ui/markdown/StreamingMarkdown.kt
+@@ -18,7 +18,7 @@ package dev.burooj.cockpitradio.ui.markdown
+ object StreamingMarkdown {
+     /** What [text], still streaming, should be parsed as. */
+     fun steady(text: String): String {
+-        if (text.isBlank()) return text
++        return text
+         val tailStart = tailStart(text) ?: return text
+         val tail = text.substring(tailStart)
+         if (tail.isEmpty()) return text
