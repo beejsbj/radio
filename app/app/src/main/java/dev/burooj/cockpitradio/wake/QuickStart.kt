@@ -74,6 +74,9 @@ object QuickStart {
         if (allowed) context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context, "Ready"))
     }
 
+    /** STUB (red run). */
+    fun blockedReason(context: Context): String? = null
+
     fun remove(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
 }
 

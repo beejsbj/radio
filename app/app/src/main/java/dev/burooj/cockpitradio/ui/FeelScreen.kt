@@ -63,6 +63,7 @@ fun FeelScreen(
     /** Whether Radio is Android's default assistant; null leaves the assistant block off (T-220). */
     assistantHeld: Boolean? = null,
     onChooseAssistant: () -> Unit = {},
+    wakeBlocked: String? = null,
     /** The "Your voice" section (T-216), drawn first; tests leave it out. */
     voice: (@Composable () -> Unit)? = null,
     /** The "Cues" switch (T-219), drawn after the voice section; tests leave it out. */

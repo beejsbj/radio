@@ -87,4 +87,27 @@ class FeelWakeTest {
         compose.onNodeWithText("Change in Android settings").performScrollTo().assertExists()
         assertTrue(compose.onNodeWithText("Make Radio the default assistant").let { runCatching { it.assertExists() }.isFailure })
     }
+
+    // PR #8, round 3 (Haiku): the default also listens while the phone is locked. The page says so, for the default
+    // and not only for Always on, and that approvals still need the phone.
+    @Test
+    fun `the wake help says that with a headset or the car Radio listens while the phone is locked, and who can start a call`() {
+        compose.setContent {
+            FeelScreen(settings = FeelSettings(), onChange = {}, onBack = {})
+        }
+
+        compose.onNodeWithText(
+            "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". Approvals still need the phone.",
+            substring = true,
+        ).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `when wake listening is held back the page says why, under the switch`() {
+        compose.setContent {
+            FeelScreen(settings = FeelSettings(), onChange = {}, onBack = {}, wakeBlocked = "The Quick start notification is blocked in Android settings.")
+        }
+
+        compose.onNodeWithText("The Quick start notification is blocked in Android settings.", substring = true).performScrollTo().assertExists()
+    }
 }

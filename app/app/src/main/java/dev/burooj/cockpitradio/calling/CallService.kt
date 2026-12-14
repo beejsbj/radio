@@ -293,7 +293,7 @@ class CallService : Service() {
             held = phoneCall
             Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
             repost()
-            if (!phoneCall) afterPhoneCall()
+            if (phoneCall) Calls.current.value?.holdBegan() else afterPhoneCall()
         }
         audio = callAudio
         try {

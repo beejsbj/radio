@@ -34,6 +34,8 @@ data class ListeningInputs(
     val micAllowed: Boolean = false,
     /** A call is running: it owns the microphone, and the call's own spotter hears its commands. */
     val callRunning: Boolean = false,
+    /** Wake listening's notification can be seen (the "Quick start" channel and the app's notifications are allowed). */
+    val notificationShown: Boolean = true,
 )
 
 object ListeningPolicy {

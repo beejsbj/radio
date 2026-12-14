@@ -29,6 +29,34 @@ class WakeListeningTest {
     }
 
     @Test
+    fun `nothing listens while its notification cannot be shown, whatever the setting`() {
+        for (setting in WakeListening.entries) for (headset in everythingElse) {
+            val inputs = ListeningInputs(setting, headsetOrCar = headset, micAllowed = true, notificationShown = false)
+            assertFalse("setting=$setting headset=$headset", ListeningPolicy.shouldListen(inputs))
+        }
+    }
+
+    @Test
+    fun `a listener closes its capture when the notification is blocked, and opens it again when it is back`() {
+        var opened = 0
+        var closed = 0
+        val listener = WakeListener(openCapture = { opened++; WakeCapture { closed++ } }, onWake = { true })
+        val ready = ListeningInputs(WakeListening.Always, micAllowed = true)
+
+        listener.update(ready.copy(notificationShown = false))
+        assertEquals("never opened while blocked", 0, opened)
+
+        listener.update(ready)
+        assertTrue(listener.listening)
+        listener.update(ready.copy(notificationShown = false))
+        assertFalse(listener.listening)
+        assertEquals(1, closed)
+
+        listener.update(ready)
+        assertEquals(2, opened)
+    }
+
+    @Test
     fun `with a headset connected the default setting listens`() {
         assertTrue(ListeningPolicy.shouldListen(ListeningInputs(headsetOrCar = true, micAllowed = true)))
     }
