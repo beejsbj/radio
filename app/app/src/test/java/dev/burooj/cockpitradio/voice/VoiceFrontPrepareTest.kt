@@ -30,6 +30,7 @@ class VoiceFrontPrepareTest {
     private var network = ModelNetwork.Unmetered
     private var ensured = 0
     private var failWith: Exception? = null
+    private var buildWith: () -> Nothing = { error("not reached in these tests") }
 
     private val store = SpeechModelStore(scope, object : ModelPlatform {
         override fun bytesToFetch(context: Context, engine: VoiceEngine) = 330_000_000L
@@ -57,7 +58,7 @@ class VoiceFrontPrepareTest {
             override fun onProblem(message: String) { heard += "problem:$message" }
             override fun onModelsFailed(message: String) { heard += "failed:$message" }
         },
-        buildPipeline = { error("not reached in these tests") },
+        buildPipeline = { buildWith() },
         models = store,
     )
 
@@ -67,6 +68,36 @@ class VoiceFrontPrepareTest {
         failWith = java.io.IOException("the connection dropped")
         voice.prepare()
         assertEquals(listOf("failed:Speech models failed to load: the connection dropped"), heard.toList())
+    }
+
+    // T-259 (Opus, PR #30): an Error from the native side (a library that isn't there) is a failure to
+    // report, not a crash; only running out of memory is left to take the process down.
+    @Test fun `a native library that is missing is reported as the models failing, not a crash`() = runBlocking<Unit> {
+        buildWith = { throw UnsatisfiedLinkError("libspeech_android.so not found") }
+        voice.prepare()
+        assertEquals(listOf("failed:Speech models failed to load: libspeech_android.so not found"), heard.toList())
+    }
+
+    @Test fun `running out of memory is not swallowed into a report`() = runBlocking<Unit> {
+        buildWith = { throw OutOfMemoryError("heap") }
+        val thrown = try { voice.prepare(); null } catch (e: OutOfMemoryError) { e }
+        assertEquals("heap", thrown?.message)
+        assertTrue("nothing was reported as a failed load", heard.none { it.startsWith("failed:") })
+    }
+
+    // PR #34 round 2 (Opus): every VirtualMachineError is the process's trouble, not a failed load.
+    @Test fun `a stack overflow is not swallowed into a report`() = runBlocking<Unit> {
+        buildWith = { throw StackOverflowError("deep") }
+        val thrown = try { voice.prepare(); null } catch (e: StackOverflowError) { e }
+        assertEquals("deep", thrown?.message)
+        assertTrue("nothing was reported as a failed load", heard.none { it.startsWith("failed:") })
+    }
+
+    @Test fun `an internal error of the machine is not swallowed into a report`() = runBlocking<Unit> {
+        buildWith = { throw InternalError("jvm") }
+        val thrown = try { voice.prepare(); null } catch (e: InternalError) { e }
+        assertEquals("jvm", thrown?.message)
+        assertTrue(heard.none { it.startsWith("failed:") })
     }
 
     @Test fun `a metered network asks first, and a no downloads nothing`() = runBlocking<Unit> {

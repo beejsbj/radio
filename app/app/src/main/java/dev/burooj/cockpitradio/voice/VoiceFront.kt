@@ -197,7 +197,13 @@ class VoiceFront(
             load(dir)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: VirtualMachineError) {
+            // Not ours to report (out of memory, a stack overflow, an internal error): the process is
+            // in trouble, and says so.
+            throw e
+        } catch (e: Throwable) {
+            // An Error too (an UnsatisfiedLinkError for a native library that isn't there): reported,
+            // not left to crash the app (T-259).
             Log.e(TAG, "speech models failed", e)
             listener.onModelsFailed("Speech models failed to load: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -251,9 +257,7 @@ class VoiceFront(
             voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
             if (handsFree) withContext(Dispatchers.IO) { loadHandsFree(dir).let { model = it.first; commands = it.second } }
         } catch (e: Throwable) {
-            p.close()
-            model?.close()
-            commands?.close()
+            closeAllFor(e, p, model, commands)
             throw e
         }
         adopt(p, model, commands)
@@ -671,7 +675,9 @@ class VoiceFront(
                 stopPrimer(utteranceId)
                 underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 t?.let { runCatching { it.pause(); it.flush() }; it.release() }
-                if (track === t) track = null
+                // Under the lock the next reply's track is stored under: checked and cleared in one step,
+                // so this reply can't clear a track a newer reply has stored since it looked (T-259).
+                synchronized(playbackLock) { if (track === t) track = null }
                 // Only a request this reply made: one that was replaced before it asked made none.
                 myFocus?.let { abandonOwnFocus(it) }
                 val timing = SpokenTiming(
@@ -915,8 +921,23 @@ internal fun <M : AutoCloseable, S : AutoCloseable> loadHandsFreeModels(
         spotterFailed(e)
         null
     } catch (e: Throwable) {
-        model?.close()
+        closeAllFor(e, model)
         throw e
     }
     return model to commands
+}
+
+/**
+ * Close each of [closeables] on the way out of failing with [failure]: all of them, though one fails
+ * to close, and a failure to close is attached to [failure] ([Throwable.addSuppressed]) rather than
+ * thrown over it, so what the caller sees is what went wrong first (T-259).
+ */
+internal fun closeAllFor(failure: Throwable, vararg closeables: AutoCloseable?) {
+    for (closeable in closeables) {
+        try {
+            closeable?.close()
+        } catch (closing: Throwable) {
+            if (closing !== failure) failure.addSuppressed(closing)
+        }
+    }
 }

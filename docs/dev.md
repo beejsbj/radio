@@ -74,6 +74,10 @@ $lock plugin/restart-gateway.sh T-207 "load cockpit plugin"
 
 **A new bot needs a route.** Hermes Agent runs a message in a bot's profile only when `gateway.profile_routes` says so. `sync-routes.sh` writes one route per served profile (`cockpit-<bot>`). After adding a profile, run it again and restart the gateway. Until then, Radio gets `503 bot_not_routed` for that bot.
 
+## Radio never turns on Hermes Agent's `/voice` (T-260)
+
+Hermes Agent's `/voice` mode makes the gateway speak replies through its own paid speech provider, and Radio speaks replies on the phone itself. The plugin answers `/voice` in `send_text` (`plugin/cockpit/voice_guard.py`) so the gateway never runs it for a Radio chat; the contract note is in `docs/contract/v0.md`. **Three Hermes Agent mechanisms act after that check and could turn other text into `/voice`:** `quick_commands` aliases in a profile's config, `command:<name>` hook rewrites, and `pre_gateway_dispatch` rewrites. None is configured today. Before adding one that could produce `/voice` for a cockpit chat, read that note. To see whether any chat has a voice mode set (read-only): count the entries of `~/.hermes/gateway_voice_mode.json` whose key contains `cockpit`; there should be none (`docs/proof/T-260/state-check.txt`).
+
 ## Attachments and the share menu (T-223)
 
 What it is and how it travels: `docs/contract/v0.md`, "Attachments". The pieces:

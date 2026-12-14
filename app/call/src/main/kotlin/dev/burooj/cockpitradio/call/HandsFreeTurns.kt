@@ -20,8 +20,10 @@ package dev.burooj.cockpitradio.call
  *  - A command phrase counts when the keyword spotter hears it, or when Burooj says it on its own
  *    after a pause (a stretch whose whole transcript is the phrase). A transcript that merely ends
  *    in one waits up to [KEYWORD_WAIT_MS] for the spotter to confirm it; unconfirmed, the words
- *    are Burooj's and stay in the turn. Provisional (T-213 review): losing his words is worse than
- *    missing a command now and then.
+ *    are Burooj's and stay in the turn, though a hit that still comes while the turn is open acts,
+ *    and takes the phrase off the text if it comes within [LATE_HIT_MS] of the transcript (later,
+ *    it can't be told from another phrase, and the words stay). Provisional (T-213 review): losing
+ *    his words is worse than missing a command now and then.
  *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot.
  *  - The spotter lags the speech, so a hit is first placed by when it came: [MIN_PHRASE_MS] or
  *    more into the stretch being said, it is that stretch's; otherwise it is the stretch before's,
@@ -61,6 +63,12 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var unconfirmedIndex = -1
     private var unconfirmedSince = 0L
 
+    /** A trailing phrase whose wait ran out unconfirmed, and where it is in [heard]: a hit that comes
+     *  late, while the turn is still open and no later stretch has had speech, is still its hit. */
+    private var lapsed: Keyword? = null
+    private var lapsedIndex = -1
+    private var lapsedSince = 0L
+
     private var tickAskedFor: Long? = null
 
     fun speechStarted(at: Long, replyPlaying: Boolean): Step {
@@ -89,7 +97,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         spotted = null
         // A stretch with speech has ended since the last one's phrase began waiting for the
         // spotter: that phrase stays Burooj's words, and a hit from now on is for this stretch.
-        if (text.isNotEmpty()) unconfirmed = null
+        if (text.isNotEmpty()) {
+            unconfirmed = null
+            lapsed = null
+        }
         when {
             // Said on its own after a pause: a command, with or without the spotter.
             alone != null -> act(alone)
@@ -128,6 +139,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         // A command phrase inside a reply that is playing is the bot's voice coming back.
         if (replyPlaying) return Step()
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
+        // A phrase that has waited out its time is expired first, as a tick at this very moment would:
+        // the hit and the tick can arrive in either order, and the turn must come out the same.
+        if (unconfirmed != null && at - unconfirmedSince >= KEYWORD_WAIT_MS) decide(at).takeIf { it.turn != null }?.let { return it }
         // First, which stretch the hit belongs to, by when it came; only then what it matches.
         when {
             // Said in the stretch Burooj is saying: it counts once that stretch's transcript is in,
@@ -144,10 +158,24 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             }
             // Said in an earlier stretch of a turn that has since ended.
             heard.isEmpty() -> return Step()
-            // Said in this turn, and missed by its transcript.
-            else -> act(keyword)
+            // Said in this turn: missed by its transcript, or heard after the wait for it was over, in
+            // which case the phrase the transcript did have comes off the text like a confirmed one's (T-259).
+            else -> {
+                // Only a hit soon after the transcript is that phrase's: a later one can't be told from another's.
+                if (lapsed == keyword && at - lapsedSince < LATE_HIT_MS) stripAt(lapsedIndex)
+                lapsed = null
+                act(keyword)
+            }
         }
         return decide(at)
+    }
+
+    /** Take the phrase that lapsed off the end of [heard]'s entry [i]; an entry left empty goes. */
+    private fun stripAt(i: Int) {
+        val phrase = lapsed ?: return
+        if (i !in heard.indices) return
+        val stripped = strip(heard[i], phrase)
+        if (stripped.isEmpty()) heard.removeAt(i) else heard[i] = stripped
     }
 
     /** The talk control, in a hands-free call: send the turn now. Nothing was said aloud. */
@@ -180,6 +208,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             unconfirmed = null
             unconfirmedIndex = -1
         }
+        if (lapsedIndex == i) lapsed = null
         if (heard.isEmpty()) heardEndedAt = null
     }
 
@@ -199,6 +228,8 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         spotted = null
         unconfirmed = null
         unconfirmedIndex = -1
+        lapsed = null
+        lapsedIndex = -1
         tickAskedFor = null
     }
 
@@ -222,7 +253,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         if (unconfirmed != null) {
             val until = unconfirmedSince + KEYWORD_WAIT_MS
             if (now < until) return ask(until)
-            // Never confirmed: the words were Burooj's, not a command.
+            // Never confirmed: the words were Burooj's, not a command (unless a hit still comes).
+            lapsed = unconfirmed
+            lapsedIndex = unconfirmedIndex
+            lapsedSince = unconfirmedSince
             unconfirmed = null
         }
         if (sendNow) return finish()
@@ -255,6 +289,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         /** How long a transcript that ends in a command phrase waits for the spotter to confirm it.
          *  On the S23+ the spotter reported phrases about 650 ms after they were said. */
         const val KEYWORD_WAIT_MS = 1_000L
+
+        /** A "send now" heard after its wait came off the text only if it comes this soon after the transcript. */
+        const val LATE_HIT_MS = 2_000L
 
         /** The least time from the start of a stretch of speech to a spotter hit for a phrase said
          *  in it: the phrase takes time to say, and the spotter lags. An earlier hit was said before. */

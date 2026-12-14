@@ -1,0 +1,15 @@
+$ ssh bjslab python3 <read-only count of ~/.hermes/gateway_voice_mode.json> (2026-12-14, read only, no message content)
+entries in gateway_voice_mode.json (chats with any saved /voice mode, every platform, counted by key): 2
+entries keyed for the cockpit platform (a key containing a ':'-separated 'cockpit' part: cockpit:<bot> or <profile>:cockpit:<bot>): 0
+entries whose mode is on (voice_only or all), every platform: 0
+entries by mode value, every platform: {'off': 2}
+entries with no platform prefix in the key (the old key shape): 0
+auto_tts lines in /home/admin/.hermes/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/accountant/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/burooj-inc/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/coach/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/cook/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/klaw/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/librarian/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/otto/config.yaml:0
+auto_tts lines in /home/admin/.hermes/profiles/rose/config.yaml:0
