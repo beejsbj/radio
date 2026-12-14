@@ -95,6 +95,14 @@ class BotPresenceTest {
         assertEquals(BotPresence.Thinking, holdStep(settled, BotPresence.Thinking, now = FAILED_SHOW_MS + 1).shown)
     }
 
+    @Test fun `a second failure shows its alert even with only ready between the two`() {
+        // A card answer refused, answered again, and refused again (the Opus review of #1, finding A).
+        val settled = holdStep(holdStep(null, BotPresence.Failed, now = 0), BotPresence.Failed, now = FAILED_SHOW_MS)
+        val ready = holdStep(settled, BotPresence.Idle, now = FAILED_SHOW_MS + 1_000)
+        assertEquals(BotPresence.Idle, ready.shown)
+        assertEquals(BotPresence.Failed, holdStep(ready, BotPresence.Failed, now = FAILED_SHOW_MS + 2_000).shown)
+    }
+
     @Test fun `on the bot list, a bot is ready, needs you, or drains to offline with the list`() {
         val quiet = BotSummary(lastLine = "Two meetings.", lastFromBurooj = false, lastAt = null, unread = 0, needsYou = false)
         assertEquals(BotPresence.Idle, rowPresence(quiet, offline = false))
