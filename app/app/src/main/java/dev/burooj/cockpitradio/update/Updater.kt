@@ -40,8 +40,11 @@ sealed interface UpdateState {
     /** The update is downloaded and checked, and waits for a running call to end before it is installed. */
     data class WaitingForCall(val build: AppBuild) : UpdateState
 
-    /** Handed to Android. [needsConfirmation] when Android is asking Burooj to tap Update. */
-    data class Installing(val build: AppBuild, val needsConfirmation: Boolean = false) : UpdateState
+    /**
+     * Handed to Android. [needsConfirmation] when Android is asking Burooj to tap Update. [playProtectHint] on the first
+     * install ever: Google Play Protect may put its scan screen in place of Android's prompt, and what to choose there.
+     */
+    data class Installing(val build: AppBuild, val needsConfirmation: Boolean = false, val playProtectHint: Boolean = false) : UpdateState
 
     /** Nothing was installed. [failure] says why in plain words; [build] is kept so Try again is one tap. */
     data class Failed(val failure: UpdateFailure, val build: AppBuild? = null) : UpdateState
@@ -63,6 +66,15 @@ interface ApkInstaller {
     suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit, mayCommit: suspend () -> Boolean = { true }): UpdateFailure?
 
     fun abandonStaleSessions() {}
+}
+
+/**
+ * Something said once, ever: [take] is true the first time it is asked and false afterwards. Used for the Play Protect
+ * line on the first install, which would be noise on every update after that.
+ */
+interface OneTimeHint {
+    fun take(): Boolean
+    object Never : OneTimeHint { override fun take() = false }
 }
 
 /** What survives the process dying mid-update: the build we were installing. */
@@ -91,6 +103,7 @@ class Updater(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Whether a call is running or starting. */
     private val callActive: Flow<Boolean> = flowOf(false),
+    private val playProtectHint: OneTimeHint = OneTimeHint.Never,
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -228,6 +241,8 @@ class Updater(
         }
         val dir = File(cacheDir, DIR)
         val apk = File(dir, "radio-${build.versionCode}.apk")
+        // Asked once per update, here, so a call's wait and a retry within it don't use the hint up.
+        val hint = playProtectHint.take()
         try {
             val failure = withContext(io) {
                 dir.deleteRecursively()
@@ -257,11 +272,11 @@ class Updater(
                 }
                 // Cancel may have come in as the call ended: then nothing more is done.
                 currentCoroutineContext().ensureActive()
-                show(UpdateState.Installing(build))
+                show(UpdateState.Installing(build, playProtectHint = hint))
                 pending.remember(build.versionCode, build.versionName)
                 val refused = installer.install(
                     apk, build.sha256,
-                    onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true)) },
+                    onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true, playProtectHint = hint)) },
                     mayCommit = { !callActive.first() },
                 )
                 if (refused is UpdateFailure.CallStarted) {
