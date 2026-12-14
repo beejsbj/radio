@@ -154,6 +154,7 @@ class CallService : Service() {
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
                       proofFeedback: Boolean = false) {
+        Log.i(TAG, "[DIAG-t285] start svc=${System.identityHashCode(this)} thread=${Thread.currentThread().name} currentAlready=${Calls.current.value != null} startingFlag=$starting")
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
@@ -201,6 +202,7 @@ class CallService : Service() {
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
                       ownVoice: OwnVoiceProfile?) {
+        Log.i(TAG, "[DIAG-t285] begin svc=${System.identityHashCode(this)} thread=${Thread.currentThread().name}")
         val proofFiles = proof.files
         // A file input has no microphone to keep the CPU awake while the screen is off.
         proofWake = proofFiles?.let {
