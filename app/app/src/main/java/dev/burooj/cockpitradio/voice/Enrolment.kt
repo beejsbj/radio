@@ -233,6 +233,10 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
         finished.forEach { it.audio = null }
     }
 
+    /** How many stretches' audio is held now, open or waiting: for tests. */
+    @Synchronized
+    fun audioHeld(): Int = finished.count { it.audio != null } + if (startedAt != null && whole) 1 else 0
+
     /** The call is over: nothing is kept. */
     @Synchronized
     fun clear() {

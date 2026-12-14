@@ -152,7 +152,7 @@ class VoiceFront(
     private val turnAudio = TurnAudio(TurnModel.WINDOW)
     // Own voice (T-216). The check's printer is native, guarded by [native] like the turn model.
     private val checksVoice = handsFree && ownVoice != null
-    private val stretch = StretchAudio()
+    @androidx.annotation.VisibleForTesting internal val stretch = StretchAudio()
     private var voiceCheck: OwnVoiceCheck? = null
     private var printer: VoicePrinter? = null
     @Volatile private var pausedAt: Long? = null

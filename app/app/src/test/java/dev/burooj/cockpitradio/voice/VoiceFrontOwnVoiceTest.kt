@@ -276,6 +276,32 @@ class VoiceFrontOwnVoiceTest {
         assertTrue("started $from, ended $to", from <= to)
     }
 
+    // Hydrogen 1: every way the microphone stops lets go of the audio held for the check.
+    @Test fun `when the gate shuts, the audio held for the check is let go`() = runBlocking {
+        val voice = front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        spoken(TaggedPrinter.buroojs(1.5)) // waiting for its transcript
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        input.push(TaggedPrinter.buroojs(0.5)) // still being said
+        assertEquals(2, voice.stretch.audioHeld())
+
+        voice.closeGate()
+
+        assertEquals(0, voice.stretch.audioHeld())
+    }
+
+    @Test fun `when the call ends, the audio held for the check is let go`() = runBlocking {
+        val voice = front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        spoken(TaggedPrinter.buroojs(1.5))
+        assertEquals(1, voice.stretch.audioHeld())
+
+        voice.close()
+
+        assertEquals(0, voice.stretch.audioHeld())
+    }
+
     // Sonnet F3: too long to check is said, not silent.
     @Test fun `a stretch too long to check says so`() {
         front(TaggedPrinter.profile, TaggedPrinter())
