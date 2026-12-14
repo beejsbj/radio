@@ -54,7 +54,8 @@ class OutputPrimerTest {
     @Test fun `close never releases the track while a write is still running`() {
         val writeMayReturn = CountDownLatch(1)
         val track = FakeTrack(media).apply { holdWrite = writeMayReturn }
-        val primer = OutputPrimer(media) { track }
+        // A backstop too far off to fire in this test, whatever the load: what is checked is the writer's own release.
+        val primer = OutputPrimer(media, releaseBackstopMs = 60_000) { track }
         assertTrue("the writer is inside write()", track.writing.await(2, TimeUnit.SECONDS))
 
         primer.close()
@@ -111,8 +112,41 @@ class OutputPrimerTest {
         assertEquals("released once", 1, track.events.count { it == "release" })
     }
 
+    // Sonnet's review of PR #8, finding 1: if pause() doesn't wake a blocked write() (it can be
+    // swallowed when it lands just before a write starts), nothing frees the track, and one thread
+    // and one AudioTrack stay until the process dies. A backstop releases it after a moment.
+    @Test fun `a track whose blocked write never wakes is released anyway, by a backstop`() {
+        val writeNeverWakes = CountDownLatch(1) // never counted down: the write stays blocked
+        val track = FakeTrack(media).apply { holdWrite = writeNeverWakes }
+        val primer = OutputPrimer(media) { track }
+        assertTrue("the writer is inside write()", track.writing.await(2, TimeUnit.SECONDS))
+
+        primer.close()
+
+        assertTrue("the track is released although its write never returned", track.released.await(3, TimeUnit.SECONDS))
+        assertFalse("the write was still blocked when it was", "wrote" in track.events)
+        writeNeverWakes.countDown()
+        assertTrue("the writer left", primer.writerLeft.await(5, TimeUnit.SECONDS))
+        assertEquals("released once, not again when the writer finally leaves", 1, track.events.count { it == "release" })
+    }
+
+    // Hydrogen's review of PR #8, finding 3: the primer plays silence, on the reply's stream.
+    @Test fun `the primer writes only zeros, on a track with the attributes it was given`() {
+        val track = FakeTrack(media)
+        val primer = OutputPrimer(media) { track }
+        assertTrue(track.writing.await(2, TimeUnit.SECONDS))
+        primer.close()
+        track.released.await(2, TimeUnit.SECONDS)
+
+        assertTrue("it wrote something", track.written.isNotEmpty())
+        assertTrue("every byte written is silence", track.written.all { chunk -> chunk.all { it == 0.toByte() } })
+        assertTrue("20 ms of 24 kHz 16-bit mono per write", track.written.all { it.size == 960 })
+        assertEquals(AudioAttributes.USAGE_MEDIA, track.attributes.usage)
+        assertEquals(AudioAttributes.CONTENT_TYPE_SPEECH, track.attributes.contentType)
+    }
+
     /** A track that records what the primer does to it, and can hold a write or a pause. */
-    private class FakeTrack(attributes: AudioAttributes) : AudioTrack(
+    private class FakeTrack(val attributes: AudioAttributes) : AudioTrack(
         attributes,
         AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -124,6 +158,7 @@ class OutputPrimerTest {
         AudioManager.AUDIO_SESSION_ID_GENERATE,
     ) {
         val events = CopyOnWriteArrayList<String>()
+        val written = CopyOnWriteArrayList<ByteArray>()
         val writing = CountDownLatch(1)
         val released = CountDownLatch(1)
         @Volatile var holdWrite: CountDownLatch? = null
@@ -133,6 +168,7 @@ class OutputPrimerTest {
 
         override fun write(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
             events += "write"
+            written += audioData.copyOfRange(offsetInBytes, offsetInBytes + sizeInBytes)
             writing.countDown()
             holdWrite?.await(5, TimeUnit.SECONDS)
             Thread.sleep(2)
