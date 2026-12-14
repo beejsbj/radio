@@ -1,0 +1,28 @@
+id: 1
+event: status
+data: {"v":0,"seq":1,"type":"status","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"state":"working","turn_id":null},"conversation":"bot-chat"}
+
+id: 2
+event: message.user
+data: {"v":0,"seq":2,"type":"message.user","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"bc_109","client_message_id":null,"text":"Ask Librarian about the map.","kind":"text","sender":{"kind":"burooj","id":null,"name":"Burooj"},"position":109,"created_at":"2025-12-13T00:10:00.000Z"},"conversation":"bot-chat"}
+
+id: 3
+event: message.delta
+data: {"v":0,"seq":3,"type":"message.delta","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"bc_110","turn_id":null,"role":"assistant","text":"The map is in the annex.","sender":{"kind":"bot","id":"librarian","name":"Librarian"},"position":110,"created_at":"2025-12-13T00:10:00.000Z","delta":"The map is in the annex."},"conversation":"bot-chat"}
+
+id: 4
+event: message.completed
+data: {"v":0,"seq":4,"type":"message.completed","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"bc_110","turn_id":null,"role":"assistant","text":"The map is in the annex.","sender":{"kind":"bot","id":"librarian","name":"Librarian"},"position":110,"created_at":"2025-12-13T00:10:00.000Z"},"conversation":"bot-chat"}
+
+id: 5
+event: message.delta
+data: {"v":0,"seq":5,"type":"message.delta","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"bc_111","turn_id":null,"role":"assistant","text":"It's in the annex.","sender":{"kind":"bot","id":"otto","name":"Otto"},"position":111,"created_at":"2025-12-13T00:10:00.000Z","delta":"It's in the annex."},"conversation":"bot-chat"}
+
+id: 6
+event: message.completed
+data: {"v":0,"seq":6,"type":"message.completed","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"message_id":"bc_111","turn_id":null,"role":"assistant","text":"It's in the annex.","sender":{"kind":"bot","id":"otto","name":"Otto"},"position":111,"created_at":"2025-12-13T00:10:00.000Z"},"conversation":"bot-chat"}
+
+id: 7
+event: status
+data: {"v":0,"seq":7,"type":"status","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{"state":"idle","turn_id":null},"conversation":"bot-chat"}
+

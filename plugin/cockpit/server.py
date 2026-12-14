@@ -22,6 +22,7 @@ from pathlib import Path
 from . import appbuild, contract, judge as judging
 from . import feedback as feedback_intake
 from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
+from .botchat import LinkFailed, NoBotChat as _NoBotChat
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -67,6 +68,9 @@ class BadAnswer(ValueError):
     """The answer is not one the card offered."""
 
 
+NoBotChat = _NoBotChat  # the bot has no Bot Chat, or this backend can't reach Bot Chats (T-268)
+
+
 class NotPermitted(PermissionError):
     """Hermes Agent did not let Radio answer this card (the profile narrows who may answer). The card
     is still waiting, for an answer from someone it does allow."""
@@ -95,6 +99,9 @@ class Bridge(Protocol):
         """Answer a question card (T-222), like ``answer_approval``; a multi-select question takes a
         list of its choices."""
         ...
+
+    # Optional (T-268): ``bot_chats``, a ``botchat.BotChats``. A bridge without it serves no Bot Chat routes
+    # and lists no ``bot_chat`` field.
 
 
 def _json(body: dict[str, Any], status: int = 200) -> web.Response:
@@ -309,6 +316,24 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         return _json(contract.error_body(
             "idempotency_key_conflict", "client_message_id was already used for a different message."), 409)
 
+    async def _claim(key: tuple[str, str], signature: Any) -> Optional["asyncio.Future[None]"]:
+        """Claims the idempotency key for this copy, after waiting out any copy already holding it; None when
+        the holder is a different message (409). The slot is claimed in the same step that finds it free:
+        nothing awaits between the loop ending and ``in_flight[key] = ...``, so no second copy slips in, and of
+        several waiters woken by a failed first attempt exactly one claims it. ``_release`` frees it."""
+        while (entry := in_flight.get(key)) is not None:
+            first_signature, finished = entry
+            if first_signature != signature:
+                return None
+            await asyncio.wait({finished})
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        in_flight[key] = (signature, done)
+        return done
+
+    def _release(key: tuple[str, str], done: "asyncio.Future[None]") -> None:
+        in_flight.pop(key, None)
+        done.set_result(None)
+
     async def info(_request: web.Request) -> web.Response:
         body = {"contract": contract.CONTRACT_VERSION, "backend": backend_name, "epoch": hub.epoch,
                 "log_id": hub.log.log_id}
@@ -317,8 +342,15 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             body["tools_mirror_failing"] = failing()  # T-245
         return _json(body)
 
+    bot_chats = getattr(bridge, "bot_chats", None)
+
     async def list_bots(_request: web.Request) -> web.Response:
         bots = await bridge.list_bots()
+        if bot_chats is not None:
+            # T-268: whether each bot has a Bot Chat now. Hermes Agent makes one on the bot's first delivery
+            # or when Burooj opens it in the Desktop or Webapp; Radio never makes one.
+            have = await bot_chats.which([b["id"] for b in bots])
+            bots = [{**b, "bot_chat": b["id"] in have} for b in bots]
         return _json({"contract": contract.CONTRACT_VERSION, "bots": bots})
 
     async def face(request: web.Request) -> web.Response:
@@ -378,17 +410,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         # answered like the original and not sent again (Hermes Agent's runs API does the same with
         # Idempotency-Key). The same key with other text is a mistake worth saying.
         #
-        # The slot is claimed in the same step that finds it free: nothing awaits between the loop
-        # below ending and ``in_flight[key] = ...``, so no second copy can slip in while the log is
-        # read or the bridge is working. A copy that finds the slot taken waits for its holder, then
-        # looks again, so of several waiters woken by a failed first attempt exactly one claims the slot.
-        while (entry := in_flight.get(key)) is not None:
-            first_signature, finished = entry
-            if first_signature != signature:
-                return _conflict()
-            await asyncio.wait({finished})
-        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        in_flight[key] = (signature, done)
+        # The claim (``_claim``) holds while the log is read and the bridge is working.
+        done = await _claim(key, signature)
+        if done is None:
+            return _conflict()
         stored: list[Stored] = []
         accepted: Optional[dict[str, Any]] = None
         try:
@@ -421,8 +446,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             if stored and accepted is None:
                 # Never delivered, so nothing may be kept of it.
                 await asyncio.shield(asyncio.to_thread(attachments.discard, stored))
-            in_flight.pop(key, None)
-            done.set_result(None)
+            _release(key, done)
         return _json({"accepted": True, "bot": bot_id, "kind": kind, **accepted}, 202)
 
     async def history(request: web.Request) -> web.Response:
@@ -486,6 +510,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             except ValueError:
                 return _json(contract.error_body("bad_request", "after must be an integer."), 400)
 
+        with hub.subscribe(bot_id, after) as subscription:
+            return await _stream(request, subscription, bot_id)
+
+    async def _stream(request: web.Request, subscription, label: str) -> web.StreamResponse:
         response = web.StreamResponse(headers={
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
@@ -495,31 +523,131 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         presented = _bearer(request)
         await response.prepare(request)
         await response.write(b": cockpit contract v0\n\n")
-        with hub.subscribe(bot_id, after) as subscription:
-            try:
-                while True:
-                    event = await subscription.next(timeout=heartbeat_seconds)
-                    # The key is checked again before every event and heartbeat, so revoking it
-                    # (a lost phone) ends a stream it already opened, within one heartbeat.
-                    if keys.verify(presented) is None:
-                        logger.warning("cockpit: closed a %s stream whose device key was revoked", bot_id)
-                        break
-                    if event is None:
-                        await response.write(b": ping\n\n")
-                        continue
-                    frame = (
-                        f"id: {event['seq']}\n"
-                        f"event: {event['type']}\n"
-                        f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
-                    )
-                    await response.write(frame.encode("utf-8"))
-            except (ConnectionResetError, BrokenPipeError):
-                pass  # the client went away; the subscription closes on the way out
-            except Exception:
-                # The stream has started, so there is no error body to send: end it, and the
-                # client reconnects from its last seq.
-                logger.exception("cockpit: the %s stream failed", bot_id)
+        try:
+            while True:
+                event = await subscription.next(timeout=heartbeat_seconds)
+                # The key is checked again before every event and heartbeat, so revoking it
+                # (a lost phone) ends a stream it already opened, within one heartbeat.
+                if keys.verify(presented) is None:
+                    logger.warning("cockpit: closed a %s stream whose device key was revoked", label)
+                    break
+                if event is None:
+                    await response.write(b": ping\n\n")
+                    continue
+                frame = (
+                    f"id: {event['seq']}\n"
+                    f"event: {event['type']}\n"
+                    f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+                )
+                await response.write(frame.encode("utf-8"))
+        except (ConnectionResetError, BrokenPipeError):
+            pass  # the client went away; the subscription closes on the way out
+        except Exception:
+            # The stream has started, so there is no error body to send: end it, and the
+            # client reconnects from its last seq.
+            logger.exception("cockpit: the %s stream failed", label)
         return response
+
+    # Bot Chat (T-268, ADR 0006) ------------------------------------------------------------------
+
+    def _no_bot_chat(bot_id: str) -> web.Response:
+        return _json(contract.error_body(
+            "no_bot_chat", f"{bot_id!r} has no Bot Chat here. Hermes Agent makes one; Radio never does."), 404)
+
+    def _unknown_bot(bot_id: str) -> web.Response:
+        return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
+
+    async def bot_chat_history(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        try:
+            before_raw = request.query.get("before")
+            before = int(before_raw) if before_raw else None
+            limit = int(request.query.get("limit", DEFAULT_PAGE))
+            if limit < 1 or (before is not None and not 1 <= before <= MAX_POSITION):
+                raise ValueError("before or limit")
+        except ValueError:
+            return _json(contract.error_body("bad_request", "before and limit must be positive integers."), 400)
+        try:
+            page = await bot_chats.history(bot_id, before=before, limit=limit)
+        except UnknownBot:
+            return _unknown_bot(bot_id)
+        except NoBotChat:
+            return _no_bot_chat(bot_id)
+        except LinkFailed:
+            return _json(contract.error_body(
+                "bot_chat_unreachable", "Hermes Agent's gateway didn't answer for this Bot Chat; try again."), 503)
+        return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, "conversation": contract.BOT_CHAT,
+                      "epoch": hub.epoch, **page})
+
+    async def post_bot_chat_message(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON; a Bot Chat takes text only."), 400)
+        if not isinstance(body, dict):
+            return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return _json(contract.error_body("bad_request", "text must be a non-empty string."), 400)
+        if len(text) > MAX_TEXT_LENGTH:
+            return _json(contract.error_body("too_long", f"text is over {MAX_TEXT_LENGTH} characters."), 413)
+        if body.get("kind", contract.DEFAULT_MESSAGE_KIND) != contract.DEFAULT_MESSAGE_KIND:
+            return _json(contract.error_body("bad_request", "A Bot Chat takes text messages only."), 400)
+        client_message_id = body.get("client_message_id")
+        if client_message_id is not None and not _valid_key(client_message_id):
+            return _json(contract.error_body(
+                "bad_request", f"client_message_id must be 1-{MAX_KEY_LENGTH} visible ASCII characters."), 400)
+        supplied_key = bool(client_message_id)
+        if not supplied_key:
+            import uuid
+            client_message_id = uuid.uuid4().hex
+        # The same claim and the same durable check as a Radio message (T-267), under the Bot Chat's own key, so
+        # an id used in both conversations is two messages.
+        stream = contract.stream_key(bot_id, contract.BOT_CHAT)
+        key = (stream, client_message_id)
+        done = await _claim(key, (text, ()))
+        if done is None:
+            return _conflict()
+        try:
+            if supplied_key:
+                earlier = await hub.log.user_message(stream, client_message_id)
+                if earlier is not None:
+                    if earlier["text"] != text:
+                        return _conflict()
+                    return _json({"accepted": True, "bot": bot_id, "conversation": contract.BOT_CHAT,
+                                  "kind": contract.DEFAULT_MESSAGE_KIND, "duplicate": True,
+                                  "client_message_id": client_message_id, "message_id": client_message_id}, 202)
+            accepted = await bot_chats.send(bot_id, text, client_message_id)
+        except UnknownBot:
+            return _unknown_bot(bot_id)
+        except NoBotChat:
+            return _no_bot_chat(bot_id)
+        except LinkFailed:
+            # The gateway's own key (``submission_id``) makes a retry with the same id the same admission.
+            return _json(contract.error_body(
+                "not_accepted", "The gateway did not take the message; send it again."), 503)
+        finally:
+            _release(key, done)
+        return _json({"accepted": True, "bot": bot_id, "conversation": contract.BOT_CHAT,
+                      "kind": contract.DEFAULT_MESSAGE_KIND, **accepted}, 202)
+
+    async def bot_chat_events(request: web.Request) -> web.StreamResponse:
+        bot_id = request.match_info["bot"]
+        known = {b["id"] for b in await bridge.list_bots()}
+        if bot_id not in known:
+            return _unknown_bot(bot_id)
+        if bot_id not in await bot_chats.which([bot_id]):
+            return _no_bot_chat(bot_id)
+        after_raw = request.query.get("after") or request.headers.get("Last-Event-ID")
+        after: Optional[int] = None
+        if after_raw:
+            try:
+                after = max(0, int(after_raw))
+            except ValueError:
+                return _json(contract.error_body("bad_request", "after must be an integer."), 400)
+        with bot_chats.subscribe(bot_id, after) as subscription:
+            return await _stream(request, subscription, f"{bot_id} Bot Chat")
 
     async def answer_card(request: web.Request, kind: str) -> web.Response:
         bot_id = request.match_info["bot"]
@@ -635,6 +763,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
     app.router.add_get(f"{base}/bots/{{bot}}/face", face)
     app.router.add_get(f"{base}/bots/{{bot}}/attachments/{{attachment}}", attachment)
+    if bot_chats is not None:
+        app.router.add_get(f"{base}/bots/{{bot}}/bot-chat/history", bot_chat_history)
+        app.router.add_get(f"{base}/bots/{{bot}}/bot-chat/events", bot_chat_events)
+        app.router.add_post(f"{base}/bots/{{bot}}/bot-chat/messages", post_bot_chat_message)
     app.router.add_get(f"{base}/app/latest", app_latest)
     app.router.add_get(f"{base}/app/apk", app_apk)
     # T-214's feedback intake lives in its own module (feedback.py).
