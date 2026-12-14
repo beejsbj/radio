@@ -8,3 +8,8 @@ Mac (8 cores), 300 runs per row
 
 GitHub Actions (ubuntu-latest, 4 cores), run 49363124946, 200 runs
   gated: in communication mode 200, audio already given back 0, never started 0
+
+Second cause, same probe, A destroyed when its test ends (what the class does now):
+Mac (8 cores), 300 runs per row
+  A destroyed, 0 burners : B did not claim 0 / 300
+  A destroyed, 8 burners : B did not claim 0 / 300
