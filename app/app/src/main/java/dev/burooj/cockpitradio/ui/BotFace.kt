@@ -156,6 +156,11 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
                     }
                 }
             }
+            // A spirit's sparks, circling it.
+            for (i in 0 until frame.sparkCount) {
+                val alpha = frame.sparks[i * 4 + 3].coerceIn(0f, 1f)
+                if (alpha > 0.01f) drawCircle(fill.copy(alpha = fill.alpha * alpha), frame.sparks[i * 4 + 2], Offset(frame.sparks[i * 4], frame.sparks[i * 4 + 1]))
+            }
             for (i in 0 until frame.dotCount) {
                 val alpha = frame.dots[i * 4 + 3].coerceIn(0f, 1f)
                 drawCircle(fill.copy(alpha = fill.alpha * alpha), frame.dots[i * 4 + 2], Offset(frame.dots[i * 4], frame.dots[i * 4 + 1]))

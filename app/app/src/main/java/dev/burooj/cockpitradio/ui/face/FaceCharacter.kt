@@ -30,6 +30,7 @@ const val VIEW_HALF = RADIUS * 1.1f
 private const val TAU = (PI * 2).toFloat()
 private const val POINTS = 144
 private const val MAX_DETAILS = 8
+private const val MAX_SPARKS = 3
 private const val EYE_POINTS = 28
 private const val FOLD_SCALE = 0.17f
 
@@ -149,6 +150,10 @@ class FaceFrame {
     var haloAlpha = 0f
     var auraRadius = 0f
     var auraY = CENTER
+
+    /** A spirit's sparks, in the body's colour: x, y, radius and opacity. */
+    val sparks = FloatArray(MAX_SPARKS * 4)
+    var sparkCount = 0
 }
 
 /** A bot's face as it moves. [state] is one of Threebot's state names; Radio picks them in [BotPresence]. */
@@ -239,6 +244,7 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         frame.haloAlpha = mix(if (from.halo) 1f else 0f, if (to.halo) 1f else 0f, m) * pulse
         frame.auraRadius = RADIUS * scale
         frame.auraY = CENTER + dy
+        sparks(t, scale, dy, open)
         val rock = if (frozen) 0f else wave(t, p.rockSpeed) * p.rock
         frame.rotation = rock * open
         frame.fold = fold
@@ -260,6 +266,20 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
             val r = RADIUS * scale * mix(a.radius(angle, t), b.radius(angle, t), m)
             frame.body[i * 2] = CENTER + cos(angle) * r * sx
             frame.body[i * 2 + 1] = CENTER + dy + sin(angle) * r * sy
+        }
+    }
+
+    /** A spirit's sparks circle it slowly, each twinkling in its own time; they fold away with the face. */
+    private fun sparks(t: Float, scale: Float, dy: Float, open: Float) {
+        val shape = if (morph < 0.5f) from else to
+        frame.sparkCount = min(shape.sparks, MAX_SPARKS)
+        for (i in 0 until frame.sparkCount) {
+            val angle = -PI.toFloat() / 2 + t * 0.09f * TAU + i * TAU / frame.sparkCount + 0.6f * wave(t, 0.13f, i * 2f)
+            val orbit = RADIUS * scale * (0.9f + 0.04f * wave(t, 0.31f, i * 1.7f))
+            frame.sparks[i * 4] = CENTER + cos(angle) * orbit
+            frame.sparks[i * 4 + 1] = CENTER + dy + sin(angle) * orbit
+            frame.sparks[i * 4 + 2] = RADIUS * scale * (0.045f + 0.015f * wave(t, 0.7f, i * 2.3f))
+            frame.sparks[i * 4 + 3] = open * (0.55f + 0.45f * wave(t, 0.5f, i * 2.9f)) * (if (morph < 0.5f) 1 - morph * 2 else morph * 2 - 1)
         }
     }
 
@@ -288,29 +308,8 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         }
     }
 
-    private fun eyePoints(out: FloatArray, cx: Float, cy: Float, length: Float, width: Float, tilt: Float, bend: Float, round: Float) {
-        val half = max(length, 0.1f) / 2
-        val thick = max(width, 0.1f) / 2
-        val turn = tilt * PI.toFloat() / 180
-        val c = cos(turn)
-        val s = sin(turn)
-        val horizontal = thick > half
-        val major = max(half, thick)
-        val minor = min(half, thick)
-        for (i in 0 until EYE_POINTS) {
-            val a = i.toFloat() / EYE_POINTS * TAU
-            val ca = cos(a)
-            val sa = sin(a)
-            val r = 1 / (abs(ca).pow(round) + abs(sa).pow(round)).pow(1 / round)
-            val along = ca * r * major
-            var across = sa * r * minor
-            across += bend * (1 - (along / major).pow(2))
-            val x = if (horizontal) along else across
-            val y = if (horizontal) across else along
-            out[i * 2] = cx + x * c - y * s
-            out[i * 2 + 1] = cy + x * s + y * c
-        }
-    }
+    private fun eyePoints(out: FloatArray, cx: Float, cy: Float, length: Float, width: Float, tilt: Float, bend: Float, round: Float) =
+        eyeOutline(out, cx, cy, length, width, tilt, bend, round)
 
     private fun effects(t: Float, fold: Float) {
         frame.dotCount = 0
@@ -352,6 +351,50 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         const val POINT_COUNT = POINTS
         const val EYE_POINT_COUNT = EYE_POINTS
     }
+}
+
+/** An eye's outline: a soft bar [length] by [width] at ([cx], [cy]), tilted, bent and rounded. */
+private fun eyeOutline(out: FloatArray, cx: Float, cy: Float, length: Float, width: Float, tilt: Float, bend: Float, round: Float) {
+    val half = max(length, 0.1f) / 2
+    val thick = max(width, 0.1f) / 2
+    val turn = tilt * PI.toFloat() / 180
+    val c = cos(turn)
+    val s = sin(turn)
+    val horizontal = thick > half
+    val major = max(half, thick)
+    val minor = min(half, thick)
+    for (i in 0 until EYE_POINTS) {
+        val a = i.toFloat() / EYE_POINTS * TAU
+        val ca = cos(a)
+        val sa = sin(a)
+        val r = 1 / (abs(ca).pow(round) + abs(sa).pow(round)).pow(1 / round)
+        val along = ca * r * major
+        var across = sa * r * minor
+        across += bend * (1 - (along / major).pow(2))
+        val x = if (horizontal) along else across
+        val y = if (horizontal) across else along
+        out[i * 2] = cx + x * c - y * s
+        out[i * 2 + 1] = cy + x * s + y * c
+    }
+}
+
+/**
+ * Every point an eye can reach, in view units from the eye anchor at the ball's size, across the presence
+ * states that show eyes, their bob included: what a shape's eyes must fit inside.
+ */
+internal fun eyeHull(): List<Pair<Float, Float>> {
+    val out = mutableListOf<Pair<Float, Float>>()
+    val eye = FloatArray(EYE_POINTS * 2)
+    val states = BotPresence.entries.map { it.faceState }.filter { it !in FOLDS }.distinct()
+    for (state in states) {
+        val p = pose(state)
+        for (bob in listOf(-p.bob, p.bob)) for (side in listOf(-1f, 1f)) {
+            val tilt = if (side < 0) p.tilt - p.lean else p.tilt + p.lean
+            eyeOutline(eye, side * p.gap, p.y + bob, p.length, p.width, tilt, p.bend, max(p.round, 2f))
+            for (i in 0 until EYE_POINTS) out += eye[i * 2] to eye[i * 2 + 1]
+        }
+    }
+    return out
 }
 
 /** Shortest time any state stays on screen before the next one may replace it (Threebot's HOLD_MS). */

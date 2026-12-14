@@ -1,5 +1,12 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -63,7 +70,15 @@ fun ConversationTopBar(
             },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BotFace(bot, size = 40, presence = presence)
+                    // A long press on the face opens the face picker.
+                    var picking by remember { mutableStateOf(false) }
+                    BotFace(
+                        bot, size = 40, presence = presence,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .combinedClickable(onClick = {}, onLongClick = { picking = true }, onLongClickLabel = "Change face"),
+                    )
+                    if (picking) FacePickerSheet(bot, onDismiss = { picking = false })
                     Column {
                         Text(bot.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val line = conversationStatus(bot, presence, stream)

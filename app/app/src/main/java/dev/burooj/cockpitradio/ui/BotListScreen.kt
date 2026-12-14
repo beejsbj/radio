@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,6 +115,9 @@ fun BotListContent(
     now: ZonedDateTime = ZonedDateTime.now(),
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // A long press on a bot opens its face picker.
+    var picking by remember { mutableStateOf<Bot?>(null) }
+    picking?.let { bot -> FacePickerSheet(bot, onDismiss = { picking = null }) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -182,6 +186,7 @@ fun BotListContent(
                                 offline = state.offline,
                                 shape = segmentShape(index, state.bots.size),
                                 onClick = { onOpen(bot.id) },
+                                onLongClick = { picking = bot },
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -232,7 +237,10 @@ private fun segmentShape(index: Int, count: Int): RoundedCornerShape {
 }
 
 @Composable
-private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, offline: Boolean, shape: RoundedCornerShape, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BotRow(
+    bot: Bot, summary: BotSummary, now: ZonedDateTime, offline: Boolean, shape: RoundedCornerShape,
+    onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
+) {
     val unread = summary.unread > 0
     val accent = MaterialTheme.colorScheme.withAccent(botColor(bot)).primary
     Surface(
@@ -243,7 +251,10 @@ private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, offline: B
         },
     ) {
         Row(
-            Modifier.clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp).animateContentSize(),
+            Modifier
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Change face")
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .animateContentSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BotFace(bot, size = 52, presence = rowPresence(summary, offline))
