@@ -120,6 +120,78 @@ class VoiceFrontOwnVoiceTest {
         assertTrue(problems.poll(5, TimeUnit.SECONDS)!!.contains("sends nothing"))
     }
 
+    // PR #45 round 2 (Hydrogen 1, Sonnet F3): a stretch can start before the last one's transcript
+    // is in. Each transcript is judged on its own stretch's audio.
+    @Test fun `a stretch that starts before the last transcript is in doesn't take its audio`() = runBlocking {
+        val printer = TaggedPrinter()
+        front(TaggedPrinter.profile, printer)
+        withTimeout(5_000) { pipeline.events.subscriptionCount.first { it > 0 } }
+
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        input.push(TaggedPrinter.buroojs(1.5))
+        input.push(TaggedPrinter.silence(0.3))
+        pipeline.events.emit(SpeechEvent.SpeechEnded)
+        // The TV starts before Burooj's transcript is in.
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        input.push(TaggedPrinter.someoneElses(1.5))
+        pipeline.events.emit(SpeechEvent.TranscriptionCompleted("what's the weather", 1f, 50f))
+        input.push(TaggedPrinter.silence(0.3))
+        pipeline.events.emit(SpeechEvent.SpeechEnded)
+        pipeline.events.emit(SpeechEvent.TranscriptionCompleted("and now the news", 1f, 50f))
+
+        assertEquals("what's the weather" to OwnVoice.Burooj, next())
+        assertEquals("and now the news" to OwnVoice.SomeoneElse, next())
+    }
+
+    @Test fun `both stretches ended before either transcript is in`() = runBlocking {
+        val printer = TaggedPrinter()
+        front(TaggedPrinter.profile, printer)
+        withTimeout(5_000) { pipeline.events.subscriptionCount.first { it > 0 } }
+
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        input.push(TaggedPrinter.someoneElses(1.5))
+        input.push(TaggedPrinter.silence(0.3))
+        pipeline.events.emit(SpeechEvent.SpeechEnded)
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        input.push(TaggedPrinter.buroojs(1.5))
+        input.push(TaggedPrinter.silence(0.3))
+        pipeline.events.emit(SpeechEvent.SpeechEnded)
+        pipeline.events.emit(SpeechEvent.TranscriptionCompleted("and now the news", 1f, 50f))
+        pipeline.events.emit(SpeechEvent.TranscriptionCompleted("what's the weather", 1f, 50f))
+
+        assertEquals("and now the news" to OwnVoice.SomeoneElse, next())
+        assertEquals("what's the weather" to OwnVoice.Burooj, next())
+    }
+
+    @Test fun `a transcript with no stretch of its own is unjudged`() = runBlocking {
+        val printer = TaggedPrinter()
+        front(TaggedPrinter.profile, printer)
+        withTimeout(5_000) { pipeline.events.subscriptionCount.first { it > 0 } }
+
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        input.push(TaggedPrinter.buroojs(1.5))
+        // Still talking: no pause yet, so no stretch has ended for this transcript to be about.
+        pipeline.events.emit(SpeechEvent.TranscriptionCompleted("what's the weather", 1f, 50f))
+
+        assertEquals("what's the weather" to OwnVoice.Unjudged, next())
+    }
+
+    // PR #45 round 2 (Sonnet F2): the recogniser's pipeline sets no cap on a stretch's length, so a
+    // stretch can run past the thirty seconds kept for the check. What wasn't kept wasn't checked.
+    @Test fun `a stretch longer than the audio kept for it is unjudged`() {
+        val printer = TaggedPrinter()
+        front(TaggedPrinter.profile, printer)
+
+        stretch("and then I said", TaggedPrinter.buroojs(31.0))
+
+        assertEquals("and then I said" to OwnVoice.Unjudged, next())
+    }
+
     /** Frames pushed by the test, as the microphone would deliver them. */
     private class PushedInput : AudioInput {
         private var onFrame: ((FloatArray, Int) -> Unit)? = null

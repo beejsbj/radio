@@ -199,6 +199,9 @@ class CallEngine(private val callId: String) {
             }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
             is CallEvent.KeywordHit -> when {
+                // Heard in a stretch that wasn't Burooj's (T-216): someone else's command or marker,
+                // whether it comes before that stretch's segment or after it.
+                gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
                 event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
                 listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null))
                 else -> emptyList()
@@ -316,8 +319,9 @@ class CallEngine(private val callId: String) {
         gate?.let { g ->
             if (!g.admitted(event.ownVoice)) {
                 // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
-                // the spotter heard in it is someone else's too.
+                // the spotter heard in it is someone else's too, and so is one that comes later.
                 spottedMarkAt = null
+                g.dropped(event.startedAt, event.endedAt)
                 return if (gateOpen) apply(event.at, handsFree.otherVoice(event.at)) else emptyList()
             }
             if (event.transcript.isNotBlank()) {

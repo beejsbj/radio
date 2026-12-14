@@ -35,6 +35,9 @@ class OwnVoiceEnrolment(
     private val context: Context,
     private val scope: CoroutineScope,
     private val store: OwnVoiceStore = OwnVoiceStore.of(context),
+    /** Downloads the voice model, reporting progress; tests pass a stand-in. */
+    private val fetch: suspend (onProgress: (ModelManager.Progress) -> Unit) -> Unit =
+        { ModelManager.ensureSpeakerEmbeddingModels(context, it) },
 ) {
     sealed interface Step {
         data object Idle : Step
@@ -76,7 +79,7 @@ class OwnVoiceEnrolment(
         _step.value = Step.Downloading(0)
         job = scope.launch(Dispatchers.IO) {
             try {
-                ModelManager.ensureSpeakerEmbeddingModels(context) { p ->
+                fetch { p ->
                     if (p.totalBytes > 0) _step.value = Step.Downloading((p.totalBytesDownloaded * 100 / p.totalBytes).toInt().coerceIn(0, 100))
                 }
                 _step.value = Step.ReadyToRecord

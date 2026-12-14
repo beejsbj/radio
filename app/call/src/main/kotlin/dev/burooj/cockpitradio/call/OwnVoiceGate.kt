@@ -29,8 +29,29 @@ internal class OwnVoiceGate(var quietMs: Long) {
     /** When the conversation last showed signs of life: Burooj's own words, a turn, a reply. */
     private var lastHeardAt = 0L
 
+    /** The spans of the latest stretches that weren't Burooj's, for spotter hits that come after them. */
+    private val others = ArrayDeque<LongRange>()
+
     /** Whether a stretch with this [voice] may count at all. */
     fun admitted(voice: OwnVoice): Boolean = voice == OwnVoice.Burooj
+
+    /** The stretch from [startedAt] to [endedAt] wasn't Burooj's, and was dropped. */
+    fun dropped(startedAt: Long, endedAt: Long) {
+        others.addLast(startedAt..endedAt)
+        while (others.size > KEPT_SPANS) others.removeFirst()
+    }
+
+    /**
+     * Whether a keyword-spotter hit at [at] may have been heard in a stretch that wasn't Burooj's, so
+     * it's someone else's command or marker (PR #45 round 2, Sonnet F1). The spotter lags the speech, so
+     * a hit up to [HIT_LAG_MS] after such a stretch ended may be its, even once its segment is in. A
+     * stretch that began since ([latestStart]), long enough before the hit to hold the phrase, has it
+     * instead. Otherwise, in doubt, it's someone else's: it fails closed.
+     */
+    fun othersHit(at: Long, latestStart: Long?): Boolean = others.any { span ->
+        at >= span.first && at <= span.last + HIT_LAG_MS &&
+            !(latestStart != null && latestStart > span.last && at - latestStart >= HandsFreeTurns.MIN_PHRASE_MS)
+    }
 
     /** Burooj spoke, a turn is in flight, or a reply plays at [at]: the conversation is not quiet. */
     fun heard(at: Long) {
@@ -59,5 +80,12 @@ internal class OwnVoiceGate(var quietMs: Long) {
         if (!open || at - lastHeardAt < quietMs) return false
         open = false
         return true
+    }
+
+    companion object {
+        /** How long after a stretch ends a spotter hit may still be from it: the marker's lag. */
+        const val HIT_LAG_MS = FeltOff.SPOT_LAG_MS
+
+        private const val KEPT_SPANS = 4
     }
 }

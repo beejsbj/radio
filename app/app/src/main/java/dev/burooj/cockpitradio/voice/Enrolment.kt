@@ -127,61 +127,91 @@ object Enrolment {
 }
 
 /**
- * The audio of the stretch of speech being said in a hands-free call, for the own-voice check
- * (T-216). Memory only. It keeps [LEAD_SAMPLES] of what came before the detector heard speech begin,
- * so the first syllable is judged too; [end] drops the detector's own trailing silence.
+ * The audio of each stretch of speech in a hands-free call, for the own-voice check (T-216). Memory
+ * only. A stretch is captured from when the detector hears speech begin ([begin]), with
+ * [LEAD_SAMPLES] of what came before so the first syllable is judged too, to when it hears the pause
+ * ([end]), less the detector's own trailing silence. Its transcript comes later, and the next stretch
+ * can begin before it does, so finished stretches wait in order and each transcript [take]s the
+ * oldest: the recogniser transcribes one stretch after another, one transcript for each.
+ *
+ * It fails closed: a stretch whose audio isn't all here has none. That is one longer than
+ * [maxSamples], since the part not kept could be anyone's (PR #45, Sonnet F2: the recogniser's
+ * pipeline sets no cap on a stretch's length); one that began while the gate was shut; and any from
+ * before a [reset]. Each still waits in its place, so the transcripts after it keep to their own
+ * stretches. A transcript with no finished stretch waiting gets none.
  */
 internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
+    /** One finished stretch: its call-clock span, and its audio, null when it can't be judged. */
+    class Stretch(val startedAt: Long, val endedAt: Long, val audio: FloatArray?)
+
     private val lead = FloatArray(LEAD_SAMPLES)
     private var leadTotal = 0L
-    private val stretch = FloatArray(maxSamples)
+    private val capture = FloatArray(maxSamples)
     private var count = 0
-    private var capturing = false
-    private var ended = false
+    private var whole = false
+    private var startedAt: Long? = null
+    private val finished = ArrayDeque<Stretch>()
 
     @Synchronized
     fun append(frame: FloatArray, n: Int) {
-        if (capturing && !ended) {
+        if (startedAt != null) {
             val take = minOf(n, maxSamples - count)
-            if (take > 0) System.arraycopy(frame, 0, stretch, count, take)
+            if (take > 0) System.arraycopy(frame, 0, capture, count, take)
             count += maxOf(take, 0)
+            if (take < n) whole = false
         }
         for (i in 0 until n) lead[((leadTotal + i) % LEAD_SAMPLES).toInt()] = frame[i]
         leadTotal += n
     }
 
-    /** The detector heard speech begin: capture from the lead-in on. */
+    /** The detector heard speech begin at [at]: capture from the lead-in on. [heard] is false when
+     *  the gate is shut, so the stretch's audio won't all arrive. While a stretch is already being
+     *  captured this is the same stretch, as one transcript will come for it. */
     @Synchronized
-    fun begin() {
+    fun begin(at: Long, heard: Boolean) {
+        if (startedAt != null) return
         val have = minOf(leadTotal, LEAD_SAMPLES.toLong()).toInt()
-        for (i in 0 until have) stretch[i] = lead[((leadTotal - have + i) % LEAD_SAMPLES).toInt()]
+        for (i in 0 until have) capture[i] = lead[((leadTotal - have + i) % LEAD_SAMPLES).toInt()]
         count = have
-        capturing = true
-        ended = false
+        whole = heard
+        startedAt = at
     }
 
-    /** The detector heard [silenceSamples] of silence: the stretch is over. */
+    /** The detector heard the pause that began at [at], after [silenceSamples] of silence: the
+     *  stretch is over, and waits for its transcript. */
     @Synchronized
-    fun end(silenceSamples: Int) {
-        if (!capturing || ended) return
-        ended = true
-        count = maxOf(0, count - silenceSamples)
+    fun end(at: Long, silenceSamples: Int) {
+        val from = startedAt ?: return
+        startedAt = null
+        val audio = if (whole) capture.copyOf(maxOf(0, count - silenceSamples)) else null
+        capture.fill(0f, 0, count)
+        count = 0
+        finished.addLast(Stretch(from, at, audio))
     }
 
-    /** The stretch's audio, once; null if none was being captured. */
+    /** The finished stretch the transcript that just came in is for, once; null when there is none.
+     *  A transcript while a stretch is still open and none has finished is that stretch's, and
+     *  takes it, unjudged: the stretch's pause then makes no stretch of its own. */
     @Synchronized
-    fun take(): FloatArray? {
-        if (!capturing) return null
-        capturing = false
-        ended = false
-        return stretch.copyOf(count).also { count = 0 }
+    fun take(): Stretch? {
+        finished.removeFirstOrNull()?.let { return it }
+        if (startedAt != null) {
+            capture.fill(0f, 0, count)
+            count = 0
+            startedAt = null
+        }
+        return null
     }
 
+    /** The gate opens again: what was heard before it isn't judged. Transcripts may still come for
+     *  those stretches, so they keep their places, without their audio. */
     @Synchronized
     fun reset() {
-        capturing = false
-        ended = false
-        count = 0
+        for (i in finished.indices) finished[i].let { old ->
+            old.audio?.fill(0f)
+            finished[i] = Stretch(old.startedAt, old.endedAt, null)
+        }
+        whole = false
     }
 
     companion object {

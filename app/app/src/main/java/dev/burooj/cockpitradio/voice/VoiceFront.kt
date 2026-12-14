@@ -275,8 +275,10 @@ class VoiceFront(
         var prints: VoicePrinter? = null
         try {
             voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
+            // Kept inside the block, so a printer that finishes loading after the call ended is
+            // still in hand to free below (PR #45 round 2, Hydrogen 2).
+            if (checksVoice) withContext(Dispatchers.IO) { prints = loadVoicePrinter() }
             if (handsFree) withContext(Dispatchers.IO) { loadHandsFree(dir).let { model = it.first; commands = it.second } }
-            if (checksVoice) prints = withContext(Dispatchers.IO) { loadVoicePrinter() }
         } catch (e: Throwable) {
             prints?.let { runCatching { it.close() } }
             closeAllFor(e, p, model, commands)
@@ -370,7 +372,7 @@ class VoiceFront(
                     val now = clock()
                     lastEngineEventAt = now
                     if (speechStartedAt == null) speechStartedAt = now
-                    if (checksVoice && gateOpen) stretch.begin()
+                    if (checksVoice) stretch.begin(now, heard = gateOpen)
                     if (handsFree && gateOpen) {
                         // Call-clock times, so the proof can set spotter hits against speech.
                         Log.i(TAG, "speech started atMs=$now")
@@ -380,7 +382,7 @@ class VoiceFront(
                 is SpeechEvent.SpeechEnded -> {
                     val now = clock()
                     lastEngineEventAt = now
-                    if (checksVoice) stretch.end((HANDS_FREE_PAUSE_MS * SAMPLE_RATE / 1000).toInt())
+                    if (checksVoice) stretch.end(now - HANDS_FREE_PAUSE_MS, (HANDS_FREE_PAUSE_MS * SAMPLE_RATE / 1000).toInt())
                     if (handsFree && gateOpen) pauseHeard(now - HANDS_FREE_PAUSE_MS)
                 }
                 is SpeechEvent.PartialTranscription -> lastEngineEventAt = clock()
@@ -410,17 +412,21 @@ class VoiceFront(
     }
 
     /**
-     * Hands-free with a voice print (T-216): check the stretch that ended, then report it, then ask
-     * the turn model, all on the turn model's thread so segments keep their order. A stretch with no
-     * words carries nothing to check, and is reported unjudged.
+     * Hands-free with a voice print (T-216): check the stretch this transcript is for, then report
+     * it, then ask the turn model, all on the turn model's thread so segments keep their order. Each
+     * transcript is checked against its own stretch's audio, by its place in line ([StretchAudio]);
+     * without that audio it is reported unjudged. So is a stretch with no words, which carries
+     * nothing to check.
      */
     private fun reportChecked(from: Long, to: Long, text: String) {
-        val audio = stretch.take()
+        val own = stretch.take()
+        val audio = own?.audio
         val pause = pendingJudgement
         pendingJudgement = null
         scope.launch(turnModelThread) {
             val voice = if (text.isEmpty() || audio == null) OwnVoice.Unjudged else checkVoice(audio)
-            if (gateOpen && !closing) listener.onSegment(from, to, text, voice)
+            audio?.fill(0f)
+            if (gateOpen && !closing) listener.onSegment(own?.startedAt ?: from, own?.endedAt ?: to, text, voice)
             pause?.let { (at, turn) -> judge(at, turn) }
         }
     }

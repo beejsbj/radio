@@ -90,3 +90,7 @@
 {"id": 90, "set": "review", "current": "otto", "transcript": "Cook what can I make with leftover rice", "to": "cook", "for_a_bot": true, "why": "common-word name then a question word, no comma (near variant)"}
 {"id": 91, "set": "review", "current": "otto", "transcript": "Hey, Rose, did I log my run?", "to": "rose", "for_a_bot": true, "why": "greeting with commas then a call (near variant)"}
 {"id": 92, "set": "review", "current": "otto", "transcript": "Hi Rose, my sister is visiting, what should we eat?", "to": "rose", "for_a_bot": true, "why": "relation word after the call (near variant)"}
+{"id": 93, "set": "review", "current": "otto", "transcript": "yeah do it", "to": null, "for_a_bot": true, "why": "terse follow-up mid-conversation: no name, still for the bot (PR #45, Sonnet F5)"}
+{"id": 94, "set": "review", "current": "otto", "transcript": "the second one", "to": null, "for_a_bot": true, "why": "terse follow-up answering the bot's question (PR #45, Sonnet F5)"}
+{"id": 95, "set": "review", "current": "rose", "transcript": "and tomorrow?", "to": null, "for_a_bot": true, "why": "terse follow-up carrying on the last question (PR #45, Sonnet F5)"}
+{"id": 96, "set": "review", "current": "otto", "transcript": "no, make it seven", "to": null, "for_a_bot": true, "why": "terse correction of the bot (PR #45, Sonnet F5)"}

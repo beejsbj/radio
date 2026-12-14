@@ -58,6 +58,18 @@ class EnrolmentTest {
         assertNull(store.usable())
     }
 
+    // PR #45 round 2 (Hydrogen 6, Sonnet F4): a print that won't read is shown as damaged, not as
+    // never enrolled, so he knows the check is off.
+    @Test fun `a print that won't read is damaged, not missing, and calls don't use it`() {
+        val dir = java.io.File(tmp.root, OwnVoiceStore.DIR)
+        OwnVoiceStore(dir).save(TaggedPrinter.profile)
+        java.io.File(dir, "voice-print.json").writeText("{\"model\": \"ReDimNet")
+
+        val store = OwnVoiceStore(dir)
+        assertEquals("Damaged", store.state()::class.simpleName)
+        assertNull(store.usable())
+    }
+
     @Test fun `removing the voice leaves nothing behind`() {
         val dir = java.io.File(tmp.root, OwnVoiceStore.DIR)
         val store = OwnVoiceStore(dir)

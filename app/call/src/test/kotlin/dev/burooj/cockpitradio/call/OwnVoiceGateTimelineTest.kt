@@ -247,6 +247,74 @@ class OwnVoiceGateTimelineTest {
             listOf("add to my list buy batteries"), call.sent())
     }
 
+    // PR #45 round 2 (Sonnet F1, Hydrogen 3): the spotter hears a command or the marker in another
+    // voice's stretch. Its hit can come before that stretch's segment or after it; either way it's
+    // someone else's, and it does nothing.
+
+    /** Burooj starts a turn; someone else then says [phrase], and the spotter's [keyword] hit for it
+     *  comes at [hitAtMs] (null: no hit). The send time of the turn, and the marks made. */
+    private fun anotherVoiceSays(phrase: String, keyword: Keyword, hitAtMs: Long?): Pair<List<Long>, Int> {
+        val call = call()
+        call.backend.answers("otto", "Noted.")
+        call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+        // Its segment comes at 4,350 ms (the harness's 550 ms after the speech).
+        call.burooj.someoneElseSays(phrase, fromMs = 3_000, toMs = 3_800, turnModel = TurnModelSays.Incomplete)
+        if (hitAtMs != null) call.at(hitAtMs) { CallEvent.KeywordHit(it, keyword) }
+        call.run(untilMs = 20_000)
+        val sentAt = call.actions.filter { it.value is CallAction.SendVoiceTurn }.map { it.at }
+        return sentAt to call.actions.count { it.value is CallAction.MarkFeltOff }
+    }
+
+    @Test
+    fun `another voice's "send now" sends nothing, its hit before its segment or after`() {
+        val (alone, _) = anotherVoiceSays("send now", Keyword.SendNow, hitAtMs = null)
+        val (hitDuring, _) = anotherVoiceSays("send now", Keyword.SendNow, hitAtMs = 3_700)
+        val (hitAfter, _) = anotherVoiceSays("send now", Keyword.SendNow, hitAtMs = 4_700)
+        assertEquals("one turn, when it would have gone anyway", 1, alone.size)
+        assertEquals("a hit during the stretch, before its segment", alone, hitDuring)
+        assertEquals("a hit after the stretch's segment", alone, hitAfter)
+    }
+
+    @Test
+    fun `another voice's "hold on" holds nothing, its hit before its segment or after`() {
+        val (alone, _) = anotherVoiceSays("hold on", Keyword.HoldOn, hitAtMs = null)
+        val (hitDuring, _) = anotherVoiceSays("hold on", Keyword.HoldOn, hitAtMs = 3_700)
+        val (hitAfter, _) = anotherVoiceSays("hold on", Keyword.HoldOn, hitAtMs = 4_700)
+        assertEquals(1, alone.size)
+        assertEquals("a hit during the stretch, before its segment", alone, hitDuring)
+        assertEquals("a hit after the stretch's segment", alone, hitAfter)
+    }
+
+    @Test
+    fun `another voice's "that felt off" marks nothing, its hit before its segment or after`() {
+        val (_, during) = anotherVoiceSays("okay radio that felt off", Keyword.ThatFeltOff, hitAtMs = 3_700)
+        val (_, after) = anotherVoiceSays("okay radio that felt off", Keyword.ThatFeltOff, hitAtMs = 4_700)
+        // After #35 (T-261), a late hit is checked against the last stretch heard: Burooj's, which
+        // ended at 2 s, is within the spotter's lag of 4.7 s, so it mustn't take another voice's hit.
+        val (_, lateOnHis) = anotherVoiceSays("okay radio that felt off", Keyword.ThatFeltOff, hitAtMs = 3_900)
+        assertEquals("a hit during the stretch, before its segment", 0, during)
+        assertEquals("a hit after the stretch's segment", 0, after)
+        assertEquals("a hit just after the stretch ends, before its segment", 0, lateOnHis)
+    }
+
+    @Test
+    fun `Burooj's own "send now" just after another voice still sends`() {
+        val call = call()
+        call.backend.answers("otto", "Noted.")
+        call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+        call.burooj.someoneElseSays("the kettle's on", fromMs = 3_000, toMs = 3_800, turnModel = TurnModelSays.Incomplete)
+        // He carries on before the turn's 3 s wait from 2 s runs out.
+        call.burooj.says("milk send now", fromMs = 4_600, toMs = 5_800, turnModel = TurnModelSays.Incomplete)
+        // Heard in his stretch, 0.8 s in; still within the spotter's lag of the other stretch's end.
+        call.at(5_400) { CallEvent.KeywordHit(it, Keyword.SendNow) }
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("add to my list milk"), call.sent())
+        assertEquals("sent as his transcript comes in (6.35 s) and the judge answers, not after a wait",
+            6_750L, call.actions.first { it.value is CallAction.SendVoiceTurn }.at)
+    }
+
     @Test
     fun `the "no answer" chip clears only for Burooj's own voice`() {
         val call = call()
