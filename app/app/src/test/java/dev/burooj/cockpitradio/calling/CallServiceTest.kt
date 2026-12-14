@@ -207,9 +207,15 @@ class CallServiceTest {
         }
         // The same Error was also reported to kotlinx-coroutines-test's collector, which keeps it for the next
         // `runTest` in the JVM and fails that test with UncaughtExceptionsBeforeTest (T-270). Take it out here,
-        // where it is expected: a TestScope run reports it once, and it is gone.
+        // where it is expected: a TestScope run reports it once, and it is gone. It must be exactly that one Error
+        // (the same instance the handler saw): anything else in there is some other test's leak, and draining it
+        // here would hide it.
         val collected = runCatching { kotlinx.coroutines.test.runTest { } }.exceptionOrNull()
-        assertTrue("the collector held the Error for the next test: $collected", collected?.suppressed.orEmpty().any { it is Fatal })
+        assertEquals(
+            "the collector held exactly the Error this test threw, for the next test: $collected",
+            listOf(reached.get()),
+            collected?.suppressed?.toList(),
+        )
     }
 
     // T-270: the Error the test above throws on purpose is reported to kotlinx-coroutines-test's collector as well
