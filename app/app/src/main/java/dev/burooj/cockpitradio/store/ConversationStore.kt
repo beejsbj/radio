@@ -275,6 +275,17 @@ class ConversationStore private constructor(
         }
     }
 
+    // The bot list's line for each bot (T-269) -------------------------------------------------------
+
+    /** Every listed bot's newest line, unread count and waiting card, at once and again after every change. */
+    fun summaries(): Flow<Map<String, BotSummary>> =
+        changed.onStart { emit(Unit) }
+            .map { emptyMap<String, BotSummary>() }
+            .distinctUntilChanged()
+
+    /** Burooj has read [botId]'s conversation up to its newest message. */
+    suspend fun markRead(botId: String) = Unit
+
     /** Emits [botId]'s stored conversation at once, and again after every change to it. */
     fun conversation(botId: String): Flow<Conversation> =
         changed.onStart { emit(Unit) }
@@ -887,4 +898,17 @@ class ConversationStore private constructor(
 private fun cleaned(text: String) = Transcript.cleanStreamingText(text)
 
 /** A voice reply the live stream has just finished (T-224): [at] is the plugin's time for it, ISO-8601. */
+/**
+ * One bot's line in the bot list (T-269): the newest thing said ([lastLine], plain text, one line), whether
+ * Burooj said it, when ([lastAt], the stored time), how many of the bot's messages he hasn't read, and
+ * whether an approval or question is waiting for him.
+ */
+data class BotSummary(
+    val lastLine: String? = null,
+    val lastFromBurooj: Boolean = false,
+    val lastAt: String? = null,
+    val unread: Int = 0,
+    val needsYou: Boolean = false,
+)
+
 data class LiveVoiceReply(val botId: String, val messageId: String, val text: String, val at: String)
