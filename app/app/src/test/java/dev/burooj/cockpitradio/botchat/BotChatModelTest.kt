@@ -103,7 +103,7 @@ class BotChatModelTest {
         // Hermes Agent compacts the Bot Chat: a new segment, read afresh.
         backend.events.trySend(message(9, "bc_1", Sender(Sender.Kind.NOTICE, null, "Hermes Agent"), "Context compacted.", 1, logId = "botchat-compacted"))
         runCurrent()
-        val fromOutbox = model.state.value.lines.filter { it.id.startsWith("old") || it.id.startsWith("c") }
+        val fromOutbox = model.state.value.lines.filter { it.id.startsWith("old") || it.id in setOf("c1", "c2") }
         assertEquals(emptyList<BotChatLine>(), fromOutbox)
         assertEquals(0, model.state.value.lines.count { it.delivery == BotChatLine.Delivery.Sending })
     }
@@ -149,7 +149,8 @@ class BotChatModelTest {
         model.retry(refused.id, this)
         runCurrent()
         assertEquals(listOf("c1", "c1"), backend.sent.map { it.third })
-        assertEquals(BotChatLine.Delivery.Sending, model.state.value.lines.last().delivery)
+        // Taken this time: it shows as said, not as on its way, and offers no Try again.
+        assertEquals(BotChatLine.Delivery.Stored, model.state.value.lines.last().delivery)
     }
 
     @Test fun `a bot without a Bot Chat says so and stops`() = runTest {

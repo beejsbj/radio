@@ -74,7 +74,10 @@ class BotChatScreenTest {
         registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(owner)
         registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
         val backend = dev.burooj.cockpitradio.botchat.BotChatTestBackend()
-        val sends = dev.burooj.cockpitradio.botchat.BotChatSends(dev.burooj.cockpitradio.store.JdbcSqlDatabase(null), kotlinx.coroutines.Dispatchers.Unconfined)
+        val sends = dev.burooj.cockpitradio.botchat.BotChatSends(
+            dev.burooj.cockpitradio.store.AndroidSqlDatabase.open(org.robolectric.RuntimeEnvironment.getApplication(), "bot-chat-lifecycle-test.db"),
+            kotlinx.coroutines.Dispatchers.Unconfined,
+        )
         val model = dev.burooj.cockpitradio.botchat.BotChatModel("otto", backend, sends, dev.burooj.cockpitradio.botchat.BotChatOutbox(sends, backend))
         backend.events.trySend(dev.burooj.cockpitradio.backend.BotChatEvent.Opened(0, "ep1", false))
         backend.events.trySend(dev.burooj.cockpitradio.backend.BotChatEvent.Working(5, true))
