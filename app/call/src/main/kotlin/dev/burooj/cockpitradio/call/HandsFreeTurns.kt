@@ -82,10 +82,11 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             ignoringStretch = true
             return Step()
         }
+        // Burooj carries on after "hold on": the usual rules apply from the next pause. Kept from
+        // before a stretch still awaiting its verdict, so two other voices in a row restore it (PR #45 round 3).
+        if (!speaking) holdingBefore = holding
         speaking = true
         stretchStartedAt = at
-        // Burooj carries on after "hold on": the usual rules apply from the next pause.
-        holdingBefore = holding
         holding = false
         return Step()
     }
@@ -140,12 +141,16 @@ internal class HandsFreeTurns(var settings: CallSettings) {
      * The stretch that just ended was someone else's, or couldn't be judged (T-216): it adds nothing,
      * its pause is not Burooj's, and a command the spotter heard in it is dropped.
      */
-    fun otherVoice(at: Long): Step {
+    fun otherVoice(at: Long, endedAt: Long): Step {
         if (ignoringStretch) {
             ignoringStretch = false
             return Step()
         }
         if (!speaking) return decide(at)
+        // A newer stretch began after this one ended, and is still under way: what is being said
+        // now, and any command heard in it, waits for its own verdict (PR #45 round 3, Sonnet 1,
+        // Hydrogen 3; the approach from Sonnet's probe).
+        if (stretchStartedAt > endedAt) return decide(at)
         speaking = false
         spotted = null
         holding = holdingBefore

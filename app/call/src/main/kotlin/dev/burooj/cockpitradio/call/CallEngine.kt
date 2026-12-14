@@ -322,7 +322,7 @@ class CallEngine(private val callId: String) {
                 // the spotter heard in it is someone else's too, and so is one that comes later.
                 spottedMarkAt = null
                 g.dropped(event.startedAt, event.endedAt)
-                return if (gateOpen) apply(event.at, handsFree.otherVoice(event.at)) else emptyList()
+                return if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
             }
             if (event.transcript.isNotBlank()) {
                 g.heard(event.endedAt)

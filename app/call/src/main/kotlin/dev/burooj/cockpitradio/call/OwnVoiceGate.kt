@@ -37,7 +37,8 @@ internal class OwnVoiceGate(var quietMs: Long) {
 
     /** The stretch from [startedAt] to [endedAt] wasn't Burooj's, and was dropped. */
     fun dropped(startedAt: Long, endedAt: Long) {
-        others.addLast(startedAt..endedAt)
+        // A span that came out backwards still covers its stretch (PR #45 round 3, Hydrogen 2).
+        others.addLast(minOf(startedAt, endedAt)..maxOf(startedAt, endedAt))
         while (others.size > KEPT_SPANS) others.removeFirst()
     }
 
