@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -39,17 +38,15 @@ import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.ui.face.CENTER
 import dev.burooj.cockpitradio.ui.face.FaceCharacter
 import dev.burooj.cockpitradio.ui.face.FaceFrame
-import dev.burooj.cockpitradio.ui.face.Hold
 import dev.burooj.cockpitradio.ui.face.VIEW_HALF
-import dev.burooj.cockpitradio.ui.face.holdStep
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /**
  * A bot's face (T-269): Threebot's character, a body in the bot's colour with two cut-out eyes, acting out
  * [presence]. It blinks and breathes when idle, leans in while a tool runs, folds into a pen while it
- * replies, and bobs wide-eyed when it is waiting for Burooj. A presence stays at least a beat on screen
- * (Threebot's hold), so a quick flicker of work never shows. Offline, the colour drains toward grey.
+ * replies, and bobs wide-eyed when it is waiting for Burooj. Offline, the colour drains toward grey. It shows
+ * [presence] as given: a screen that changes it quickly holds it first (rememberHeldPresence, Threebot's hold).
  *
  * The shape is the bot's own (picked by its id) and the colour is the backend's `color`. When the backend
  * serves face images (contract v0's `face_url` is always null), draw `bot.faceUrl` here instead.
@@ -62,16 +59,9 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
         // Reduced motion: Android's "remove animations" sets the animator scale to 0.
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    var hold by remember { mutableStateOf<Hold?>(null) }
-    LaunchedEffect(presence) {
-        val next = holdStep(hold, presence, System.currentTimeMillis())
-        hold = next
-        if (next.shown != presence) {
-            delay((next.lockedUntil - System.currentTimeMillis()).coerceAtLeast(0))
-            hold = holdStep(hold, presence, System.currentTimeMillis())
-        }
-    }
-    val shown = hold?.shown ?: presence
+    // What to show is the caller's: a conversation holds its presence once (rememberHeldPresence) for the face and
+    // its words alike; the list's presences change too rarely to need it.
+    val shown = presence
     val character = remember(bot.id) { FaceCharacter(faceShapeFor(bot), shown.faceState) }
     character.setState(shown.faceState)
     var tick by remember { mutableLongStateOf(0L) }
@@ -109,9 +99,10 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .then(
                 // In a row that says who and how, the face adds nothing for TalkBack; on its own it says both.
-                if (decorative) Modifier else Modifier.semantics {
+                if (decorative) Modifier.semantics { set(FacePresenceKey, shown) } else Modifier.semantics {
                     contentDescription = bot.name
                     stateDescription = shown.label
+                    set(FacePresenceKey, shown)
                 },
             ),
     ) {

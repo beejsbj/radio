@@ -5,6 +5,18 @@ import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.MessageKind
 import dev.burooj.cockpitradio.store.SyncStatus
+import dev.burooj.cockpitradio.ui.face.holdStep
+import dev.burooj.cockpitradio.ui.face.wakeAt
+import android.os.SystemClock
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import kotlinx.coroutines.delay
 
 /**
  * What a bot is doing, as its face shows it (T-269). [faceState] is the character state the face acts out
@@ -27,11 +39,34 @@ enum class BotPresence(val faceState: String, val label: String, val urgent: Boo
     Offline("drowsy", "Offline"),
 }
 
-/** Red-first stub (Opus review of #53). */
-val LocalPresenceClock = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { { System.currentTimeMillis() } }
+/**
+ * The clock a presence's hold runs on: monotonic, so a wall-clock correction can't lengthen or end a hold. A test
+ * provides its own.
+ */
+val LocalPresenceClock = staticCompositionLocalOf<() -> Long> { { SystemClock.elapsedRealtime() } }
 
-/** Red-first stub (Opus review of #53). */
-val FacePresenceKey = androidx.compose.ui.semantics.SemanticsPropertyKey<BotPresence>("FacePresence")
+/** The presence a face is showing, for tests (screen readers get its words as the state description). */
+val FacePresenceKey = SemanticsPropertyKey<BotPresence>("FacePresence")
+
+/**
+ * [presence] as it should show: each change held a beat ([holdStep]), a failure settling after a few seconds.
+ * Computed once per screen, so the face, the status line and the empty state all read the same value.
+ */
+@Composable
+fun rememberHeldPresence(presence: BotPresence): BotPresence {
+    val clock = LocalPresenceClock.current
+    var hold by remember { mutableStateOf(holdStep(null, presence, clock())) }
+    LaunchedEffect(presence) {
+        // Step until nothing is left to do for this presence: a lock to wait out, or an alert to settle.
+        while (true) {
+            val next = holdStep(hold, presence, clock())
+            hold = next
+            val wake = next.wakeAt(presence) ?: break
+            delay((wake - clock()).coerceAtLeast(1))
+        }
+    }
+    return hold.shown
+}
 
 /**
  * The open conversation's presence, from the live stream's [status] and the stored [messages]. Only the
@@ -49,6 +84,10 @@ fun presenceOf(status: SyncStatus, messages: List<ChatMessage>): BotPresence {
         return if (last.kind == MessageKind.Tool) BotPresence.Working else BotPresence.Replying
     }
     if (status.working) return BotPresence.Thinking
-    if (messages.lastOrNull()?.author == Author.Notice) return BotPresence.Failed
+    // Failed is the bot's turn ending badly (a failed or cancelled turn, a reply cut off by a restart) or Hermes
+    // refusing an answer. Radio's own notes, such as Burooj discarding a message, are not.
+    val newest = messages.lastOrNull()
+    if (newest != null && newest.author == Author.Notice && (newest.id.startsWith("turn:") || newest.id.startsWith("restart:"))) return BotPresence.Failed
+    if (newest?.card?.state == CardState.Refused) return BotPresence.Failed
     return BotPresence.Idle
 }

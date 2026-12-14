@@ -335,23 +335,38 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
 /** Shortest time any state stays on screen before the next one may replace it (Threebot's HOLD_MS). */
 const val HOLD_MS = 1_200L
 
-/** Red-first stub (Opus review of #53). */
+/** How long a failed turn's alert ("!") shows before the face settles; the notice in the conversation keeps saying it. */
 const val FAILED_SHOW_MS = 4_000L
 
-/** Red-first stub (Opus review of #53). */
-fun Hold.wakeAt(wanted: BotPresence): Long? = null
-
-/** What is on screen, since when, and how long it must stay. */
-data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long)
+/**
+ * What is on screen, since when, and how long it must stay. [quieted] is a wanted presence that has had its
+ * turn and is no longer shown (a failure, after [FAILED_SHOW_MS]), so it doesn't come back until something else
+ * has been wanted in between.
+ */
+data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long, val quieted: BotPresence? = null)
 
 /**
- * Moves the shown presence toward the [wanted] one. Every presence stays at least [HOLD_MS], so a flicker
- * from working to idle and back never shows; waiting and failure skip the queue, because Burooj needs to
- * see them now.
+ * Moves the shown presence toward the [wanted] one. Every change stays at least [HOLD_MS], so a flicker from
+ * working to idle and back never shows; waiting and failure skip the queue, because Burooj needs to see them
+ * now. The first presence is not held: it may be a moment stale (the last conversation's), and the next one
+ * corrects it at once. [now] is a monotonic clock, so a wall-clock step can't lengthen or end a hold.
  */
 fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold {
-    if (previous == null) return Hold(wanted, now, now + HOLD_MS)
-    if (previous.shown == wanted) return previous
+    if (previous == null) return Hold(wanted, now, now)
+    if (previous.quieted == wanted) return previous
+    if (previous.shown == wanted) {
+        // A failure has had its beat: settle, and remember it so it doesn't bob again.
+        if (wanted == BotPresence.Failed && now >= previous.since + FAILED_SHOW_MS) return Hold(BotPresence.Idle, now, now, quieted = wanted)
+        return previous
+    }
     if (!wanted.urgent && now < previous.lockedUntil) return previous
     return Hold(wanted, now, now + HOLD_MS)
+}
+
+/** When [holdStep] next has something to do for [wanted]: the lock's end, the alert's settling, or never (null). */
+fun Hold.wakeAt(wanted: BotPresence): Long? = when {
+    quieted == wanted -> null
+    shown != wanted -> lockedUntil
+    wanted == BotPresence.Failed -> since + FAILED_SHOW_MS
+    else -> null
 }
