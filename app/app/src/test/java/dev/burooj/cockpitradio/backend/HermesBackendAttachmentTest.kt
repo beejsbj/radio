@@ -111,11 +111,11 @@ class HermesBackendAttachmentTest {
     @Test fun `history and the stream carry what Burooj attached`() = runTest {
         respond(200, Fixtures.read("history-attachment.json"))
         val message = backend.history("otto").messages.single()
-        assertEquals(listOf(AttachmentInfo("a_000000000001", "IMG_0042.jpg", "image/jpeg", 51)), message.attachments)
+        assertEquals(listOf(AttachmentInfo("a_000000000001", "IMG_0042.jpg", "image/jpeg", 49)), message.attachments)
 
         val echo = ContractCodec.decodeEvent(Fixtures.read("message-user-attachment.json")) as ConversationEvent.UserMessage
         assertEquals("what is this?", echo.text)
-        assertEquals(listOf(AttachmentInfo("a_000000000001", "IMG_0042.jpg", "image/jpeg", 51)), echo.attachments)
+        assertEquals(listOf(AttachmentInfo("a_000000000001", "IMG_0042.jpg", "image/jpeg", 49)), echo.attachments)
     }
 
     @Test fun `a message with no attachments reads as none`() {

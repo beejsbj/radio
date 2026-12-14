@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +42,7 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -149,6 +151,7 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onSend = { model.send(botId, it) },
             onAnswer = { cardId, choice -> model.answer(botId, cardId, choice) },
             onRetry = { model.retry(botId, it) },
+            onDiscard = { model.discard(botId, it) },
             onCall = { onCall(bot) },
             onBack = onBack,
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
@@ -186,6 +189,8 @@ fun ConversationContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onAnswerChoices: (cardId: String, choices: List<String>) -> Unit = { _, _ -> },
+    /** Lets a message marked not sent go, with its files (T-251). */
+    onDiscard: (String) -> Unit = {},
     /** Older messages exist beyond the top of [messages] (T-229): reaching the top asks for them. */
     hasOlder: Boolean = false,
     loadingOlder: Boolean = false,
@@ -246,6 +251,7 @@ fun ConversationContent(
                     onAnswer = onAnswer,
                     onAnswerChoices = onAnswerChoices,
                     onRetry = onRetry,
+                    onDiscard = onDiscard,
                     hasOlder = hasOlder,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
@@ -291,6 +297,7 @@ private fun Messages(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     hasOlder: Boolean,
     loadingOlder: Boolean,
     onLoadOlder: () -> Unit,
@@ -343,7 +350,7 @@ private fun Messages(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(messages, key = { it.id }, contentType = { it.kind }) { message ->
-                Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+                Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
             }
         }
         if (loadingOlder) {
@@ -377,6 +384,7 @@ private fun Item(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
 ) {
     when {
         message.author == Author.Notice -> Text(
@@ -390,14 +398,14 @@ private fun Item(
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
         message.kind == MessageKind.VoiceTurn -> VoiceTurnBubble(message)
-        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry)
+        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry, onDiscard)
         else -> BotReply(message)
     }
 }
 
 /** Burooj's typed message: right-aligned, on the accent colour. */
 @Composable
-private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
+private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit, onDiscard: (String) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 8.dp),
@@ -429,6 +437,27 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
                 modifier = Modifier.padding(top = 4.dp, end = 6.dp)
                     .then(if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier),
             )
+        }
+        // Burooj can let a failed message go, files and all (T-251), after being asked: it can't be undone.
+        if (message.delivery == Delivery.Failed) {
+            var asking by remember { mutableStateOf(false) }
+            Text(
+                "Discard",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 2.dp, end = 6.dp).clickable { asking = true },
+            )
+            if (asking) {
+                val files = message.attachments.size
+                AlertDialog(
+                    onDismissRequest = { asking = false },
+                    text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
+                    confirmButton = {
+                        TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
+                    },
+                    dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
+                )
+            }
         }
     }
 }
