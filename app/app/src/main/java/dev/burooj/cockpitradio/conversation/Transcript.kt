@@ -99,6 +99,13 @@ data class ChatMessage(
     val problem: String? = null,
     /** What Burooj attached to this message (T-223). */
     val attachments: List<MessageAttachment> = emptyList(),
+    /**
+     * When it happened, ISO-8601, as the store keeps it (T-269): the backend's time, or the phone's until the
+     * backend confirms a send. Empty when nobody said.
+     */
+    val at: String = "",
+    /** The bot's turn this row belongs to, when the backend said (T-269: the work log folds a turn's tools). */
+    val turnId: String? = null,
 )
 
 /**
