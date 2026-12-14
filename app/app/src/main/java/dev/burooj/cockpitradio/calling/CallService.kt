@@ -65,7 +65,7 @@ class CallService : Service() {
     private var starting = false
     private var startJob: Job? = null
     /** Keeps the notification on the bot the running call is with (T-253). */
-    private var follow: NotificationFollow? = null
+    private var follow: NotificationFollow<Notification>? = null
     /** Who the call being started is with, for the notification while there is no call yet. */
     private var startingName: String? = null
     private var startingBotId: String? = null
