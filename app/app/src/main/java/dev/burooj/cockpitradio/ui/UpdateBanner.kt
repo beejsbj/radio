@@ -88,6 +88,7 @@ internal fun bannerContent(state: UpdateState, actions: UpdateActions): BannerCo
         "Downloading update (${state.build.shortSha})",
         body = "${megabytes(state.bytes)} of ${megabytes(state.build.size)} MB",
         progress = if (state.build.size > 0) (state.bytes.toFloat() / state.build.size).coerceIn(0f, 1f) else -1f,
+        secondary = "Cancel update" to actions.onCancel,
     )
     is UpdateState.Installing -> if (state.needsConfirmation) {
         BannerContent(

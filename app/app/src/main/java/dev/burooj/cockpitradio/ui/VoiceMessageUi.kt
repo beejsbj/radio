@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,6 +74,7 @@ import dev.burooj.cockpitradio.voice.MessageUi
 import dev.burooj.cockpitradio.voice.playLiveReplies
 import dev.burooj.cockpitradio.voice.ReplyPlaybackService
 import dev.burooj.cockpitradio.voice.ReplyPlayer
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.voice.hushWhenStopped
 import dev.burooj.cockpitradio.voice.hushWhileCallRuns
 import dev.burooj.cockpitradio.feel.FeelStore
@@ -115,7 +117,14 @@ val LocalVoicePlayback = compositionLocalOf { VoiceMessages.None }
  * stops when the screen leaves the foreground: no microphone runs, and nothing is spoken, in the background.
  */
 @Composable
-fun rememberVoiceMessages(model: RadioViewModel, bot: Bot): VoiceMessages {
+fun rememberVoiceMessages(
+    model: RadioViewModel,
+    bot: Bot,
+    /** Makes the player that speaks this screen's replies, given the engine and the bot-voice lookup. Tests replace it. */
+    newPlayer: (Context, VoiceEngine, suspend (String) -> String) -> ReplyPlayer = { context, engine, voiceFor ->
+        ReplyPlayer.create(context, VoiceMessageRuntime.newScope(), voiceFor = voiceFor, engine = engine)
+    },
+): VoiceMessages {
     val context = LocalContext.current.applicationContext
     val settings = remember { MessageSettings(context) }
     var spoken by remember { mutableStateOf(settings.spokenTrigger) }
@@ -147,9 +156,7 @@ fun rememberVoiceMessages(model: RadioViewModel, bot: Bot): VoiceMessages {
     }
 
     val graph = remember { RadioGraph.get(context) }
-    val player = remember {
-        ReplyPlayer.create(context, VoiceMessageRuntime.newScope(), voiceFor = { id -> lookupVoice(graph.backend, id, engine) }, engine = engine)
-    }
+    val player = remember { newPlayer(context, engine) { id -> lookupVoice(graph.backend, id, engine) } }
     DisposableEffect(player) { onDispose { player.close() } }
     // Leaving the app stops what this screen was speaking. (Replies a push started belong to the playback service.)
     val owner = LocalLifecycleOwner.current

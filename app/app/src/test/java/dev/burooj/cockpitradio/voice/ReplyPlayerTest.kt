@@ -136,4 +136,57 @@ class ReplyPlayerTest {
         runCurrent()
         assertEquals("hushed before it spoke, so nothing is spoken", emptyList<String>(), voice.spoken)
     }
+
+    /** Audio that, once started, goes on until it is stopped; stopping before it started does nothing, as on a phone. */
+    private class RacyVoice(private val listener: SpeechListener) : ReplyVoice {
+        var current: String? = null
+        var onSpeak: () -> Unit = {}
+        override suspend fun prepare() = true
+        override fun speak(utteranceId: String, text: String, voice: String) { onSpeak(); current = utteranceId }
+        override fun stop() { current?.let { listener.onFinished(it) }; current = null }
+        override fun release() = Unit
+    }
+
+    @Test fun `a hush that lands after the epoch check but before the voice starts does not leave the reply speaking`() = runTest {
+        lateinit var voice: RacyVoice
+        lateinit var player: ReplyPlayer
+        player = ReplyPlayer(backgroundScope, newVoice = { RacyVoice(it).also { v -> voice = v; v.onSpeak = { player.hush() } } }, voiceFor = { "" })
+        player.play("otto", "r1", "A reply.")
+        runCurrent()
+
+        assertNull("the reply that was hushed as it started is not left speaking", voice.current)
+        assertNull(player.state.value.playing)
+    }
+
+    /** A voice that, while it is being started, has another thread hush the player, and sees whether the hush could get in. */
+    private class GapVoice(private val listener: SpeechListener, private val hushFromAnotherThread: () -> Unit) : ReplyVoice {
+        var current: String? = null
+        var hushGotInWhileStarting: Boolean? = null
+        var thread: Thread? = null
+        override suspend fun prepare() = true
+        override fun speak(utteranceId: String, text: String, voice: String) {
+            val t = Thread { hushFromAnotherThread() }
+            thread = t
+            t.start()
+            t.join(200)
+            hushGotInWhileStarting = !t.isAlive
+            current = utteranceId
+        }
+        override fun stop() { current?.let { listener.onFinished(it) }; current = null }
+        override fun release() = Unit
+    }
+
+    @Test fun `a hush from another thread waits while the voice is being started, then stops it, so it never lands in between`() = runTest {
+        lateinit var voice: GapVoice
+        lateinit var player: ReplyPlayer
+        player = ReplyPlayer(backgroundScope, newVoice = { GapVoice(it) { player.hush() }.also { v -> voice = v } }, voiceFor = { "" })
+        player.play("otto", "r1", "A reply.")
+        runCurrent()
+        voice.thread!!.join(2_000)
+        runCurrent()
+
+        assertEquals("the hush had to wait for the start to finish", false, voice.hushGotInWhileStarting)
+        assertNull("and then it stopped the reply", voice.current)
+        assertNull(player.state.value.playing)
+    }
 }

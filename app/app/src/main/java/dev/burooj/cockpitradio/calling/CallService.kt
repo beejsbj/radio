@@ -103,15 +103,22 @@ class CallService : Service() {
     /** Stopped from outside (by the system, or the app's process going down): end the call too. */
     override fun onDestroy() {
         scope.cancel()
+        setStarting(false)
         Calls.current.value?.end()
         super.onDestroy()
+    }
+
+    /** A start that is still looking up its voice is a call to everything that waits for calls (the update hold, T-247). */
+    private fun setStarting(on: Boolean) {
+        starting = on
+        Calls.starting(on)
     }
 
     private fun stopNow() {
         // An End that comes while the call is still looking up its bot's voice stops that start too,
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
-        starting = false
+        setStarting(false)
         startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -133,7 +140,7 @@ class CallService : Service() {
         val botName = name ?: botId.replaceFirstChar { it.uppercase() }
         goForeground(botName)
         if (starting) return
-        starting = true
+        setStarting(true)
         startingName = botName
         val vault = DeviceKeyVault(applicationContext)
         // Debug proofs only: files in the app's own private files, never anything else.
@@ -190,7 +197,7 @@ class CallService : Service() {
             ownVoice = OwnVoiceStore.of(this).usable(),
         )
         Calls.started(runtime)
-        starting = false
+        setStarting(false)
         startingName = null
         runtime.start()
     }
@@ -303,10 +310,18 @@ class CallService : Service() {
 /** The call that is running, if any, and the last one to end, until Burooj says how it felt (T-214). */
 object Calls {
     private val _current = MutableStateFlow<CallRuntime?>(null)
+    private val _starting = MutableStateFlow(false)
     val current: StateFlow<CallRuntime?> = _current.asStateFlow()
+
+    /** Whether a call is running, or starting. */
+    val active: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.combine(_current, _starting) { call, starting -> call != null || starting }
 
     private val _lastEnded = MutableStateFlow<EndedCall?>(null)
     val lastEnded: StateFlow<EndedCall?> = _lastEnded.asStateFlow()
+
+    internal fun starting(on: Boolean) {
+        _starting.value = on
+    }
 
     internal fun started(runtime: CallRuntime) {
         _lastEnded.value = null

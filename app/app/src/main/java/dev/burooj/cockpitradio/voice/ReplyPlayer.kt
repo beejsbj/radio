@@ -55,12 +55,24 @@ class ReplyPlayer(
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
-    private var voice: ReplyVoice? = null
+    @Volatile private var voice: ReplyVoice? = null
     private var ready = false
     @Volatile private var finished: CompletableDeferred<String>? = null
 
+    /** The bot whose reply the player is working on now (speaking it, or trying to), or null when idle. Read by a problem callback to say whose reply it was. */
+    @Volatile var currentBotId: String? = null
+        private set
+
     /** Bumped by [hush]: a request handed over before it is never spoken, even one already taken off the queue. */
     @Volatile private var epoch = 0
+
+    /** Held by [hush] and by the moment a reply's voice is started, so a hush lands before the start (and nothing starts) or after it (and stops it), never between. */
+    private val gate = Any()
+
+    @Volatile private var working = false
+
+    /** Nothing is playing, being prepared or waiting: a service holding the player has nothing left to keep it for. */
+    val isIdle: Boolean get() = !working && queue.isEmpty
 
     private val listener = object : SpeechListener {
         override fun onFinished(utteranceId: String) { finished?.complete(utteranceId) }
@@ -103,10 +115,12 @@ class ReplyPlayer(
      * replies stay in the conversation with their play buttons. Replies handed over later play as usual.
      */
     fun hush() {
-        epoch++
-        while (queue.tryReceive().isSuccess) { /* drop it */ }
-        finished?.complete("")
-        voice?.stop()
+        synchronized(gate) {
+            epoch++
+            while (queue.tryReceive().isSuccess) { /* drop it */ }
+            finished?.complete("")
+            voice?.stop()
+        }
     }
 
     fun dismissNotice() = _state.update { it.copy(notice = null) }
@@ -120,17 +134,35 @@ class ReplyPlayer(
     }
 
     private suspend fun speak(request: Request) {
+        working = true
+        try {
+            speakNow(request)
+        } finally {
+            working = false
+        }
+    }
+
+    private suspend fun speakNow(request: Request) {
         if (request.epoch != epoch) return
+        currentBotId = request.botId
         val speaker = voice ?: newVoice(listener).also { voice = it }
         if (!ready) ready = speaker.prepare()
         if (!ready) return // the listener has said why
         val voiceName = voiceFor(request.botId)
-        // Hushed while the models loaded or the bot's voice was looked up (it can take seconds over the network): not spoken.
-        if (request.epoch != epoch) return
         val done = CompletableDeferred<String>()
-        finished = done
-        _state.update { it.copy(playing = request.messageId, notice = null) }
-        speaker.speak(request.messageId, request.text, voiceName)
+        // The check and the start are one step against a hush: a hush that came while the models loaded or the bot's voice
+        // was looked up (it can take seconds over the network) means this reply is not spoken at all, and one that comes
+        // after stops it. Starting a voice only hands work to another thread, so the hush waits microseconds.
+        val started = synchronized(gate) {
+            if (request.epoch != epoch) return@synchronized false
+            finished = done
+            _state.update { it.copy(playing = request.messageId, notice = null) }
+            speaker.speak(request.messageId, request.text, voiceName)
+            // A hush from inside the voice's own start (the same thread, so the gate lets it in) has stopped nothing yet: stop it now.
+            if (request.epoch != epoch) speaker.stop()
+            true
+        }
+        if (!started) return
         // A reply that never reports back must not hold up the ones behind it.
         withTimeoutOrNull(finishTimeoutMs) { done.await() }
         finished = null

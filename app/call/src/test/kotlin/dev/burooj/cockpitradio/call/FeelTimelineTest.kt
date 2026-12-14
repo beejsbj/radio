@@ -212,6 +212,101 @@ class FeelTimelineTest {
         assertEquals(1, call.marks.size)
     }
 
+    // T-261 1: the natural ways to say it reach no bot.
+    @Test
+    fun `"Okay, Radio, that felt off" marks the moment and nothing reaches the bot`() {
+        val call = handsFreeCall(byPause)
+        call.backend.answers("otto", "Sunny.")
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Okay, Radio, that felt off", fromMs = 6_000, toMs = 7_200)
+
+        call.run()
+
+        assertEquals(1, call.marks.size)
+        assertEquals(listOf("what's the weather"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `"radio that felt off" straight after another word reaches the bot whole`() {
+        val call = handsFreeCall(byPause)
+        call.backend.answers("otto", "Shorter, then.")
+        call.burooj.says("I returned the old radio that felt off", fromMs = 1_000, toMs = 3_500)
+
+        call.run()
+
+        assertEquals(emptyList<FeltOffMark>(), call.marks)
+        assertEquals(listOf("I returned the old radio that felt off"), call.backend.received.map { it.text })
+    }
+
+    // T-261 2: a spotter hit belongs to the stretch it was heard in.
+    @Test
+    fun `a spotter hit with no stretch of its own does not mark a later, unrelated one`() {
+        val call = handsFreeCall(byPause)
+        call.backend.answers("otto", "Added.")
+        call.at(1_000) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.burooj.says("add bread to my list", fromMs = 60_000, toMs = 61_500)
+
+        call.run()
+
+        assertEquals("no mark carries words said a minute later", emptyList<FeltOffMark>(), call.marks)
+        assertEquals(listOf("add bread to my list"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `a spotter hit just after its stretch's transcript still marks, when the recogniser garbled Radio`() {
+        val call = handsFreeCall(byPause)
+        call.burooj.says("rodeo that felt off", fromMs = 1_000, toMs = 2_000)
+        // The transcript is in at 2_550; the spotter reports 100 ms later.
+        call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run()
+
+        assertEquals(listOf(2_650L), call.marks.map { it.at })
+    }
+
+    @Test
+    fun `a spotter hit heard in a newer stretch waits for that stretch's transcript, not the last one in`() {
+        val call = handsFreeCall(byPause)
+        call.backend.answers("otto", "Added.")
+        call.burooj.says("add bread", fromMs = 1_000, toMs = 1_800)
+        // A newer stretch is under way when the hit comes; the last transcript in is "add bread".
+        // The hit is within 2 s of the end of "add bread", but said in the newer stretch.
+        call.burooj.says("I heard it on the radio, that felt off", fromMs = 2_300, toMs = 3_600)
+        call.at(3_200) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run()
+
+        assertEquals("radio as a thing overrules the hit", emptyList<FeltOffMark>(), call.marks)
+        assertEquals("I heard it on the radio, that felt off", call.backend.received.last().text)
+    }
+
+    @Test
+    fun `words about a car radio reach the bot whole and mark nothing`() {
+        val call = handsFreeCall(byPause)
+        call.backend.answers("otto", "Noted.")
+        call.burooj.says("the car radio that felt off yesterday was fine today", fromMs = 1_000, toMs = 4_000)
+
+        call.run()
+
+        assertEquals(emptyList<FeltOffMark>(), call.marks)
+        assertEquals(listOf("the car radio that felt off yesterday was fine today"), call.backend.received.map { it.text })
+    }
+
+    // T-261 3: a split that spans a send. The pause after "Radio," (1.5 s) is longer than the
+    // pause that ends a turn (1.2 s), so "Radio," has gone with the turn; the rest still comes off.
+    @Test
+    fun `a split marker whose first word went with a sent turn still marks, and the rest never reaches the bot`() {
+        val call = handsFreeCall(byPause)
+        call.backend.answers("otto", "Sunny.")
+        call.burooj.says("what's the weather. Radio,", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("that felt off", fromMs = 3_500, toMs = 4_300)
+
+        call.run()
+
+        assertEquals("the turn was sent before the rest was said", listOf("what's the weather. Radio,"), call.backend.received.map { it.text })
+        assertEquals(1, call.marks.size)
+    }
+
     // Criterion 3: timings, from the end of Burooj's speech.
     @Test
     fun `each turn records its end-of-turn latency and time to first audio`() {
