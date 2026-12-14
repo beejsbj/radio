@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.burooj.cockpitradio.backend.Bot
@@ -95,5 +96,72 @@ class HeldPresenceTest {
 
         assertEquals(BotPresence.Offline, face("top-bar-face"))
         assertEquals(BotPresence.Offline, face("empty-face"))
+    }
+
+    private fun pillShown() = compose.onAllNodesWithTag("offline-pill").fetchSemanticsNodes().isNotEmpty()
+
+    private val dropped = SyncStatus(connected = false, problem = "No signal")
+
+    @Test fun `a drop shorter than the hold never shows the offline pill, as the face never goes offline`() {
+        show(listOf(asked))
+        stream.value = online.copy(working = true)
+        advance(400)
+        assertEquals(BotPresence.Thinking, face("top-bar-face"))
+
+        // The signal drops for 300 ms, well inside the hold the face keeps on what it shows.
+        stream.value = dropped
+        advance(300)
+        assertEquals(BotPresence.Thinking, face("top-bar-face"))
+        assertEquals("the pill waits as the face does", false, pillShown())
+        stream.value = online.copy(working = true)
+        advance(3_000)
+        assertEquals(false, pillShown())
+    }
+
+    @Test fun `a lasting drop shows the offline pill in the very frame the face goes offline`() {
+        show(listOf(asked))
+        stream.value = online.copy(working = true)
+        advance(400)
+
+        stream.value = dropped
+        var frames = 0
+        while (face("top-bar-face") != BotPresence.Offline && frames++ < 200) {
+            assertEquals("pill and face disagree $frames frames in", false, pillShown())
+            advance(16)
+        }
+        assertEquals(BotPresence.Offline, face("top-bar-face"))
+        assertEquals("the face is offline, so the pill is up in the same frame", true, pillShown())
+    }
+
+    @Test fun `the pill clears in the frame the face stops being offline`() {
+        stream.value = dropped
+        show(listOf(asked))
+        advance(2_000)
+        assertEquals(true, pillShown())
+
+        stream.value = online
+        var frames = 0
+        while (face("top-bar-face") == BotPresence.Offline && frames++ < 200) {
+            assertEquals("pill and face disagree $frames frames in", true, pillShown())
+            advance(16)
+        }
+        assertEquals(BotPresence.Idle, face("top-bar-face"))
+        // The slide-out is a short animation, so give it its time; what mattered is that it did not start before the face moved.
+        advance(1_000)
+        assertEquals(false, pillShown())
+    }
+
+    @Test fun `an empty conversation while the bot is working shows the activity line and not the empty state`() {
+        stream.value = online.copy(working = true)
+        show(emptyList())
+        advance(500)
+
+        compose.onAllNodesWithText("Say hello to Rose").assertCountEquals(0)
+        compose.onNodeWithTag("activity").assertExists()
+
+        // The work ends: the activity line holds a moment as it fades, and the empty state is back.
+        stream.value = online
+        advance(100)
+        compose.onNodeWithText("Say hello to Rose").assertExists()
     }
 }

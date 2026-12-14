@@ -11,6 +11,7 @@ import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.JdbcSqlDatabase
 import dev.burooj.cockpitradio.store.Outbox
+import dev.burooj.cockpitradio.push.VisibleConversation
 import dev.burooj.cockpitradio.store.SyncStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -148,6 +149,27 @@ class RadioViewModelBotsTest {
         assertEquals(1, unread("otto"))
         model.close("otto")
         assertEquals(0, unread("otto"))
+    }
+
+    @Test fun `switching straight to another conversation reads the first one it leaves and opens the second read`() {
+        val model = model()
+        runBlocking {
+            store.apply(HistoryPage("otto", listOf(reply(1, "o1", "2026-12-14T09:00:00.000Z")), null))
+            store.apply(HistoryPage("rose", listOf(reply(1, "r1", "2026-12-14T09:00:00.000Z")), null))
+        }
+        model.open("otto")
+        runBlocking { store.apply(HistoryPage("otto", listOf(reply(2, "o2", "2026-12-14T09:01:00.000Z")), null)) }
+        assertEquals("a reply arrived while Otto's was open", 1, unread("otto"))
+
+        // A tap on Rose's notification: her screen opens while Otto's is still fading out, so no close("otto") comes first.
+        model.open("rose")
+        assertEquals("Rose's opens read", 0, unread("rose"))
+        assertEquals("what arrived in Otto's while he had it open was seen", 0, unread("otto"))
+
+        // Otto's screen's own close comes late and must leave Rose's conversation open.
+        model.close("otto")
+        assertEquals("rose", VisibleConversation.botId)
+        model.close("rose")
     }
 
     @Test fun `closing a conversation forgets its stream's status, so the next one opens clean`() {
