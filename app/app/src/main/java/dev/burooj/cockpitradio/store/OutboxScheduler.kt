@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.store
 
+import dev.burooj.cockpitradio.botchat.BotChatSends
+
 /**
  * Asks the system to deliver what is queued even if Radio is closed by then (T-228). The in-app
  * [OutboxRunner] only lives as long as the screen does; this is what carries a message the rest of
@@ -14,7 +16,10 @@ fun interface OutboxScheduler {
     }
 }
 
-/** Schedules a delivery only when something is waiting, so stopping the app with an empty queue costs nothing. */
-suspend fun OutboxScheduler.scheduleIfPending(store: ConversationStore, botChats: dev.burooj.cockpitradio.botchat.BotChatSends? = null) {
-    if (store.botsWithPending().isNotEmpty()) schedule()
+/**
+ * Schedules a delivery only when something is waiting, in the Radio conversation or a Bot Chat (T-268), so
+ * stopping the app with an empty queue costs nothing. The worker drains both.
+ */
+suspend fun OutboxScheduler.scheduleIfPending(store: ConversationStore, botChats: BotChatSends? = null) {
+    if (store.botsWithPending().isNotEmpty() || botChats?.botsWithQueued().orEmpty().isNotEmpty()) schedule()
 }

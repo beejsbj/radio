@@ -121,7 +121,15 @@ class MainActivity : ComponentActivity() {
         // From the process's own scope, not the activity's: onDestroy cancels the activity's within
         // moments, and a cancelled check would leave a queued message for the next app open (T-238 F3).
         val graph = RadioGraph.get(this)
-        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store) }
+        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store, graph.botChatSends) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // A Bot Chat send queued before Radio was last killed goes out now, without opening its Bot Chat (T-268):
+        // the worker drains it. (The Radio conversation's own runner drains its queue when its screen starts.)
+        val graph = RadioGraph.get(this)
+        graph.scope.launch { graph.botChatSends?.let { graph.scheduler.scheduleIfPending(graph.store, it) } }
     }
 
     companion object {

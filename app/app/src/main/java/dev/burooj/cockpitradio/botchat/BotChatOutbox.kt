@@ -64,10 +64,10 @@ class BotChatSends private constructor(
             "INSERT OR IGNORE INTO bot_chat_send (bot, id, text, state, queued_at) VALUES (?, ?, ?, 'queued', ?)",
             botId, id, text, clock(),
         )
-        // Sent ones are kept only until the screen has the session's copy; the newest few are plenty.
+        // Taken ones (sent, or forwarded) are kept only until the screen has the session's copy; the newest few are plenty.
         db.execute(
-            """DELETE FROM bot_chat_send WHERE bot = ? AND state = 'sent' AND seq NOT IN
-                 (SELECT seq FROM bot_chat_send WHERE bot = ? AND state = 'sent' ORDER BY seq DESC LIMIT $KEEP_SENT)""",
+            """DELETE FROM bot_chat_send WHERE bot = ? AND state IN ('sent', 'forwarded') AND seq NOT IN
+                 (SELECT seq FROM bot_chat_send WHERE bot = ? AND state IN ('sent', 'forwarded') ORDER BY seq DESC LIMIT $KEEP_SENT)""",
             botId, botId,
         )
     }
@@ -88,7 +88,12 @@ class BotChatSends private constructor(
         db.execute("UPDATE bot_chat_send SET state = 'not_sent', reason = ? WHERE bot = ? AND id = ?", reason, botId, id)
     }
 
-    /** Queues a message that wasn't sent again, under its own id. */
+    /** The busy session's owner may have taken it (`SESSION_OWNER_UNCONFIRMED`): never sent again, and [retry] leaves it be. */
+    suspend fun markForwarded(botId: String, id: String) = write {
+        db.execute("UPDATE bot_chat_send SET state = 'forwarded', reason = NULL WHERE bot = ? AND id = ?", botId, id)
+    }
+
+    /** Queues a message that wasn't sent again, under its own id. Only a refused one: a forwarded one may be in the session. */
     suspend fun retry(botId: String, id: String) = write {
         db.execute("UPDATE bot_chat_send SET state = 'queued', reason = NULL WHERE bot = ? AND id = ? AND state = 'not_sent'", botId, id)
     }
@@ -105,6 +110,7 @@ class BotChatSends private constructor(
         state = when (r["state"]) {
             "sent" -> BotChatSend.State.SENT
             "not_sent" -> BotChatSend.State.NOT_SENT
+            "forwarded" -> BotChatSend.State.FORWARDED
             else -> BotChatSend.State.QUEUED
         },
         notSentReason = r["reason"] as String?,
@@ -124,7 +130,13 @@ class BotChatSends private constructor(
  * Delivers Burooj's Bot Chat sends, in order, as the Radio conversation's [dev.burooj.cockpitradio.store.Outbox]
  * does: the same id on every attempt (the backend's idempotency key), so a lost answer is safe to repeat. Only a
  * failure that may pass is tried again (unreachable, 503 while the gateway drains or is busy). A refusal for good
- * (a 4xx: 422 `bot_chat_refused`, 409, 404 `no_bot_chat`) is marked not sent at once and never retried.
+ * (a 4xx: 422 `bot_chat_refused`, 409, 404 `no_bot_chat`) is marked not sent at once and never retried, except
+ * `SESSION_OWNER_UNCONFIRMED`: Hermes Agent handed it to the busy session's owner, which may have stored it under an
+ * id of its own, so it is marked forwarded and offers no Try again.
+ *
+ * shortcut: a failure that may pass is retried with no cap (the screen backs off to 30 s; the system's worker backs
+ * off as WorkManager does), so a bot that never comes back keeps a send queued; upgrade with a cap or an age limit
+ * that marks it not sent, if queued sends are seen to pile up.
  */
 class BotChatOutbox(private val sends: BotChatSends, private val backend: Backend) {
     private val lease = Mutex()
@@ -136,6 +148,15 @@ class BotChatOutbox(private val sends: BotChatSends, private val backend: Backen
             if (result is Drain.WillRetry) retry = result
         }
         retry ?: Drain.Done
+    }
+
+    // shortcut: the plugin's 422 names the gateway's reason only in its message; read it there until the contract
+    // gives the reason a field of its own.
+    private val BackendException.forwarded get() =
+        this is BackendException.Http && status == 422 && message?.contains(UNCONFIRMED) == true
+
+    private companion object {
+        const val UNCONFIRMED = "SESSION_OWNER_UNCONFIRMED"
     }
 
     suspend fun drain(botId: String): Drain = lease.withLock { drainLeased(botId) }
@@ -150,6 +171,10 @@ class BotChatOutbox(private val sends: BotChatSends, private val backend: Backen
                 throw e
             } catch (e: BackendException) {
                 if (e.retryable) return Drain.WillRetry(e.message ?: e.toString())
+                if (e.forwarded) {
+                    sends.markForwarded(botId, next.id)
+                    continue
+                }
                 sends.markNotSent(botId, next.id, e.message ?: e.toString())
             } catch (e: Exception) {
                 return Drain.WillRetry(e.message ?: e.toString())

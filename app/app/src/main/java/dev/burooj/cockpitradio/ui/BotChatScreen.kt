@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
@@ -207,15 +209,21 @@ private fun Line(bot: Bot, line: BotChatLine, onRetry: (String) -> Unit) {
                     Status("Not sent: ${delivery.reason}", colors.error)
                     TextButton(onClick = { onRetry(line.id) }) { Text("Try again") }
                 }
-                BotChatLine.Delivery.Forwarded -> Unit
+                // It may be in the session already: say so, and offer nothing that would send it twice.
+                BotChatLine.Delivery.Forwarded ->
+                    Status("Passed on while ${bot.name} was busy. Radio can't confirm it arrived: check the chat.", colors.onSurfaceVariant)
                 BotChatLine.Delivery.Stored -> Unit
             }
         }
     }
 }
 
-/** The other bot's name above its message. */
-internal fun otherBotLabelColor(colors: ColorScheme): Color = colors.tertiary
+/**
+ * The other bot's name above its message: the theme's tertiary, which reads on the dark background but is too
+ * light on the light one (2.8:1), so there it is taken halfway to onTertiaryContainer (above 4.5:1).
+ */
+internal fun otherBotLabelColor(colors: ColorScheme): Color =
+    if (colors.background.luminance() > 0.5f) lerp(colors.tertiary, colors.onTertiaryContainer, 0.5f) else colors.tertiary
 
 @Composable
 private fun Status(text: String, color: Color) {
