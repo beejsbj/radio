@@ -33,6 +33,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +64,8 @@ class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var starting = false
     private var startJob: Job? = null
+    /** Keeps the notification on the bot the running call is with (T-253). */
+    private var follow: NotificationFollow? = null
     /** Who the call being started is with, for the notification while there is no call yet. */
     private var startingName: String? = null
     private var startingBotId: String? = null
@@ -131,6 +137,8 @@ class CallService : Service() {
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
         callOver()
+        follow?.end { }
+        follow = null
         setStarting(false)
         startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -199,11 +207,13 @@ class CallService : Service() {
                 .apply { acquire(30 * 60 * 1000L) }
         }
         lateinit var runtime: CallRuntime
+        lateinit var follower: NotificationFollow<Notification>
         runtime = CallRuntime(
             applicationContext,
             backend,
             CallBot(botId, botName, voice),
-            onEnded = whenEnded { runtime.endedCall },
+            // This call's own follower, not whichever the service holds when it ends (PR #48 re-check).
+            onEnded = whenEnded({ follower }) { runtime.endedCall },
             engine,
             settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
@@ -211,6 +221,13 @@ class CallService : Service() {
             feedbackInDryRun = proof.feedback,
         )
         Calls.started(runtime)
+        // A switch moves the call to another bot (the call screen follows); the notification does too.
+        // Posted again under the same id, so the foreground service and its types are left alone.
+        // Built outside the follower's lock (it reads the face); only the post is under it.
+        follower = NotificationFollow(scope, runtime.state.map { it.botName }, ::notification) { built ->
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, built)
+        }
+        follow = follower
         setStarting(false)
         startingName = null
         runtime.start()
@@ -225,8 +242,7 @@ class CallService : Service() {
         val callAudio = CallAudio(callAudioDevices(this)) { phoneCall ->
             held = phoneCall
             Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
-            val name = Calls.current.value?.state?.value?.botName ?: startingName
-            if (name != null) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(name))
+            repost()
             if (!phoneCall) afterPhoneCall()
         }
         audio = callAudio
@@ -240,28 +256,40 @@ class CallService : Service() {
     }
 
     /**
-     * The call has ended ([CallRuntime]'s onEnded, posted to the main thread): give the audio back first,
-     * so nothing it reports later can post the call notification, then take the notification down and stop.
-     * Not if another call has started meanwhile: that one owns the service now.
+     * The notification again, after a hold or its end (T-273): through the running call's follower, so it
+     * is never posted after the call's end has closed it (PR #48 re-check); while the call is still starting,
+     * directly. Main thread.
      */
+    private fun repost() {
+        val name = Calls.current.value?.state?.value?.botName ?: startingName ?: return
+        follow?.repost(name) ?: getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(name))
+    }
+
     /**
      * What a call's runtime calls when it has ended, on its own queue: the last call becomes [ended]'s,
      * and the rest is the main thread's ([callEnded]), as the audio, the button and the notification are.
      */
     @VisibleForTesting
-    internal fun whenEnded(ended: () -> EndedCall?): () -> Unit = {
+    internal fun whenEnded(follower: () -> NotificationFollow<*>? = { null }, ended: () -> EndedCall?): () -> Unit = {
         Calls.ended(ended())
-        Handler(mainLooper).post(::callEnded)
+        val ending = follower()
+        Handler(mainLooper).post { callEnded(ending) }
     }
 
+    /**
+     * The call has ended, on the main thread: give the audio back first, so nothing it reports later can post
+     * the call notification; close the call's [follower], waiting for a post in flight; then take the
+     * notification down and stop. Not if another call has started meanwhile: that one owns the service now.
+     */
     @VisibleForTesting
-    internal fun callEnded() {
+    internal fun callEnded(follower: NotificationFollow<*>? = null) {
         proofWake?.takeIf { it.isHeld }?.release()
         proofWake = null
         if (Calls.current.value != null) return
         callOver()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (follow === follower) follow = null
+        val stop = { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+        follower?.end(stop) ?: stop()
     }
 
     /** Give the audio back and let go of the headset's button. Main thread; more than once is harmless. */
@@ -401,3 +429,47 @@ object Calls {
         _lastEnded.compareAndSet(call, null)
     }
 }
+
+/**
+ * Keeps the call's notification naming the bot the call is with (T-253): [show] is called with each name
+ * after the one the call began with, so a switch ("Rose, what's for dinner") and a switch back both show.
+ */
+internal fun CoroutineScope.followCallBot(names: Flow<String>, show: (String) -> Unit): Job =
+    launch { names.distinctUntilChanged().drop(1).collect(show) }
+
+/**
+ * The notification's follower, with an end that is safe from any thread (PR #48 round 2): a call ends on
+ * a background thread while a switch posts from the main one, and cancelling the job alone can leave a
+ * post in flight that lands after the notification was removed. Each post and [end]'s close take the same
+ * lock, so [end] waits for a post that is running and no post starts after it; [stop] (removing the
+ * notification) runs only after that.
+ */
+internal class NotificationFollow<T>(
+    scope: CoroutineScope,
+    names: Flow<String>,
+    /** Makes what [post] shows, outside the lock (it may read a file). */
+    private val prepare: (String) -> T,
+    private val post: (T) -> Unit,
+) {
+    private val lock = Any()
+    private var open = true
+    private val job = scope.followCallBot(names) { name -> show(name) }
+
+    /** Show [name] again, as a switch would, unless [end] has closed the follower (T-273: a hold). */
+    fun repost(name: String) = show(name)
+
+    private fun show(name: String) {
+        val built = prepare(name)
+        synchronized(lock) { if (open) post(built) }
+    }
+
+    fun end(stop: () -> Unit) {
+        synchronized(lock) { open = false }
+        job.cancel()
+        stop()
+    }
+}
+
+/** A follower that posts the name itself (the tests' shape). */
+internal fun NotificationFollow(scope: CoroutineScope, names: Flow<String>, post: (String) -> Unit): NotificationFollow<String> =
+    NotificationFollow(scope, names, { it }, post)
