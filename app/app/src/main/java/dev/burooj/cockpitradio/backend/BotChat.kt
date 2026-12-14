@@ -56,6 +56,12 @@ sealed interface BotChatEvent {
 
     /** Anything else; ignored, as the contract asks, but its seq still counts. */
     data class Other(override val seq: Long) : BotChatEvent
+
+    /**
+     * `stream.resync`, the stream's last event: it can no longer be served in order (it fell a whole buffer
+     * behind, or resumed from a seq the backend let go of). Reconnect without `after` and read history afresh.
+     */
+    data class Resync(override val seq: Long) : BotChatEvent
 }
 
 /** Contract v0's Bot Chat JSON. */

@@ -54,6 +54,11 @@ class BotChatCodecTest {
         assertEquals("The map is in the annex.", messages[2].message.text)
     }
 
+    @Test fun `a stream told to resync says so`() {
+        // As the backend writes it (plugin/cockpit/server.py): no id, so nothing resumes from it.
+        assertEquals(BotChatEvent.Resync(42), BotChatCodec.decodeEvent("""{"v":0,"seq":42,"type":"stream.resync","bot":"otto","at":"2026-12-13T00:00:00.000Z","data":{},"conversation":"bot-chat"}"""))
+    }
+
     @Test fun `a message without a sender is the bot's own, or Burooj's when it is his`() {
         assertEquals(Sender(Sender.Kind.BOT, "otto", "otto"), BotChatCodec.sender(null, fromBurooj = false, botId = "otto"))
         assertEquals(Sender.Burooj, BotChatCodec.sender(null, fromBurooj = true, botId = "otto"))

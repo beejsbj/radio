@@ -9,10 +9,12 @@ import dev.burooj.cockpitradio.backend.Fixtures
 import dev.burooj.cockpitradio.backend.Sender
 import dev.burooj.cockpitradio.store.JdbcSqlDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -96,12 +98,31 @@ class BotChatModelTest {
         assertEquals(1, backend.streamRequests.size)
     }
 
+    @Test fun `a stream told to resync reconnects from nothing at once and reads history afresh`() = runTest {
+        started()
+        val librarian = Sender(Sender.Kind.BOT, "librarian", "Librarian")
+        backend.events.trySend(message(2, "bc_200", librarian, "Seen before the resync.", 200))
+        advanceUntilIdle()
+        backend.page = BotChatPage("otto", "botchat-sess_root_0001", listOf(BotChatMessage("bc_5", null, librarian, "From history.", 5, "")), null)
+        val old = backend.events
+        backend.events = Channel(Channel.UNLIMITED)
+        backend.events.trySend(BotChatEvent.Opened(0, "ep1", false))
+        old.trySend(BotChatEvent.Resync(2))
+        old.close()
+        advanceUntilIdle()
+        assertEquals("no after: the buffer no longer holds what it missed", listOf(null, null), backend.streamRequests)
+        assertEquals(2, backend.historyReads)
+        assertEquals(listOf("Librarian" to "From history."), lines())
+        assertEquals("no backoff before the reconnect", 0L, currentTime)
+    }
+
     @Test fun `a dropped stream reconnects from the last event it saw`() = runTest {
         started()
         backend.events.trySend(BotChatEvent.Working(5, true))
         advanceUntilIdle()
         // The stream ends; the model reconnects with its cursor and reads history again on opening.
         val old = backend.events
+        backend.events = Channel(Channel.UNLIMITED)
         old.close()
         advanceUntilIdle()
         assertEquals(2, backend.streamRequests.size)

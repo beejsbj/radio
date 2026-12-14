@@ -92,6 +92,13 @@ class HermesBackendBotChatTest {
         }
     }
 
+    @Test fun `a stream that ends with a resync hands it on, then ends`() = runTest {
+        val body = "event: stream.resync\ndata: {\"v\":0,\"seq\":42,\"type\":\"stream.resync\",\"bot\":\"otto\",\"at\":\"2026-12-13T00:00:00.000Z\",\"data\":{},\"conversation\":\"bot-chat\"}\n\n"
+        server.enqueue(MockResponse.Builder().addHeader("Content-Type", "text/event-stream").addHeader("X-Cockpit-Epoch", "ep1").body(body).build())
+        val events = backend.botChatEvents("otto", StreamCursor("ep1", 40)).toList()
+        assertEquals(listOf(BotChatEvent.Opened(40, "ep1", false), BotChatEvent.Resync(42)), events)
+    }
+
     @Test fun `the stream follows the Bot Chat, and an unreadable frame is skipped without its text in the log`() = runTest {
         val secret = "zebra-quartz-7731"
         val body = Fixtures.read("stream-bot-chat.sse") + "id: 8\nevent: message.completed\ndata: {not json $secret\n\n"

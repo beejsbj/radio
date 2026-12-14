@@ -141,6 +141,7 @@ class BotChatModel(
                             _state.update { it.copy(working = event.working) }
                         }
                         is BotChatEvent.Other -> cursor = cursor?.copy(seq = event.seq)
+                        is BotChatEvent.Resync -> cursor = cursor?.copy(seq = event.seq)
                     }
                 }
             } catch (e: CancellationException) {
