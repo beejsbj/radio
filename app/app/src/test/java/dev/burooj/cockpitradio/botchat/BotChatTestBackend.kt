@@ -22,6 +22,8 @@ class BotChatTestBackend : Backend {
     /** The stream each [botChatEvents] call reads; replace it to model a reconnect. */
     var events = Channel<BotChatEvent>(Channel.UNLIMITED)
     val streamRequests = mutableListOf<StreamCursor?>()
+    /** Streams being read right now: one while a screen follows, none once it stops. */
+    var openStreams = 0
     var historyReads = 0
 
     override suspend fun botChatHistory(botId: String, before: Long?, limit: Int): BotChatPage {
@@ -32,7 +34,12 @@ class BotChatTestBackend : Backend {
     override fun botChatEvents(botId: String, after: StreamCursor?): Flow<BotChatEvent> = flow {
         streamRequests += after
         val stream = events
-        for (event in stream) emit(event)
+        openStreams++
+        try {
+            for (event in stream) emit(event)
+        } finally {
+            openStreams--
+        }
     }
 
     override suspend fun sendBotChat(botId: String, text: String, clientMessageId: String): SendReceipt {

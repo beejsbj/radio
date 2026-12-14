@@ -13,6 +13,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import dev.burooj.cockpitradio.backend.StreamCursor
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -74,10 +75,68 @@ class BotChatModelTest {
         runCurrent()
         val pending = model.state.value.lines.last()
         assertEquals(Sender.Burooj to BotChatLine.Delivery.Sending, pending.sender to pending.delivery)
-        backend.events.trySend(message(2, "c1", Sender.Burooj, "Ask Librarian about the map.", 111))
+        // The plugin's echo of a Radio send carries no position: the backend never sends one with it.
+        backend.events.trySend(message(2, "c1", Sender.Burooj, "Ask Librarian about the map.", null))
         runCurrent()
         assertEquals(1, lines().count { it.second == "Ask Librarian about the map." })
         assertEquals(BotChatLine.Delivery.Stored, model.state.value.lines.last().delivery)
+    }
+
+    @Test fun `Burooj's ask stays above the reply that answers it`() = runTest {
+        started()
+        model.send("Ask Librarian.", this)
+        runCurrent()
+        backend.events.trySend(message(2, "c1", Sender.Burooj, "Ask Librarian.", null))
+        val librarian = Sender(Sender.Kind.BOT, "librarian", "Librarian")
+        backend.events.trySend(message(3, "bc_900", librarian, "Librarian says Friday.", 900))
+        runCurrent()
+        assertEquals(listOf("Ask Librarian.", "Librarian says Friday."), lines().map { it.second }.takeLast(2))
+    }
+
+    @Test fun `sends cut from the session by a compaction never come back as sending`() = runTest {
+        // Twenty taken before the screen opened, and two taken while it is open: none in the compacted session.
+        runBlocking { (1..20).forEach { sends.queue("otto", "old$it", "Old $it."); sends.markSent("otto", "old$it") } }
+        started()
+        model.send("New 1.", this)
+        model.send("New 2.", this)
+        runCurrent()
+        // Hermes Agent compacts the Bot Chat: a new segment, read afresh.
+        backend.events.trySend(message(9, "bc_1", Sender(Sender.Kind.NOTICE, null, "Hermes Agent"), "Context compacted.", 1, logId = "botchat-compacted"))
+        runCurrent()
+        val fromOutbox = model.state.value.lines.filter { it.id.startsWith("old") || it.id.startsWith("c") }
+        assertEquals(emptyList<BotChatLine>(), fromOutbox)
+        assertEquals(0, model.state.value.lines.count { it.delivery == BotChatLine.Delivery.Sending })
+    }
+
+    @Test fun `a backend that stays down is handed to the system once per outage, not on every retry`() = runTest {
+        var scheduled = 0
+        val scheduling = BotChatModel("otto", backend, sends, BotChatOutbox(sends, backend), schedule = { scheduled++ }, newId = { "s${++ids}" })
+        backgroundScope.launch { scheduling.run() }
+        runCurrent()
+        repeat(4) { backend.sendResults += BackendException.Http(503, "draining") }
+        scheduling.send("Hello.", this)
+        runCurrent()
+        advanceTimeBy(1_001 + 2_001 + 4_001)
+        runCurrent()
+        assertEquals(4, backend.sent.size)
+        assertEquals("once as it was queued, once for the outage", 2, scheduled)
+    }
+
+    @Test fun `following stops and starts again from the last event seen`() = runTest {
+        val shown = backgroundScope.launch { model.deliverWhileShown() }
+        var following = backgroundScope.launch { model.follow() }
+        backend.events.trySend(BotChatEvent.Opened(0, "ep1", false))
+        backend.events.trySend(BotChatEvent.Working(5, true))
+        runCurrent()
+        following.cancel()  // the app goes to the background
+        runCurrent()
+        assertEquals(0, backend.openStreams)
+        assertEquals(false, model.state.value.connected)
+        following = backgroundScope.launch { model.follow() }  // and comes back
+        runCurrent()
+        assertEquals(StreamCursor("ep1", 5), backend.streamRequests.last())
+        following.cancel()
+        shown.cancel()
     }
 
     @Test fun `a refusal for good shows why, and trying again sends it under the same id`() = runTest {

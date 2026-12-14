@@ -68,6 +68,32 @@ class BotChatScreenTest {
         assertEquals(listOf("c_bad"), retried)
     }
 
+    @Test fun `the stream closes when the app goes to the background and reopens when it comes back`() {
+        lateinit var registry: androidx.lifecycle.LifecycleRegistry
+        val owner = object : androidx.lifecycle.LifecycleOwner { override val lifecycle get() = registry }
+        registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(owner)
+        registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+        val backend = dev.burooj.cockpitradio.botchat.BotChatTestBackend()
+        val sends = dev.burooj.cockpitradio.botchat.BotChatSends(dev.burooj.cockpitradio.store.JdbcSqlDatabase(null), kotlinx.coroutines.Dispatchers.Unconfined)
+        val model = dev.burooj.cockpitradio.botchat.BotChatModel("otto", backend, sends, dev.burooj.cockpitradio.botchat.BotChatOutbox(sends, backend))
+        backend.events.trySend(dev.burooj.cockpitradio.backend.BotChatEvent.Opened(0, "ep1", false))
+        backend.events.trySend(dev.burooj.cockpitradio.backend.BotChatEvent.Working(5, true))
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+                RadioTheme { BotChatScreen(BotChatFixture.otto, model, onBack = {}) }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, backend.openStreams)
+        compose.runOnUiThread { registry.currentState = androidx.lifecycle.Lifecycle.State.CREATED }  // Burooj left the app
+        compose.waitForIdle()
+        assertEquals("no stream, so no history re-reads on bjslab, while the phone is in a pocket", 0, backend.openStreams)
+        compose.runOnUiThread { registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        assertEquals(1, backend.openStreams)
+        assertEquals(dev.burooj.cockpitradio.backend.StreamCursor("ep1", 5), backend.streamRequests.last())
+    }
+
     @Test fun `the other bot's name is readable in light and dark`() {
         val schemes = mutableListOf<androidx.compose.material3.ColorScheme>()
         compose.setContent {
