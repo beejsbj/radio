@@ -70,6 +70,7 @@ class ShellScreenshotTest {
     )
 
     private var opened: String? = null
+    private var called: String? = null
 
     private fun shoot(dark: Boolean, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
@@ -102,7 +103,7 @@ class ShellScreenshotTest {
 
     @Composable
     private fun home(state: BotsState = BotsState.Loaded(bots)) =
-        BotListContent(state, summaries, hasKey = true, onOpen = { opened = it }, onRetry = {}, showSetupHint = true, now = now)
+        BotListContent(state, summaries, hasKey = true, onOpen = { opened = it }, onRetry = {}, showSetupHint = true, now = now, onCall = { called = it.id })
 
     private fun assertHome() {
         compose.onNodeWithText("Klaw needs you").assertIsDisplayed()
@@ -112,6 +113,8 @@ class ShellScreenshotTest {
         compose.onNodeWithText("You: water the fern by the window").assertIsDisplayed()
         // A bot with nothing said yet shows who it is instead of an empty line.
         compose.onNodeWithText("Money").assertIsDisplayed()
+        // The thumb-height call button (T-291).
+        compose.onNodeWithContentDescription("Call Otto").assertIsDisplayed()
     }
 
     @Test fun `the bot list, light`() {
@@ -130,6 +133,12 @@ class ShellScreenshotTest {
         shoot(dark = false) { home() }
         compose.onNodeWithContentDescription("Klaw, needs you").performClick()
         assertEquals("klaw", opened)
+    }
+
+    @Test fun `the call button at the bottom calls the default bot`() {
+        shoot(dark = false) { home() }
+        compose.onNodeWithContentDescription("Call Otto").performClick()
+        assertEquals("otto", called)
     }
 
     @Test fun `the bot list offline says so`() {
