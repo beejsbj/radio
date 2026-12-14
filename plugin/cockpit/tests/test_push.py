@@ -761,7 +761,7 @@ def test_the_encryption_matches_the_worked_example_in_rfc_8291():
     plaintext = b64d("V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24")
     assert plaintext == b"When I grow up, I want to be a watermelon"
     ua_public = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
-    auth_secret = "BTBZMqHH6r4Tts7J_aSIgg"
+    auth_secret = "BTBZMqHH6r4Tts7J_aSIgg"  # gitleaks:allow (RFC 8291 appendix A test vector, published)
     as_private = ec.derive_private_key(int.from_bytes(b64d("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), "big"), ec.SECP256R1())
     # The message as RFC 8291 section 5 prints it (its 86-byte header, then the AES-GCM ciphertext of appendix A).
     expected = (

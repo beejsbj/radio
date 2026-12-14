@@ -112,8 +112,8 @@ class CallServiceTest {
             assertFalse("Talk didn't end the start", shadowOf(service).isStoppedBySelf)
             assertFalse(shadowOf(service).isForegroundStopped)
             assertEquals(
-                "the notification still says who the call is with",
-                "Call with Otto",
+                "the notification still says who the call is with (as a call notification's title, the bot's name: T-273)",
+                "Otto",
                 shadowOf(service).lastForegroundNotification.extras.getString(android.app.Notification.EXTRA_TITLE),
             )
 
