@@ -1,0 +1,55 @@
+package dev.burooj.cockpitradio.calling
+
+import android.media.AudioManager.MODE_IN_COMMUNICATION
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** T-285 throwaway probe: test A leaves a service whose start job is still looking up its voice; the next test starts its own. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LeakProbe {
+    private val ctx get() = RuntimeEnvironment.getApplication()
+    @Test fun `probe`() {
+        val n = (System.getenv("PROBE_N") ?: "300").toInt()
+        val cores = Runtime.getRuntime().availableProcessors()
+        val out = StringBuilder()
+        for ((destroyA, burners) in listOf(false to 0, true to 0, false to cores, true to cores)) {
+            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            repeat(burners) { Thread { var x = 0L; while (!stop.get()) x++ }.apply { isDaemon = true; start() } }
+            var notClaimed = 0
+            repeat(n) {
+                // test A: starts a call, ends without stopping its service
+                Calls.starting(false); Calls.ended()
+                val gateA = CompletableDeferred<String>()
+                CallService.callAudioDevices = { FakeCallAudio() }
+                CallService.voiceLookup = { _, _, _ -> gateA.await() }
+                val a = Robolectric.buildService(CallService::class.java, CallService.startIntent(ctx, "otto", "Otto", null)).create().startCommand(0, 1)
+                // test A's @After: the real lookup is put back (it answers "" when it fails, never throws), then Calls is reset
+                if (destroyA) runCatching { a.destroy() }
+                CallService.voiceLookup = { _, _, _ -> "" }
+                gateA.cancel()
+                Calls.starting(false); Calls.ended()
+                // test B: its @Before, then its own start and the mode check
+                Calls.starting(false); Calls.ended()
+                val audioB = FakeCallAudio()
+                val gateB = CompletableDeferred<String>()
+                CallService.callAudioDevices = { audioB }
+                CallService.voiceLookup = { _, _, _ -> gateB.await() }
+                val b = Robolectric.buildService(CallService::class.java, CallService.startIntent(ctx, "otto", "Otto", null)).create().startCommand(0, 1)
+                if (audioB.mode != MODE_IN_COMMUNICATION) notClaimed++
+                gateB.cancel(); runCatching { b.destroy() }; runCatching { a.destroy() }
+            }
+            stop.set(true)
+            out.append("[LEAK-t285] cores=$cores burners=$burners aDestroyedAtEnd=$destroyA runs=$n bDidNotClaimAudio=$notClaimed\n")
+        }
+        println(out)
+        CallService.callAudioDevices = ::PlatformCallAudio
+        CallService.voiceLookup = ::lookupVoice
+        Calls.starting(false); Calls.ended()
+    }
+}

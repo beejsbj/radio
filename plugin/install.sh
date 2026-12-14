@@ -16,12 +16,15 @@ repo="$(cd "$here/.." && pwd)"
 hermes_home="${HERMES_HOME:-$HOME/.hermes}"
 core="$hermes_home/hermes-agent"
 dest="$hermes_home/plugins/cockpit"
-host="${COCKPIT_HOST:-<bjslab tailnet address>}"
+# T-274: bjslab's tailnet address and the Bitwarden id are machine-local settings (tools/local-config.sh); the
+# plugin listens on the host of cockpit.backendUrl, the same address the app builds against.
+host="${COCKPIT_HOST:-$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname or "")' "$("$repo/tools/local-config.sh" cockpit.backendUrl)")}"
+[ -n "$host" ] || { echo "cockpit.backendUrl has no host; see docs/dev.md, \"Machine-local settings\"." >&2; exit 1; }
 port="${COCKPIT_PORT:-8643}"
 # Pushes (T-221): Burooj's own ntfy server, and the id (not the value) of the Bitwarden secret holding the
 # write-only token plugin/provision-ntfy.sh made. The plugin reads the token from Bitwarden when it needs it.
 ntfy_base="${COCKPIT_NTFY_BASE_URL:-https://ntfy.burooj.dev}"
-ntfy_secret_id="${COCKPIT_NTFY_TOKEN_SECRET_ID:-<bitwarden id>}"
+ntfy_secret_id="${COCKPIT_NTFY_TOKEN_SECRET_ID:-$("$repo/tools/local-config.sh" bws.ntfyTokenSecretId)}"
 
 core_dirty() { git -C "$core" status --short; }
 if [ -n "$(core_dirty)" ]; then
@@ -38,6 +41,15 @@ mkdir -p "$dest"
 rsync -a --delete --exclude tests --exclude __pycache__ --exclude '*.pyc' \
   "$repo/plugin/cockpit/" "$dest/"
 printf '%s\n' "$commit" > "$dest/INSTALLED_FROM"
+# T-257: the plugin's data (conversations, device keys, attachments, feedback, the published app) is for the
+# gateway's user alone. Existing folders go to 700 and files to 600; nothing else about them changes. Here,
+# the moment the new code is in place and before any step below that can stop the install. A failure is
+# said at once, with the re-run hint, and the later steps still run; the exit status is returned at the end.
+tighten_status=0
+"$here/tighten-data.sh" "$hermes_home/plugin-data/cockpit" || {
+  tighten_status=$?
+  echo "the plugin is being installed, but plugin/tighten-data.sh could not make everything private (see above). Fix that and run it again: plugin/tighten-data.sh $hermes_home/plugin-data/cockpit" >&2
+}
 
 hermes plugins enable cockpit --no-allow-tool-override
 hermes config set platforms.cockpit.enabled true
@@ -62,6 +74,8 @@ if [ -n "$(core_dirty)" ]; then
 fi
 if [ "$display_status" -ne 0 ]; then
   echo "the plugin is installed, but plugin/profile-display.sh failed (see above): Radio's tool lines may show twice in some bot profiles. Fix it and run plugin/profile-display.sh again." >&2
-  exit "$display_status"
+fi
+if [ "$display_status" -ne 0 ] || [ "$tighten_status" -ne 0 ]; then
+  exit $((display_status != 0 ? display_status : tighten_status))
 fi
 echo "installed cockpit plugin from $commit into $dest (listen $host:$port); restart the gateway to load it"

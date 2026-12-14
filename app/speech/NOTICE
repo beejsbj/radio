@@ -18,6 +18,12 @@ Apache-2.0). Those libraries bundle:
   - the LLVM libc++ runtime (Apache-2.0 with LLVM exception)
 See speech-core's THIRD-PARTY-NOTICES.md for the full list.
 
+Modification (Apache License 2.0, section 4(b)): Cockpit Radio changes the packaged libspeech_android.so.
+At build time it rewrites the 12 bytes of the format string text='%.60s' to text='%.0s' (followed by a
+space), four bytes in one place and the same file length, so that the library no longer writes the first 60
+characters of a transcript or reply to the device log. No other byte of any bundled native library is
+changed. See app/speech/UPSTREAM.md, "The prebuilt binary is modified".
+
 Models are not part of this repository. The app downloads them from Hugging Face on first use:
   - Silero VAD v5 (soniqo/Silero-VAD-v5-ONNX): MIT, Copyright (c) Silero Team
   - Parakeet realtime EOU 120M (soniqo/Parakeet-EOU-120M-ONNX-INT8, from
@@ -27,6 +33,10 @@ Models are not part of this repository. The app downloads them from Hugging Face
     call is set to speak with Supertonic: code MIT; model weights BigScience Open RAIL-M, which allows
     commercial use and redistribution and carries use-based restrictions that must be passed on.
     See docs/research/2026-12-13-voice-bakeoff.md.
+
+The own-voice gate (T-216), only once Burooj enrols his voice, downloads:
+  - ReDimNet2-B6 (soniqo/ReDimNet2-B6-ONNX-FP32 at e911e3f063899805f3d94ee5d1db53fff8e9f3e8, from
+    PalabraAI/redimnet2): MIT, Copyright (c) 2026 Palabra.ai. Its LICENSE is downloaded beside it.
 
 Hands-free calls (T-213) also use, outside this directory:
   - Smart Turn v3.2 (soniqo/Smart-Turn-v3.2-ONNX at b48fdbe20772bcec1fef02f4a1a355236ef6359e, from

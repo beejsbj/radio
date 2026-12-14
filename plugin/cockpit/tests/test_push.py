@@ -167,6 +167,30 @@ def test_a_new_reply_is_published_to_the_registered_devices_topic(tmp_path):
     run(go())
 
 
+def test_a_reply_to_a_voice_message_is_pushed_marked_voice_and_any_other_reply_is_not(tmp_path):
+    """T-224: the phone decides from the push alone whether to play the reply or only show it, because
+    when the app is closed it has nothing else to go on. A typed message's reply never carries the mark."""
+    phone = Phone()
+    posts: list[dict] = []
+
+    async def go():
+        ntfy = FakeNtfy()
+        base = await ntfy.start()
+        app, keys, key, hub, registry, notifier = _wire(tmp_path, base)
+        register(registry, keys, "radio-test", f"{base}/upAbCd1234xyz?up=1", phone)
+        try:
+            hub.publish("otto", contract.MESSAGE_COMPLETED, {
+                "message_id": "m1", "turn_id": "t1", "role": "assistant", "text": "Booked it.", "kind": contract.VOICE_REPLY})
+            _reply(hub, "Here you go.", message_id="m2")
+            await notifier.drain()
+            posts.extend(json.loads(phone.decrypt(p["body"])) for p in ntfy.posts)
+        finally:
+            await ntfy.stop()
+
+    run(go())
+    assert [(p["message_id"], p.get("voice")) for p in posts] == [("m1", True), ("m2", None)]
+
+
 def test_each_registered_device_gets_its_own_publish_on_its_own_topic(tmp_path):
     async def go():
         ntfy = FakeNtfy()
@@ -737,7 +761,7 @@ def test_the_encryption_matches_the_worked_example_in_rfc_8291():
     plaintext = b64d("V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24")
     assert plaintext == b"When I grow up, I want to be a watermelon"
     ua_public = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
-    auth_secret = "BTBZMqHH6r4Tts7J_aSIgg"
+    auth_secret = "BTBZMqHH6r4Tts7J_aSIgg"  # gitleaks:allow (RFC 8291 appendix A test vector, published)
     as_private = ec.derive_private_key(int.from_bytes(b64d("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), "big"), ec.SECP256R1())
     # The message as RFC 8291 section 5 prints it (its 86-byte header, then the AES-GCM ciphertext of appendix A).
     expected = (

@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.backend
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
  * The system that hosts the bots and their conversations (glossary: Backend).
@@ -51,6 +52,15 @@ interface Backend {
      * its reply is phrased to be heard. Replies arrive on [events] like any other.
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
+
+    /**
+     * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
+     * recognised, never audio, with the same [clientMessageId] and idempotency rules as [sendText]. The bot
+     * treats it as spoken and its reply comes back as a voice reply ([HistoryMessage.kind], [ConversationEvent.BotText.kind]).
+     * A backend that has no voice messages refuses it, and the message is marked not sent.
+     */
+    suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        throw BackendException.Http(501, "This backend can't take voice messages.")
 
     /**
      * [botId]'s live events. With [after] the stream first replays what the backend still holds
@@ -116,6 +126,27 @@ interface Backend {
      * backend that keeps no feedback drops it.
      */
     suspend fun sendFeedback(record: FeedbackRecord) {}
+
+    /**
+     * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
+     * older than position [before], oldest first. Fails with [BackendException.NoBotChat] when the bot has none.
+     */
+    suspend fun botChatHistory(botId: String, before: Long? = null, limit: Int = 50): BotChatPage =
+        throw BackendException.NoBotChat(botId)
+
+    /**
+     * [botId]'s Bot Chat as it changes, like [events]: [BotChatEvent.Opened] first, then each new message once,
+     * with its sender. Open it, then read [botChatHistory]: nothing stored between the two is missed.
+     */
+    fun botChatEvents(botId: String, after: StreamCursor? = null): Flow<BotChatEvent> =
+        flow { throw BackendException.NoBotChat(botId) }
+
+    /**
+     * Hand [text] to [botId]'s Bot Chat, with the same [clientMessageId] rules as [sendText]. A refusal for good
+     * is [BackendException.Http] 422 (or 409), which is never retried; 503 is.
+     */
+    suspend fun sendBotChat(botId: String, text: String, clientMessageId: String): SendReceipt =
+        throw BackendException.NoBotChat(botId)
 }
 
 /**
@@ -141,7 +172,10 @@ data class HistoryMessage(
     /** False while a bot message is still being written. */
     val complete: Boolean,
     val createdAt: String,
-    /** `text`, or `voice_turn` for one of Burooj's call turns. */
+    /**
+     * Burooj's message: `text`, `voice_turn` (one of his call turns) or `voice_message`. A bot's message:
+     * `text`, or `voice_reply` when it answers a voice message (T-224).
+     */
     val kind: String = ContractCodec.TEXT,
     /** What Burooj attached (T-223); empty for a bot's message and for a message without any. */
     val attachments: List<AttachmentInfo> = emptyList(),
@@ -166,6 +200,8 @@ data class Bot(
      * the bot in the engine's default voice.
      */
     val voice: Map<String, String> = emptyMap(),
+    /** Whether the bot has a Bot Chat (T-268): its Hermes Agent session where it can message other bots. */
+    val botChat: Boolean = false,
 )
 
 data class SendReceipt(val botId: String, val clientMessageId: String, val messageId: String)
@@ -183,6 +219,8 @@ sealed class BackendException(message: String) : Exception(message) {
     class Unauthorized : BackendException("The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.") { override val retryable = false }
     class NoKey : BackendException("Radio has no key for the backend yet.") { override val retryable = false }
     class UnknownBot(botId: String) : BackendException("No bot \"$botId\" on the backend.") { override val retryable = false }
+    /** The bot has no Bot Chat, or this backend can't reach Bot Chats (T-268). Radio never makes one. */
+    class NoBotChat(botId: String) : BackendException("\"$botId\" has no Bot Chat.") { override val retryable = false }
     class NotRouted(botId: String) : BackendException("\"$botId\" isn't routed for Radio yet.") { override val retryable = true }
     class Http(val status: Int, message: String) : BackendException(message) {
         override val retryable get() = status >= 500 || status == 408 || status == 429

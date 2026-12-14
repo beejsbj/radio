@@ -9,7 +9,10 @@ import itertools
 import json
 import logging
 import os
+import random
 import stat
+import threading
+import struct
 import time
 from pathlib import Path
 
@@ -18,7 +21,8 @@ from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract
-from cockpit.attachments import AttachmentStore, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES
+from cockpit import attachments
+from cockpit.attachments import AttachmentStore, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, Upload, UnsupportedType, classify
 from cockpit.history import MessageLog
 from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
@@ -28,11 +32,31 @@ from .conftest import FIXED_EPOCH, FIXED_LOG_ID, check_fixture, fixed_clock, run
 
 BOTS = [contract.bot("otto", "Otto", is_default=True), contract.bot("rose", "Rose")]
 
-# The smallest real files of each kind. A client's declared type is not trusted: the bytes decide.
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 40
-JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 40
-GIF = b"GIF89a" + b"\x00" * 40
-WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 40
+# The smallest real files of each kind (T-251: the bytes are checked for more than a magic number, so these have
+# real headers and dimensions). A client's declared type is not trusted: the bytes decide.
+def _png(w=1, h=1):
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + b"\x00\x00\x00\x00"
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IEND", b"")
+
+
+def _jpeg(w=1, h=1):
+    sof = struct.pack(">BHHB", 8, h, w, 1) + b"\x01\x11\x00"
+    return (b"\xff\xd8" + b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            + b"\xff\xc0" + struct.pack(">H", len(sof) + 2) + sof + b"\xff\xda\x00\x08\x01\x01\x00\x00?\x00" + b"\x00" * 4 + b"\xff\xd9")
+
+
+def _gif(w=1, h=1):
+    return b"GIF89a" + struct.pack("<HH", w, h) + b"\x00\x00\x00" + b";"
+
+
+def _webp(w=1, h=1):
+    """A lossy (VP8) key frame header: frame tag, start code, 14-bit width and height."""
+    chunk = b"VP8 " + struct.pack("<I", 10) + b"\x10\x00\x00" + b"\x9d\x01\x2a" + struct.pack("<HH", w, h)
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+PNG, JPEG, GIF, WEBP = _png(), _jpeg(), _gif(), _webp()
 PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
 TEXT = "Shopping: oat milk, tahini\n".encode()
 SECRET_NAME = "tax-return-2026-SECRET.pdf"
@@ -215,6 +239,18 @@ def test_the_whole_message_has_a_size_limit_too(tmp_path):
 def test_a_voice_turn_cannot_carry_attachments(tmp_path):
     status, body, bridge, _s, _h = _upload(tmp_path, lambda: form("hi", [("a.png", PNG, "image/png")], kind="voice_turn"))
     assert status == 400 and body["error"]["code"] == "bad_request" and bridge.sent == []
+
+
+def test_a_voice_message_cannot_carry_attachments_and_a_recording_is_refused_whatever_the_kind(tmp_path):
+    """T-224: a voice message is its transcript and nothing else, and no audio type is accepted at all,
+    so a recording can never be stored by this route."""
+    status, body, bridge, _s, _h = _upload(tmp_path, lambda: form("hi", [("a.png", PNG, "image/png")], kind="voice_message"))
+    assert status == 400 and body["error"]["code"] == "bad_request" and bridge.sent == []
+    memo = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 40
+    for kind in (None, "voice_message", "voice_turn"):
+        status, body, bridge, _s, _h = _upload(tmp_path, lambda: form("hi", [("memo.m4a", memo, "audio/mp4")], kind=kind))
+        assert status in (400, 415) and bridge.sent == [], kind
+    assert _stored_files(tmp_path) == []
 
 
 def test_an_unknown_bot_keeps_nothing(tmp_path):
@@ -605,6 +641,234 @@ def test_a_slow_upload_that_keeps_sending_is_not_dropped_for_being_slow(tmp_path
 
     assert " 202 " in run(_with_client(app, go))
     assert [sent["text"] for sent in bridge.sent] == ["hi"]
+
+
+# T-251: type checks that are honest about what they check ---------------------------------------------------
+
+ZIP = b"PK\x03\x04" + bytes(range(256)) * 2
+
+
+_kinds = itertools.count()
+
+
+def _kind_of(tmp_path, name, content, declared="application/octet-stream"):
+    """One upload, in a folder of its own (so a test can try several files); the status and the answer."""
+    status, body, _bridge, _store, _hub = _upload(tmp_path / f"k{next(_kinds)}", lambda: form("x", [(name, content, declared)], client_message_id=f"k{abs(hash(content))}"))
+    return status, body
+
+
+def test_a_jpeg_header_followed_by_a_zip_is_not_a_photo(tmp_path):
+    status, body = _kind_of(tmp_path, "holiday.jpg", b"\xff\xd8\xff\xe0" + ZIP, "image/jpeg")
+    assert status == 415 and body["error"]["code"] == "unsupported_type"
+    assert not list(tmp_path.rglob("a_*")), "nothing was kept"
+
+
+@pytest.mark.parametrize("name,make", [("a.png", _png), ("a.jpg", _jpeg), ("a.gif", _gif), ("a.webp", _webp)])
+def test_an_image_with_no_dimensions_is_not_a_photo_and_one_with_dimensions_is(tmp_path, name, make):
+    assert _kind_of(tmp_path, name, make(0, 0))[0] == 415
+    assert _kind_of(tmp_path, name, make(640, 480))[0] == 202
+
+
+def test_lossless_and_extended_webp_headers_are_read_too(tmp_path):
+    lossless = b"VP8L" + struct.pack("<I", 5) + b"\x2f" + struct.pack("<I", (640 - 1) | ((480 - 1) << 14)) + b"\x00" * 8
+    extended = b"VP8X" + struct.pack("<I", 10) + b"\x00" * 4 + (639).to_bytes(3, "little") + (479).to_bytes(3, "little")
+    for chunk in (lossless, extended):
+        assert _kind_of(tmp_path, "a.webp", b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk)[0] == 202
+    assert _kind_of(tmp_path, "a.webp", b"RIFF\x00\x00\x00\x00WEBPVP8L\x05\x00\x00\x00\x00" + b"\x00" * 12)[0] == 415
+
+
+def test_a_png_that_stops_after_its_signature_or_a_webp_with_no_chunk_is_refused(tmp_path):
+    assert _kind_of(tmp_path, "a.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)[0] == 415
+    assert _kind_of(tmp_path, "a.webp", b"RIFF\x04\x00\x00\x00WEBP")[0] == 415
+
+
+def test_html_that_mentions_a_pdf_near_its_start_is_not_a_pdf(tmp_path):
+    html = b"<html><body>%PDF-1.7 is the header of a pdf</body></html>"
+    status, body = _kind_of(tmp_path, "page.pdf", html, "application/pdf")
+    assert status == 202 and body["attachments"][0]["type"] == "text/plain", "it is text, and says so"
+
+
+def test_a_pdf_must_start_with_its_header_and_end_with_its_trailer(tmp_path):
+    assert _kind_of(tmp_path, "a.pdf", PDF)[1]["attachments"][0]["type"] == "application/pdf"
+    assert _kind_of(tmp_path, "a.pdf", b"\x00\x01junk" + PDF)[0] == 415, "a header that isn't first"
+    assert _kind_of(tmp_path, "a.pdf", b"%PDF-1.7\n" + ZIP)[0] == 415, "no %%EOF trailer"
+
+
+# T-251 round 2: a header check never raises ------------------------------------------------------------------
+
+# A check that raises is a 500, which the phone retries for ever (and a message that is retrying blocks every later one
+# to that bot), so a file that is not a photo must always be a 415, however it is cut off.
+CUT_OFF_JPEGS = [
+    b"\xff\xd8\xff\xff\xff\xff",                    # fill bytes to the very end
+    b"\xff\xd8\xff" + b"\xff" * 40,
+    b"\xff\xd8\xff\xe0",                              # a marker and nothing after it
+    b"\xff\xd8\xff\xe0\x00",                          # half a length
+    b"\xff\xd8\xff\xe0\x00\x10JFIF",                  # a segment that is cut short
+    b"\xff\xd8\xff\xc0\x00\x11\x08\x00",              # a frame header that stops after its precision
+    b"\xff\xd8\xff\xe0\x00\x02\xff\xff\xff",          # a whole segment, then fill bytes to the end
+]
+
+
+@pytest.mark.parametrize("data", CUT_OFF_JPEGS, ids=lambda d: f"{len(d)}-bytes-{d[:6].hex()}")
+def test_a_jpeg_that_is_cut_off_is_a_plain_415_not_a_500(tmp_path, data):
+    status, body = _kind_of(tmp_path, "notes.pdf", data, "application/pdf")
+    assert status == 415 and body["error"]["code"] == "unsupported_type"
+    assert not list(tmp_path.rglob("a_*")), "nothing was kept"
+
+
+def test_a_header_check_that_fails_in_a_way_nobody_foresaw_is_a_415_and_not_a_500(tmp_path, monkeypatch):
+    def broken(_data):
+        raise IndexError("a bug in a check")
+    monkeypatch.setattr(attachments, "_jpeg_ok", broken)
+    status, body = _kind_of(tmp_path, "a.jpg", JPEG, "image/jpeg")
+    assert status == 415 and body["error"]["code"] == "unsupported_type"
+
+
+def _classify_or_refuse(data: bytes) -> None:
+    attachments._image_type_unguarded(data)                 # the checks themselves, not the net under them: they must not raise
+    try:
+        classify("f", data)
+    except UnsupportedType:
+        pass
+
+
+def test_no_prefix_or_scrambling_of_any_image_header_makes_the_type_check_raise():
+    rng = random.Random(251)
+    samples = [JPEG, PNG, GIF, WEBP, PDF, TEXT,
+               b"RIFF\x00\x00\x00\x00WEBPVP8X" + b"\x0a\x00\x00\x00" + b"\x00" * 14,
+               b"RIFF\x00\x00\x00\x00WEBPVP8L\x05\x00\x00\x00\x2f" + b"\x00" * 12]
+    cases = 0
+    for sample in samples:
+        for n in range(len(sample) + 1):                    # every truncation
+            _classify_or_refuse(sample[:n])
+            cases += 1
+    for _ in range(4000):                                    # a real header, scrambled and cut at random
+        sample = bytearray(rng.choice(samples))
+        for _ in range(rng.randint(0, 4)):
+            sample[rng.randrange(len(sample))] = rng.choice([0x00, 0x01, 0x2F, 0xFF, rng.randrange(256)])
+        _classify_or_refuse(bytes(sample[:rng.randint(0, len(sample))]))
+        cases += 1
+    for sig in (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF89a", b"RIFF\x00\x00\x00\x00WEBP", b"%PDF-"):
+        for _ in range(1500):                                # a signature and then anything
+            _classify_or_refuse(sig + bytes(rng.choice([0xFF, 0x00, rng.randrange(256)]) for _ in range(rng.randint(0, 48))))
+            cases += 1
+    assert cases > 11000
+
+
+# T-251 round 2: the cap holds when uploads arrive together --------------------------------------------------
+
+def test_two_uploads_at_once_cannot_both_take_the_last_room_under_the_cap(tmp_path):
+    store = AttachmentStore(tmp_path / "uploads", max_disk_bytes=len(PDF) + 10)
+    real = store._disk_used
+
+    def slow_used():                                         # widen the gap between the check and the write
+        used = real()
+        time.sleep(0.15)
+        return used
+    store._disk_used = slow_used
+    outcomes = []
+
+    def go():
+        try:
+            store.save("otto", [Upload("a.pdf", "application/pdf", PDF)], ["application/pdf"])
+            outcomes.append("saved")
+        except attachments.StorageFull:
+            outcomes.append("full")
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(outcomes) == ["full", "saved"]
+    assert len([p for p in (tmp_path / "uploads").iterdir() if p.suffix != ".json"]) == 1
+
+
+# T-251: orphans and a cap ------------------------------------------------------------------------------------
+
+def _age(path, seconds):
+    t = time.time() - seconds
+    os.utime(path, (t, t))
+
+
+def test_a_partial_upload_left_by_a_crash_is_purged_and_a_save_in_progress_is_not(tmp_path):
+    store = AttachmentStore(tmp_path / "uploads", new_id=lambda: "a_" + "0" * 12)
+    store._ensure_root()
+    root = tmp_path / "uploads"
+    (root / "a_00000000dead").write_bytes(b"half a file")          # bytes written, the note never was
+    (root / "a_00000000beef.json").write_text("{}")                # a note whose bytes are gone
+    (root / "a_00000000f00d").write_bytes(b"being saved right now")  # a save in progress: fresh
+    (root / "unrelated.txt").write_text("not ours")
+    for old in ("a_00000000dead", "a_00000000beef.json"):
+        _age(root / old, 2 * 3600)
+
+    assert store.purge() == 2
+    assert sorted(p.name for p in root.iterdir()) == ["a_00000000f00d", "unrelated.txt"]
+
+
+def test_the_uploads_folder_has_a_total_cap_and_an_upload_over_it_gets_a_plain_error(tmp_path):
+    app, key, hub, bridge, store = _setup(tmp_path)
+    store.max_disk_bytes = 3 * len(PDF) + 10
+
+    async def go(client):
+        statuses = []
+        for n in range(5):
+            resp = await client.post("/cockpit/v0/bots/otto/messages", headers=auth(key),
+                                     data=form("x", [("a.pdf", PDF, "application/pdf")], client_message_id=f"cap{n}"))
+            statuses.append((resp.status, (await resp.json())))
+        return statuses
+
+    answers = run(_with_client(app, go))
+    assert [a[0] for a in answers] == [202, 202, 202, 413, 413]
+    assert answers[3][1]["error"]["code"] == "storage_full"
+    assert "full" in answers[3][1]["error"]["message"] and "server" in answers[3][1]["error"]["message"]
+    assert len(bridge.sent) == 3 and len([p for p in _stored_files(tmp_path) if p.suffix != ".json"]) == 3
+    store.purge(now=time.time() + 31 * 86400)
+    assert not _stored_files(tmp_path), "expired files free the room"
+
+
+# T-251: a body deadline, and an error catch that is no wider than the parser ---------------------------------
+
+def test_a_client_that_keeps_just_ahead_of_the_idle_limit_is_dropped_at_the_body_deadline(tmp_path, monkeypatch):
+    from cockpit import server
+    monkeypatch.setattr(server, "READ_DEADLINE_SECONDS", 1.5, raising=False)
+    app, key, hub, bridge, store = _setup(tmp_path, read_idle_seconds=0.5)
+    head = (f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="attachment"; filename="a.pdf"\r\n'
+            f'Content-Type: application/pdf\r\n\r\n').encode()
+
+    async def go(client):
+        reader, writer = await _stalled_client(client, key, head, content_length=1000)
+        started = time.monotonic()
+        try:
+            async def drip():
+                while True:  # 30 bytes every 0.3 s: never idle for 0.5 s, and never a boundary's worth in a read
+                    writer.write(b"x" * 30)
+                    await writer.drain()
+                    await asyncio.sleep(0.3)
+            dripping = asyncio.ensure_future(drip())
+            try:
+                reply = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=6)
+            finally:
+                dripping.cancel()
+        finally:
+            writer.close()
+        return reply.decode().split("\r\n")[0], time.monotonic() - started
+
+    status_line, waited = run(_with_client(app, go))
+    assert " 408 " in status_line and waited < 4, f"{status_line} after {waited:.1f} s"
+    assert bridge.sent == [] and _stored_files(tmp_path) == []
+
+
+def test_a_bug_in_our_own_form_code_is_a_500_with_a_traceback_not_a_quiet_400(tmp_path, monkeypatch, caplog):
+    from cockpit import server
+
+    def boom(_name):
+        raise ValueError("our own bug, not a bad header")
+
+    monkeypatch.setattr(server, "clean_name", boom)
+    status, body, _b, _s, _h = _upload(tmp_path, lambda: form("x", [("a.pdf", PDF, "application/pdf")]))
+    assert status == 500 and body["error"]["code"] == "internal_error"
+    assert "our own bug" in caplog.text
 
 
 def test_a_first_part_named_charset_that_is_too_long_is_a_400_not_a_crash(tmp_path, caplog):

@@ -1,0 +1,24 @@
+# Review round 2, red first: the new and changed tests on 96ada6c (before the fix), Mac lane
+
+ConversationScreenshotTest > light palette FAILED
+    java.lang.AssertionError at ConversationScreenshotTest.kt:101
+ConversationScreenshotTest > dark palette FAILED
+    java.lang.AssertionError at ConversationScreenshotTest.kt:101
+FeedScreenTest > the jump button's target is 48 dp FAILED
+    java.lang.AssertionError at FeedScreenTest.kt:128
+FeedScreenTest > a receipt, a work log's header and an answer chip are 48 dp tall FAILED
+    java.lang.AssertionError at FeedScreenTest.kt:139
+FeedScreenTest > a settled approval's receipt names the command as written FAILED
+    java.lang.AssertionError at FeedScreenTest.kt:119
+FeedScreenTest > an approval's command shows as written on a tap FAILED
+    java.lang.AssertionError at FeedScreenTest.kt:111
+CardTextTest > a login shell, another shell or a double-quoted body stays as written FAILED
+    org.junit.ComparisonFailure at CardTextTest.kt:14
+CardTextTest > with no command the first line stays, since it is all there is FAILED
+    org.junit.ComparisonFailure at CardTextTest.kt:67
+CardTextTest > no home folder becomes a tilde unless it is the bot's own, as a whole path FAILED
+    org.junit.ComparisonFailure at CardTextTest.kt:14
+CardTextTest > an unquoted -c body stays as written, because only its first word is the command FAILED
+    org.junit.ComparisonFailure at CardTextTest.kt:14
+22 tests completed, 10 failed
+> Task :app:testDebugUnitTest FAILED

@@ -1,0 +1,14 @@
+# NoticesTest red at 4a27c4e (test only, before THIRD_PARTY_NOTICES existed), Mac lane
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-619482b1-4bd77ee37429c8f8/db07dc2a-3b27-4a8e-9e88-fcc70efac397/scratchpad/red-wt: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.NoticesTest
+NoticesTest > every file with a header is listed in the notices, and every listed file has a header FAILED
+    java.lang.AssertionError at NoticesTest.kt:21
+NoticesTest > the notices carry the MIT text with T3 Code's copyright, and the font's licence FAILED
+    java.lang.AssertionError at NoticesTest.kt:21
+4 tests completed, 2 failed
+BUILD FAILED in 41s
+[radio-mac-gradle] exit 1, elapsed 42s
+
+# Failure messages (from the JUnit XML)
+message="java.lang.AssertionError: THIRD_PARTY_NOTICES is missing at /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-619482b1-4bd77ee37429c8f8/db07dc2a-3b27-4a8e-9e88-fcc70efac397/scratchpad/red-wt/THIRD_PARTY_NOTICES"
+message="java.lang.AssertionError: THIRD_PARTY_NOTICES is missing at /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-619482b1-4bd77ee37429c8f8/db07dc2a-3b27-4a8e-9e88-fcc70efac397/scratchpad/red-wt/THIRD_PARTY_NOTICES"

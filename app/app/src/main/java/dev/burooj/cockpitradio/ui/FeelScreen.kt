@@ -1,5 +1,11 @@
 package dev.burooj.cockpitradio.ui
 
+import dev.burooj.cockpitradio.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +29,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,7 +50,7 @@ import java.util.Locale
  * The Feel page (T-214; spec user story 64): the switches calls run with, drawn from
  * [FeelPage.sections]. A change is kept at once and applies from the next call.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FeelScreen(
     settings: FeelSettings,
@@ -55,11 +60,18 @@ fun FeelScreen(
     /** Whether Radio is Android's default assistant; null leaves the assistant block off (T-220). */
     assistantHeld: Boolean? = null,
     onChooseAssistant: () -> Unit = {},
+    /** The "Your voice" section (T-216), drawn first; tests leave it out. */
+    voice: (@Composable () -> Unit)? = null,
 ) {
     Scaffold(topBar = {
-        TopAppBar(
+        // Matches the app shell (T-269 wave 2): Material 3 Expressive's flexible bar, the back arrow.
+        MediumFlexibleTopAppBar(
             title = { Text("Feel") },
-            navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+            subtitle = { Text("How calls sound and take turns") },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back") }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
         )
     }) { padding ->
         // A plain scrolling column: the page is short, and every switch stays composed.
@@ -71,6 +83,12 @@ fun FeelScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
+            }
+            voice?.let {
+                Text("Your voice", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                it()
+                HorizontalDivider()
             }
             for (section in sections) {
                 Text(section.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,

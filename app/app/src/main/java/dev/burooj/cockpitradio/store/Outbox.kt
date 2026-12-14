@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.store
 
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ContractCodec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -92,8 +93,12 @@ class Outbox(private val store: ConversationStore, private val backend: Backend)
                 continue
             }
             try {
-                if (next.attachments.isEmpty()) backend.sendText(botId, next.text, next.id)
-                else backend.sendMessage(botId, next.text, next.id, next.attachments)
+                when {
+                    // A recording sent as what it is (T-224), in the same queue and the same order as typed messages.
+                    next.kind == ContractCodec.VOICE_MESSAGE -> backend.sendVoiceMessage(botId, next.text, next.id)
+                    next.attachments.isEmpty() -> backend.sendText(botId, next.text, next.id)
+                    else -> backend.sendMessage(botId, next.text, next.id, next.attachments)
+                }
                 store.markSent(botId, next.id)
             } catch (e: CancellationException) {
                 throw e

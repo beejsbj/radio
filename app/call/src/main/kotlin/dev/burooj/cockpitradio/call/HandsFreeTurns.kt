@@ -24,7 +24,9 @@ package dev.burooj.cockpitradio.call
  *    and takes the phrase off the text if it comes within [LATE_HIT_MS] of the transcript (later,
  *    it can't be told from another phrase, and the words stay). Provisional (T-213 review): losing
  *    his words is worse than missing a command now and then.
- *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot.
+ *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot. (Not one
+ *    that comes more than [LATE_HIT_MS] after the transcript: a "send now" that late still acts, but its
+ *    words stay.)
  *  - The spotter lags the speech, so a hit is first placed by when it came: [MIN_PHRASE_MS] or
  *    more into the stretch being said, it is that stretch's; otherwise it is the stretch before's,
  *    the only one whose trailing phrase it can confirm. A hit for a turn that has ended is dropped
@@ -33,6 +35,8 @@ package dev.burooj.cockpitradio.call
  *    trailing phrase stops waiting for the spotter once a later stretch with speech has ended.
  *  - Speech that starts while a reply is playing is not taken as a turn, and command phrases heard
  *    then are ignored (barge-in is T-217's).
+ *  - A stretch the own-voice gate turns away (T-216, [otherVoice]) leaves the turn as it was before
+ *    the stretch began: no words, no new pause, and a "hold on" still holds.
  *
  * Time only moves when an event arrives, so the rules ask for a [CallEvent.Tick] at the moment a
  * pause would run out; a tick that arrives after the turn has moved on changes nothing.
@@ -53,6 +57,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var completeAt: Long? = null
     private var sendNow = false
     private var holding = false
+
+    /** [holding] as it was when the stretch being said began, for a stretch that proves to be
+     *  someone else's (T-216). */
+    private var holdingBefore = false
 
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
     private var spotted: Keyword? = null
@@ -76,9 +84,11 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             ignoringStretch = true
             return Step()
         }
+        // Burooj carries on after "hold on": the usual rules apply from the next pause. Kept from
+        // before a stretch still awaiting its verdict, so two other voices in a row restore it (PR #45 round 3).
+        if (!speaking) holdingBefore = holding
         speaking = true
         stretchStartedAt = at
-        // Burooj carries on after "hold on": the usual rules apply from the next pause.
         holding = false
         return Step()
     }
@@ -127,6 +137,26 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         // The spotter heard a command the transcript missed.
         if (spottedHere != null && alone == null && trailing != spottedHere) act(spottedHere)
         return decide(event.at)
+    }
+
+    /**
+     * The stretch that just ended was someone else's, or couldn't be judged (T-216): it adds nothing,
+     * its pause is not Burooj's, and a command the spotter heard in it is dropped.
+     */
+    fun otherVoice(at: Long, endedAt: Long): Step {
+        if (ignoringStretch) {
+            ignoringStretch = false
+            return Step()
+        }
+        if (!speaking) return decide(at)
+        // A newer stretch began after this one ended, and is still under way: what is being said
+        // now, and any command heard in it, waits for its own verdict (PR #45 round 3, Sonnet 1,
+        // Hydrogen 3; the approach from Sonnet's probe).
+        if (stretchStartedAt > endedAt) return decide(at)
+        speaking = false
+        spotted = null
+        holding = holdingBefore
+        return decide(at)
     }
 
     fun verdict(event: CallEvent.TurnModelVerdict): Step {
@@ -225,6 +255,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         completeAt = null
         sendNow = false
         holding = false
+        holdingBefore = false
         spotted = null
         unconfirmed = null
         unconfirmedIndex = -1

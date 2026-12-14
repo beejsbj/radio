@@ -38,8 +38,26 @@ class BotFaces(context: Context) {
 
     /** A round [size]-pixel face for [bot]: its cached picture, else its colour and first letter. */
     fun face(botId: String, bot: Bot?, size: Int = 192): Bitmap {
-        val picture = file(botId).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }
+        val picture = file(botId).takeIf { it.isFile }?.let { decode(it, size) }
         return if (picture != null) circle(picture, size) else initial(bot?.name ?: botId, bot?.color, size)
+    }
+
+    /** [file] decoded at no more than about twice [size] on its shorter side: an avatar can be any size (PR #55 review). */
+    private fun decode(file: File, size: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size) })
+    }
+
+    companion object {
+        /** The largest power of two that keeps a [width] by [height] picture's shorter side at least [size]. */
+        internal fun sampleSize(width: Int, height: Int, size: Int): Int {
+            var sample = 1
+            val shorter = minOf(width, height)
+            if (shorter <= 0 || size <= 0) return 1
+            while (shorter / (sample * 2) >= size) sample *= 2
+            return sample
+        }
     }
 
     private fun circle(source: Bitmap, size: Int): Bitmap {

@@ -1,7 +1,17 @@
+// Adapted from T3 Code (https://github.com/pingdotgg/t3code) at ef54fc1:
+//   apps/mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/MarkdownBlocks.kt
+//     (CodeBlockView and CopyButtonView: the code block's header, divider and copy button)
+//   apps/mobile/src/native/CodeBlockFrame.tsx (the header's sizes)
+//   apps/mobile/src/native/EnrichedMarkdownText.tsx (the Markdown sizes and spacing)
+//   apps/mobile/src/lib/copyTextWithHaptic.ts (a copy gives a light haptic)
+// MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui.markdown
 
+import android.content.ClipData
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +21,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,14 +33,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.toClipEntry
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -40,31 +71,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.burooj.cockpitradio.ui.LocalRadioColors
 import dev.burooj.cockpitradio.ui.markdown.MarkdownParser.Block
 import dev.burooj.cockpitradio.ui.markdown.MarkdownParser.Span
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * A bot's Markdown, drawn with Material 3's type scale. [streaming] adds the caret at the end. Each
+ * A bot's Markdown, at T3 Code's sizes: body 16/23, headings 21, 19, 17 and 15. [streaming] adds the caret at the end. Each
  * block is its own composable, keyed by position, so while a reply streams only its last block
  * recomposes and the ones above it stay where they are.
  */
 @Composable
 fun Markdown(text: String, modifier: Modifier = Modifier, streaming: Boolean = false, color: Color = MaterialTheme.colorScheme.onSurface) {
-    val blocks = rememberBlocks(text)
+    // While it streams, half-written Markdown is held steady (T-269 wave 2) so no marker shows and then vanishes.
+    val steady = remember(text, streaming) { if (streaming) StreamingMarkdown.steady(text) else text }
+    val blocks = rememberBlocks(steady)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { index, block ->
             val caret = streaming && index == blocks.lastIndex
-            androidx.compose.runtime.key(index) { MarkdownBlock(block, caret, color) }
+            androidx.compose.runtime.key(index) { MarkdownBlock(block, caret, color, first = index == 0) }
         }
         // Blocks that end in text carry the caret themselves; after the others it goes on its own line.
         if (streaming && blocks.lastOrNull().let { it == null || it is Block.Code || it is Block.Table || it is Block.Rule }) {
-            Text(caretText(), style = MaterialTheme.typography.bodyLarge)
+            Text(caretText(), style = bodyStyle())
         }
     }
 }
@@ -107,31 +144,45 @@ const val STREAMING_CARET = "▍"
 
 private const val CARET = STREAMING_CARET
 
+/** T3 Code's body: 16/23. */
 @Composable
-private fun MarkdownBlock(block: Block, caret: Boolean, color: Color) {
-    val type = MaterialTheme.typography
+private fun bodyStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp)
+
+/** T3 Code's heading sizes, level 1 to 4 and beyond; each line is 1.35 times its size. */
+private val HEADING_SIZES = listOf(21, 19, 17, 15)
+
+/** Blocks, tables and code: T3 Code's radius and a hairline border. */
+private val BLOCK_SHAPE = RoundedCornerShape(8.dp)
+
+/** One physical pixel, T3 Code's hairline. */
+@Composable
+private fun hairline(): Dp = with(LocalDensity.current) { 1.toDp() }
+
+@Composable
+private fun MarkdownBlock(block: Block, caret: Boolean, color: Color, first: Boolean) {
+    val body = bodyStyle()
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     when (block) {
-        is Block.Heading -> Text(
-            inlineText(block.text, caret),
-            style = when (block.level) {
-                1 -> type.titleLarge
-                2 -> type.titleMedium
-                else -> type.titleSmall
-            }.copy(fontWeight = FontWeight.Bold),
-            color = color,
-        )
-        is Block.Paragraph -> Text(inlineText(block.text, caret), style = type.bodyLarge, color = color)
+        is Block.Heading -> {
+            val size = HEADING_SIZES[(block.level - 1).coerceIn(0, HEADING_SIZES.lastIndex)]
+            Text(
+                inlineText(block.text, caret),
+                // 8 dp above a heading, on top of the gap between blocks, unless it opens the reply.
+                Modifier.padding(top = if (first) 0.dp else 8.dp),
+                style = body.copy(fontSize = size.sp, lineHeight = (size * 1.35f).sp, fontWeight = FontWeight.Bold),
+                color = color,
+            )
+        }
+        is Block.Paragraph -> Text(inlineText(block.text, caret), style = body, color = color)
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
-            Text(inlineText(block.text, caret), Modifier.padding(start = 10.dp), style = type.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
+            Text(inlineText(block.text, caret), Modifier.padding(start = 12.dp), style = body, color = muted)
         }
         is Block.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             block.items.forEachIndexed { i, item ->
                 Row {
-                    Text(if (block.ordered) "${block.start + i}." else "•", Modifier.width(22.dp), style = type.bodyLarge,
-                        color = MaterialTheme.colorScheme.primary)
-                    Text(inlineText(item, caret && i == block.items.lastIndex), style = type.bodyLarge, color = color)
+                    Text(if (block.ordered) "${block.start + i}." else "•", Modifier.width(22.dp), style = body, color = muted)
+                    Text(inlineText(item, caret && i == block.items.lastIndex), style = body, color = color)
                 }
             }
         }
@@ -141,25 +192,108 @@ private fun MarkdownBlock(block: Block, caret: Boolean, color: Color) {
     }
 }
 
-/** Expressive Pulse's code block: a dark panel in both palettes, monospace, scrolling sideways. */
+/** How long the copy button shows its check after a copy, as T3 Code's does. */
+internal const val COPIED_MS = 1_200L
+
+/**
+ * A fenced code block, as T3 Code draws it: a panel in the palette's own colours with a hairline border, a
+ * header with the language and a copy button over a faint divider, and the code below, scrolling sideways
+ * instead of wrapping.
+ */
 @Composable
 private fun CodeBlock(block: Block.Code) {
     val colors = LocalRadioColors.current
     val highlighted = remember(block.code, colors) { highlight(block.code, colors.codeText, colors.codeKeyword, colors.codeString, colors.codeComment) }
-    Column(
-        Modifier.fillMaxWidth()
-            .background(colors.codeBackground, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-        if (block.language.isNotBlank()) {
-            Text(block.language, style = MaterialTheme.typography.labelSmall, color = colors.codeComment)
+    // The copy button lies over the block's top-right corner, as in T3 Code: a 48 dp square whose glyph sits
+    // in the 32 dp header and whose lower part reaches over the code's top padding.
+    Box(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(colors.codeBackground, BLOCK_SHAPE)
+                .border(hairline(), MaterialTheme.colorScheme.outline, BLOCK_SHAPE),
+        ) {
+            Row(Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    block.language,
+                    Modifier.weight(1f).padding(start = 12.dp),
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = MaterialTheme.typography.labelSmall.fontFamily),
+                    color = colors.codeText.copy(alpha = 0.6f),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(TOUCH_TARGET))
+            }
+            HorizontalDivider(thickness = hairline(), color = colors.codeText.copy(alpha = 0.2f))
+            Text(
+                highlighted,
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, lineHeight = 20.sp, color = colors.codeText),
+                softWrap = false,
+            )
         }
-        Text(
-            highlighted,
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, color = colors.codeText),
-            softWrap = false,
-        )
+        CopyButton(block.code, colors.codeText.copy(alpha = 0.6f), Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/** The code block's header height, and the copy button's square touch target. */
+private val HEADER_HEIGHT = 32.dp
+private val TOUCH_TARGET = 48.dp
+
+/**
+ * The code block's copy button: two sheets, or a check for [COPIED_MS] after the latest copy. A copy puts
+ * [code] on the clipboard with a light haptic. Its touch target is a full 48 dp square; the glyph is centred
+ * in the header's top 32 dp of it.
+ */
+@Composable
+private fun CopyButton(code: String, tint: Color, modifier: Modifier) {
+    val clipboard = LocalClipboard.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(code) { mutableStateOf(false) }
+    // Keyed on each tap, so a second copy restarts the check's time.
+    var taps by remember(code) { mutableIntStateOf(0) }
+    LaunchedEffect(taps) {
+        if (taps > 0) {
+            delay(COPIED_MS)
+            copied = false
+        }
+    }
+    Box(
+        modifier.size(TOUCH_TARGET)
+            .semantics { contentDescription = if (copied) "Copied" else "Copy code" }
+            .clickable(role = Role.Button) {
+                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                scope.launch { clipboard.setClipEntry(ClipData.newPlainText("code", code).toClipEntry()) }
+                copied = true
+                taps++
+            },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(Modifier.size(TOUCH_TARGET, HEADER_HEIGHT), contentAlignment = Alignment.Center) {
+            CopyIcon(copied, tint, Modifier.size(14.dp))
+        }
+    }
+}
+
+/** T3 Code's copy glyph on a 24-unit grid: the front sheet whole and the back one where it shows, or a check. */
+@Composable
+private fun CopyIcon(copied: Boolean, tint: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val unit = size.minDimension / 24f
+        val stroke = Stroke(width = size.minDimension / 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = androidx.compose.ui.graphics.Path()
+        if (copied) {
+            path.moveTo(4f * unit, 12.5f * unit)
+            path.lineTo(9.5f * unit, 18f * unit)
+            path.lineTo(20f * unit, 6.5f * unit)
+            drawPath(path, tint, style = stroke)
+        } else {
+            drawRoundRect(tint, Offset(9f * unit, 8f * unit), Size(11f * unit, 13f * unit), CornerRadius(2f * unit), style = stroke)
+            path.moveTo(15f * unit, 3f * unit)
+            path.lineTo(6f * unit, 3f * unit)
+            path.quadraticTo(4f * unit, 3f * unit, 4f * unit, 5f * unit)
+            path.lineTo(4f * unit, 16f * unit)
+            drawPath(path, tint, style = stroke)
+        }
     }
 }
 
@@ -169,12 +303,12 @@ private fun MarkdownTable(table: Block.Table, color: Color) {
     val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
     Column(
         Modifier.fillMaxWidth()
-            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
-            .background(scheme.surfaceContainerLowest, RoundedCornerShape(14.dp)),
+            .clip(BLOCK_SHAPE)
+            .border(hairline(), scheme.outline, BLOCK_SHAPE),
     ) {
         TableRow(table.header, columns, header = true, color = color)
         table.rows.forEach { row ->
-            HorizontalDivider(color = scheme.outlineVariant)
+            HorizontalDivider(thickness = hairline(), color = scheme.outline)
             TableRow(row, columns, header = false, color = color)
         }
     }
@@ -182,20 +316,20 @@ private fun MarkdownTable(table: Block.Table, color: Color) {
 
 @Composable
 private fun TableRow(cells: List<List<Span>>, columns: Int, header: Boolean, color: Color) {
-    val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth()
-            .then(if (header) Modifier.background(scheme.surfaceContainer, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            // The header sits on the code block's panel colour, as in T3 Code.
+            .then(if (header) Modifier.background(LocalRadioColors.current.codeBackground) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         for (c in 0 until columns) {
             Text(
                 inlineText(cells.getOrNull(c).orEmpty(), caret = false),
                 Modifier.weight(1f),
-                style = if (header) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
-                fontWeight = if (header || c == 0) FontWeight.SemiBold else null,
-                color = if (header) scheme.onSurfaceVariant else color,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (header) FontWeight.Bold else null,
+                color = color,
             )
         }
     }
@@ -207,17 +341,19 @@ private fun inlineText(spans: List<Span>, caret: Boolean): AnnotatedString {
     return buildAnnotatedString {
         for (span in spans) {
             val url = span.link?.let(::openableLink)
+            // T3 Code's inline styles: code in monospace at 0.9 of the size, muted, with no background;
+            // links in the accent colour, not underlined.
             val style = SpanStyle(
                 fontWeight = if (span.bold) FontWeight.Bold else null,
                 fontStyle = if (span.italic) FontStyle.Italic else null,
-                textDecoration = when {
-                    span.strike -> TextDecoration.LineThrough
-                    url != null -> TextDecoration.Underline
-                    else -> null
-                },
+                textDecoration = if (span.strike) TextDecoration.LineThrough else null,
                 fontFamily = if (span.code) FontFamily.Monospace else null,
-                background = if (span.code) scheme.surfaceContainerHigh else Color.Unspecified,
-                color = if (url != null || span.code) scheme.primary else Color.Unspecified,
+                fontSize = if (span.code) 0.9.em else androidx.compose.ui.unit.TextUnit.Unspecified,
+                color = when {
+                    url != null -> scheme.primary
+                    span.code -> scheme.onSurfaceVariant
+                    else -> Color.Unspecified
+                },
             )
             if (url == null) {
                 withStyle(style) { append(span.text) }

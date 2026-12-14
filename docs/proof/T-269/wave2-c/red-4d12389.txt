@@ -1,0 +1,32 @@
+Red run of the #53 round 2 tests for the Opus stand-in's review (findings 3 to 6), Mac lane, at 4d12389
+plus one test-import fix (97ac861: BotPresenceTest imports wakeAt). Stubs only: nothing fixed yet.
+
+RadioViewModelBotsTest: 6 tests, 1 failed
+  RED  closing a conversation forgets its stream's status, so the next one opens clean
+       java.lang.AssertionError: expected:<SyncStatus(connected=false, problem=null, working=false)> but was:<SyncStatus(connected=true, problem=null, workin
+BotSummaryTest: 5 tests, 1 failed
+  RED  a conversation counts as synced only once a catch-up has answered, even an empty one
+       java.lang.AssertionError
+BotPresenceTest: 11 tests, 4 failed
+  RED  the first presence a face shows is not held, so a newly opened conversation corrects at once
+       java.lang.AssertionError: expected:<Idle> but was:<Thinking>
+  RED  the hold says when it next needs looking at, so a clock step can't leave a stale state
+       java.lang.AssertionError: expected:<Working> but was:<Thinking>
+  RED  the alert shows for a few seconds, then settles, and comes back only for a new presence
+       java.lang.AssertionError: expected:<4000> but was:<null>
+  RED  only a turn that failed, was cut off or was refused shows the alert, not Burooj discarding his own message
+       java.lang.AssertionError: expected:<Idle> but was:<Failed>
+HeldPresenceTest: 3 tests, 3 failed
+  RED  the empty state's face follows the presence, grey offline like the header's
+       java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'top-bar-face
+  RED  a conversation never synced doesn't greet as new, and one synced and empty does
+       java.lang.AssertionError: Failed to assert count of nodes. Reason: Did not expect any node but found '1' node that satisfies: (Text + InputText + Edit
+  RED  the face and the status line show the same held presence through a flicker
+       java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'top-bar-face
+
+Notes:
+- Two HeldPresenceTest reds fail at the missing 'top-bar-face' tag, before their real assertion (the face and the
+  status line disagreeing; the empty face not following the presence). They are weak reds. The disagreement itself
+  was shown red by the Opus review's reading at 1315f25 (the face held, the line raw).
+- 'a presence holds its beat...' was rewritten for the unheld first presence and passes before and after.
+- Finding 7 (marking read on close) is RadioViewModelBotsTest's open-and-close test, in red-77085a2.txt.

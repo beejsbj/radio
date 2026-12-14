@@ -2,15 +2,25 @@ package dev.burooj.cockpitradio.voice
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import audio.soniqo.speech.ModelManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import java.io.File
 
 /** How the phone is online now, as it matters for a big download. */
@@ -23,9 +33,18 @@ interface ModelPlatform {
 
     fun network(context: Context): ModelNetwork
 
+    /** The network as it changes while a download runs (the first value is how it is now). Tests drive it by hand. */
+    fun networkChanges(context: Context): Flow<ModelNetwork> = emptyFlow()
+
     /** The models' directory once they are all here, downloading what is missing; [onPercent] reports progress. */
     suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String
 }
+
+/**
+ * A running download was stopped because the phone left an unmetered network and Burooj hadn't
+ * agreed to a metered one (T-258). What it fetched stays, and the next download resumes by Range.
+ */
+class DownloadNeedsConsent(val consent: SpeechModelStore.Consent) : Exception("the network became metered")
 
 /**
  * The speech models a call needs (about 330 MB with Kokoro: Silero VAD, Parakeet-EOU, Kokoro; the
@@ -88,43 +107,101 @@ class SpeechModelStore(scope: CoroutineScope, private val platform: ModelPlatfor
             // A new download starts at 0, not where the last one failed.
             percent.value = 0
             try {
-                val dir = platform.ensure(context.applicationContext, engine) { percent.value = it.coerceIn(0, 100) }
+                val dir = fetchWatchingNetwork(context.applicationContext, engine) { percent.value = it.coerceIn(0, 100) }
                 if (engine == VoiceEngine.Kokoro) VoiceAssets.ensureKokoroVoices(File(dir))
                 dir
             } finally {
                 synchronized(this@SpeechModelStore) { consented -= engine }
             }
         }
+
+    /**
+     * [ModelPlatform.ensure], stopped if the phone leaves an unmetered network while Burooj hasn't
+     * agreed to a metered one (T-258): the stop is [DownloadNeedsConsent], the call asks again, and
+     * the next fetch resumes by Range from what was kept. An agreed download carries on.
+     */
+    private suspend fun fetchWatchingNetwork(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String = coroutineScope {
+        val watching = launch {
+            platform.networkChanges(context).collect { network ->
+                if (network == ModelNetwork.Unmetered) return@collect
+                if (synchronized(this@SpeechModelStore) { engine in consented }) return@collect
+                val bytes = platform.bytesToFetch(context, engine)
+                if (bytes > 0) throw DownloadNeedsConsent(Consent(bytes, mobile = network == ModelNetwork.Mobile))
+            }
+        }
+        try {
+            platform.ensure(context, engine, onPercent)
+        } finally {
+            watching.cancel()
+        }
+    }
+}
+
+internal class DeviceModelPlatform : ModelPlatform {
+    override fun bytesToFetch(context: Context, engine: VoiceEngine): Long =
+        if (SpeechModels.ready(context, engine)) 0L
+        else ModelManager.plannedModelBytes(context, ttsModel = engine.model, enableSmartTurn = SpeechModels.SMART_TURN, enableEnhancer = SpeechModels.ENHANCER)
+
+    override fun network(context: Context): ModelNetwork {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        if (!connectivity.isActiveNetworkMetered) return ModelNetwork.Unmetered
+        return classify(connectivity.getNetworkCapabilities(connectivity.activeNetwork))
+    }
+
+    override fun networkChanges(context: Context): Flow<ModelNetwork> = callbackFlow {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            // The default network's capabilities, as the system reports them: the first call is how it is now.
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                trySend(
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) ModelNetwork.Unmetered else classify(caps),
+                )
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        awaitClose { connectivity.unregisterNetworkCallback(callback) }
+    }
+
+    /**
+     * Whether a progress report is a place to stop. Not the one after a file's last byte: the download reports
+     * once more there, before the size check and rename, so stopping would leave a whole `.tmp` behind (and the
+     * file has nothing left to fetch over the network anyway). A file of unknown length can't be told from its end.
+     */
+    internal fun stopCheckApplies(p: ModelManager.Progress): Boolean =
+        p.fileTotalBytes <= 0 || p.bytesDownloaded < p.fileTotalBytes
+
+    private fun classify(caps: NetworkCapabilities?): ModelNetwork =
+        if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) ModelNetwork.Mobile else ModelNetwork.OtherMetered
+
+    // Stopping the download means stopping its job: the blocking read loop only looks at progress
+    // reports (about every megabyte), so each one checks the job, and a cancelled one throws out of
+    // the loop, leaving the partial file for the next Range request (T-258).
+    override suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String {
+        val job = currentCoroutineContext().job
+        return ModelManager.ensureModels(
+            context, ttsModel = engine.model, enableSmartTurn = SpeechModels.SMART_TURN, enableEnhancer = SpeechModels.ENHANCER,
+            onProgress = { p ->
+                if (stopCheckApplies(p)) job.ensureActive()
+                if (p.totalBytes > 0) onPercent((p.totalBytesDownloaded * 100 / p.totalBytes).toInt())
+            },
+        )
+    }
 }
 
 /** The app's models, on the phone's own storage and network. */
 object SpeechModels {
     /** Radio's model set: soniqo's defaults without the speech enhancer, with Smart Turn (11.1 MB,
      *  T-213). Push-to-talk calls don't use Smart Turn, but one set means one shared download. */
-    private const val ENHANCER = false
-    private const val SMART_TURN = true
+    internal const val ENHANCER = false
+    internal const val SMART_TURN = true
 
-    private val platform = object : ModelPlatform {
-        override fun bytesToFetch(context: Context, engine: VoiceEngine): Long =
-            if (ready(context, engine)) 0L
-            else ModelManager.plannedModelBytes(context, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER)
-
-        override fun network(context: Context): ModelNetwork {
-            val connectivity = context.getSystemService(ConnectivityManager::class.java)
-            if (!connectivity.isActiveNetworkMetered) return ModelNetwork.Unmetered
-            val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-            return if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) ModelNetwork.Mobile else ModelNetwork.OtherMetered
-        }
-
-        override suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String =
-            ModelManager.ensureModels(
-                context, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER,
-                onProgress = { p -> if (p.totalBytes > 0) onPercent((p.totalBytesDownloaded * 100 / p.totalBytes).toInt()) },
-            )
-    }
+    private val platform = DeviceModelPlatform()
 
     /** Every call's shared store. */
     val store = SpeechModelStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), platform)
+
+    /** How the phone is online now, for a download's metered-network ask (T-216's voice model too). */
+    fun network(context: Context): ModelNetwork = platform.network(context)
 
     fun ready(context: Context, engine: VoiceEngine = VoiceEngine.Default): Boolean =
         ModelManager.areModelsReady(context, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER)

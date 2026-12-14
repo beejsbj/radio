@@ -77,4 +77,21 @@ class UpdateBannerTest {
         compose.onNodeWithText("Cancel update").performClick()
         assertEquals(listOf("cancel"), calls)
     }
+
+    // T-247 item 3: the download can be a minute long on a slow link; Cancel must be reachable from the app.
+    @Test fun `while the update downloads the banner can cancel it`() {
+        show(UpdateState.Downloading(build, 40_000_000))
+        compose.onNodeWithText("Downloading update (4ea73ca)").assertIsDisplayed()
+        compose.onNodeWithText("Cancel update").performClick()
+        assertEquals(listOf("cancel"), calls)
+    }
+
+    // T-272: Play Protect may put its own scan screen in place of Android's install prompt.
+    @Test fun `the first install's banner says what to choose if Android asks to scan the app`() {
+        val hint = "Android may ask to scan the app. Choose Install without scanning."
+        assertEquals(true, hint in bannerContent(UpdateState.Installing(build, playProtectHint = true), actions)!!.body.orEmpty())
+        assertEquals(true, hint in bannerContent(UpdateState.Installing(build, needsConfirmation = true, playProtectHint = true), actions)!!.body.orEmpty())
+        assertEquals("not said again", false, "scan" in bannerContent(UpdateState.Installing(build), actions)!!.body.orEmpty())
+        assertEquals("not said again", false, "scan" in bannerContent(UpdateState.Installing(build, needsConfirmation = true), actions)!!.body.orEmpty())
+    }
 }

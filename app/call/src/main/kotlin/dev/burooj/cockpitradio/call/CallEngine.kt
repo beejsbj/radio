@@ -42,16 +42,30 @@ package dev.burooj.cockpitradio.call
  * a call; none of them starts a hand-off (ADR 0002).
  *
  * Feel feedback (T-214):
- *  - "Radio, that felt off", said where a stretch of speech or a sentence starts, in either kind
- *    of call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot,
- *    the settings, and the transcript of the [FeltOff.WINDOW_MS] before it. The phrase comes off
- *    the turn, even split across a pause ([FeltOff.SPLIT_GAP_MS]), so it never reaches the bot;
- *    the rest of the turn still goes. Said mid-sentence ("on the radio, that felt off") it is
- *    Burooj's words. The keyword spotter's hit waits for the stretch's transcript, which can
- *    overrule it (mid-sentence) but needn't confirm it (a recogniser can garble "Radio").
+ *  - "Radio, that felt off", with or without lead-in words ("Okay, Radio, …"), in either kind of
+ *    call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot, the
+ *    settings, and the transcript of the [FeltOff.WINDOW_MS] before it. The phrase comes off the
+ *    turn, even split across a pause ([FeltOff.SPLIT_GAP_MS]) while the turn is unsent, so it
+ *    never reaches the bot; the rest of the turn still goes. Not at a clause start ("on the radio,
+ *    that felt off") it is Burooj's words. The keyword spotter's hit counts for the stretch it was
+ *    heard in, whose transcript can overrule it (words, not the marker) but needn't confirm it (a recogniser
+ *    can garble "Radio"); a hit with no stretch of its own is dropped (T-261).
  *  - Every turn sent emits one [CallAction.RecordTiming] once its fate is known: its reply began to
  *    play, never will, went unanswered, or the call ended first. A switch to another bot keeps the
  *    timings of the turns already sent, each under the bot it went to.
+ *
+ * The own-voice gate (T-216, [OwnVoiceGate]), in a hands-free call whose [CallEvent.CallStarted]
+ * says Burooj has enrolled his voice:
+ *  - A stretch of speech the audio front didn't find to be his ([OwnVoice]) is dropped where it
+ *    arrives: it adds nothing to the turn, ends no pause, marks nothing and is never sent, asked
+ *    about, transcribed or kept. Live mode takes its turns from the same place, so the live voice
+ *    never hears it either.
+ *  - Each of his turns goes to the judge before it is sent. The gate is open from the call's start
+ *    and while he talks with a bot; then any line for a bot goes. A line the judge hears as meant for
+ *    someone in the room is dropped and closes the gate, as does [CallSettings.gateQuietMs] of quiet;
+ *    once closed, only a line that calls a bot by name goes, and opens it again.
+ *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
+ *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
  */
 class CallEngine(private val callId: String) {
     private var active = false
@@ -60,6 +74,12 @@ class CallEngine(private val callId: String) {
     private var mode = CallMode.Direct
     private var settings = CallSettings()
     private val handsFree = HandsFreeTurns(settings)
+
+    /** The own-voice gate, when Burooj has enrolled his voice (T-216). */
+    private var ownVoice: OwnVoiceGate? = null
+
+    /** The gate in force: hands-free calls only. Push-to-talk's press is its own address. */
+    private val gate: OwnVoiceGate? get() = ownVoice?.takeIf { settings.handsFree }
 
     /** The bots the call can move to (T-215). */
     private var roster = emptyList<CallBot>()
@@ -97,8 +117,19 @@ class CallEngine(private val callId: String) {
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
 
-    /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). */
+    /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). A
+     *  stretch that began after it shows it had none, and drops it (T-261). */
     private var spottedMarkAt: Long? = null
+
+    /** The last stretch whose transcript is in, and whether it said the phrase as Burooj's words,
+     *  for a spotter hit that comes after it (T-261). */
+    private var lastHeard: Heard? = null
+
+    private class Heard(val startedAt: Long, val endedAt: Long, val saidAsWords: Boolean)
+
+    /** When the latest stretch of speech began: one that began after [lastHeard] ended has no
+     *  transcript yet, and a spotter hit then belongs to it (PR #35 round 2). */
+    private var speechStartedAt: Long? = null
 
     /** The line of the reply playing now, for a mark made while it plays (T-214). */
     private var playingLine: TranscriptLine? = null
@@ -146,6 +177,7 @@ class CallEngine(private val callId: String) {
                 sentTurns.isNotEmpty() || held.isNotEmpty() -> CallStatus(asking = true)
                 // Until Burooj speaks again ([CallEvent.SpeechStarted]).
                 unanswered != null -> CallStatus(unanswered = unanswered)
+                gate?.open == false -> CallStatus(gateClosed = true)
                 else -> CallStatus(talking = true)
             }
             gateOpen -> CallStatus(talking = true)
@@ -167,23 +199,29 @@ class CallEngine(private val callId: String) {
             is CallEvent.Run -> run(event)
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
-            is CallEvent.SpeechStarted ->
+            is CallEvent.SpeechStarted -> {
+                speechStartedAt = event.at
                 if (listening) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
-                    if (playing == null) unanswered = null
+                    // With the own-voice gate, only once the stretch proves to be his ([segment]).
+                    if (playing == null && gate == null) unanswered = null
                     apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
                 } else emptyList()
+            }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
             is CallEvent.KeywordHit -> when {
-                event.keyword == Keyword.ThatFeltOff -> {
-                    spottedMarkAt = event.at
-                    emptyList()
-                }
+                // Heard in a stretch that wasn't Burooj's (T-216): someone else's command or marker,
+                // whether it comes before that stretch's segment or after it.
+                gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
+                event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
                 listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
-            is CallEvent.Tick -> tick(event.at) + judgeTimedOut(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
+            is CallEvent.Tick -> {
+                gateQuiet(event.at)
+                tick(event.at) + judgeTimedOut(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
+            }
             is CallEvent.SettingsChanged -> settingsChanged(event)
             is CallEvent.Roster -> {
                 roster = event.bots
@@ -210,6 +248,7 @@ class CallEngine(private val callId: String) {
         settings = event.settings
         roster = event.roster
         handsFree.settings = settings
+        if (event.ownVoice) ownVoice = OwnVoiceGate(settings.gateQuietMs).also { it.heard(event.at) }
         return if (settings.handsFree) openHandsFreeGate(event.at) else emptyList()
     }
 
@@ -228,6 +267,7 @@ class CallEngine(private val callId: String) {
         val was = settings.handsFree
         settings = event.settings
         handsFree.settings = settings
+        ownVoice?.quietMs = settings.gateQuietMs
         return when {
             settings.handsFree && !was -> openHandsFreeGate(event.at)
             !settings.handsFree && was && gateOpen -> {
@@ -288,6 +328,19 @@ class CallEngine(private val callId: String) {
     }
 
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
+        gate?.let { g ->
+            if (!g.admitted(event.ownVoice)) {
+                // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
+                // the spotter heard in it is someone else's too, and so is one that comes later.
+                spottedMarkAt = null
+                g.dropped(event.startedAt, event.endedAt)
+                return if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
+            }
+            if (event.transcript.isNotBlank()) {
+                g.heard(event.endedAt)
+                if (playing == null) unanswered = null
+            }
+        }
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
         // a start of it the last stretch ended with comes off the turn's words too.
         var (text, marked) = FeltOff.strip(event.transcript)
@@ -303,9 +356,12 @@ class CallEngine(private val callId: String) {
         val midSentence = !marked && (FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         lastStretch = if (marked) null else event.copy(transcript = text)
-        // The spotter's hit counts unless this transcript has the words mid-sentence.
-        val spotted = spottedMarkAt
-        spottedMarkAt = null
+        lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence)
+        // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
+        // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.
+        val held = spottedMarkAt
+        val spotted = held?.takeIf { it >= event.startedAt && it <= event.endedAt + FeltOff.SPOT_LAG_MS }
+        if (held != null && (spotted != null || held < event.startedAt)) spottedMarkAt = null
         val markAt = if (marked) spotted ?: event.at else spotted?.takeUnless { midSentence }
         val stretch = if (text != event.transcript) event.copy(transcript = text) else event
         if (settings.handsFree) {
@@ -341,6 +397,19 @@ class CallEngine(private val callId: String) {
         return sendTurn(at, text, speechEndedAt)
     }
 
+    /** The keyword spotter heard the marker at [at]. If the stretch it was said in is already
+     *  transcribed, that transcript decides now; otherwise the hit waits for it (T-261). */
+    private fun spottedFeltOff(at: Long): List<CallAction> {
+        val newer = speechStartedAt
+        val heard = lastHeard?.takeIf { at >= it.startedAt && at <= it.endedAt + FeltOff.SPOT_LAG_MS }
+            ?.takeUnless { newer != null && newer > it.endedAt && newer <= at }
+        if (heard == null) {
+            spottedMarkAt = at
+            return emptyList()
+        }
+        return if (heard.saidAsWords) emptyList() else markFeltOff(at)
+    }
+
     /**
      * "Radio, that felt off" at [at]: the moment, with the call's bot and settings and the
      * transcript of the [FeltOff.WINDOW_MS] before it (T-214). The same words heard twice (the
@@ -374,7 +443,7 @@ class CallEngine(private val callId: String) {
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
         val turn = HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt)
-        if (held.isEmpty() && !AddressingRules.namesAnotherBot(text, to, roster)) return dispatch(at, to, turn)
+        if (held.isEmpty() && !mustAsk(text, to)) return dispatch(at, to, turn)
         held.addLast(turn)
         return nextHeld(at)
     }
@@ -386,11 +455,11 @@ class CallEngine(private val callId: String) {
             val head = held.first()
             if (head.questionId != null) break
             val current = bot ?: break
-            if (AddressingRules.namesAnotherBot(head.text, current, roster)) {
+            if (mustAsk(head.text, current)) {
                 val questionId = "$callId-judge-${++questionCount}"
                 head.questionId = questionId
                 head.askedAt = at
-                actions += CallAction.AskJudge(questionId, JudgeQuestion.Addressed(head.text, current.id, roster))
+                actions += CallAction.AskJudge(questionId, JudgeQuestion.Addressed(head.text, current.id, botsFor(current)))
                 actions += CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS)
                 break
             }
@@ -400,10 +469,20 @@ class CallEngine(private val callId: String) {
         return actions
     }
 
+    /** Whether a turn must wait for the judge: it names another bot (T-215), or the own-voice gate
+     *  wants to know it was meant for a bot at all (T-216). */
+    private fun mustAsk(text: String, current: CallBot): Boolean =
+        gate != null || AddressingRules.namesAnotherBot(text, current, roster)
+
+    /** The bots a line may call: the roster, with the gate also the call's own bot, so that calling
+     *  it by name opens a closed gate even before the bot list has come. */
+    private fun botsFor(current: CallBot): List<CallBot> =
+        if (gate != null && roster.none { it.id == current.id }) roster + current else roster
+
     private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
         val head = held.firstOrNull()?.takeIf { it.questionId == event.questionId } ?: return emptyList()
-        return decided(event.at, head, answer.botId)
+        return decided(event.at, head, answer)
     }
 
     /** The judge took too long: the phone's own rules say where the waiting turn goes. */
@@ -411,13 +490,16 @@ class CallEngine(private val callId: String) {
         val head = held.firstOrNull()?.takeIf { it.questionId != null && at - it.askedAt >= JUDGE_TIMEOUT_MS }
             ?: return emptyList()
         val current = bot ?: return emptyList()
-        return decided(at, head, AddressingRules.addressed(head.text, current.id, roster).botId)
+        return decided(at, head, AddressingRules.addressed(head.text, current.id, botsFor(current)))
     }
 
-    /** [head] was spoken to [botId] (null: to no bot by name). Move the call if that is another bot
-     *  of the roster, send the turn, then the turns held behind it. */
-    private fun decided(at: Long, head: HeldTurn, botId: String?): List<CallAction> {
+    /** [head] was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another
+     *  bot of the roster, send the turn, then the turns held behind it. With the own-voice gate, a
+     *  turn it turns away is dropped instead (T-216). */
+    private fun decided(at: Long, head: HeldTurn, answer: JudgeAnswer.Addressed): List<CallAction> {
         held.removeFirst()
+        if (gate?.admitsTurn(answer, at) == false) return nextHeld(at)
+        val botId = answer.botId
         val actions = mutableListOf<CallAction>()
         val to = roster.firstOrNull { it.id == botId }
         if (to != null && to.id != bot?.id) {
@@ -434,7 +516,10 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         while (held.isNotEmpty()) {
             val turn = held.removeFirst()
-            val botId = AddressingRules.addressed(turn.text, current.id, roster).botId
+            val answer = AddressingRules.addressed(turn.text, current.id, botsFor(current))
+            // The gate still decides whether it goes at all (T-216).
+            if (gate?.admitsTurn(answer, at) == false) continue
+            val botId = answer.botId
             actions += dispatch(at, roster.firstOrNull { it.id == botId } ?: current, turn)
         }
         return actions
@@ -510,6 +595,14 @@ class CallEngine(private val callId: String) {
             append(line),
             CallAction.Speak(utteranceId, reply, to.voice),
         )
+    }
+
+    /** The own-voice gate closes once the conversation has been quiet long enough (T-216). A turn
+     *  being said, held, sent or answered, or a reply playing, is not quiet. */
+    private fun gateQuiet(at: Long) {
+        if (!listening) return
+        val busy = playing != null || sentTurns.isNotEmpty() || held.isNotEmpty() || handsFree.pending().isNotEmpty()
+        gate?.quiet(at, busy)
     }
 
     private fun tick(at: Long): List<CallAction> {

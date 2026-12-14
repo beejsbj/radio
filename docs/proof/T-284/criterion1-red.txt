@@ -1,0 +1,10 @@
+# T-284 criterion 1, RED: the debug APK built with soniqo's unpatched native libraries, plus the new APK check (verifyDebugSpeechLogPatched, run after packageDebug)
+# command: radio-mac-gradle <worktree> :app:assembleDebug
+> Task :app:packageDebug
+> Task :app:verifyDebugSpeechLogPatched FAILED
+> Task :app:createDebugApkListingFileRedirect
+FAILURE: Build failed with an exception.
+* What went wrong:
+Execution failed for task ':app:verifyDebugSpeechLogPatched' (registered by plugin 'com.android.internal.application').
+> app-debug.apk!lib/arm64-v8a/libspeech_android.so: expected text='%.0s' once and text='%.60s' not at all (it would log transcripts), found 0 and 1.
+BUILD FAILED (exit 1)

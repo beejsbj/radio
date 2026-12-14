@@ -12,7 +12,8 @@ as contract events on the bot's stream.
 
 No Hermes Agent core file is changed. Imports from Hermes Agent are limited to the platform
 adapter surface (``gateway.platforms.base``, ``gateway.platforms.event``, ``gateway.config``)
-plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcut note there).
+plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcut note there), and,
+for Bot Chat (T-268), the gateway client internals ``botchat_link.py`` names and pins.
 """
 
 from __future__ import annotations
@@ -36,11 +37,15 @@ from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 from . import contract, feedback, judge, voices
 from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
+from .botchat import BotChats
+from .botchat_link import HermesBotChatLink
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
 from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
+from . import private
+from .replyform import ReplyForms
 from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
 
 logger = logging.getLogger(__name__)
@@ -221,10 +226,21 @@ class CockpitAdapter(BasePlatformAdapter):
         history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
         self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
+        # T-257: the data folder holds Burooj's conversations and keys, and Hermes Agent makes it with the umask.
+        # Only that folder: a configured ``device_store`` can sit anywhere, and its folder is not ours to change.
+        if not extra.get("device_store"):
+            try:
+                private.tighten_dir(self.keys.path.parent)
+            except OSError as exc:
+                logger.warning("cockpit: could not make the data folder private: %s", exc.strerror)
+        else:
+            logger.info("cockpit: a device_store is configured, so its folder is left as it is (not made private)")
         # What Burooj attaches to a message (T-223), beside the device keys, deleted after its retention period.
         self.attachments = AttachmentStore(
             Path(extra["upload_store"]) if extra.get("upload_store") else self.keys.path.parent / "uploads",
-            retention_days=int(extra.get("attachment_days") or RETENTION_DAYS))
+            retention_days=int(extra.get("attachment_days") or RETENTION_DAYS), own_root=not extra.get("upload_store"))
+        if extra.get("upload_store"):
+            logger.info("cockpit: an upload_store is configured, so its folder keeps its own mode (files in it are 600)")
         self._purge_task: Optional[asyncio.Task] = None
         # Radio builds the updater offers (plugin/publish-app.sh fills it), beside the device keys.
         self.app_dir = Path(extra["app_dir"]) if extra.get("app_dir") else self.keys.path.parent / "app"
@@ -234,7 +250,9 @@ class CockpitAdapter(BasePlatformAdapter):
             logger.warning("cockpit: ignoring part of the feedback configuration: %s", problem)
         self.feedback = feedback.FeedbackStore(
             Path(extra["feedback_store"]) if extra.get("feedback_store") else self.keys.path.parent / "feedback",
-            retention_days=retention)
+            retention_days=retention, own_root=not extra.get("feedback_store"))
+        if extra.get("feedback_store"):
+            logger.info("cockpit: a feedback_store is configured, so its folder keeps its own mode (files in it are 600)")
         # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
         self._ntfy_base_url = str(extra["ntfy_base_url"]).rstrip("/") if extra.get("ntfy_base_url") else None
         self.push = PushRegistry(_default_device_store().with_name("push.json") if not extra.get("device_store")
@@ -251,6 +269,8 @@ class CockpitAdapter(BasePlatformAdapter):
         self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
+        # T-224: which turn answers a voice message, so its replies are marked as voice replies.
+        self._reply_forms = ReplyForms()
         self._working: set[str] = set()
         # The event loop the hub publishes on; the gateway calls some hooks from the agent's thread.
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -264,6 +284,20 @@ class CockpitAdapter(BasePlatformAdapter):
         # scroll-back), and before a push notification may announce a card (T-221): a phone woken by
         # one must be able to fetch the card it names, even after the buffer has moved on.
         self._cards: dict[str, _Card] = {}
+        # Each bot's Bot Chat, as one more conversation (T-268, ADR 0006). Hidden when this Hermes Agent lacks
+        # what the link uses.
+        self._bot_chat_link = HermesBotChatLink(self._homes_by_bot)
+        self._bot_chats: Optional[BotChats] = None
+
+    @property
+    def bot_chats(self) -> BotChats:
+        """The Bot Chat conversations, published on this adapter's hub."""
+        if self._bot_chats is None or self._bot_chats.hub is not self.hub:
+            self._bot_chats = BotChats(self._bot_chat_link, self.hub, self.list_bots)
+        return self._bot_chats
+
+    async def _homes_by_bot(self) -> dict[str, Path]:
+        return {_bot_id_for_profile(profile): Path(home) for profile, home in await self._served()}
 
     # Lifecycle -------------------------------------------------------------------------------
 
@@ -308,6 +342,8 @@ class CockpitAdapter(BasePlatformAdapter):
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        if self._bot_chats is not None:
+            await self._bot_chats.close()  # the watchers, cancelled and waited for before the loop goes
         if self.notifier is not None:
             await self.notifier.close()
         await asyncio.to_thread(self.hub.log.close)
@@ -403,12 +439,12 @@ class CockpitAdapter(BasePlatformAdapter):
         from .voice_guard import decline, is_voice_command  # T-260: Hermes Agent's /voice never reaches the gateway
         if is_voice_command(text):
             return await decline(self, bot_id, text, client_message_id, kind, attachments)
-        # A voice turn is a voice message holding only its transcript: no media, so the gateway has
-        # nothing to transcribe, and its VOICE type is the marker spoken-style and the
-        # auxiliary.voice_chat route read.
+        # A voice turn, and a voice message (T-224), is a voice message holding only its transcript: no
+        # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
+        # and the auxiliary.voice_chat route read.
         event = MessageEvent(
             text=text,
-            message_type=MessageType.VOICE if kind == "voice_turn" else MessageType.TEXT,
+            message_type=MessageType.VOICE if kind in contract.SPOKEN_KINDS else MessageType.TEXT,
             source=source,
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
@@ -416,11 +452,36 @@ class CockpitAdapter(BasePlatformAdapter):
         )
         if attachments:
             await self._attach(event, attachments)
-        await self.handle_message(event)
+        # Noted before the gateway has the message: its busy handling awaits, and the turn this message
+        # starts can begin (on_processing_start reads this) before handle_message returns.
+        self._reply_forms.note(client_message_id, kind)
+        try:
+            await self.handle_message(event)
+        except BaseException:
+            self._reply_forms.forget(client_message_id)
+            raise
         # handle_message returns once the gateway has taken the message (and started its turn in
         # the background), or having dropped it. Only a message it took is echoed and logged: a
         # row for a dropped one would make every retry answer "already have it".
-        if getattr(event, "_gateway_accepted", False) is not True:
+        #
+        # A bot that is busy takes a message another way too (T-267): in interrupt mode the gateway's
+        # busy-session handler admits the message (``_bot_loop_admitted``) and redirects the running turn
+        # onto it, and nothing marks the event accepted. Read as "dropped", that answered 503 "send it
+        # again", and each retry redirected Otto's work once more. A message the gateway admitted has been
+        # acted on, so it counts as taken; one it turned away before admitting it (not an authorized
+        # user, the bot-loop budget) does not, and its retry gets another try. Admitted is not the same as
+        # acted on, though: while the gateway drains for a restart, interrupt mode drops the message with a
+        # "restarting" notice after admitting it. That one is not taken: a 503 is a few notices while Radio
+        # retries until the restart is over, and "accepted" would lose the message for good.
+        # Known and left alone: a full busy queue (32 waiting) also drops an admitted message; a muted bot
+        # drops one on purpose, and is answered accepted.
+        # shortcut: reads two private markers of Hermes Agent's event; a test pins that the busy handler
+        # still sets the second, and the day Hermes Agent marks redirects accepted this can go.
+        draining = getattr(self.gateway_runner, "_draining", False) is True
+        taken = (getattr(event, "_gateway_accepted", False) is True
+                 or (getattr(event, "_bot_loop_admitted", False) is True and not draining))
+        if not taken:
+            self._reply_forms.forget(client_message_id)
             logger.warning("cockpit: the gateway did not take a message for bot %s", bot_id)
             raise NotAccepted(bot_id)
         echo: dict[str, Any] = {
@@ -493,6 +554,12 @@ class CockpitAdapter(BasePlatformAdapter):
     def _turn_id(self, bot_id: str) -> Optional[str]:
         return self._turn_ids.get(bot_id)
 
+    def _reply_kind(self, bot_id: str) -> dict[str, str]:
+        """``{"kind": "voice_reply"}`` while the turn answers a voice message, else nothing: a reply to
+        typed text carries no kind, so it reads as text everywhere (stream, history, push)."""
+        kind = self._reply_forms.reply_kind(bot_id)
+        return {"kind": kind} if kind else {}
+
     def _publish_text(self, bot_id: str, message_id: str, text: str, previous: str) -> None:
         self.hub.publish(bot_id, contract.MESSAGE_DELTA, {
             "message_id": message_id,
@@ -500,6 +567,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "role": "assistant",
             "text": text,
             "delta": contract.appended_suffix(previous, text),
+            **self._reply_kind(bot_id),
         })
 
     def _complete(self, bot_id: str, message_id: str, text: str) -> None:
@@ -508,6 +576,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "turn_id": self._turn_id(bot_id),
             "role": "assistant",
             "text": text,
+            **self._reply_kind(bot_id),
         })
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,
@@ -563,6 +632,7 @@ class CockpitAdapter(BasePlatformAdapter):
         bot_id = str(event.source.chat_id)
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
+        self._reply_forms.start(bot_id, event.message_id)
         self._open_messages[bot_id] = {}
         self.hub.publish(bot_id, contract.TURN_STARTED, {
             "turn_id": turn_id, "client_message_id": event.message_id})
@@ -582,6 +652,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome": getattr(outcome, "value", str(outcome)),
         })
         self._turn_ids.pop(bot_id, None)
+        self._reply_forms.end(bot_id)
 
     # Tool lines (T-222) -----------------------------------------------------------------------
 

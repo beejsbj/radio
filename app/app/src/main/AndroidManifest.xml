@@ -15,6 +15,13 @@
     <!-- Wake phrases (T-220): the wake service is a foreground service of type microphone, and the
          quick-start notification is put back after a restart or an update. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Real call mode (T-273): the call's service is a phone call to Android (MANAGE_OWN_CALLS is what
+         the phoneCall type asks for; Radio doesn't register calls with Telecom yet), its notification asks
+         for the status-bar chip, and its audio runs in communication mode. All install-time permissions. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The in-app updater (T-235): install an APK through PackageInstaller (Burooj allows "Install
          unknown apps" for Radio once), and, as the installer of record, do it with no confirmation
          screen where Android allows. -->
@@ -95,10 +102,15 @@
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
+        <!-- Speaks a bot's voice reply with Radio closed (T-224); stops itself when the reply is done. -->
+        <service
+            android:name=".voice.ReplyPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <service
             android:name=".calling.CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback" />
+            android:foregroundServiceType="phoneCall|microphone|mediaPlayback" />
 
         <!-- Radio as Android's default assistant, and the way in for the tile (T-220). The assistant role asks
              for an activity that handles ASSIST (or a voice interaction service, which is far more); the side

@@ -75,4 +75,19 @@ class VoiceChoiceTest {
         assertEquals(emptySet<String>(), VoiceAssets.availableVoices(VoiceEngine.Kokoro, temp.root))
         assertEquals(emptySet<String>(), VoiceAssets.availableVoices(VoiceEngine.Supertonic, File(temp.root, "nowhere")))
     }
+
+    // VoiceFront.speak asks for these at the moment a reply is spoken (T-244).
+    @Test fun `a reply spoken before the engine's voices are known is spoken in the default voice`() {
+        val unknown: VoiceChoice? = null
+
+        assertEquals("", unknown.speakIn("af_bella"))
+    }
+
+    @Test fun `a reply is spoken in the voice that is there, and in the default for one that isn't`() {
+        val known: VoiceChoice? = choice("af_bella")
+
+        assertEquals("af_bella", known.speakIn("af_bella"))
+        assertEquals("", known.speakIn("bm_george"))
+        assertEquals("", known.speakIn(""))
+    }
 }

@@ -36,6 +36,7 @@ object ContractCodec {
                     ?.mapNotNull { (engine, voice) -> (voice as? JsonPrimitive)?.contentOrNull?.let { engine to it } }
                     ?.toMap()
                     .orEmpty(),
+                botChat = bot.bool("bot_chat") ?: false,
             )
         }
     }
@@ -49,9 +50,15 @@ object ContractCodec {
         )
     }
 
-    /** Message kinds a send can carry. [VOICE_TURN] holds a call turn's transcript. */
+    /**
+     * Message kinds a send can carry. [VOICE_TURN] holds a call turn's transcript, [VOICE_MESSAGE] (T-224) a
+     * message Burooj recorded outside a call: a transcript too, never audio. [VOICE_REPLY] is a bot's message
+     * that answers a voice message.
+     */
     const val TEXT = "text"
     const val VOICE_TURN = "voice_turn"
+    const val VOICE_MESSAGE = "voice_message"
+    const val VOICE_REPLY = "voice_reply"
 
     fun encodeSend(text: String, clientMessageId: String, kind: String = TEXT): String =
         JsonObject(
@@ -182,14 +189,16 @@ object ContractCodec {
             )
             "message.delta" -> ConversationEvent.BotText(
                 seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = false, at = at,
+                kind = d.string("kind") ?: TEXT,
             )
             "message.completed" -> ConversationEvent.BotText(
                 seq, bot, d.string("message_id") ?: "", d.string("turn_id"), d.string("text") ?: "", complete = true, at = at,
+                kind = d.string("kind") ?: TEXT,
             )
             "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at,
+                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at, d.string("client_message_id"),
             )
             "tool.started" -> ConversationEvent.ToolStarted(
                 seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,

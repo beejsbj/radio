@@ -1,0 +1,6 @@
+Red run at e757732 (Mac lane, :app:testDebugUnitTest --tests FaceRedrawTest --tests CalmFaceRedrawTest): 3 tests, 1 failed.
+
+PASSED CalmFaceRedrawTest > a resting face that is asked to wait moves into the waiting pose
+FAILED FaceRedrawTest > with animations off, a change of presence draws the new still frame
+    java.lang.AssertionError: the waiting face's pixels should differ from the idle face's (36864 pixels)
+PASSED FaceRedrawTest > with animations off, a new colour for the bot draws

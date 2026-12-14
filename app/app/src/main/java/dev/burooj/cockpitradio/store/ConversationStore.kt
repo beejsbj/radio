@@ -23,6 +23,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -44,7 +46,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** What a screen shows for one bot: its messages in order, and whether older ones can still be fetched. */
-data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false)
+/** [synced]: a catch-up has answered for this bot at least once, so an empty [messages] means nothing was said. */
+data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val synced: Boolean = false)
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
 data class PendingSend(
@@ -54,6 +57,8 @@ data class PendingSend(
     val attachments: List<OutgoingAttachment> = emptyList(),
     /** True when a file this message was queued with is no longer on the phone, so it can never be delivered whole. */
     val missingAttachment: Boolean = false,
+    /** `text`, or `voice_message` (T-224): the contract's kind, which the outbox sends it as. */
+    val kind: String = ContractCodec.TEXT,
 )
 
 /**
@@ -118,6 +123,15 @@ class ConversationStore private constructor(
     private val lock = Mutex()
     private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
+    private val _voiceReplies = MutableSharedFlow<LiveVoiceReply>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * Voice replies as the live stream finishes them (T-224), and only those: what catch-up, history and scrolling
+     * back bring in is never announced here. The screen decides from this, and from the reply's time, whether one
+     * plays by itself.
+     */
+    val liveVoiceReplies: SharedFlow<LiveVoiceReply> = _voiceReplies.asSharedFlow()
+
     /** Opened, with its tables made and migrated, on first use: always inside [read] or [write], on [io]. */
     private val db: SqlDatabase by lazy {
         openDatabase().also { createTables(it); migrate(it) }
@@ -158,12 +172,22 @@ class ConversationStore private constructor(
                 PRIMARY KEY (bot, message_id, idx)
             )""",
         )
+        // Voice replies the phone has already spoken, or told Burooj about by notification (T-224): so coming back to
+        // the screen, or a restart, never speaks one again. Only ids, never words.
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS heard_reply (
+                bot TEXT NOT NULL, id TEXT NOT NULL,
+                PRIMARY KEY (bot, id)
+            )""",
+        )
         db.execute(
             """CREATE TABLE IF NOT EXISTS bot (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, color TEXT, face_url TEXT,
                 is_default INTEGER NOT NULL, sort INTEGER NOT NULL
             )""",
         )
+        // How far Burooj has read each conversation (T-269): the newest bot-side time when he last had it open.
+        db.execute("CREATE TABLE IF NOT EXISTS read_mark (bot TEXT PRIMARY KEY, read_at TEXT NOT NULL)")
         db.execute(
             """CREATE TABLE IF NOT EXISTS sync_state (
                 bot          TEXT PRIMARY KEY,
@@ -178,12 +202,14 @@ class ConversationStore private constructor(
     }
 
     /**
-     * The schema is version 3. A database a development build of T-210 created (before the turn and
+     * The schema is version 4. A database a development build of T-210 created (before the turn and
      * stream-cursor columns existed) has no version; it is brought up to 1 in place. Version 2 (T-222)
      * adds what a row is (`kind`) and a card's choices and answer; existing rows read as plain
      * messages. Version 3 (T-229) adds the gap cursor and the history log's id to the sync progress; a
-     * database without them has no gap and no known log, which is what it was. The next schema change adds a step here keyed on the version, rather than dropping
-     * what is stored.
+     * database without them has no gap and no known log, which is what it was. Version 4 (T-269) adds
+     * read marks: what was stored before the update counts as read, so an updated phone opens with no
+     * unread badges, even before the bot list is fetched again. The next schema change adds a step here
+     * keyed on the version, rather than dropping what is stored.
      */
     private fun migrate(db: SqlDatabase) {
         val version = db.query("PRAGMA user_version").single().values.single() as Long
@@ -202,6 +228,14 @@ class ConversationStore private constructor(
             addColumnIfMissing(db, "sync_state", "gap_floor", "INTEGER")
             addColumnIfMissing(db, "sync_state", "gap_cursor", "INTEGER")
             addColumnIfMissing(db, "sync_state", "log_id", "TEXT")
+            if (version < 4) {
+                // Version 4 (T-269): createTables made read_mark empty; mark each stored conversation read up to its newest reply.
+                db.execute(
+                    """INSERT OR IGNORE INTO read_mark (bot, read_at)
+                       SELECT bot, COALESCE(MAX(CASE WHEN author = 'bot' THEN created_at END), '') FROM message GROUP BY bot""",
+                )
+                db.execute("INSERT OR IGNORE INTO read_mark (bot, read_at) SELECT id, '' FROM bot")
+            }
             db.execute("PRAGMA user_version = $SCHEMA_VERSION")
         }
     }
@@ -228,12 +262,78 @@ class ConversationStore private constructor(
         }
     }
 
+    /** [messageId] has been spoken, or announced by a notification, so nothing plays it by itself again. */
+    suspend fun markHeard(botId: String, messageId: String) = write {
+        db.execute("INSERT OR IGNORE INTO heard_reply (bot, id) VALUES (?, ?)", botId, messageId)
+        // Only the newest are kept (by insertion order), so the list can't grow without end. A reply old enough to be
+        // forgotten is long past the live-arrival window, and gets a play button, not an automatic play.
+        db.execute(
+            "DELETE FROM heard_reply WHERE bot = ? AND rowid NOT IN " +
+                "(SELECT rowid FROM heard_reply WHERE bot = ? ORDER BY rowid DESC LIMIT $HEARD_PER_BOT)",
+            botId, botId,
+        )
+    }
+
+    suspend fun isHeard(botId: String, messageId: String): Boolean = read {
+        db.query("SELECT 1 AS x FROM heard_reply WHERE bot = ? AND id = ?", botId, messageId).isNotEmpty()
+    }
+
     suspend fun saveBots(bots: List<Bot>) = write {
         db.execute("DELETE FROM bot")
         bots.forEachIndexed { i, b ->
             db.execute(
                 "INSERT INTO bot (id, name, description, color, face_url, is_default, sort) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 b.id, b.name, b.description, b.color, b.faceUrl, if (b.isDefault) 1 else 0, i,
+            )
+            // A bot the phone has never marked starts read (T-269): only what arrives from now on is new.
+            if (db.query("SELECT 1 AS x FROM read_mark WHERE bot = ?", b.id).isEmpty()) markReadNow(b.id)
+        }
+    }
+
+    // The bot list's line for each bot (T-269) -------------------------------------------------------
+
+    /** Every listed bot's newest line, unread count and waiting card, at once and again after every change. */
+    fun summaries(): Flow<Map<String, BotSummary>> =
+        changed.onStart { emit(Unit) }
+            .map { loadSummaries() }
+            .distinctUntilChanged()
+
+    /**
+     * Burooj has read [botId]'s conversation up to its newest message. The mark is the newest stored time on
+     * the bot's side, so it compares only with times the backend gave, never with the phone's clock.
+     */
+    suspend fun markRead(botId: String) = write { markReadNow(botId) }
+
+    private fun markReadNow(botId: String) = db.execute(
+        "INSERT OR REPLACE INTO read_mark (bot, read_at) VALUES (?, COALESCE((SELECT MAX(created_at) FROM message WHERE bot = ? AND author = 'bot'), ''))",
+        botId, botId,
+    )
+
+    private suspend fun loadSummaries(): Map<String, BotSummary> = read {
+        db.query("SELECT id FROM bot ORDER BY sort").associate { row ->
+            val bot = row["id"] as String
+            // The newest row a person would call a message: tool lines are the bot at work, not something it said.
+            val last = db.query(
+                """SELECT author, text, kind, created_at FROM message WHERE bot = ? AND author <> 'notice'
+                   AND COALESCE(kind, 'text') <> '$KIND_TOOL' ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                bot,
+            ).firstOrNull()
+            val unread = db.query(
+                """SELECT COUNT(*) AS n FROM message WHERE bot = ? AND author = 'bot'
+                   AND COALESCE(kind, 'text') IN ('text', '$KIND_VOICE_REPLY')
+                   AND created_at > COALESCE((SELECT read_at FROM read_mark WHERE bot = ?), '')""",
+                bot, bot,
+            ).single()["n"] as Long
+            val waiting = db.query(
+                "SELECT 1 AS x FROM message WHERE bot = ? AND kind IN ('$KIND_APPROVAL', '$KIND_QUESTION') AND card IS NOT NULL AND answer_state IS NULL LIMIT 1",
+                bot,
+            ).isNotEmpty()
+            bot to BotSummary(
+                lastLine = last?.let { previewLine(it["text"] as String, it["kind"] as String?) },
+                lastFromBurooj = last?.get("author") == "burooj",
+                lastAt = last?.get("created_at") as String?,
+                unread = unread.toInt(),
+                needsYou = waiting,
             )
         }
     }
@@ -246,7 +346,7 @@ class ConversationStore private constructor(
 
     private suspend fun load(botId: String): Conversation = read {
         val rows = db.query(
-            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state FROM message WHERE bot = ?
+            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state, created_at, turn FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
                         CASE WHEN author = 'burooj' AND delivery <> 'sent' THEN '' ELSE created_at END,
                         COALESCE(position, 9223372036854775807), rowid""",
@@ -270,6 +370,8 @@ class ConversationStore private constructor(
                 },
                 kind = when (row["kind"]) {
                     KIND_VOICE_TURN -> MessageKind.VoiceTurn
+                    KIND_VOICE_MESSAGE -> MessageKind.VoiceMessage
+                    KIND_VOICE_REPLY -> MessageKind.VoiceReply
                     KIND_TOOL -> MessageKind.Tool
                     KIND_APPROVAL -> MessageKind.Approval
                     KIND_QUESTION -> MessageKind.Question
@@ -278,10 +380,12 @@ class ConversationStore private constructor(
                 card = (row["card"] as String?)?.let { decodeCard(it, row["answer"] as String?, row["answer_state"] as String?) },
                 problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
                 attachments = attachments[row["id"] as String].orEmpty(),
+                at = row["created_at"] as String? ?: "",
+                turn = row["turn"] as String?,
             )
         }
         val state = readState(botId)
-        Conversation(messages, hasOlder = state.watermark != null && !state.atStart)
+        Conversation(messages, hasOlder = state.watermark != null && !state.atStart, synced = state.watermark != null || state.atStart)
     }
 
     private fun loadAttachments(botId: String): Map<String, List<MessageAttachment>> =
@@ -314,9 +418,14 @@ class ConversationStore private constructor(
     private fun releaseDelivered(): List<String> {
         val paths = db.query(
             """SELECT a.path AS path FROM attachment a JOIN message m ON m.bot = a.bot AND m.id = a.message_id
-               WHERE a.path IS NOT NULL AND m.delivery = 'sent'""",
+               WHERE a.path IS NOT NULL AND m.delivery = 'sent'
+               UNION
+               SELECT a.path AS path FROM attachment a LEFT JOIN message m ON m.bot = a.bot AND m.id = a.message_id
+               WHERE a.path IS NOT NULL AND m.id IS NULL""",
         ).map { it["path"] as String }
         paths.forEach { db.execute("UPDATE attachment SET path = NULL WHERE path = ?", it) }
+        // A row whose message is gone (a discarded one) is forgotten whole: its name and size have nothing left to describe.
+        db.execute("DELETE FROM attachment WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.bot = attachment.bot AND m.id = attachment.message_id)")
         return paths
     }
 
@@ -333,11 +442,18 @@ class ConversationStore private constructor(
 
     // Sending -------------------------------------------------------------------------------------
 
-    /** Shows Burooj's message at once, as pending, and keeps it until the backend accepts it. */
-    suspend fun queueSend(botId: String, text: String, clientMessageId: String, attachments: List<StagedAttachment> = emptyList()) = write {
+    /**
+     * Shows Burooj's message at once, as pending, and keeps it until the backend accepts it. [kind] is the
+     * contract's (T-224): `voice_message` for one he recorded, which the outbox sends as one and the screen
+     * shows as spoken. Everything else is text. Whatever the kind, it waits its turn in the one queue.
+     */
+    suspend fun queueSend(
+        botId: String, text: String, clientMessageId: String, attachments: List<StagedAttachment> = emptyList(),
+        kind: String = ContractCodec.TEXT,
+    ) = write {
         db.execute(
-            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at) VALUES (?, ?, 'burooj', ?, 1, 'sending', ?)",
-            botId, clientMessageId, text, clock(),
+            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at, kind) VALUES (?, ?, 'burooj', ?, 1, 'sending', ?, ?)",
+            botId, clientMessageId, text, clock(), userKind(kind),
         )
         attachments.forEachIndexed { i, a ->
             db.execute(
@@ -350,7 +466,7 @@ class ConversationStore private constructor(
     /** The oldest message of [botId] still waiting to be accepted, or null. */
     suspend fun nextPending(botId: String): PendingSend? = read {
         db.query(
-            "SELECT id, text FROM message WHERE bot = ? AND author = 'burooj' AND delivery = 'sending' ORDER BY rowid LIMIT 1",
+            "SELECT id, text, kind FROM message WHERE bot = ? AND author = 'burooj' AND delivery = 'sending' ORDER BY rowid LIMIT 1",
             botId,
         ).firstOrNull()?.let { row ->
             val id = row["id"] as String
@@ -361,6 +477,7 @@ class ConversationStore private constructor(
             PendingSend(
                 botId, id, row["text"] as String, files,
                 missingAttachment = held.any { (it["path"] as String?).isNullOrEmpty() || !File(it["path"] as String).isFile },
+                kind = if (row["kind"] == KIND_VOICE_MESSAGE) ContractCodec.VOICE_MESSAGE else ContractCodec.TEXT,
             )
         }
     }
@@ -383,6 +500,24 @@ class ConversationStore private constructor(
             "UPDATE message SET delivery = 'failed', error = ? WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'sending'",
             reason, botId, id,
         )
+    }
+
+    /**
+     * Burooj lets a message that was refused for good go (T-251): the message, its files (the same step that forgets a
+     * delivered message's files deletes them, and the rows that named them), and a line in the conversation saying so. Only a message marked not sent
+     * can be discarded; returns whether one was.
+     */
+    suspend fun discardFailed(botId: String, id: String): Boolean = write {
+        val failed = db.query(
+            "SELECT 1 AS one FROM message WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'failed'", botId, id,
+        ).isNotEmpty()
+        if (failed) {
+            val files = db.query("SELECT 1 AS one FROM attachment WHERE bot = ? AND message_id = ?", botId, id).size
+            db.execute("DELETE FROM message WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'failed'", botId, id)
+            val what = when (files) { 0 -> ""; 1 -> ", with its file"; else -> ", with its files" }
+            addNotice(botId, "discarded:$id", "A message that couldn't be sent was discarded$what.", clock())
+        }
+        failed
     }
 
     /** Puts a message marked not sent back in the queue (with its original id, so it still can't arrive twice). */
@@ -468,6 +603,9 @@ class ConversationStore private constructor(
         if (event.seq > 0 && cursor != null && event.seq <= cursor.seq) return@write
         applyEvent(event)
         if (event.seq > 0) saveCursor(event.botId, cursor?.epoch, event.seq)
+        if (event is ConversationEvent.BotText && event.complete && event.kind == ContractCodec.VOICE_REPLY && event.text.isNotBlank()) {
+            _voiceReplies.tryEmit(LiveVoiceReply(event.botId, event.messageId, event.text, event.at))
+        }
     }
 
     private fun applyEvent(event: ConversationEvent) {
@@ -489,25 +627,30 @@ class ConversationStore private constructor(
             }
             is ConversationEvent.BotText -> {
                 val at = event.at.ifEmpty { clock() }
+                // A reply to a voice message says so (T-224), on every event of the message.
+                val kind = replyKind(event.kind)
                 if (!exists(event.botId, event.messageId)) {
-                    insert(event.botId, event.messageId, "bot", cleaned(event.text), event.complete, at, null, turn = event.turnId)
+                    insert(event.botId, event.messageId, "bot", cleaned(event.text), event.complete, at, null, turn = event.turnId, kind = kind)
                 } else if (event.complete) {
                     // message.completed holds the whole text. It also corrects a message that a turn ending
                     // closed early, but a replayed partial (below) never reopens one.
                     db.execute(
-                        "UPDATE message SET text = ?, complete = 1, turn = COALESCE(turn, ?) WHERE bot = ? AND id = ? AND author = 'bot'",
-                        cleaned(event.text), event.turnId, event.botId, event.messageId,
+                        "UPDATE message SET text = ?, complete = 1, turn = COALESCE(turn, ?), kind = COALESCE(kind, ?) WHERE bot = ? AND id = ? AND author = 'bot'",
+                        cleaned(event.text), event.turnId, kind, event.botId, event.messageId,
                     )
                 } else {
                     db.execute(
-                        "UPDATE message SET text = ?, turn = COALESCE(turn, ?) WHERE bot = ? AND id = ? AND author = 'bot' AND complete = 0",
-                        cleaned(event.text), event.turnId, event.botId, event.messageId,
+                        "UPDATE message SET text = ?, turn = COALESCE(turn, ?), kind = COALESCE(kind, ?) WHERE bot = ? AND id = ? AND author = 'bot' AND complete = 0",
+                        cleaned(event.text), event.turnId, kind, event.botId, event.messageId,
                     )
                 }
             }
             is ConversationEvent.MessageDeleted ->
                 db.execute("DELETE FROM message WHERE bot = ? AND id = ? AND author = 'bot'", event.botId, event.messageId)
-            is ConversationEvent.TurnStarted -> setWorking(event.botId, true)
+            is ConversationEvent.TurnStarted -> {
+                setWorking(event.botId, true)
+                linkTurn(event.botId, event.clientMessageId, event.turnId)
+            }
             is ConversationEvent.Working -> setWorking(event.botId, event.working)
             is ConversationEvent.TurnCompleted -> {
                 setWorking(event.botId, false)
@@ -524,7 +667,9 @@ class ConversationStore private constructor(
                     "cancelled" -> "The turn was cancelled."
                     else -> null
                 }
-                if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() })
+                // turn.completed names the message again, for a phone that missed turn.started.
+                if (event.turnId != null) linkTurn(event.botId, event.clientMessageId, event.turnId)
+                if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() }, turn = event.turnId)
             }
             // The "working" line: one row per tool, still working until the tool (or its turn) ends.
             is ConversationEvent.ToolStarted -> if (!exists(event.botId, event.toolId)) {
@@ -600,11 +745,17 @@ class ConversationStore private constructor(
     }
 
     /** Adds the app's own line to the conversation once: replaying the event that caused it adds nothing. */
-    private fun addNotice(botId: String, id: String, text: String, at: String) {
+    private fun addNotice(botId: String, id: String, text: String, at: String, turn: String? = null) {
         db.execute(
-            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at) VALUES (?, ?, 'notice', ?, 1, 'sent', ?)",
-            botId, id, text, at,
+            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at, turn) VALUES (?, ?, 'notice', ?, 1, 'sent', ?, ?)",
+            botId, id, text, at, turn,
         )
+    }
+
+    /** Marks Burooj's message [clientMessageId] as the one turn [turnId] ran for, so a failed turn knows its question. */
+    private fun linkTurn(botId: String, clientMessageId: String?, turnId: String) {
+        if (clientMessageId == null || turnId.isEmpty()) return
+        db.execute("UPDATE message SET turn = ? WHERE bot = ? AND id = ? AND author = 'burooj'", turnId, botId, clientMessageId)
     }
 
     /**
@@ -617,7 +768,7 @@ class ConversationStore private constructor(
     }
 
     private fun merge(botId: String, m: HistoryMessage) {
-        val kind = if (m.fromBurooj) userKind(m.kind) else null
+        val kind = if (m.fromBurooj) userKind(m.kind) else replyKind(m.kind)
         if (m.fromBurooj) mergeAttachments(botId, m.messageId, m.attachments)
         if (!exists(botId, m.messageId)) {
             insert(botId, m.messageId, if (m.fromBurooj) "burooj" else "bot", if (m.fromBurooj) m.text else cleaned(m.text), m.complete, m.createdAt, m.position,
@@ -761,12 +912,21 @@ class ConversationStore private constructor(
             ConversationStore(open, io, clock)
 
         private const val KIND_VOICE_TURN = "voice_turn"
+        private const val KIND_VOICE_MESSAGE = "voice_message"
+        private const val KIND_VOICE_REPLY = "voice_reply"
         private const val KIND_TOOL = "tool"
         private const val KIND_APPROVAL = "approval"
         private const val KIND_QUESTION = "question"
 
         /** What a message from Burooj is: null for plain text, so rows from before T-222 read the same. */
-        private fun userKind(kind: String): String? = if (kind == ContractCodec.VOICE_TURN) KIND_VOICE_TURN else null
+        private fun userKind(kind: String): String? = when (kind) {
+            ContractCodec.VOICE_TURN -> KIND_VOICE_TURN
+            ContractCodec.VOICE_MESSAGE -> KIND_VOICE_MESSAGE
+            else -> null
+        }
+
+        /** What a bot's message is: null for plain text, `voice_reply` when it answers a voice message (T-224). */
+        private fun replyKind(kind: String): String? = if (kind == ContractCodec.VOICE_REPLY) KIND_VOICE_REPLY else null
 
         private fun encodeCard(choices: List<CardChoice>, command: String?, multiSelect: Boolean = false): String = buildJsonObject {
             put("choices", JsonArray(choices.map { c ->
@@ -811,7 +971,10 @@ class ConversationStore private constructor(
             )
         }
 
-        private const val SCHEMA_VERSION = 3
+        private const val SCHEMA_VERSION = 4
+
+        /** How many heard voice replies are remembered for each bot; older ones are forgotten. */
+        const val HEARD_PER_BOT = 500
         private val FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
         /** The contract's time format: ISO 8601, UTC, always milliseconds, so it sorts as text. */
@@ -821,3 +984,44 @@ class ConversationStore private constructor(
 
 /** Hermes Agent's streaming cursor never belongs in the stored text. */
 private fun cleaned(text: String) = Transcript.cleanStreamingText(text)
+
+/**
+ * One bot's line in the bot list (T-269): the newest thing said ([lastLine], plain text, one line), whether
+ * Burooj said it, when ([lastAt], the stored time), how many of the bot's messages he hasn't read, and
+ * whether an approval or question is waiting for him.
+ */
+data class BotSummary(
+    val lastLine: String? = null,
+    val lastFromBurooj: Boolean = false,
+    val lastAt: String? = null,
+    val unread: Int = 0,
+    val needsYou: Boolean = false,
+)
+
+/** A voice reply the live stream has just finished (T-224): [at] is the plugin's time for it, ISO-8601. */
+data class LiveVoiceReply(val botId: String, val messageId: String, val text: String, val at: String)
+
+/**
+ * A message as one plain line for the bot list (T-269): its first line that says something, without the
+ * Markdown marks around it. Cards and voice rows say what they are.
+ */
+internal fun previewLine(text: String, kind: String?): String {
+    val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") && !it.matches(Regex("^[-*_|: ]{3,}$")) }
+        ?: return when (kind) {
+            "approval" -> "Asked for approval"
+            "question" -> "Asked a question"
+            else -> "Sent a file"
+        }
+    val plain = line
+        .replace(Regex("^#{1,6}\\s+"), "")
+        .replace(Regex("^>\\s*"), "")
+        .replace(Regex("^([-*+]|\\d+[.)])\\s+"), "")
+        .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
+        .replace(Regex("[*_`~]{1,3}"), "")
+        .trim()
+    return when (kind) {
+        "approval" -> "Needs approval: $plain"
+        "voice_turn" -> "In a call: $plain"
+        else -> plain
+    }
+}

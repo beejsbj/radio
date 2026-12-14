@@ -8,7 +8,7 @@ sealed interface ConversationEvent {
     /** When the backend published the event (ISO 8601, UTC, milliseconds); empty if it didn't say. */
     val at: String
 
-    /** A message Burooj sent (echoed by the backend, so every client sees it). [kind] is `text` or `voice_turn`. */
+    /** A message Burooj sent (echoed by the backend, so every client sees it). [kind] is `text`, `voice_turn` or `voice_message`. */
     data class UserMessage(
         override val seq: Long,
         override val botId: String,
@@ -29,7 +29,10 @@ sealed interface ConversationEvent {
         override val at: String = "",
     ) : ConversationEvent
 
-    /** The bot's message [messageId] now reads [text] in full. [complete] once it won't change. */
+    /**
+     * The bot's message [messageId] now reads [text] in full. [complete] once it won't change. [kind] is
+     * `voice_reply` when it answers a voice message (T-224), else `text`.
+     */
     data class BotText(
         override val seq: Long,
         override val botId: String,
@@ -38,6 +41,7 @@ sealed interface ConversationEvent {
         val text: String,
         val complete: Boolean,
         override val at: String = "",
+        val kind: String = ContractCodec.TEXT,
     ) : ConversationEvent
 
     data class MessageDeleted(
@@ -60,6 +64,8 @@ sealed interface ConversationEvent {
         val turnId: String?,
         val outcome: String,
         override val at: String = "",
+        /** The message the turn was for, as the phone named it, when the backend says (contract v0). */
+        val clientMessageId: String? = null,
     ) : ConversationEvent
 
     /** The bot started a tool; [label] says what it is doing, written to follow its name ("is running ls…"). */

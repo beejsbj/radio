@@ -28,6 +28,10 @@ _Avoid_: chief of staff, front door, orchestrator
 Everything Burooj and one bot have said to each other in Cockpit Radio, as one continuous thread that does not split when Hermes Agent resets its session. The backend keeps it, and the phone keeps its own copy so it opens at once without signal. What Burooj says to the same bot in Telegram or the web is not part of it (`docs/adr/0004`).
 _Avoid_: chat, thread, session (a session is Hermes Agent's own, and resets)
 
+**Bot Chat**:
+A bot's Hermes Agent session titled exactly "Bot Chat", the only place a bot can message other bots. Radio shows it as one more conversation with that bot, read from the session itself rather than kept by Radio (`docs/adr/0006`); Burooj talks there, in Radio, the Desktop or the Webapp, and other bots deliver into it.
+_Avoid_: bot room, group chat (a Hermes Agent group chat is something else)
+
 **Backend**:
 The system that hosts the bots and their conversations. Hermes Agent is the main one; Threebot is the other the app must stay able to use.
 _Avoid_: server, host, gateway
@@ -57,12 +61,24 @@ A spoken conversation with a bot that stays open until Burooj ends it or it goes
 _Avoid_: session, voice chat
 
 **Voice message**:
-A recorded message to a bot, sent whole, whose reply comes back as a voice message. Unlike a call, it has no live voice and no gate, and it can be sent while the bot is busy.
+A message Burooj records to a bot, by tap, by hold, or by saying "Hey Rose, message:", and sends whole as the words the phone recognised (the audio is never kept). Unlike a call, it has no live voice and no gate, and it can be sent while the bot is busy: it is queued in the outbox and goes out in order, and whether it interrupts the running turn is the gateway's busy-input setting, as for a typed message. The bot's answer comes back as a voice reply.
 _Avoid_: voice note, dictation
+
+**Voice reply**:
+A bot's answer to a voice message, marked as such by the plugin. It is text on the screen, and it is spoken: by itself on a headset or with the speaker allowed, otherwise from a notification when tapped. A typed message's reply is never a voice reply and never plays by itself.
+_Avoid_: voice message (that is Burooj's side)
 
 **Gate**:
 The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
 _Avoid_: filter, wake check
+
+**Own-voice check**:
+The gate's first test: whether a stretch of speech in a hands-free call is Burooj's, by comparing it with his voice print. Speech that fails it, or that it cannot judge, never leaves the phone.
+_Avoid_: voice filter, speaker verification
+
+**Voice print**:
+The numbers that describe Burooj's voice, made when he enrols by reading a passage aloud, and kept only on the phone. Never audio.
+_Avoid_: fingerprint, embedding, voiceprint
 
 **Cue**:
 A short pre-recorded sound or phrase in Hermes's voice, such as "asking Otto" or the sound while a tool runs.

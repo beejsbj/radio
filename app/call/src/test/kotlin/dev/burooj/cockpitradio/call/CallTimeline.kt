@@ -120,6 +120,10 @@ enum class TurnModelSays { Complete, Incomplete }
  *   end is confirmed [pauseConfirmMs] after Burooj stops (the detector's own silence), and then
  *   the transcript follows [sttMs] later and the turn model's verdict [turnModelMs] later.
  *
+ * The own-voice check (T-216): with [checksVoice] on, the front marks each stretch as Burooj's
+ * ([says]) or someone else's ([someoneElseSays]), as a call with an enrolled voice does. Off, as for
+ * an unenrolled call, every stretch arrives [OwnVoice.Unchecked], whoever said it.
+ *
  * [leakMs] models a front that also hears speech from before the gate opened (a recogniser that
  * kept running, or a long pre-speech ring): it reports what was said up to that long before the
  * press, with the times it was really spoken. The engine's window rule must keep it out.
@@ -132,7 +136,13 @@ class ScriptedBurooj(
     var pauseConfirmMs: Long = 300,
     var turnModelMs: Long = 100,
 ) {
-    private data class Utterance(val text: String, val fromMs: Long, val toMs: Long, val turnModel: TurnModelSays)
+    private data class Utterance(
+        val text: String,
+        val fromMs: Long,
+        val toMs: Long,
+        val turnModel: TurnModelSays,
+        val buroojs: Boolean = true,
+    )
 
     private val utterances = mutableListOf<Utterance>()
     private var openedAt: Long? = null
@@ -140,10 +150,25 @@ class ScriptedBurooj(
     /** Hands-free: the gate stays open and stretches of speech are reported as they happen. */
     var handsFree = false
 
+    /** The own-voice check runs (T-216): Burooj has enrolled his voice. */
+    var checksVoice = false
+
     /** Burooj says [text] from [fromMs] to [toMs]; hands-free, the turn model then judges the
      *  pause after it as [turnModel]. */
     fun says(text: String, fromMs: Long, toMs: Long, turnModel: TurnModelSays = TurnModelSays.Complete) {
         utterances += Utterance(text, fromMs, toMs, turnModel)
+    }
+
+    /** Someone else near the phone (a person in the room, the TV) says [text] from [fromMs] to
+     *  [toMs] (T-216). The microphone hears it like Burooj's own speech. */
+    fun someoneElseSays(text: String, fromMs: Long, toMs: Long, turnModel: TurnModelSays = TurnModelSays.Complete) {
+        utterances += Utterance(text, fromMs, toMs, turnModel, buroojs = false)
+    }
+
+    private fun voiceOf(u: Utterance): OwnVoice = when {
+        !checksVoice -> OwnVoice.Unchecked
+        u.buroojs -> OwnVoice.Burooj
+        else -> OwnVoice.SomeoneElse
     }
 
     /** Hands-free: the utterances already reported, so a gate that opens again doesn't repeat them. */
@@ -156,7 +181,7 @@ class ScriptedBurooj(
             val confirmed = u.toMs + pauseConfirmMs
             listOf(
                 u.fromMs to { t: Long -> CallEvent.SpeechStarted(t) },
-                confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, u.fromMs, u.toMs, u.text) },
+                confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, u.fromMs, u.toMs, u.text, voiceOf(u)) },
                 confirmed + turnModelMs to { t: Long ->
                     CallEvent.TurnModelVerdict(t, pausedAt = u.toMs, complete = u.turnModel == TurnModelSays.Complete)
                 },
@@ -172,7 +197,7 @@ class ScriptedBurooj(
         val ready = now + sttMs
         val segments = heard.map { u ->
             val from = if (leakMs > 0) u.fromMs else maxOf(u.fromMs, opened)
-            ready to { t: Long -> CallEvent.SpeechSegment(t, from, minOf(u.toMs, now), u.text) }
+            ready to { t: Long -> CallEvent.SpeechSegment(t, from, minOf(u.toMs, now), u.text, voiceOf(u)) }
         }
         return if (losesEndOfTurn) segments else segments + (ready to { t: Long -> CallEvent.EndOfTurn(t) })
     }

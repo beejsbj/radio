@@ -1,11 +1,32 @@
+import com.android.build.api.artifact.SingleArtifact
+import dev.burooj.cockpitradio.buildlogic.NativeLogPatch
+import java.net.URI
+import java.util.Properties
+import java.util.zip.ZipFile
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Where the debug build finds the cockpit plugin. Tailnet only; see docs/contract/v0.md.
-val backendUrl = (findProperty("cockpit.backendUrl") as String?) ?: "http://<bjslab tailnet address>:8643/cockpit/v0"
+// Where the build finds the cockpit plugin: bjslab's tailnet address, which is not in the repository (T-274).
+// In order: -Pcockpit.backendUrl=..., COCKPIT_BACKEND_URL, or cockpit.backendUrl in this machine's private settings
+// (COCKPIT_RADIO_CONFIG, default ~/.cockpit-radio/local.properties; docs/dev.md "Machine-local settings").
+// Without any of them the build still works, for CI and tests, but talks to a placeholder that reaches nothing,
+// and plugin/publish-app.sh refuses to publish it.
+val placeholderBackendUrl = "http://cockpit-backend.invalid:8643/cockpit/v0"
+val localSettings = Properties().apply {
+    val file = file(System.getenv("COCKPIT_RADIO_CONFIG") ?: "${System.getProperty("user.home")}/.cockpit-radio/local.properties")
+    if (file.isFile) file.reader().use { load(it) }
+}
+val backendUrl: String = listOf(
+    findProperty("cockpit.backendUrl") as String?,
+    System.getenv("COCKPIT_BACKEND_URL"),
+    localSettings.getProperty("cockpit.backendUrl"),
+).firstOrNull { !it.isNullOrBlank() }?.trim() ?: placeholderBackendUrl.also {
+    logger.warn("No cockpit.backendUrl on this machine: this build talks to $it and can't be published. See docs/dev.md, \"Machine-local settings\".")
+}
 
 // The debug signing key lives outside the repository (T-233): a key in a repo that may go public lets
 // anyone sign an APK Android accepts as an update to Radio, with Radio's data and device key. Every
@@ -173,4 +194,81 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     // Real SQLite on the JVM for the conversation store's tests (the app itself uses Android's).
     testImplementation(libs.sqlite.jdbc)
+}
+
+// T-274: what the backend URL decides, generated so the address lives only in the machine-local settings.
+// res/xml/network_security_config.xml allows plain HTTP to the backend's host alone (the tailnet carries the encryption,
+// docs/contract/v0.md); assets/cockpit-backend-url.txt lets plugin/publish-app.sh see which backend an APK talks to.
+abstract class BackendFiles : DefaultTask() {
+    @get:Input
+    abstract val url: Property<String>
+
+    @get:OutputDirectory
+    abstract val resDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val assetsDir: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val uri = URI(url.get())
+        val host = requireNotNull(uri.host) { "cockpit.backendUrl has no host: ${url.get()}" }
+        val cleartext = if (uri.scheme == "http") {
+            "    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"false\">$host</domain>\n    </domain-config>\n"
+        } else ""
+        resDir.get().dir("xml").asFile.apply { mkdirs() }.resolve("network_security_config.xml").writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<!-- Generated from cockpit.backendUrl (app/app/build.gradle.kts). Plain HTTP is allowed only to the backend's\n" +
+                "     tailnet host: Tailscale (WireGuard) encrypts that link. Everything else stays HTTPS-only. -->\n" +
+                "<network-security-config>\n$cleartext</network-security-config>\n",
+        )
+        assetsDir.get().asFile.apply { mkdirs() }.resolve("cockpit-backend-url.txt").writeText(url.get() + "\n")
+    }
+}
+
+val backendFiles = tasks.register<BackendFiles>("backendFiles") {
+    url.set(backendUrl)
+    resDir.set(layout.buildDirectory.dir("generated/backend/res"))
+    assetsDir.set(layout.buildDirectory.dir("generated/backend/assets"))
+}
+
+// T-284: soniqo's prebuilt libspeech_android.so is patched in :speech so it no longer logs transcript text.
+// This reads the finished APK back, so a packaging change that bypasses the patch (another jniLibs source,
+// a different AAR, a library that comes from somewhere else) fails the build too. Every ABI's copy is read.
+// shortcut: goes with the patch; delete both when the native code is built from source (speech/UPSTREAM.md).
+abstract class VerifySpeechLogPatched : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apks: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val apkFiles = apks.asFileTree.matching { include("**/*.apk") }.files.sortedBy { it.name }
+        check(apkFiles.isNotEmpty()) { "no APK to check under ${apks.files.joinToString()}" }
+        for (apk in apkFiles) {
+            ZipFile(apk).use { zip ->
+                val libs = zip.entries().asSequence()
+                    .filter { Regex("lib/[^/]+/libspeech_android\\.so").matches(it.name) }.toList()
+                check(libs.isNotEmpty()) { "${apk.name} has no lib/<abi>/libspeech_android.so to check" }
+                for (entry in libs) {
+                    NativeLogPatch.requirePatched(zip.getInputStream(entry).use { it.readBytes() }, "${apk.name}!${entry.name}")
+                    logger.lifecycle("${apk.name}!${entry.name}: text='%.60s' absent, text='%.0s' present once")
+                }
+            }
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(backendFiles, BackendFiles::resDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(backendFiles, BackendFiles::assetsDir)
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val verify = tasks.register<VerifySpeechLogPatched>("verify${name}SpeechLogPatched") {
+            apks.from(variant.artifacts.get(SingleArtifact.APK))
+        }
+        // Whenever the APK is packaged (assemble, install), it is checked right after.
+        // (AGP registers its package task after this callback, hence matching.)
+        tasks.matching { it.name == "package$name" }.configureEach { finalizedBy(verify) }
+    }
 }

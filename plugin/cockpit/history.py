@@ -38,7 +38,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional, Union
 
-from . import contract
+from . import contract, private
 
 logger = logging.getLogger(__name__)
 
@@ -107,14 +107,19 @@ class MessageLog:
 
     def __init__(self, path: Union[str, Path] = ":memory:", *, log_id: Optional[str] = None):
         """``log_id`` is for tests that need a recorded value: a file that already has an id keeps it."""
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        on_disk = str(path) != ":memory:"
+        if on_disk:
+            # Message text: private to the gateway's user. SQLite gives its side files the database's mode.
+            private.make_dir(Path(path).parent)
+            private.make_file(path)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(_SCHEMA)
         _migrate(self._db)
         self.log_id = _log_id(self._db, log_id)
+        if on_disk:
+            private.tighten_sqlite(path)  # a file that began 644, and any side file made before it was 600
         # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
         # or history would show it as still streaming for ever.
         self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0")
@@ -130,20 +135,21 @@ class MessageLog:
 
     # Writing: fed by EventHub.publish -------------------------------------------------------
 
-    def record(self, event: dict[str, Any]) -> None:
-        """Queues the event's write and returns at once; it never raises into the event stream."""
+    def record(self, event: dict[str, Any], key: Optional[str] = None) -> None:
+        """Queues the event's write and returns at once; it never raises into the event stream. ``key`` is
+        the conversation's key (``contract.stream_key``) when it isn't the bot's Radio conversation."""
         if self._closed:
             logger.warning("cockpit: history is closed; dropped a %s event", event.get("type"))
             return
         try:
-            self._worker.submit(self._record, event).add_done_callback(_report_failure)
+            self._worker.submit(self._record, event, key).add_done_callback(_report_failure)
         except RuntimeError:
             # close() ran between the check above and this call, on another thread, and has shut the
             # worker down: the event is dropped the same way as one that arrived after close().
             logger.warning("cockpit: history closed while recording; dropped a %s event", event.get("type"))
 
-    def _record(self, event: dict[str, Any]) -> None:
-        kind, bot, data = event["type"], event["bot"], event.get("data") or {}
+    def _record(self, event: dict[str, Any], key: Optional[str] = None) -> None:
+        kind, bot, data = event["type"], key or event["bot"], event.get("data") or {}
         message_id = data.get("message_id")
         if not message_id:
             return
@@ -161,11 +167,13 @@ class MessageLog:
             # A late partial must not reopen a completed message, but a later complete copy replaces an
             # earlier one (Hermes Agent can complete a message twice), the rule the phone follows too.
             self._db.execute(
-                "INSERT INTO messages (bot, message_id, role, text, complete, created_at) "
-                "VALUES (?, ?, 'assistant', ?, ?, ?) "
-                "ON CONFLICT (bot, message_id) DO UPDATE SET text = excluded.text, complete = excluded.complete "
+                "INSERT INTO messages (bot, message_id, role, text, complete, created_at, kind) "
+                "VALUES (?, ?, 'assistant', ?, ?, ?, ?) "
+                "ON CONFLICT (bot, message_id) DO UPDATE SET text = excluded.text, complete = excluded.complete, "
+                "kind = excluded.kind "
                 "WHERE messages.complete = 0 OR excluded.complete = 1",
-                (bot, message_id, text, complete, event["at"]))
+                (bot, message_id, text, complete, event["at"],
+                 str(data.get("kind") or contract.DEFAULT_MESSAGE_KIND)))
         elif kind == contract.MESSAGE_DELETED:
             self._db.execute("DELETE FROM messages WHERE bot = ? AND message_id = ?", (bot, message_id))
         else:
@@ -203,7 +211,8 @@ class MessageLog:
             "text": text,
             "complete": bool(complete),
             "created_at": created_at,
-            # As the stream sends it: a text or voice_turn. A bot's message is always text.
+            # As the stream sends it: Burooj's message is text, voice_turn or voice_message; a bot's is text, or
+            # voice_reply (T-224) when it answers a voice message.
             "kind": kind,
             # T-223: what Burooj attached (a bot's message has none). Names only; the bytes are fetched
             # from the attachments route while they are kept.

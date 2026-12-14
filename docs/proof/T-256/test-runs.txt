@@ -1,0 +1,22 @@
+== RED: the extended test against main's app/install-on-phone.sh (commit c8cf689), dummy key only ==
+FAIL install-on-phone: the key drop script succeeds: expected [0], got [64]
+FAIL install-on-phone: reports the key imported: expected [key imported], got [usage: mkdir [-pv] [-m mode] directory_name ...]
+FAIL install-on-phone: the app received the key whole: expected [dummy-key-for-the-test-not-a-secret], got []
+FAIL install-on-phone: the drop file was made 600 (umask 077 ran inside run-as): expected [600], got []
+4 failed
+
+== GREEN: with the one-argument key drop ==
+ok   install-on-phone: the key drop script succeeds
+ok   install-on-phone: reports the key imported
+ok   install-on-phone: the app received the key whole
+ok   install-on-phone: the drop file was made 600 (umask 077 ran inside run-as)
+ok   install-on-phone: never prints the key
+all passed
+
+== Criterion 1 (does the real `adb exec-in` re-parse its line?): not run: no ADB (phone off Wi-Fi) ==
+Recipe, on a debug build with the phone on: 
+  adb -s "$ANDROID_SERIAL" exec-in run-as dev.burooj.cockpitradio sh -c 'echo a && echo b > files/x' < /dev/null
+  adb -s "$ANDROID_SERIAL" shell run-as dev.burooj.cockpitradio ls files/x; adb -s "$ANDROID_SERIAL" shell run-as dev.burooj.cockpitradio rm -f files/x
+If `files/x` exists, the real exec-in handed the line to a shell that kept the `&&` chain together (the old
+spelling would have worked); if not, it re-parsed, and the one-argument spelling in this PR is what makes the
+key drop work. Either way the one-argument form is right.

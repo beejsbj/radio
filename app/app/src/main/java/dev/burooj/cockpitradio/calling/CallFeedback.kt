@@ -32,10 +32,11 @@ class CallFeedback(
 ) {
     private val turns = mutableListOf<TurnTiming>()
 
-    /** The marker as a record. Lines are cut to what the intake takes, never sent whole if longer,
-     *  and the oldest lines go until the record fits the intake's [MAX_RECORD_BYTES]. */
+    /** The marker as a record. Lines are cut to what the intake takes, never sent whole if longer.
+     *  To fit [MAX_LINES] and the intake's [MAX_RECORD_BYTES], the first line stays (the reply that
+     *  was playing, however long ago it began) with the newest; the ones between go (T-261). */
     fun marker(mark: FeltOffMark): FeedbackRecord.Marker = fitted(markerOf(mark)) { record, keep ->
-        record.copy(transcript = record.transcript.takeLast(keep))
+        record.copy(transcript = firstAndNewest(record.transcript, keep))
     }
 
     private fun markerOf(mark: FeltOffMark): FeedbackRecord.Marker = FeedbackRecord.Marker(
@@ -45,7 +46,7 @@ class CallFeedback(
         at = iso(mark.at),
         settings = feelSettingsForFeedback(mark.settings, voiceEngine),
         atMs = mark.at,
-        transcript = mark.transcript.takeLast(MAX_LINES).map { line ->
+        transcript = firstAndNewest(mark.transcript, MAX_LINES).map { line ->
             val speaker = line.speaker
             FeedbackRecord.Marker.Line(
                 atMs = line.at,
@@ -138,6 +139,13 @@ class CallFeedback(
         /** The intake's body cap, 64 KiB, less room to spare: a record over it would be refused
          *  with 413 and not tried again. */
         const val MAX_RECORD_BYTES = 64 * 1024 - 1_024
+
+        /** At most [keep] of [lines]: the first, and the newest. */
+        internal fun <T> firstAndNewest(lines: List<T>, keep: Int): List<T> = when {
+            lines.size <= keep -> lines
+            keep <= 0 -> emptyList()
+            else -> listOf(lines.first()) + lines.takeLast(keep - 1)
+        }
 
         internal fun fits(record: FeedbackRecord): Boolean =
             FeedbackCodec.encode(record).toByteArray(Charsets.UTF_8).size <= MAX_RECORD_BYTES

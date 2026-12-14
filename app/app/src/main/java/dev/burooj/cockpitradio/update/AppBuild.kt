@@ -58,5 +58,10 @@ sealed class UpdateFailure(val message: String) {
         },
     )
     class Storage(detail: String?) : UpdateFailure("Radio couldn't save the update on the phone${detail?.let { " ($it)" } ?: ""}. Free some space and try again.")
+    /** Burooj, or Google Play Protect's scan screen, declined the install: nothing is wrong, nothing was installed. */
+    class Declined : UpdateFailure("Install cancelled. Tap Try again to install it.")
     class InstallRefused(message: String) : UpdateFailure(message)
+
+    /** A call began while the update was being copied: nothing was committed, and the update waits for the call to end. */
+    class CallStarted : UpdateFailure("A call started, so Radio held the update until it ends.")
 }

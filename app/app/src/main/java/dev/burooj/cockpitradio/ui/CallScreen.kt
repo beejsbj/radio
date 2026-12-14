@@ -104,7 +104,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
                 )
             }
             Spacer(Modifier.height(32.dp))
-            BotFace(bot, size = 112)
+            BotFace(bot, size = 112, decorative = true)
             Spacer(Modifier.height(16.dp))
             Text(bot.name, style = MaterialTheme.typography.headlineMedium)
             Text(
@@ -157,7 +157,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
 /** Talk works once the voice and the stream are up, except while the last turn is still being
  *  recognised: a re-tap then would only be ignored (the engine keeps that turn whole). */
 private fun canTalk(phase: CallPhase): Boolean = when (phase) {
-    CallPhase.Ready, CallPhase.Listening, CallPhase.Waiting, CallPhase.Speaking, CallPhase.NoAnswer -> true
+    CallPhase.Ready, CallPhase.Listening, CallPhase.Waiting, CallPhase.Speaking, CallPhase.NoAnswer, CallPhase.GateClosed -> true
     is CallPhase.Preparing, is CallPhase.NeedsDownloadConsent, CallPhase.VoiceFailed, CallPhase.Connecting, CallPhase.Recognising, CallPhase.Ended -> false
 }
 
@@ -187,10 +187,13 @@ private fun TalkButton(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean, 
 internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = false): String = when (phase) {
     is CallPhase.Preparing ->
         (if (phase.percent > 0) "Getting voice ready… ${phase.percent}%" else "Getting voice ready…") +
-            "\nThe download carries on if you end the call."
+            "\nThe download carries on if you end the call, unless Wi-Fi drops."
     CallPhase.VoiceFailed -> "The voice didn't load.\nEnd the call and try again."
-    is CallPhase.NeedsDownloadConsent ->
-        "Download about ${phase.megabytes} MB ${if (phase.mobile) "on mobile data" else "on this metered network"}?"
+    is CallPhase.NeedsDownloadConsent -> {
+        val network = if (phase.mobile) "on mobile data" else "on this metered network"
+        if (phase.paused) "Wi-Fi dropped, so the download paused.\nAbout ${phase.megabytes} MB left, $network. Carry on?"
+        else "Download about ${phase.megabytes} MB $network?"
+    }
     CallPhase.Connecting -> "Connecting to $name…"
     CallPhase.Ready -> if (handsFree) "Tap Send now to start the microphone" else "Tap Talk to speak"
     CallPhase.Listening -> if (handsFree) "Listening… say \"hold on\" to think, \"send now\" to send" else "Listening… tap Send when done"
@@ -198,6 +201,7 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.Waiting -> "Asking $name…"
     CallPhase.Speaking -> "$name is speaking"
     CallPhase.NoAnswer -> "No answer from $name"
+    CallPhase.GateClosed -> "Say a bot's name to talk again"
     CallPhase.Ended -> "Call ended"
 }
 

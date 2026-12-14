@@ -17,6 +17,12 @@ enum class MessageKind {
     /** One of Burooj's turns in a call: the transcript of what he said (T-211). */
     VoiceTurn,
 
+    /** A message Burooj recorded outside a call: the transcript of what he said, never the audio (T-224). */
+    VoiceMessage,
+
+    /** A bot's reply to a [VoiceMessage]: text on the screen, and spoken when Burooj hears replies (T-224). */
+    VoiceReply,
+
     /** The "working" line: a tool the bot is using ([ChatMessage.streaming] while it runs). */
     Tool,
 
@@ -93,6 +99,17 @@ data class ChatMessage(
     val problem: String? = null,
     /** What Burooj attached to this message (T-223). */
     val attachments: List<MessageAttachment> = emptyList(),
+    /**
+     * When it happened, ISO-8601, as the store keeps it (T-269): the backend's time, or the phone's until the
+     * backend confirms a send. Empty when nobody said.
+     */
+    val at: String = "",
+    /**
+     * The turn this row belongs to: for Burooj's message, the turn the bot ran for it; for a turn's notice, that
+     * turn. It lets a failed turn's Retry ask again the question that turn was for, and the work log fold a
+     * turn's tools (T-269).
+     */
+    val turn: String? = null,
 )
 
 /**

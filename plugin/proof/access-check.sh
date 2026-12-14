@@ -8,7 +8,7 @@
 # the tailnet address only. No key is printed; the throwaway key file is deleted on exit.
 set -euo pipefail
 
-base=${COCKPIT_BASE:-http://<bjslab tailnet address>:8643/cockpit/v0}
+base=${COCKPIT_BASE:-$("$(dirname "$0")/../../tools/local-config.sh" cockpit.backendUrl)}
 store=$HOME/.hermes/plugin-data/cockpit/devices.json
 keyfile=$(mktemp -u /home/admin/.cache/cockpit-radio/proof-revoked.XXXXXX)
 trap 'rm -f "$keyfile"' EXIT

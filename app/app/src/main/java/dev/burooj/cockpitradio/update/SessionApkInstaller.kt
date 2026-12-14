@@ -46,7 +46,7 @@ class SessionApkInstaller(
         }.onFailure { Log.w(TAG, "couldn't list install sessions", it) }
     }
 
-    override suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit): UpdateFailure? = withContext(Dispatchers.IO) {
+    override suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit, mayCommit: suspend () -> Boolean): UpdateFailure? = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         abandonStaleSessions()
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -63,6 +63,7 @@ class SessionApkInstaller(
         val events = InstallEvents.open(sessionId)
         try {
             var copied: String? = null
+            var held = false
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
                     session.openWrite("radio.apk", 0, apk.length()).use { out ->
@@ -72,6 +73,12 @@ class SessionApkInstaller(
                     }
                 }
                 if (checksumFailure(sha256, copied) != null) return@use
+                // The call may have started while the file was being copied: the last look, right before the
+                // install that would end it (T-247). The session is given up below and the update waits again.
+                if (!mayCommit()) {
+                    held = true
+                    return@use
+                }
                 // Mutable, because Android fills in the status extras; explicit, because a mutable
                 // PendingIntent for an implicit Intent is refused on current Android.
                 val result = Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName)
@@ -80,6 +87,10 @@ class SessionApkInstaller(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
                 session.commit(pending.intentSender)
+            }
+            if (held) {
+                runCatching { installer.abandonSession(sessionId) }
+                return@withContext UpdateFailure.CallStarted()
             }
             checksumFailure(sha256, copied)?.let { wrong ->
                 runCatching { installer.abandonSession(sessionId) }
@@ -236,8 +247,8 @@ fun installFailure(status: Int, message: String?): UpdateFailure? {
     val detail = message?.takeIf { it.isNotBlank() }?.let { " Android says: $it" } ?: ""
     return when (status) {
         PackageInstaller.STATUS_SUCCESS -> null
-        PackageInstaller.STATUS_FAILURE_ABORTED ->
-            UpdateFailure.InstallRefused("The update was cancelled, so Radio is still the old version.$detail")
+        // Declined at Android's prompt, or at Play Protect's scan screen ("Don't install app"): not a timeout, not a fault.
+        PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateFailure.Declined()
         PackageInstaller.STATUS_FAILURE_BLOCKED ->
             UpdateFailure.InstallRefused("Android blocked the update. Check that \"Install unknown apps\" is allowed for Radio in Settings.$detail")
         PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->

@@ -4,6 +4,7 @@ the app's tests load."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,7 @@ class StubRunner:
     def __init__(self):
         from gateway.profile_routing import parse_profile_routes
         self.config = SimpleNamespace(multiplex_profiles=True, profile_routes=parse_profile_routes(ROUTES))
+        self._draining = False  # the real runner's flag: set while the gateway drains for a restart
 
     def _profile_name_for_source(self, source, adapter_profile=None):
         from gateway.profile_routing import match_profile_route
@@ -52,9 +54,31 @@ def _write_profiles(home: Path) -> None:
             (pdir / "profile.yaml").write_text(yaml.safe_dump(meta))
 
 
+@pytest.fixture(autouse=True)
+def no_message_log_left_open(monkeypatch):
+    """Every history log a test opens is closed by the time it ends (T-244: two were not)."""
+    from cockpit.history import MessageLog
+
+    opened = []
+    real_init = MessageLog.__init__
+
+    def tracking(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(MessageLog, "__init__", tracking)
+    yield
+    left_open = [log for log in opened if not log._closed]
+    for log in left_open:
+        log.close()
+    assert not left_open, f"{len(left_open)} message log(s) left open by the test"
+
+
 @pytest.fixture
 def adapter(test_home, tmp_path):
-    return _build_adapter(test_home, tmp_path)
+    a = _build_adapter(test_home, tmp_path)
+    yield a
+    a.hub.log.close()
 
 
 def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
@@ -90,14 +114,30 @@ def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
         await a.on_processing_complete(event, ProcessingOutcome.SUCCESS)
 
     a.gateway_accepts = True
+    a.gateway_redirects = False
+    a.gateway_delay = 0.0
+    a.redirects = []
     a.turns = []
 
     async def fake_gateway(event):
         """What the gateway does with a message: say whether it took it (``_gateway_accepted``) and,
         when it did, run the turn in the background, in streaming (send + edit) mode. handle_message
         itself returns at once, as Hermes Agent's does."""
-        import asyncio
         a.received.append(event)
+        if getattr(a, "gateway_drops_admitted", False):
+            # Draining for a restart: admitted, then dropped with a notice. Nothing was acted on.
+            event._bot_loop_admitted = True
+            event._gateway_accepted = False
+            return
+        if a.gateway_redirects:
+            # A bot that is busy, in interrupt mode (T-267): the gateway's busy-session handler admits the
+            # message (``_bot_loop_admitted``), redirects the running turn onto it and returns True, and
+            # nothing marks the event accepted: ``_gateway_accepted`` stays False, as handle_message set it.
+            event._bot_loop_admitted = True
+            event._gateway_accepted = False
+            a.redirects.append(event)
+            await asyncio.sleep(a.gateway_delay)
+            return
         event._gateway_accepted = a.gateway_accepts
         if a.gateway_accepts:
             a.turns.append(asyncio.ensure_future(run_turn(event)))
@@ -233,7 +273,10 @@ def test_a_voice_set_in_the_plugins_configuration_reaches_the_bot_list(test_home
         "host": "127.0.0.1", "port": 0, "device_store": str(tmp_path / "devices.json"),
         "voices": {"rose": {"kokoro": "bf_emma", "supertonic": "F5"}, "otto": {"kokoro": "af_nonexistent"}}}))
     a.gateway_runner = StubRunner()
-    by_id = _bots_through(a)
+    try:
+        by_id = _bots_through(a)
+    finally:
+        a.hub.log.close()
     assert by_id["rose"]["voice"] == {"kokoro": "bf_emma", "supertonic": "F5"}
     # A voice the app cannot render is left out, not delivered: Otto keeps his provisional pick.
     assert by_id["otto"]["voice"] == voices.PROVISIONAL["otto"]
@@ -440,6 +483,111 @@ def test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bo
     check_fixture("not-accepted.json", first[1])
 
 
+# T-267: Burooj's one message to a busy Otto reached it five times, each one "Redirected" Otto's work. A busy
+# bot in interrupt mode takes a message by redirecting its running turn, and the gateway never marks that
+# event accepted, so the plugin answered 503 "send it again" and the phone did, with the same id, five times.
+
+def _send_copies(adapter, text, cid, n, *, together):
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+
+            async def one():
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers,
+                                         json={"text": text, "client_message_id": cid})
+                return resp.status, await resp.json()
+
+            if together:
+                answers = await asyncio.gather(*[one() for _ in range(n)])
+            else:
+                answers = [await one() for _ in range(n)]
+            history = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            return answers, history
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+@pytest.mark.parametrize("together", [False, True], ids=["one after another", "all at once"])
+def test_a_message_to_a_busy_bot_reaches_the_gateway_once_however_often_it_is_sent(adapter, together):
+    adapter.gateway_redirects = True
+    adapter.gateway_delay = 0.05  # long enough for the copies sent together to overlap
+
+    answers, history = _send_copies(adapter, "maybe ask librarian?", "c_ce081a86c84f4059", 5, together=together)
+
+    assert [a[0] for a in answers] == [202] * 5, answers
+    assert [e.message_id for e in adapter.received] == ["c_ce081a86c84f4059"], "the gateway got it more than once"
+    assert len(adapter.redirects) == 1
+    firsts = [a for a in answers if "duplicate" not in a[1]]
+    assert len(firsts) == 1 and all(a[1].get("duplicate") is True for a in answers if a not in firsts)
+    assert [m["text"] for m in history["messages"]] == ["maybe ask librarian?"]
+
+
+def test_a_message_the_busy_handler_never_admitted_is_still_not_taken(adapter):
+    """The marker is not a blanket pass: an event the gateway turned away before admitting it (not an
+    authorized user, the bot-loop budget) is still a 503, so the retry gets another try."""
+    async def refuse(event):
+        event._gateway_accepted = False  # never admitted: no ``_bot_loop_admitted``
+
+    adapter.handle_message = refuse
+    first, retry, _history = _post(adapter, "otto", "buy cat food", "c1")
+    assert first[0] == 503 and first[1]["error"]["code"] == "not_accepted"
+
+
+def test_a_busy_bot_that_is_draining_for_a_restart_has_not_taken_the_message_so_it_is_sent_again(adapter):
+    """The busy handler admits a message (``_bot_loop_admitted``) before it looks at whether the gateway is draining
+    for a restart; in interrupt mode a draining gateway drops it with a "restarting" notice and acts on nothing.
+    Answering "accepted" would record the message as delivered and nothing would ever send it again (T-267 round 2):
+    a 503 is a few "restarting" notices while Radio retries, a lost message is worse."""
+    key = adapter.keys.issue("radio-test")
+    adapter.gateway_redirects = True
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+
+            async def send():
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers,
+                                         json={"text": "maybe ask librarian?", "client_message_id": "c_drain"})
+                return resp.status, await resp.json()
+
+            adapter.gateway_runner._draining = True
+            adapter.gateway_drops_admitted = True  # the drain notice is all the gateway does with it
+            during = [await send(), await send()]
+            history_during = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            adapter.gateway_runner._draining = False  # the restart is over
+            adapter.gateway_drops_admitted = False
+            after = [await send(), await send()]
+            return during, history_during, after
+        finally:
+            await client.close()
+
+    during, history_during, after = run(go())
+    assert [d[0] for d in during] == [503, 503] and during[0][1]["error"]["code"] == "not_accepted"
+    assert history_during["messages"] == [], "nothing was recorded while the gateway was draining"
+    assert [a[0] for a in after] == [202, 202] and "duplicate" not in after[0][1] and after[1][1]["duplicate"] is True
+    assert len(adapter.redirects) == 1, "after the drain the message reached the busy bot once"
+
+
+def test_hermes_agents_busy_handler_still_marks_the_messages_it_admits():
+    """The adapter reads ``_bot_loop_admitted`` as "the busy gateway acted on this message" (T-267). If a
+    Hermes Agent update stops setting it in the busy-session handler, this goes red before a redirected
+    message is answered "not accepted" again, and the day Hermes Agent marks redirects accepted itself the
+    adapter's second marker can go."""
+    import inspect
+    from gateway.run_busy import GatewayBusySessionMixin
+    source = inspect.getsource(GatewayBusySessionMixin._handle_active_session_busy_message)
+    assert "event._bot_loop_admitted = True" in source
+    assert "_redirect_active_turn" in inspect.getsource(GatewayBusySessionMixin._resolve_busy_steer_or_redirect)
+
+
 def test_a_message_the_gateway_fails_on_is_not_recorded_either(adapter):
     async def broken(event):
         raise RuntimeError("the gateway fell over")
@@ -515,6 +663,176 @@ def test_typed_text_still_arrives_as_text(adapter):
 
     _post_turns(adapter, [("hello", "c1", None)])
     assert adapter.received[-1].message_type == MessageType.TEXT
+
+
+# Voice messages (T-224) ---------------------------------------------------------------------
+
+def test_a_voice_message_reaches_hermes_as_a_transcript_only_and_keeps_no_audio_or_words_in_logs(adapter, tmp_path, caplog):
+    """The criterion's plugin test. What Hermes Agent gets for a voice message is a voice message
+    event holding the words the phone recognised: no media of any kind, so nothing to transcribe or
+    keep. Nothing is written beside it (no upload, no temp file), and the words are not in the log."""
+    import logging
+    from gateway.platforms.event import MessageType
+
+    uploads = tmp_path / "uploads"
+    words = "remind me to renew the passport on thursday"
+    with caplog.at_level(logging.DEBUG):
+        echoed = _post_turns(adapter, [(words, "vm1", "voice_message")])
+
+    event = adapter.received[-1]
+    assert event.message_type == MessageType.VOICE
+    assert event.text == words
+    assert not event.media_urls and not event.media_types and not event.media_filenames
+    assert (event.source.chat_id, event.source.profile, event.message_id) == ("otto", "otto", "vm1")
+    assert [(e["data"]["text"], e["data"]["kind"]) for e in echoed] == [(words, "voice_message")]
+    assert not uploads.exists() or not any(uploads.rglob("*")), "a voice message stores no file"
+    assert "passport" not in caplog.text and "thursday" not in caplog.text, "the transcript is never logged"
+
+
+def _post_in_order_while_the_bot_is_busy(adapter, messages):
+    """Post each (text, id, kind) to Otto while his first turn is still running, then let the turns
+    run one at a time in the order the gateway queued them, as it does for a busy bot. Returns the
+    stream's events and the history page."""
+    import asyncio
+    from gateway.platforms.event import ProcessingOutcome
+    key = adapter.keys.issue("radio-test")
+    headers = {"Authorization": f"Bearer {key}"}
+
+    async def go():
+        queue: asyncio.Queue = asyncio.Queue()
+        first_turn_running = asyncio.Event()
+        release = asyncio.Event()
+
+        async def worker():
+            while True:
+                event = await queue.get()
+                chat = event.source.chat_id
+                await adapter.on_processing_start(event)
+                if event.message_id == messages[0][1]:
+                    first_turn_running.set()
+                    await release.wait()
+                await adapter.send(chat, f"reply to {event.message_id}")
+                await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+
+        async def gateway(event):
+            event._gateway_accepted = True
+            queue.put_nowait(event)
+
+        adapter.handle_message = gateway
+        worker_task = asyncio.ensure_future(worker())
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            stream = await client.get("/cockpit/v0/bots/otto/events", headers=headers)
+            for text, message_id, kind in messages:
+                body = {"text": text, "client_message_id": message_id}
+                if kind is not None:
+                    body["kind"] = kind
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers, json=body)
+                assert resp.status == 202, await resp.text()
+                if message_id == messages[0][1]:
+                    await first_turn_running.wait()  # the rest arrive while he is busy
+            release.set()
+            events, _raw = await read_events(stream, 5 * len(messages))
+            history = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            return events, history
+        finally:
+            worker_task.cancel()
+            await client.close()
+
+    return run(go())
+
+
+def test_replies_to_messages_queued_behind_a_running_turn_each_come_back_in_their_own_form_and_in_order(adapter):
+    """With a stand-in gateway that queues what arrives while a turn runs (Hermes Agent's real busy
+    handling is not run here, and it interrupts the running turn by default: docs/dev.md, "Voice
+    messages"), a typed message, a voice message, a call's turn and another typed message each get
+    their reply in their own form, in order: only the voice message's reply is a voice reply."""
+    events, history = _post_in_order_while_the_bot_is_busy(adapter, [
+        ("what is on today", "c1", None), ("and the passport", "vm1", "voice_message"),
+        ("what time is it", "t1", "voice_turn"), ("thanks", "c2", "text")])
+
+    replies = [(e["data"]["text"], e["data"].get("kind")) for e in events if e["type"] == "message.completed"]
+    assert replies == [("reply to c1", None), ("reply to vm1", "voice_reply"),
+                       ("reply to t1", None), ("reply to c2", None)]
+    assert [e["data"]["client_message_id"] for e in events if e["type"] == "turn.started"] == ["c1", "vm1", "t1", "c2"]
+    kinds = [(m["text"], m["kind"]) for m in history["messages"]]
+    assert ("reply to vm1", "voice_reply") in kinds and ("reply to c1", "text") in kinds
+    assert [k for t, k in kinds if t.startswith("reply to") and t != "reply to vm1"] == ["text"] * 3
+    assert [(m["message_id"], m["kind"]) for m in history["messages"] if m["role"] == "user"] == [
+        ("c1", "text"), ("vm1", "voice_message"), ("t1", "voice_turn"), ("c2", "text")]
+
+
+def test_a_turn_the_gateway_starts_before_it_returns_is_still_marked_as_a_voice_reply(adapter):
+    """The gateway can start a queued message's turn while ``handle_message`` is still waiting (busy
+    handling awaits): the kind must already be noted then, or the reply loses its voice mark."""
+    from gateway.platforms.base import ProcessingOutcome
+
+    async def eager_gateway(event):
+        event._gateway_accepted = True
+        await adapter.on_processing_start(event)
+        await adapter.send(event.source.chat_id, "eager reply")
+        await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+
+    adapter.handle_message = eager_gateway
+    run(adapter.send_text("otto", "and the passport", "vm1", "voice_message"))
+    done = [e for e in adapter.hub.replay("otto") if e["type"] == "message.completed"]
+    assert [(e["data"]["text"], e["data"].get("kind")) for e in done] == [("eager reply", "voice_reply")]
+
+
+def test_a_voice_message_the_gateway_dropped_leaves_nothing_noted(adapter):
+    """A refused message is retried by the phone under the same id; what was noted for the refused try
+    must not mark a later turn."""
+    from cockpit.server import NotAccepted
+
+    adapter.gateway_accepts = False
+    with pytest.raises(NotAccepted):
+        run(adapter.send_text("otto", "and the passport", "vm1", "voice_message"))
+    adapter._reply_forms.start("otto", "vm1")
+    assert adapter._reply_forms.reply_kind("otto") is None
+
+
+def test_the_reply_to_a_voice_message_is_pushed_marked_voice_and_a_typed_ones_is_not(adapter, tmp_path):
+    import asyncio
+    import json
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from cockpit.ntfy import NtfyPublisher, NtfyToken, PushNotifier
+    from cockpit.push import PushRegistry
+    from .test_push import Phone
+
+    phone = Phone()
+    adapter.keys.issue("radio-test")
+    posts = []
+
+    async def ntfy_handler(request):
+        posts.append(json.loads(phone.decrypt(await request.read())))
+        return web.json_response({})
+
+    async def go():
+        app = web.Application()
+        app.router.add_post("/{topic}", ntfy_handler)
+        ntfy = TestServer(app)
+        await ntfy.start_server()
+        try:
+            base = f"http://127.0.0.1:{ntfy.port}"
+            adapter.push = PushRegistry(tmp_path / "push.json")
+            adapter.push.register("radio-test", f"{base}/upAbCd1234xyz?up=1", phone.p256dh_b64, phone.auth_b64,
+                                  [d for d in adapter.keys.devices() if d.device_id == "radio-test" and d.active][-1].key_sha256)
+            adapter.notifier = PushNotifier(
+                adapter.push, NtfyPublisher(base, NtfyToken(env={"COCKPIT_NTFY_TOKEN": "tk_test"})),
+                is_active=adapter.keys.key_active)
+            adapter.hub.add_listener(adapter.notifier.on_event)
+            await adapter.send_text("otto", "and the passport", "vm1", "voice_message")
+            await asyncio.gather(*adapter.turns)
+            await adapter.send_text("otto", "hello", "c1")
+            await asyncio.gather(*adapter.turns)
+            await adapter.notifier.drain()
+        finally:
+            await ntfy.close()
+
+    run(go())
+    assert [(p["text"], p.get("voice")) for p in posts] == [("Hi there, Burooj!", True), ("Hi there, Burooj!", None)]
 
 
 @pytest.fixture
@@ -642,6 +960,7 @@ def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registe
     monkeypatch.setenv("COCKPIT_NTFY_TOKEN", "tk_wired")
     phone, lost_phone = Phone(), Phone()
     posts = []
+    built = []
 
     async def ntfy_handler(request):
         body = await request.read()
@@ -656,6 +975,7 @@ def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registe
         try:
             base = f"http://127.0.0.1:{ntfy.port}"
             a = _build_adapter(test_home, tmp_path, fixed_hub=False, ntfy_base_url=base)
+            built.append(a)
             assert a.notifier is not None, "ntfy_base_url in the config builds the notifier"
             a.keys.issue("radio-lost")
             register(a.push, a.keys, "radio-lost", f"{base}/upLostPhone1111", lost_phone)
@@ -682,7 +1002,11 @@ def test_the_adapter_wires_its_own_push_notifier_and_a_reply_reaches_the_registe
         finally:
             await ntfy.close()
 
-    run(go())
+    try:
+        run(go())
+    finally:
+        for a in built:
+            a.hub.log.close()  # blocks until its queued writes are done, so not inside the loop
     assert [p[0] for p in posts] == ["/upWiredPhone222"], "exactly one push, to the active key's phone"
     [(path, authorization, body)] = posts
     assert authorization == "Bearer tk_wired"

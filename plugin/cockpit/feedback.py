@@ -36,7 +36,7 @@ from typing import Any, Callable, Optional
 
 from aiohttp import web
 
-from . import contract
+from . import contract, private
 
 logger = logging.getLogger(__name__)
 
@@ -291,8 +291,9 @@ class FeedbackStore:
     than ``retention_days`` are deleted whenever a record is stored, and when the store opens."""
 
     def __init__(self, root: Path, retention_days: int = DEFAULT_RETENTION_DAYS,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, own_root: bool = True):
         self.root = Path(root)
+        self.own_root = own_root  # False for a configured folder: its own mode is left as it is
         self.retention_days = retention_days
         self._clock = clock
         try:
@@ -304,8 +305,9 @@ class FeedbackStore:
         return datetime.fromtimestamp(self._clock(), timezone.utc)
 
     def _ensure_root(self) -> None:
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self.root, 0o700)
+        private.make_dir(self.root)
+        if self.own_root:
+            private.tighten_dir(self.root)
 
     def find(self, record_id: str) -> Optional[Path]:
         if not self.root.is_dir():
@@ -328,8 +330,8 @@ class FeedbackStore:
             return earlier, True
         now = self._now()
         day = self.root / now.strftime("%Y-%m-%d")
-        day.mkdir(exist_ok=True, mode=0o700)
-        os.chmod(day, 0o700)
+        private.make_dir(day)
+        private.tighten_dir(day)
         if sum(1 for p in day.iterdir() if p.suffix == ".json") >= MAX_RECORDS_PER_DAY:
             raise Refused("too_many_records", f"The feedback intake keeps at most {MAX_RECORDS_PER_DAY} records a day.", 429)
         stored = {"contract": contract.CONTRACT_VERSION, **record, "device": device_id,
