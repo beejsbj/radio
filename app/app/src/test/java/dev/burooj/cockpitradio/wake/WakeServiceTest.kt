@@ -55,6 +55,9 @@ class WakeServiceTest {
     private fun start(): ServiceController<WakeService> =
         Robolectric.buildService(WakeService::class.java, Intent(context, WakeService::class.java)).create().startCommand(0, 1)
             .also { controller = it }
+            // The service's first refreshes (the settings and calls flows) arrive on the main looper: let them in
+            // before a test blocks anything, or one of them, not the broadcast under test, would stop the service.
+            .also { shadowOf(Looper.getMainLooper()).idle() }
 
     private fun block(channel: Boolean) {
         if (channel) {
