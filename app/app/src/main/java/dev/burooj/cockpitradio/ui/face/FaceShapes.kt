@@ -406,12 +406,18 @@ private fun characters(): List<FaceShape> = listOf(
         ),
         EyeAnchor(0f, -0.28f, 0.84f),
     ),
-    // A rose seen from above: five round petals, the bud's spiral at the top, and the face below it.
+    // A rose on its stem, seen from the side: a wide cupped bloom with three shallow petal tips, the wrapped
+    // petals as a spiral in its upper half, the face in the cup, and a stem with one leaf.
     traced(
         "rose", "Rose",
-        listOf(circle(0f, 0f, 0.6f)) + petals(5, 0.46f, 0.4f),
-        EyeAnchor(0f, 0.3f, 0.52f),
-        spiral(0f, -0.3f, 0.05f, 0.34f, -PI.toFloat() / 2, 1.6f, 0.065f),
+        listOf(
+            ellipse(0f, -0.2f, 0.8f, 0.56f),
+            corners(0.1f, -0.8f, -0.22f, -0.6f, -0.7f, -0.28f, -0.58f, 0f, -0.8f, 0.28f, -0.58f, 0.6f, -0.7f, 0.8f, -0.22f),
+            stroke(0.07f, 0f, 0.3f, 0f, 1f),
+            radialLeaf(50f, 0.42f, 0.98f, 0.13f),
+        ),
+        EyeAnchor(0f, 0.04f, 0.46f),
+        spiral(0f, -0.42f, 0.04f, 0.34f, -PI.toFloat() / 2, 1.35f, 0.08f),
     ),
     // A dog: a round head, floppy ears hanging at its sides, and a nose.
     traced(
@@ -441,13 +447,14 @@ private fun characters(): List<FaceShape> = listOf(
         EyeAnchor(0f, 0.1f, 0.8f),
         listOf(dot(0f, 0.56f, 0.15f)),
     ),
-    // An owl: a round body, short ear tufts, round spectacles around the eyes, a small beak, and wings at its sides.
+    // An owl: a round body, soft ear tufts swept outward, round spectacles around the eyes, a small beak, and wings at its sides.
     traced(
         "owl", "Owl",
         listOf(
             ellipse(0f, 0.1f, 0.8f, 0.86f),
-            corners(0.05f, -0.58f, -0.42f, -0.72f, -0.86f, -0.34f, -0.62f),
-            corners(0.05f, 0.58f, -0.42f, 0.72f, -0.86f, 0.34f, -0.62f),
+            // Soft tufts swept out to the sides, not a cat's or an imp's pointed ears.
+            stroke(0.12f, -0.4f, -0.58f, -0.9f, -0.84f),
+            stroke(0.12f, 0.4f, -0.58f, 0.9f, -0.84f),
         ),
         EyeAnchor(0f, -0.1f, 0.66f),
         ring(-0.22f, -0.14f, 0.29f, 0.055f, 5, -PI.toFloat() / 2) + ring(0.22f, -0.14f, 0.29f, 0.055f, 5, -PI.toFloat() / 2) + listOf(
@@ -469,10 +476,11 @@ private fun characters(): List<FaceShape> = listOf(
         EyeAnchor(-0.16f, -0.28f, 0.62f),
         ring(-0.16f, -0.3f, 0.5f, 0.055f, 6) + listOf(line(-0.7f, 0.49f, 0.94f, 0.49f, 0.06f), line(-0.8f, 0.75f, 0.9f, 0.75f, 0.06f)),
     ),
-    // A crab: a wide body with the face on it, two pincers raised and open, and legs at its sides. ("claw" by name.)
+    // A crab: a wide body with the face on it, two chunky notched claws held out to the sides, and legs.
+    // ("claw" by name.)
     traced(
         "claw", "Crab",
-        listOf(ellipse(0f, 0.3f, 0.86f, 0.5f)) + pincer(-PI.toFloat() / 2 - 0.6f) + pincer(-PI.toFloat() / 2 + 0.6f) + listOf(
+        listOf(ellipse(0f, 0.3f, 0.86f, 0.5f)) + pincer(-PI.toFloat() / 2 - 1.05f) + pincer(-PI.toFloat() / 2 + 1.05f) + listOf(
             stroke(0.065f, -0.74f, 0.38f, -1f, 0.5f), stroke(0.065f, -0.64f, 0.6f, -0.9f, 0.8f),
             stroke(0.065f, 0.74f, 0.38f, 1f, 0.5f), stroke(0.065f, 0.64f, 0.6f, 0.9f, 0.8f),
         ),
@@ -480,24 +488,25 @@ private fun characters(): List<FaceShape> = listOf(
     ),
 )
 
-/** [count] round petals [distance] from the centre, each [radius] across, the first at the top. */
-private fun petals(count: Int, distance: Float, radius: Float): List<Part> = (0 until count).map { k ->
-    val a = -PI.toFloat() / 2 + k * TAU / count
-    circle(distance * cos(a), distance * sin(a), radius)
-}
-
 /**
  * A pincer pointing out along [angle] from the centre: a round palm and two fingers that splay apart, so the
  * notch between them opens away from the body (an outline traced from the centre shows only such a notch).
  */
 private fun pincer(angle: Float): List<Part> {
     fun at(r: Float, a: Float) = floatArrayOf(r * cos(a), r * sin(a))
-    val palm = at(0.62f, angle)
-    return listOf(circle(palm[0], palm[1], 0.27f)) + listOf(1f to 0.11f, -1f to 0.085f).map { (side, thick) ->
-        val knuckle = at(0.8f, angle + side * 0.11f)
-        val tip = at(1.06f, angle + side * 0.2f)
+    val palm = at(0.58f, angle)
+    return listOf(circle(palm[0], palm[1], 0.34f)) + listOf(1f to 0.15f, -1f to 0.12f).map { (side, thick) ->
+        val knuckle = at(0.8f, angle + side * 0.15f)
+        val tip = at(0.98f, angle + side * 0.3f)
         stroke(thick, palm[0], palm[1], knuckle[0], knuckle[1], tip[0], tip[1])
     }
+}
+
+/** A leaf pointing straight out from the centre along [degrees], from [r0] to [r1], [half] wide on each side. */
+private fun radialLeaf(degrees: Float, r0: Float, r1: Float, half: Float): Part {
+    val a = degrees * PI.toFloat() / 180
+    val mid = (r0 + r1) / 2
+    return ellipse(mid * cos(a), mid * sin(a), (r1 - r0) / 2, half, degrees)
 }
 
 /** A spiral cut into a shape around ([cx], [cy]), from radius [r0] out to [r1] over [turns], in pieces of at most 75 degrees. */
@@ -547,20 +556,21 @@ private fun spirits(): List<FaceShape> = listOf(
             EyeAnchor(0.04f, 0.14f, 0.62f),
         )
     },
-    // A flame: a round belly, a pointed tip that leans and sways, and two smaller tongues that flicker.
+    // A flame: a round belly that narrows into a pointed tip, the tip leaning and swaying, and two small tongues
+    // that flicker. A broad rise under the sharp tip makes the taper, so it reads as a flame, not an onion.
     FaceShape("flame", "Flame", FaceKind.Spirit, glow = true, sparks = 2) {
         FaceGeometry(
             Outline { a, t ->
                 val up = -PI.toFloat() / 2
                 val lean = 0.16f + 0.07f * wave(t, 0.9f)
-                val left = 0.26f * (1 + 0.2f * wave(t, 1.7f))
-                val right = 0.21f * (1 + 0.2f * wave(t, 1.3f, 2f))
+                val left = 0.15f * (1 + 0.2f * wave(t, 1.7f))
+                val right = 0.12f * (1 + 0.2f * wave(t, 1.3f, 2f))
                 0.9f * (
-                    0.54f + 0.24f * ((1 + sin(a)) / 2).pow(0.7f) + 0.56f * cusp(a, up + lean, 0.24f) +
-                        left * cusp(a, up - 0.58f, 0.08f) + right * cusp(a, up + 0.66f, 0.08f)
+                    0.46f + 0.34f * ((1 + sin(a)) / 2).pow(0.7f) + 0.3f * cusp(a, up + lean * 0.6f, 0.6f) +
+                        0.36f * cusp(a, up + lean, 0.2f) + left * cusp(a, up - 0.62f, 0.08f) + right * cusp(a, up + 0.7f, 0.08f)
                     )
             },
-            EyeAnchor(0f, 0.2f, 0.52f),
+            EyeAnchor(0f, 0.24f, 0.5f),
         )
     },
     // A mote: a small bright orb in a ring, bobbing.
