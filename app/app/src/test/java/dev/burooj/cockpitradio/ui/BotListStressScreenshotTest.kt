@@ -35,7 +35,8 @@ import java.time.ZonedDateTime
  * 52-character name and 128 unread, at 1× and 1.3× font, light and dark. A row's name and last line must stay
  * readable: before the fix, the Bot Chat button took about 120 dp of the row and Otto's name collapsed to
  * "…" at 1.3×. Synthetic bots and data only (T-274). The PNGs are saved under build/screenshots/T-288/,
- * committed under docs/proof/T-288/.
+ * committed under docs/proof/T-288/. Since T-291 the list carries the thumb-height "Call Otto" button, as the real home
+ * does, so the same rows are checked with it on screen (its pictures are in docs/proof/T-291/after/stress-*).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -62,7 +63,7 @@ class BotListStressScreenshotTest {
     private val darkState = mutableStateOf(false)
 
     @Composable
-    private fun list() = BotListContent(BotsState.Loaded(bots), summaries, hasKey = true, onOpen = {}, onRetry = {}, now = now)
+    private fun list() = BotListContent(BotsState.Loaded(bots), summaries, hasKey = true, onOpen = {}, onRetry = {}, now = now, onCall = {})
 
     /** How many characters of [text] the screen shows: all of it, or up to the ellipsis. */
     private fun shown(text: String): Int {

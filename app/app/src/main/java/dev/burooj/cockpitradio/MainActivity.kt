@@ -424,6 +424,7 @@ private fun Radio(
             onSetup = { showSetup = true },
             onFeel = { showFeel = true },
             onOpenBotChat = { openBotChat = it },
+            onCall = { bot -> CallService.start(context, bot, feelStore.current.voiceEngine) },
         )
     } else if (shown.startsWith("bot:")) {
         val shownBot = shown.removePrefix("bot:")

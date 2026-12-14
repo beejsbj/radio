@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -16,40 +17,55 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -87,6 +103,8 @@ fun BotListScreen(
     onFeel: () -> Unit = {},
     /** Opens a bot's Bot Chat (T-268); shown on the bots that have one. */
     onOpenBotChat: (String) -> Unit = {},
+    /** Starts a call with a bot: the button at the bottom calls the default bot (T-291). */
+    onCall: (Bot) -> Unit,
 ) {
     val state by model.bots.collectAsStateWithLifecycle()
     val summaries by model.summaries.collectAsStateWithLifecycle()
@@ -110,6 +128,7 @@ fun BotListScreen(
         onFeel = onFeel,
         now = now,
         onOpenBotChat = onOpenBotChat,
+        onCall = onCall,
     )
 }
 
@@ -131,8 +150,30 @@ fun BotListContent(
     now: ZonedDateTime = ZonedDateTime.now(),
     /** Opens a bot's Bot Chat (T-268); offered on the bots that have one. */
     onOpenBotChat: (String) -> Unit = {},
+    /** Starts a call with a bot. The button at the bottom calls the default bot with it; with none, there is no button. */
+    onCall: ((Bot) -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // The search field opens from the top bar once there are enough bots to need it (T-291).
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val closeSearch = {
+        searching = false
+        query = ""
+    }
+    BackHandler(enabled = searching, onBack = closeSearch)
+    val listState = rememberLazyListState()
+    // Rows keep their place by key, so a list narrowed to Klaw and widened again would stay scrolled to Klaw: back to the
+    // top when the search or its text changes. Not on the first run, or a rotation, a theme switch or a font change
+    // (which recreate the activity) would send a scrolled list to the top: the restored state is the first value.
+    // (An effect after composition, not a snapshotFlow: it must run once the filtered rows are in place.)
+    val firstRun = remember { booleanArrayOf(true) }
+    LaunchedEffect(searching, query) { if (firstRun[0]) firstRun[0] = false else listState.scrollToItem(0) }
+    val botCount = (state as? BotsState.Loaded)?.bots?.size ?: 0
+    // The call button: the default bot, once the list is there. It steps aside while Burooj searches.
+    val callBot = if (onCall != null && !searching) (state as? BotsState.Loaded)?.bots?.firstOrNull { it.isDefault } else null
+    // Collapsed to its icon while the list is read downward; open at the top and on any scroll back up.
+    val callExpanded by remember { derivedStateOf { !listState.canScrollBackward || listState.lastScrolledBackward } }
     // A long press on a bot opens its face picker.
     var picking by remember { mutableStateOf<Bot?>(null) }
     picking?.let { bot -> FacePickerSheet(bot, onDismiss = { picking = null }) }
@@ -150,6 +191,15 @@ fun BotListContent(
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
                 actions = {
+                    if (botCount >= SEARCH_MIN_BOTS || searching) {
+                        // One control that opens and closes the field, so the other icons don't shift.
+                        IconButton(onClick = { if (searching) closeSearch() else searching = true }) {
+                            Icon(
+                                painterResource(if (searching) R.drawable.ic_close else R.drawable.ic_search),
+                                contentDescription = if (searching) "Close search" else "Search bots",
+                            )
+                        }
+                    }
                     IconButton(onClick = onFeel) { Icon(painterResource(R.drawable.ic_tune), contentDescription = "Feel") }
                     // Setup lives in this menu, not behind a bell that said "Notifications" and showed none (T-288).
                     Box {
@@ -181,9 +231,13 @@ fun BotListContent(
                 },
             )
         },
+        floatingActionButton = {
+            if (callBot != null && onCall != null) CallButton(callBot, callExpanded, onClick = { onCall(callBot) })
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (updates != null) UpdateBanner(updateState, updates)
+            if (searching) BotSearchField(query, onQueryChange = { query = it })
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (state) {
                     BotsState.Loading -> ShellLoading("Finding your bots…")
@@ -192,35 +246,109 @@ fun BotListContent(
                         body = if (hasKey) state.reason else "Radio has no device key yet. Provision it from bjslab (app/install-on-phone.sh).",
                         onRetry = onRetry,
                     )
-                    is BotsState.Loaded -> if (state.bots.isEmpty()) EmptyBots() else LazyColumn(
-                        Modifier.fillMaxSize().testTag("bots"),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (state.offline) {
-                            item(key = "offline") { CenteredOfflineNotice("Offline · showing saved bots", Modifier.padding(bottom = 12.dp), onRetry = onRetry) }
-                        }
-                        if (showSetupHint) {
-                            item(key = "setup-hint") { SetupHint(onSetup, Modifier.padding(bottom = 14.dp)) }
-                        }
-                        itemsIndexed(state.bots, key = { _, bot -> bot.id }) { index, bot ->
-                            BotRow(
-                                bot,
-                                summaries[bot.id] ?: BotSummary(),
-                                now = now,
-                                offline = state.offline,
-                                shape = segmentShape(index, state.bots.size),
-                                onClick = { onOpen(bot.id) },
-                                onLongClick = { picking = bot },
-                                onBotChat = { onOpenBotChat(bot.id) },
-                                modifier = Modifier.animateItem(),
-                            )
+                    is BotsState.Loaded -> if (state.bots.isEmpty()) EmptyBots() else {
+                        val needle = if (searching) query.trim() else ""
+                        val shown = if (needle.isEmpty()) state.bots else state.bots.filter { it.name.contains(needle, ignoreCase = true) }
+                        LazyColumn(
+                            Modifier.fillMaxSize().testTag("bots"),
+                            state = listState,
+                            // The last row, and the setup card on a short list, stay clear of the call button.
+                            contentPadding = PaddingValues(
+                                start = 16.dp, end = 16.dp, top = 4.dp,
+                                bottom = if (callBot != null) CALL_BUTTON_CLEARANCE else 24.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (state.offline && needle.isEmpty()) {
+                                item(key = "offline") { CenteredOfflineNotice("Offline · showing saved bots", Modifier.padding(bottom = 12.dp), onRetry = onRetry) }
+                            }
+                            if (showSetupHint && needle.isEmpty()) {
+                                item(key = "setup-hint") { SetupHint(onSetup, Modifier.padding(bottom = 14.dp)) }
+                            }
+                            if (shown.isEmpty()) {
+                                item(key = "no-match") {
+                                    Text(
+                                        "No bot named “$needle”",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                            itemsIndexed(shown, key = { _, bot -> bot.id }) { index, bot ->
+                                BotRow(
+                                    bot,
+                                    summaries[bot.id] ?: BotSummary(),
+                                    now = now,
+                                    offline = state.offline,
+                                    shape = segmentShape(index, shown.size),
+                                    onClick = { onOpen(bot.id) },
+                                    onLongClick = { picking = bot },
+                                    onBotChat = { onOpenBotChat(bot.id) },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** The bots from which the list is long enough to need search; before that, a field is clutter. */
+internal const val SEARCH_MIN_BOTS = 9
+
+/** The list's bottom padding while the call button is up: its 16 dp margin, its 56 dp height and the usual 24 dp. */
+private val CALL_BUTTON_CLEARANCE = 96.dp
+
+/**
+ * "Call Otto" at thumb height (T-291; PICK.md: "search and 'Call Otto' at thumb height at the bottom"): a call
+ * with the default bot is the most common thing Burooj does, and the top bar is out of a one-handed reach. It
+ * collapses to its phone icon while the list is read downward, so it doesn't sit over the rows. Collapsed or
+ * not it keeps one TalkBack name, and its target is the FAB's 56 dp.
+ */
+@Composable
+private fun CallButton(bot: Bot, expanded: Boolean, onClick: () -> Unit) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        expanded = expanded,
+        // The filled accent, not the page-coloured tonal default: it is the one action meant to be found at a glance, and
+        // the setup card above it is already primaryContainer.
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        icon = { Icon(painterResource(R.drawable.ic_call), contentDescription = null) },
+        text = { Text("Call ${bot.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = Modifier.semantics { contentDescription = "Call ${bot.name}" },
+    )
+}
+
+/** The search field under the top bar: a full-width pill that takes the keyboard when it opens. */
+@Composable
+private fun BotSearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    TextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        placeholder = { Text("Search bots") },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+        ),
+        // A bot's name is a name: no auto-capital, no autocorrect. Search closes the keyboard, not the field.
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus).testTag("bot-search"),
+    )
 }
 
 /** What a bot's face shows on the list: a waiting card first, since it waits on Burooj; else grey while offline. */
