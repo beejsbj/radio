@@ -126,6 +126,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 
 /**
  * One bot's conversation (T-222), read only from the phone's copy (the conversation store): replies
@@ -135,8 +136,10 @@ import kotlinx.coroutines.flow.drop
 @Composable
 fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Unit, onBack: () -> Unit) {
     val bots by model.bots.collectAsStateWithLifecycle()
-    val conversation by remember(botId) { model.conversation(botId) }
-        .collectAsStateWithLifecycle(initialValue = Conversation())
+    // Null until the stored copy has been read, so an empty conversation can be told from one not loaded yet.
+    val stored by remember(botId) { model.conversation(botId).map<Conversation, Conversation?> { it } }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val conversation = stored ?: Conversation()
     val stream by model.status.collectAsStateWithLifecycle()
     val loadingOlder by model.loadingOlder.collectAsStateWithLifecycle()
     val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == botId }
@@ -186,6 +189,7 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onBack = onBack,
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
             hasOlder = conversation.hasOlder,
+            loaded = stored != null,
             loadingOlder = loadingOlder,
             onLoadOlder = { model.loadOlder(botId) },
             draft = draft,
@@ -234,6 +238,8 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
+    /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
+    loaded: Boolean = true,
 ) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
     Scaffold(
         modifier = modifier,
@@ -255,6 +261,7 @@ fun ConversationContent(
                     hasOlder = hasOlder,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
+                    loaded = loaded,
                     modifier = Modifier.weight(1f),
                     working = stream.working,
                 )
@@ -284,6 +291,7 @@ private fun Messages(
     hasOlder: Boolean,
     loadingOlder: Boolean,
     onLoadOlder: () -> Unit,
+    loaded: Boolean,
     modifier: Modifier,
     working: Boolean = false,
 ) {
@@ -373,7 +381,7 @@ private fun Messages(
     }
     // Only rows that arrive while the screen is open fade in, as T3 Code's fresh rows do (T-269): not what
     // the phone already held when it opened, and not older pages loaded above.
-    val arrivals = rememberArrivals(messages)
+    val arrivals = rememberArrivals(messages, loaded)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     Box(modifier) {
@@ -471,33 +479,33 @@ private suspend fun LazyListState.animateToEnd(lastIndex: Int) {
 private const val ENTRANCE_MS = 220
 
 /**
- * The ids of the messages that arrived while this list was open: added after its first non-empty showing,
- * and below the oldest message it showed then. Everything the phone held when the screen opened, and every
- * older page loaded above it later, is history, and doesn't animate.
+ * The ids of the messages that arrived while this list was open. What the phone held when the screen
+ * opened (its first loaded showing, which may be empty) is history, and so is every older page loaded
+ * above it later; neither animates.
  */
 @Composable
-private fun rememberArrivals(messages: List<ChatMessage>): Set<String> {
+private fun rememberArrivals(messages: List<ChatMessage>, loaded: Boolean): Set<String> {
     val state = remember { ArrivalState() }
-    return remember(messages) { state.update(messages) }
+    return remember(messages, loaded) { state.update(messages, loaded) }
 }
 
 internal class ArrivalState {
     private var known: Set<String>? = null
-    private var oldestKnown: String? = null
     private val arrivals = mutableSetOf<String>()
 
-    fun update(messages: List<ChatMessage>): Set<String> {
+    /** [loaded] false: the stored copy hasn't been read yet, so nothing shown is history or new yet. */
+    fun update(messages: List<ChatMessage>, loaded: Boolean = true): Set<String> {
+        if (!loaded) return emptySet()
         val ids = messages.map { it.id }
-        val first = known
-        if (first == null) {
-            if (ids.isNotEmpty()) {
-                known = ids.toSet()
-                oldestKnown = ids.first()
-            }
+        val first = known ?: run {
+            known = ids.toSet()
             return emptySet()
         }
-        val floor = ids.indexOf(oldestKnown)
-        ids.forEachIndexed { i, id -> if (id !in first && floor >= 0 && i > floor) arrivals += id }
+        // Rows above the oldest message still shown from the opening are an older page; rows below it that
+        // weren't there are new. If none of the opening's messages is left (deleted, or it opened empty),
+        // every unseen row is new.
+        val floor = ids.indexOfFirst { it in first }
+        ids.forEachIndexed { i, id -> if (id !in first && i > floor) arrivals += id }
         return arrivals.toSet()
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -202,60 +204,73 @@ internal const val COPIED_MS = 1_200L
 private fun CodeBlock(block: Block.Code) {
     val colors = LocalRadioColors.current
     val highlighted = remember(block.code, colors) { highlight(block.code, colors.codeText, colors.codeKeyword, colors.codeString, colors.codeComment) }
-    // No clip: it would also cut the copy button's touch target, which reaches above its 32 dp header.
-    Column(
-        Modifier.fillMaxWidth()
-            .background(colors.codeBackground, BLOCK_SHAPE)
-            .border(hairline(), MaterialTheme.colorScheme.outline, BLOCK_SHAPE),
-    ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The copy button lies over the block's top-right corner, as in T3 Code: a 48 dp square whose glyph sits
+    // in the 32 dp header and whose lower part reaches over the code's top padding.
+    Box(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(colors.codeBackground, BLOCK_SHAPE)
+                .border(hairline(), MaterialTheme.colorScheme.outline, BLOCK_SHAPE),
+        ) {
+            Row(Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    block.language,
+                    Modifier.weight(1f).padding(start = 12.dp),
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = MaterialTheme.typography.labelSmall.fontFamily),
+                    color = colors.codeText.copy(alpha = 0.6f),
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(TOUCH_TARGET))
+            }
+            HorizontalDivider(thickness = hairline(), color = colors.codeText.copy(alpha = 0.2f))
             Text(
-                block.language,
-                Modifier.weight(1f).padding(start = 12.dp),
-                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = MaterialTheme.typography.labelSmall.fontFamily),
-                color = colors.codeText.copy(alpha = 0.6f),
-                maxLines = 1,
+                highlighted,
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, lineHeight = 20.sp, color = colors.codeText),
+                softWrap = false,
             )
-            CopyButton(block.code, colors.codeText.copy(alpha = 0.6f))
         }
-        HorizontalDivider(thickness = hairline(), color = colors.codeText.copy(alpha = 0.2f))
-        Text(
-            highlighted,
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, lineHeight = 20.sp, color = colors.codeText),
-            softWrap = false,
-        )
+        CopyButton(block.code, colors.codeText.copy(alpha = 0.6f), Modifier.align(Alignment.TopEnd))
     }
 }
 
+/** The code block's header height, and the copy button's square touch target. */
+private val HEADER_HEIGHT = 32.dp
+private val TOUCH_TARGET = 48.dp
+
 /**
- * The code block's copy button: two sheets, or a check for [COPIED_MS] after a copy. A copy puts [code] on
- * the clipboard with a light haptic. It is 48 dp wide and as tall as the header; Compose widens a touch
- * target under 48 dp to 48 dp, so the tap reaches past the header.
+ * The code block's copy button: two sheets, or a check for [COPIED_MS] after the latest copy. A copy puts
+ * [code] on the clipboard with a light haptic. Its touch target is a full 48 dp square; the glyph is centred
+ * in the header's top 32 dp of it.
  */
 @Composable
-private fun CopyButton(code: String, tint: Color) {
+private fun CopyButton(code: String, tint: Color, modifier: Modifier) {
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var copied by remember(code) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
+    // Keyed on each tap, so a second copy restarts the check's time.
+    var taps by remember(code) { mutableIntStateOf(0) }
+    LaunchedEffect(taps) {
+        if (taps > 0) {
             delay(COPIED_MS)
             copied = false
         }
     }
     Box(
-        Modifier.size(48.dp, 32.dp)
+        modifier.size(TOUCH_TARGET)
             .semantics { contentDescription = if (copied) "Copied" else "Copy code" }
             .clickable(role = Role.Button) {
                 haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                 scope.launch { clipboard.setClipEntry(ClipData.newPlainText("code", code).toClipEntry()) }
                 copied = true
+                taps++
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        CopyIcon(copied, tint, Modifier.size(14.dp))
+        Box(Modifier.size(TOUCH_TARGET, HEADER_HEIGHT), contentAlignment = Alignment.Center) {
+            CopyIcon(copied, tint, Modifier.size(14.dp))
+        }
     }
 }
 

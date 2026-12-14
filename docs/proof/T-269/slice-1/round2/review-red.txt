@@ -1,0 +1,26 @@
+# ChatLookReviewTest (as at fdadb5a) run against b990089, the code Hydrogen reviewed; Mac lane
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-619482b1-4bd77ee37429c8f8/db07dc2a-3b27-4a8e-9e88-fcc70efac397/scratchpad/red2-wt: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.ui.ChatLookReviewTest
+ChatLookReviewTest > a second copy restarts the check's 1_2 s FAILED
+ChatLookReviewTest > new messages still fade in after the oldest message shown at opening is deleted FAILED
+ChatLookReviewTest > the copy button takes a tap anywhere in its 48 by 48 dp target, below the 32 dp header too FAILED
+ChatLookReviewTest > a conversation that opens empty fades in its first message FAILED
+4 tests completed, 4 failed
+BUILD FAILED in 21s
+[radio-mac-gradle] exit 1, elapsed 22s
+
+# Failure messages and lines
+message="java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Copied' (ignoreCase: false)) "
+message="java.lang.AssertionError: expected:<[r1]> but was:<[]>"
+message="java.lang.AssertionError: expected:<fun ship() = deploy()> but was:<null>"
+message="java.lang.AssertionError: expected:<[m1]> but was:<[]>"
+ChatLookReviewTest.kt:58
+ChatLookReviewTest.kt:76
+ChatLookReviewTest.kt:86
+ChatLookReviewTest.kt:92
+
+# Line 58: the clipboard after a tap 44 dp below the header's top (inside 48x48, outside 48x32 plus Compose's 8 dp margin).
+# Line 76: 'Copied' 2 s after the first tap and 1 s after the second; the old timer cleared at 1.2 s.
+# Lines 86 and 92: ArrivalState after the oldest opening message is deleted, and after opening empty.
+
+# Probes on b990089 that set the tap point (not committed): taps 36 and 40 dp below the header's top copied; 42, 44 and 47 did not.
