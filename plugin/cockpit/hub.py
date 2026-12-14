@@ -87,15 +87,17 @@ class EventHub:
         self._subscribers[subscription._bot_id].discard(subscription)
         self.epoch = uuid.uuid4().hex[:12]
         logger.warning("cockpit: dropped a stream that fell %d events behind; the epoch is now new",
-                       subscription._queue.maxsize)
+                       subscription._queue.maxsize)  # no content: a count
 
 
 class Subscription:
     def __init__(self, hub: EventHub, bot_id: str, after: Optional[int]):
         self._hub = hub
         self._bot_id = bot_id
-        # Bounded: a reader this far behind is dropped (``StreamDropped``) rather than held in memory.
-        self._queue: asyncio.Queue = asyncio.Queue(maxsize=hub._replay_limit)
+        # Bounded: a reader this far behind is dropped (``StreamDropped``) rather than held in memory. Room for
+        # a whole replay (a client reconnecting with ``after=0``) and as much again live, so only a reader a
+        # whole buffer behind live events is dropped: one just handed a full replay never is.
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=2 * hub._replay_limit)
         self.dropped = False
         hub._subscribers[bot_id].add(self)
         self._last = 0

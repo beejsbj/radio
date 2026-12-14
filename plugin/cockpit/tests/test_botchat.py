@@ -696,14 +696,14 @@ def test_a_failed_lookup_logs_no_traceback(tmp_path, caplog):
 
 
 def test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes():
-    """A slow stream can't hold events without bound: past the replay buffer it is dropped, and the new
-    epoch tells its client, reconnecting, to sync from history."""
+    """A slow stream can't hold events without bound: a whole replay buffer behind live events, it is
+    dropped, and the new epoch tells its client, reconnecting, to sync from history."""
     from cockpit.hub import StreamDropped
     hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
 
     async def go():
         with hub.subscribe("otto/bot-chat") as slow, hub.subscribe("otto/bot-chat") as keeping_up:
-            for n in range(4):
+            for n in range(7):
                 hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT,
                             record=False)
                 await keeping_up.next(timeout=1)
@@ -713,3 +713,20 @@ def test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes():
 
     assert run(go()) == 1
     assert hub.epoch != FIXED_EPOCH
+
+
+def test_a_client_handed_a_full_replay_is_not_dropped_by_the_next_event():
+    """After a new epoch every client reconnects with ``after=0``: a full replay and then a live event must
+    not drop it again, or it would loop."""
+    hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
+    for n in range(3):
+        hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT, record=False)
+
+    async def go():
+        with hub.subscribe("otto/bot-chat", after=0) as reader:
+            hub.publish("otto", contract.STATUS, {"state": "idle", "n": 3}, conversation=contract.BOT_CHAT,
+                        record=False)
+            return [(await reader.next(timeout=1))["data"]["n"] for _ in range(4)]
+
+    assert run(go()) == [0, 1, 2, 3]
+    assert hub.epoch == FIXED_EPOCH

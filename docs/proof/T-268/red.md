@@ -134,3 +134,5 @@ test_botchat_hermes.py::test_the_link_asks_the_gateway_to_refuse_it_during_a_res
 test_botchat_hermes.py::test_the_watch_ends_when_the_bot_chat_is_no_longer_the_one_it_follows[after a change]
 test_botchat_hermes.py::test_the_watch_ends_when_the_bot_chat_is_no_longer_the_one_it_follows[on a quiet poll]
 ```
+
+A self-review after that run found that a queue sized to the replay buffer alone would drop a client handed a full replay (`after=0`, as every client reconnects after a new epoch) at the next event, and loop. With the queue at that size, `test_a_client_handed_a_full_replay_is_not_dropped_by_the_next_event` fails (1 failed); at twice it, it passes.
