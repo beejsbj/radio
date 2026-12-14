@@ -1,0 +1,2 @@
+building the graph opens nothing, and the first use opens radio db off the building thread: 50 runs, 0 failures
+a start-up sweep that has already opened radio db did so off the building thread: 50 runs, 0 failures
