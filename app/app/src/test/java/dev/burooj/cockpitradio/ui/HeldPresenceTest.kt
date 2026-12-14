@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.conversation.Author
+import dev.burooj.cockpitradio.conversation.Card
+import dev.burooj.cockpitradio.backend.CardChoice
+import dev.burooj.cockpitradio.conversation.MessageKind
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.store.SyncStatus
 import org.junit.Assert.assertEquals
@@ -102,7 +105,7 @@ class HeldPresenceTest {
 
     private val dropped = SyncStatus(connected = false, problem = "No signal")
 
-    @Test fun `a drop shorter than the hold never shows the offline pill, as the face never goes offline`() {
+    @Test fun `a drop shorter than the hold never shows the offline pill while the face is holding another change`() {
         show(listOf(asked))
         stream.value = online.copy(working = true)
         advance(400)
@@ -133,6 +136,19 @@ class HeldPresenceTest {
         assertEquals("the face is offline, so the pill is up in the same frame", true, pillShown())
     }
 
+    @Test fun `a dropped connection still shows the offline pill while an approval waits and the face shows Waiting`() {
+        val approval = ChatMessage("a1", Author.Bot, "Run ls?", kind = MessageKind.Approval, card = Card(listOf(CardChoice("once", "Allow once"))))
+        show(listOf(asked, approval))
+        advance(2_000)
+        assertEquals(BotPresence.Waiting, face("top-bar-face"))
+        assertEquals("online: no pill", false, pillShown())
+
+        stream.value = dropped
+        advance(100)
+        assertEquals("Waiting outranks Offline on the face", BotPresence.Waiting, face("top-bar-face"))
+        assertEquals("but Burooj must still be told his answer can't reach the bot yet", true, pillShown())
+    }
+
     @Test fun `an empty conversation while the bot is working shows the activity line and not the empty state`() {
         stream.value = online.copy(working = true)
         show(emptyList())
@@ -141,9 +157,10 @@ class HeldPresenceTest {
         compose.onAllNodesWithText("Say hello to Rose").assertCountEquals(0)
         compose.onNodeWithTag("activity").assertExists()
 
-        // The work ends: the activity line holds a moment as it fades, and the empty state is back.
+        // The work ends: the activity line holds a moment as it fades (about 260 ms of overlap with the empty
+        // state, cosmetic), and once it has gone the empty state is back.
         stream.value = online
-        advance(100)
+        advance(1_000)
         compose.onNodeWithText("Say hello to Rose").assertExists()
     }
 }

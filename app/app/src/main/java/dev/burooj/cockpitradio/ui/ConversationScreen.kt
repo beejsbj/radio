@@ -293,7 +293,7 @@ fun ConversationContent(
             if (synced) EmptyConversation(bot, Modifier.align(Alignment.Center), presence = presence)
             else CatchingUp(bot, Modifier.align(Alignment.Center), presence = presence)
         }
-        OfflinePill(presence, Modifier.align(Alignment.TopCenter))
+        OfflinePill(presence, stream, Modifier.align(Alignment.TopCenter))
         }
     }
 }
