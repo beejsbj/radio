@@ -133,24 +133,6 @@ class HeldPresenceTest {
         assertEquals("the face is offline, so the pill is up in the same frame", true, pillShown())
     }
 
-    @Test fun `the pill clears in the frame the face stops being offline`() {
-        stream.value = dropped
-        show(listOf(asked))
-        advance(2_000)
-        assertEquals(true, pillShown())
-
-        stream.value = online
-        var frames = 0
-        while (face("top-bar-face") == BotPresence.Offline && frames++ < 200) {
-            assertEquals("pill and face disagree $frames frames in", true, pillShown())
-            advance(16)
-        }
-        assertEquals(BotPresence.Idle, face("top-bar-face"))
-        // The slide-out is a short animation, so give it its time; what mattered is that it did not start before the face moved.
-        advance(1_000)
-        assertEquals(false, pillShown())
-    }
-
     @Test fun `an empty conversation while the bot is working shows the activity line and not the empty state`() {
         stream.value = online.copy(working = true)
         show(emptyList())

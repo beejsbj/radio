@@ -58,7 +58,7 @@ class BotListBotChatTest {
         assertNull(opened)
 
         // The row is still one stop that says who it is, and its tap still opens the conversation.
-        val otto = compose.onAllNodes(hasClickAction() and hasContentDescription("Otto", substring = true))
+        val otto = compose.onAllNodes(hasClickAction() and hasContentDescription("Otto, ready, 2 unread"))
         otto.assertCountEquals(1)
         assertEquals("Otto, ready, 2 unread", otto[0].fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
         otto[0].performClick()

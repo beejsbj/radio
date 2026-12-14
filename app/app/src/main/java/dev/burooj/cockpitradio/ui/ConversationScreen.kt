@@ -288,11 +288,12 @@ fun ConversationContent(
         // The empty and offline states (T-269 wave 2): designed, never a blank screen.
         // Only once the stored copy is read and a catch-up has answered: an empty list before that is not yet an
         // empty conversation (a bot this phone has never synced may have a long history on bjslab).
-        if (loaded && messages.isEmpty() && !hasOlder) {
+        // While the bot is working the activity line says so alone (T-286).
+        if (loaded && messages.isEmpty() && !hasOlder && !stream.working) {
             if (synced) EmptyConversation(bot, Modifier.align(Alignment.Center), presence = presence)
             else CatchingUp(bot, Modifier.align(Alignment.Center), presence = presence)
         }
-        OfflinePill(stream, Modifier.align(Alignment.TopCenter))
+        OfflinePill(presence, Modifier.align(Alignment.TopCenter))
         }
     }
 }
