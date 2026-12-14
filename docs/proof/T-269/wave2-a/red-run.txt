@@ -96,3 +96,10 @@ StreamingMarkdownTest > a marker with nothing after it yet is left out
     org.junit.ComparisonFailure: expected:<Hello []> but was:<Hello [**]>
     org.junit.ComparisonFailure: expected:<Hello []> but was:<Hello [**]>
 
+
+Second red run: only the hold mutant (the 'delay(ACTIVITY_HOLD_MS)' line removed), FeedScreenTest's hold test alone.
+
+the activity row stays a moment after the work ends, then goes
+    java.lang.AssertionError: Failed: assertExists.
+    Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Otto is running ls…' (ignoreCase: false))
+    
