@@ -93,7 +93,7 @@ class ConversationScreenshotTest {
         compose.onNodeWithText(" · rm -r ~/.cache/gradle").assertExists()
         compose.onNodeWithText("Otto wants to run a command").assertExists()
         compose.onNodeWithText("Allowing lets Otto run this on its server.").assertExists()
-        compose.onNodeWithText("Waiting for your approval").assertExists()
+        compose.onNodeWithText("Waiting for your answer").assertExists()
         compose.onAllNodesWithText("is reading deploy.log", substring = true).assertCountEquals(0)
     }
 

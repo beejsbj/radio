@@ -100,7 +100,7 @@ private fun Receipt(text: String, about: String?, positive: Boolean, onOpen: () 
                 " · $about",
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
                 fontFamily = if (monospaceAbout) FontFamily.Monospace else null,
-                color = scheme.outline,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

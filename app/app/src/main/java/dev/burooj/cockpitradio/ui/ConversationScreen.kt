@@ -120,6 +120,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -349,18 +350,21 @@ private fun Messages(
     // (gap slice 4; OpenBot's idea, from the clean-room description). The room is a spacer at the list's end.
     var pinned by remember { mutableStateOf<String?>(null) }
     val lastKey by rememberUpdatedState(if (activity != null) ACTIVITY else rows.lastOrNull()?.key)
-    val room by remember {
-        derivedStateOf {
-            val key = pinned ?: return@derivedStateOf 0
+    // The room is copied into its own state only when it changes: the list's item builder reads it, and a value
+    // derived straight from the list's layout would rebuild the items, and so measure again, on every frame.
+    var room by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val key = pinned ?: return@snapshotFlow 0
             val info = listState.layoutInfo
             val shown = info.visibleItemsInfo
-            val mine = shown.firstOrNull { it.key == key } ?: return@derivedStateOf 0
+            val mine = shown.firstOrNull { it.key == key } ?: return@snapshotFlow 0
             // Only once the end is in view: until then what is below may be taller than the screen.
-            if (shown.none { it.key == lastKey }) return@derivedStateOf 0
+            if (shown.none { it.key == lastKey }) return@snapshotFlow 0
             val end = shown.filter { it.key != PIN_ROOM }.maxOf { it.offset + it.size }
             val height = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
             (height - (end - mine.offset)).coerceAtLeast(0)
-        }
+        }.collect { room = it }
     }
     val items = rows.size + (if (activity != null) 1 else 0) + (if (room > 0) 1 else 0)
     // Follow the end as messages arrive and as a streaming reply grows, but only while Burooj is at
@@ -672,32 +676,27 @@ private fun BotReply(message: ChatMessage) {
 }
 
 /**
- * One of Burooj's turns in a call, as its transcript (T-211's voice turns). Expressive Pulse's voice
- * bubble; no audio is kept, so its round badge marks speech rather than offering playback.
+ * One of Burooj's turns in a call, as its transcript (T-211's voice turns). Since T-269 wave 2 it wears the
+ * same quiet bubble as his typed message, marked "Said in a call" with a small mic; no audio is kept.
  * shortcut: no play control, because no audio is kept; add one if a call ever keeps its audio.
  */
 @Composable
 private fun VoiceTurnBubble(message: ChatMessage) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.widthIn(max = 320.dp).padding(start = 48.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = if (MY_BUBBLE_ON_ACCENT) scheme.primary else scheme.surfaceContainerHigh,
+            contentColor = if (MY_BUBBLE_ON_ACCENT) scheme.onPrimary else scheme.onSurface,
+            modifier = Modifier.maxWidthFraction(0.85f),
         ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp))
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                    Text("Said in a call", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold, color = scheme.onSurfaceVariant)
                 }
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text("Said in a call", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary)
-                    Text("“${message.text}”", style = MaterialTheme.typography.bodyLarge)
-                }
+                Text("“${message.text}”", style = MaterialTheme.typography.bodyLarge)
             }
         }
     }
