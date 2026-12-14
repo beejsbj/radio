@@ -259,7 +259,11 @@ fun UnsentNote(message: ChatMessage) {
     val actions = LocalMessageActions.current
     val error = MaterialTheme.colorScheme.error
     Column(Modifier.padding(top = 4.dp), horizontalAlignment = Alignment.End) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+            modifier = Modifier.fillMaxWidth().padding(start = 48.dp, end = 6.dp),
+        ) {
             Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = error, modifier = Modifier.size(14.dp))
             Text(
                 message.problem?.let { "Not sent: $it" } ?: "Not sent",
@@ -268,7 +272,8 @@ fun UnsentNote(message: ChatMessage) {
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End,
-                modifier = Modifier.padding(start = 4.dp),
+                // Only as wide as its words, so the mark stays beside them.
+                modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false),
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

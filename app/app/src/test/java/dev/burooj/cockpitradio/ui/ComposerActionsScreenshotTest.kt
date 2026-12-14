@@ -80,7 +80,9 @@ class ComposerActionsScreenshotTest {
 
     /** Every window on screen, bottom first (the screen, then a sheet over it), drawn into one picture. */
     private fun save(state: String, dark: Boolean) {
-        val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes().indices.map {
+        val count = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
+        println("screenshot $state: $count window(s)")
+        val roots = (0 until count).map {
             compose.onAllNodes(isRoot())[it].captureToImage().asAndroidBitmap()
         }
         val base = roots.first().copy(Bitmap.Config.ARGB_8888, true)

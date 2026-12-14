@@ -291,7 +291,8 @@ private const val WAVE_SAMPLES = 120
  */
 @Composable
 private fun DictationWave(active: Boolean, words: Int, modifier: Modifier = Modifier) {
-    val samples = remember { mutableStateListOf<Float>() }
+    // A quiet row of dots from the start, so the track spans the field before the first sound.
+    val samples = remember { mutableStateListOf<Float>().apply { repeat(WAVE_SAMPLES) { add(0f) } } }
     var lastWords by remember { mutableStateOf(words) }
     var lift by remember { mutableStateOf(0f) }
     LaunchedEffect(words) {
