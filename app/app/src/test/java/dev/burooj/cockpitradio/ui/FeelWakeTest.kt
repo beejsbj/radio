@@ -100,6 +100,8 @@ class FeelWakeTest {
             "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". Approvals still need the phone.",
             substring = true,
         ).performScrollTo().assertExists()
+        compose.onNodeWithText("Without a headset, under the default setting, it does not touch the microphone.", substring = true)
+            .performScrollTo().assertExists()
     }
 
     @Test

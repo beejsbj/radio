@@ -281,6 +281,8 @@ class CallService : Service() {
         setStarting(false)
         startingName = null
         startRuntime(runtime)
+        // A phone call that came while the voice was being looked up was reported before this call existed.
+        if (held) runtime.holdBegan()
     }
 
     /**

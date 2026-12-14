@@ -592,6 +592,8 @@ class CallEngine(private val callId: String) {
                 break
             }
             held.removeFirst()
+            // A farewell is never a turn for a bot, even if the gate is gone by now (hands-free turned off).
+            if (head.farewell) return actions + farewell(at, head.text)
             actions += dispatch(at, current, head)
         }
         return actions
@@ -788,8 +790,9 @@ class CallEngine(private val callId: String) {
         if (event.held) {
             if (since == null) heldSince = event.at
         } else if (since != null) {
-            // The quiet starts again where the hold found it: push the last activity forward by the time held.
-            lastActiveAt += (event.at - since).coerceAtLeast(0)
+            // The quiet starts again where the hold found it: the live quiet before the hold, or none if something
+            // (a reply finishing) happened during it. Counting it from lastActiveAt + the hold would count twice.
+            lastActiveAt = event.at - (since - lastActiveAt).coerceAtLeast(0)
             heldSince = null
         }
         return emptyList()

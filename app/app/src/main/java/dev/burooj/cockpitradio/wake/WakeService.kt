@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -70,8 +72,15 @@ class WakeService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Android says when the channel or the app is blocked: look again at once, not at the next event (PR #8, round 4).
+    private val blockWatcher = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refresh()
+    }
+    private var watchingBlocks = false
+
     override fun onCreate() {
         super.onCreate()
+        running = this
         // The only place a capture is opened from: the listener's, when the policy says so.
         listener = WakeListener(::openCapture, ::startCall)
         headsets = HeadsetWatcher(this, ::refresh)
@@ -83,6 +92,15 @@ class WakeService : Service() {
         if (!observing) {
             observing = true
             headsets.start()
+            ContextCompat.registerReceiver(
+                this, blockWatcher,
+                IntentFilter().apply {
+                    addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+                    addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            watchingBlocks = true
             FeelStore.get(this).settings.onEach { refresh() }.launchIn(scope)
             Calls.active.onEach { active -> callActive = active; refresh() }.launchIn(scope)
             // The bundle is a few MB of model: load it off the main thread, then listen if the policy says so.
@@ -103,6 +121,8 @@ class WakeService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        if (running === this) running = null
+        if (watchingBlocks) unregisterReceiver(blockWatcher)
         if (observing) headsets.stop()
         handler.removeCallbacks(retry)
         handler.removeCallbacks(settle)
@@ -117,10 +137,11 @@ class WakeService : Service() {
         val setting = FeelStore.get(this).current.wakeListening
         val micAllowed = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         // Wake listening never holds the microphone without its notification; the Feel page says why (PR #8, round 3).
-        if (setting == WakeListening.Off || !micAllowed || QuickStart.blockedReason(this) != null) {
+        if (setting == WakeListening.Off || !micAllowed) {
             stop()
             return
         }
+        val notificationShown = QuickStart.blockedReason(this) == null
         val wasListening = listener.listening
         listener.update(
             ListeningInputs(
@@ -129,8 +150,14 @@ class WakeService : Service() {
                 // Without the bundle there is nothing to hear with, so the microphone stays shut.
                 micAllowed = micAllowed && spotterLoaded && spotter.current != null && !paused,
                 callRunning = callActive,
+                // The policy decides, so a blocked notification closes the capture there; the service then stops too.
+                notificationShown = notificationShown,
             ),
         )
+        if (!notificationShown) {
+            stop()
+            return
+        }
         val listening = listener.listening
         if (listening && !wasListening) listeningSince = android.os.SystemClock.elapsedRealtime()
         if (!listening && wasListening) {
@@ -207,6 +234,11 @@ class WakeService : Service() {
 
     private fun notification(status: String): Notification = QuickStart.notification(this, status)
 
+    /** The notification was swiped away: post what it showed again. */
+    fun repost() {
+        getSystemService(NotificationManager::class.java).notify(QuickStart.NOTIFICATION_ID, notification(statusShown.ifEmpty { "Ready" }))
+    }
+
     /** False when Android refuses a microphone service from here; the service then stops and a plain notification stays. */
     private fun goForeground(status: String): Boolean = try {
         startForeground(QuickStart.NOTIFICATION_ID, notification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -227,6 +259,10 @@ class WakeService : Service() {
 
     companion object {
         private const val TAG = "RadioWake"
+
+        /** The service that is running, for the delete intent of its notification to reach. Main thread only. */
+        @Volatile
+        internal var running: WakeService? = null
         // shortcut: fixed back-off steps; upgrade when a phone log shows they are wrong.
         private val RETRY_MS = longArrayOf(2_000, 10_000, 30_000, 120_000)
 

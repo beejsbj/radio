@@ -27,8 +27,10 @@ import dev.burooj.cockpitradio.calling.Source
  *
  * It is the same notification as [WakeService]'s: while that service runs it carries the service's
  * status ("Listening for wake phrases"), and otherwise it is posted plain. One id, so one notification.
- * Android lets Burooj hide it (long-press, or the "Quick start" channel in settings) without breaking
- * anything else.
+ * Wake listening never runs without it ([blockedReason]): blocking it, from the long-press or the "Quick start"
+ * channel in settings, stops wake listening at once ([WakeService] hears Android's block broadcast), and the Feel
+ * page says why. Swiping it away (Android 14 and later allows it) does not stop anything: its delete intent
+ * ([QuickStartReceiver.ACTION_DISMISSED]) puts it back.
  */
 object QuickStart {
     private const val CHANNEL = "quick_start"
@@ -52,6 +54,11 @@ object QuickStart {
             CallService.startIntent(context, CallService.DEFAULT_BOT, "Otto", voice = null, source = Source.Notification),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // From Android 14 an ongoing notification can be swiped away; listening must not go on unseen, so it comes back.
+        val dismissed = PendingIntent.getBroadcast(
+            context, 4, Intent(context, QuickStartReceiver::class.java).setAction(QuickStartReceiver.ACTION_DISMISSED),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         val open = PendingIntent.getActivity(
             context, 3, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -65,6 +72,7 @@ object QuickStart {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(open)
+            .setDeleteIntent(dismissed)
             .addAction(NotificationCompat.Action.Builder(0, "Start call", start).setAuthenticationRequired(true).build())
             .build()
     }
@@ -102,8 +110,11 @@ class QuickStartReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        // Only the two broadcasts it asked for (the manifest filter is not a guarantee against an explicit intent).
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        QuickStart.post(context)
+        // Only what it asked for (the manifest filter is not a guarantee against an explicit intent), and its own delete intent.
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> QuickStart.post(context)
+            // Swiped away: the wake service puts back what it was showing; with none running, the plain one.
+            ACTION_DISMISSED -> WakeService.running?.repost() ?: QuickStart.post(context)
+        }
     }
 }
