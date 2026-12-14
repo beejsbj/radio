@@ -43,7 +43,23 @@ app/build.sh testDebugUnitTest assembleDebug
   - **Guard.** `.gitignore` ignores `*.keystore`, `*.jks`, `*.pkcs12`, `*.p12`, `*.pfx`, `*.bks`, `*.jceks`, `*.pk12`, `*.p8`, `*.pem`, `*.key` and `signing/`. Every build runs `checkNoTrackedKeys` (`app/check-tracked-keys.sh`), which fails while git tracks any of those names (any case, any odd characters in the name) or anything under a `signing/` folder, and also fails, with a plain message, when it can't look (git missing, an unreadable index, a `.git` git can't use such as a dangling link, `GIT_DIR` pointing nowhere, no temporary directory in a checkout; an unusable `TMPDIR` is refused on Linux and falls back on macOS). `GIT_DIR` overrides the folder's own `.git`: the guard then checks the repository `GIT_DIR` names. Git decides what is a checkout, so a subfolder, a `git worktree` and a submodule are all read. It skips only where git says there is no repository and no `.git` of any kind exists here or above, such as a Daytona upload. `app/test-check-tracked-keys.sh` tests it; `app/proof/mutate-check-tracked-keys.sh` breaks it twenty-three ways and checks the test notices each.
   - **Check a build.** `apksigner verify --print-certs app-debug.apk` should show certificate SHA-256 digest `8063da543d9e65ccf8ec4267e0710439f67af51d4990720f0ae36bef236a98ca` on every host. If the key is ever rotated, only the file (and this digest) changes.
 - **Gradle download.** `gradle-wrapper.properties` points at Gradle's GitHub release (`github.com/gradle/gradle-distributions`), the same zip the pinned checksum covers, because `services.gradle.org` is blocked on Daytona. The daytona-run runner's own URL rewrite only looks at a wrapper at the upload root, and this one is in `app/`.
-- The app talks to `http://<bjslab tailnet address>:8643/cockpit/v0`. Build against another backend with `-Pcockpit.backendUrl=…`.
+- The app talks to the backend URL in this machine's `cockpit.backendUrl` (below). Build against another backend with `-Pcockpit.backendUrl=…` or `COCKPIT_BACKEND_URL`.
+
+## Machine-local settings (T-274)
+
+Values that must stay out of the repository live in one private file per host: `~/.cockpit-radio/local.properties` (override the path with `COCKPIT_RADIO_CONFIG`), mode 600, never committed. These values are bjslab's tailnet address, the phone's ADB name and Bitwarden secret ids. The app's Gradle build reads it; scripts read it through `tools/local-config.sh KEY`, which fails loudly, naming the key and the file, when either is missing (tested by `tools/test-local-config.sh`).
+
+| Key | Used by | Hosts |
+| --- | --- | --- |
+| `cockpit.backendUrl` | the app build (`BACKEND_URL`, the generated `network_security_config.xml`, `assets/cockpit-backend-url.txt`); `plugin/install.sh` listens on its host; `publish-app.sh` checks APKs against it; `plugin/proof/*.sh` | bjslab, Mac |
+| `radio.adbSerial` | `app/install-on-phone.sh`, `app/proof/*.sh` (`ANDROID_SERIAL` overrides) | bjslab, Mac |
+| `bws.ntfyTokenSecretId` | `plugin/install.sh` (`COCKPIT_NTFY_TOKEN_SECRET_ID` overrides), `plugin/proof/ntfy-publish-check.sh` | bjslab |
+| `bws.deviceKeySecretId` | `plugin/proof/history-check.sh`, `history-count.sh` | bjslab |
+| `bws.organizationId`, `bws.infrastructureProjectId` | `plugin/store-key-in-bws.py`, `plugin/provision-ntfy.sh` | bjslab |
+
+- **Filling it.** On bjslab and the Mac the file already holds all six (written 2026-12-14). For a new host, copy it: `mkdir -p ~/.cockpit-radio && ssh bjslab 'cat ~/.cockpit-radio/local.properties' > ~/.cockpit-radio/local.properties && chmod 600 ~/.cockpit-radio/local.properties`. The values: the backend is `http://<bjslab tailnet address>:8643/cockpit/v0` (`tailscale ip -4` on bjslab); the ADB name is what `adb devices` lists for the phone; the Bitwarden ids come from `bjs-bws secret list <project>` on bjslab. Ids are pointers, not secrets, but they stay out of the repo.
+- **Without it.** A build still works (CI, tests, Daytona) but talks to the placeholder `http://cockpit-backend.invalid:8643/cockpit/v0` and warns. `plugin/publish-app.sh` refuses that APK, and refuses any APK whose `assets/cockpit-backend-url.txt` isn't this machine's `cockpit.backendUrl`, so a Radio that can't reach its backend is never offered as an update. A Daytona or cloud build meant for the phone passes `-Pcockpit.backendUrl=…` or `COCKPIT_BACKEND_URL`.
+- **Cleartext.** `res/xml/network_security_config.xml` is generated from the URL (`backendFiles` in `app/app/build.gradle.kts`): plain HTTP is allowed to the backend's host alone, and only when the URL is `http`.
 
 On bjslab:
 
@@ -62,7 +78,7 @@ $lock plugin/install.sh
 $lock plugin/restart-gateway.sh T-207 "load cockpit plugin"
 ```
 
-- `install.sh` copies `plugin/cockpit/` to `~/.hermes/plugins/cockpit/` and writes the commit it came from to `INSTALLED_FROM` there. It enables the plugin, writes `platforms.cockpit` to `~/.hermes/config.yaml` (listen on `<bjslab tailnet address>:8643`), and runs `sync-routes.sh`. It refuses to run when Hermes Agent's core checkout has changes, and checks the core again afterwards. It never touches the core.
+- `install.sh` copies `plugin/cockpit/` to `~/.hermes/plugins/cockpit/` and writes the commit it came from to `INSTALLED_FROM` there. It enables the plugin, writes `platforms.cockpit` to `~/.hermes/config.yaml` (listen on the host of `cockpit.backendUrl`, port 8643), and runs `sync-routes.sh`. It refuses to run when Hermes Agent's core checkout has changes, and checks the core again afterwards. It never touches the core.
 - `restart-gateway.sh` restarts the gateway only when no run is active, and appends a line to `/home/admin/.cache/cockpit-radio/gateway-restarts.log`.
 - `uninstall.sh` undoes the install: it disables the plugin and its platform, removes the `cockpit-*` routes from `gateway.profile_routes` (keeping every other route), removes only the two display keys `install.sh` wrote (`display.platforms.cockpit.tool_progress` and `.live_status`, and `tool_progress` alone in each bot profile) so a `display.platforms.cockpit` setting made by hand survives, and removes the plugin's files. It copies `config.yaml` to `config.yaml.bak-<time>-cockpit-uninstall` first. Device keys are kept. Its test runs it against a throwaway copy of a config with a stub `hermes`, because the real `hermes config set gateway.*` also nudges the running gateway.
 

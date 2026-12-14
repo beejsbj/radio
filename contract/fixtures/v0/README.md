@@ -14,3 +14,5 @@ RAW_OUT=captured-otto-count-to-twenty.sse plugin/proof/ask-bot.sh KEY_FILE otto 
 ```
 
 Otto's reply arrived as six growing partials, then `message.completed`.
+
+The `bot-chat-*`, `no-bot-chat.json` and `stream-bot-chat.sse` fixtures (T-268) are scripted from stub Bot Chat sessions (`plugin/cockpit/tests/test_botchat.py`), whose rows are made up, never read from a real session.

@@ -1,7 +1,9 @@
 package dev.burooj.cockpitradio.ui
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -127,6 +130,10 @@ val LocalVoicePlayback = compositionLocalOf { VoiceMessages.None }
 fun rememberVoiceMessages(
     model: RadioViewModel,
     bot: Bot,
+    /** Makes the runtime that records for this screen, given what to do with a send and a draft and the voice engine. Tests replace it. */
+    newRuntime: (Context, (CallBot, String) -> Unit, (CallBot, String) -> Unit, VoiceEngine) -> VoiceMessageRuntime = { context, onSend, onDraft, engine ->
+        VoiceMessageRuntime.create(context, VoiceMessageRuntime.newScope(), onSend, onDraft, engine)
+    },
     /** Makes the player that speaks this screen's replies, given the engine and the bot-voice lookup. Tests replace it. */
     newPlayer: (Context, VoiceEngine, suspend (String) -> String) -> ReplyPlayer = { context, engine, voiceFor ->
         ReplyPlayer.create(context, VoiceMessageRuntime.newScope(), voiceFor = voiceFor, engine = engine)
@@ -140,12 +147,7 @@ fun rememberVoiceMessages(
 
     val engine = remember { FeelStore.get(context).current.voiceEngine }
     val runtime = remember {
-        VoiceMessageRuntime.create(
-            context, VoiceMessageRuntime.newScope(),
-            onSend = { to, text -> model.sendVoiceMessage(to.id, text) },
-            onDraft = { to, text -> model.keepAsDraft(to.id, text) },
-            engine = engine,
-        )
+        newRuntime(context, { to, text -> model.sendVoiceMessage(to.id, text) }, { to, text -> model.keepAsDraft(to.id, text) }, engine)
     }
     DisposableEffect(runtime) { onDispose { runtime.close() } }
 
@@ -159,7 +161,27 @@ fun rememberVoiceMessages(
     // dialog), not only when it is stopped.
     LifecycleResumeEffect(bot.id, bot.name, micGranted) {
         runtime.opened(CallBot(bot.id, bot.name), spokenTrigger = spoken && micGranted)
-        onPauseOrDispose { runtime.closed() }
+        onPauseOrDispose { runtime.paused() }
+    }
+    // Pausing only turns the microphone off, so coming back from the notification shade is instant; stopping the screen
+    // (leaving the app) frees the recogniser and its models.
+    val screenOwner = LocalLifecycleOwner.current
+    DisposableEffect(screenOwner, runtime) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) runtime.closed() }
+        screenOwner.lifecycle.addObserver(observer)
+        onDispose { screenOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // The models stay loaded while the screen is merely paused, so the phone being short of memory is when a paused screen
+    // gives them up (a screen in front keeps them: the runtime decides).
+    DisposableEffect(runtime) {
+        val callbacks = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) { if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) runtime.trimmed() }
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            @Deprecated("Replaced by onTrimMemory") override fun onLowMemory() = runtime.trimmed()
+        }
+        context.registerComponentCallbacks(callbacks)
+        onDispose { context.unregisterComponentCallbacks(callbacks) }
     }
 
     val graph = remember { RadioGraph.get(context) }

@@ -200,12 +200,19 @@ def test_publish_command_line_writes_what_the_routes_serve(tmp_path, capsys):
 SIGNER = "8063da543d9e65ccf8ec4267e0710439f67af51d4990720f0ae36bef236a98ca"
 
 
+BACKEND = "http://192.0.2.10:8643/cockpit/v0"  # TEST-NET-1: an address that is nobody's
+
+
 def _publish_script(tmp_path, version_name_for, *, package="dev.burooj.cockpitradio", digest=SIGNER, with_apksigner=True,
-                    signer_exit=0):
-    """Run plugin/publish-app.sh with stub aapt2 and apksigner that describe an imaginary APK."""
+                    signer_exit=0, backend: str | None = BACKEND, configured: str | None = BACKEND):
+    """Run plugin/publish-app.sh with stub aapt2 and apksigner that describe an imaginary APK.
+
+    The APK is a zip holding the backend URL the build baked in (assets/cockpit-backend-url.txt, absent when
+    backend is None); configured is this machine's cockpit.backendUrl (no settings file when None)."""
     import os
     import stat
     import subprocess
+    import zipfile
 
     plugin_dir = Path(__file__).resolve().parents[2]
     repo = plugin_dir.parent
@@ -220,8 +227,16 @@ def _publish_script(tmp_path, version_name_for, *, package="dev.burooj.cockpitra
                       f"echo 'Signer #1 certificate SHA-256 digest: {digest}'\nexit {signer_exit}\n")
     signer.chmod(signer.stat().st_mode | stat.S_IXUSR)
     apk = tmp_path / "app-debug.apk"
-    apk.write_bytes(APK_BYTES)
-    env = {**os.environ, "AAPT2": str(stub), "COCKPIT_APP_DIR": str(tmp_path / "published"), "PATH": os.environ["PATH"]}
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("classes.dex", APK_BYTES)
+        if backend is not None:
+            z.writestr("assets/cockpit-backend-url.txt", backend + "\n")
+    settings = tmp_path / "local.properties"
+    if configured is not None:
+        settings.write_text(f"cockpit.backendUrl={configured}\n")
+    env = {**os.environ, "AAPT2": str(stub), "COCKPIT_APP_DIR": str(tmp_path / "published"), "PATH": os.environ["PATH"],
+           "COCKPIT_RADIO_CONFIG": str(settings)}
+    env.pop("COCKPIT_BACKEND_URL", None)
     env["APKSIGNER"] = str(signer) if with_apksigner else str(tmp_path / "no-such-apksigner")
     env.pop("ANDROID_HOME", None)
     env.pop("ANDROID_SDK_ROOT", None)
@@ -236,7 +251,7 @@ def test_publish_script_reads_the_version_from_the_apk_and_the_sha_from_head(tmp
     latest = appbuild.read_latest(tmp_path / "published")
     assert (latest["version_code"], latest["version_name"], latest["sha"]) == (301, f"0.1.301+{head[:7]}", head)
     assert latest["summary"] == "a summary of the build"
-    assert latest["sha256"] == hashlib.sha256(APK_BYTES).hexdigest()
+    assert latest["sha256"] == hashlib.sha256((tmp_path / "app-debug.apk").read_bytes()).hexdigest()
 
 
 def test_publish_script_refuses_an_apk_built_from_another_commit(tmp_path):
@@ -273,4 +288,37 @@ def test_publish_script_refuses_when_apksigner_says_the_signature_does_not_verif
     result, _head = _publish_script(tmp_path, lambda sha: f"0.1.301+{sha[:7]}", signer_exit=1)
     assert result.returncode != 0
     assert "verify" in result.stderr
+    assert appbuild.read_latest(tmp_path / "published") is None
+
+
+# T-274: the backend's address is a machine-local setting, so a build on a host without it gets a placeholder that
+# reaches nothing. Publishing must refuse such an APK loudly: on the phone it would be a Radio that can't connect.
+
+def test_publish_script_refuses_an_apk_built_with_the_placeholder_backend(tmp_path):
+    result, _head = _publish_script(tmp_path, lambda sha: f"0.1.301+{sha[:7]}",
+                                    backend="http://cockpit-backend.invalid:8643/cockpit/v0")
+    assert result.returncode != 0
+    assert "placeholder" in result.stderr and "cockpit.backendUrl" in result.stderr
+    assert appbuild.read_latest(tmp_path / "published") is None
+
+
+def test_publish_script_refuses_an_apk_that_does_not_say_its_backend(tmp_path):
+    result, _head = _publish_script(tmp_path, lambda sha: f"0.1.301+{sha[:7]}", backend=None)
+    assert result.returncode != 0
+    assert "backend" in result.stderr
+    assert appbuild.read_latest(tmp_path / "published") is None
+
+
+def test_publish_script_refuses_an_apk_built_for_another_backend_than_this_machine_names(tmp_path):
+    result, _head = _publish_script(tmp_path, lambda sha: f"0.1.301+{sha[:7]}",
+                                    backend="http://198.51.100.7:8643/cockpit/v0")
+    assert result.returncode != 0
+    assert "198.51.100.7" in result.stderr and "192.0.2.10" in result.stderr
+    assert appbuild.read_latest(tmp_path / "published") is None
+
+
+def test_publish_script_refuses_when_this_machine_has_no_backend_setting(tmp_path):
+    result, _head = _publish_script(tmp_path, lambda sha: f"0.1.301+{sha[:7]}", configured=None)
+    assert result.returncode != 0
+    assert "cockpit.backendUrl" in result.stderr
     assert appbuild.read_latest(tmp_path / "published") is None

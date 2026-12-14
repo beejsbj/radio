@@ -1,0 +1,10 @@
+ok: reads a key, trimming spaces around =
+ok: reads a key with no spaces
+ok: a missing key fails, naming key and file
+ok: the failure says which file
+ok: an empty value fails
+ok: a key is matched whole, not as a prefix
+ok: no key is a usage error
+ok: a missing file fails, naming the file
+ok: the default file is ~/.cockpit-radio/local.properties
+all passed

@@ -19,3 +19,5 @@ Consequences:
 - The log keeps each message's `kind` (`text` or `voice_turn`), so history and the stream say the same thing about a voice turn (T-232). The column arrived by an in-place migration that runs at every plugin start and changes nothing once applied; rows from before it read back as `text`. Bot messages are `text` today by habit, not by rule: T-224 will give the reply to a voice message a kind of its own, which needs a new column value and a T-224 decision.
 
 To reverse: serve history pages from Hermes Agent's sessions, and keep in the plugin only the small table that remembers `client_message_id` against text. The route and its pages do not change, so the app does not.
+
+Exception: a bot's Bot Chat is read from its Hermes Agent session, not kept in this log (`docs/adr/0006`, T-268).
