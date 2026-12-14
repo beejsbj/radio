@@ -46,4 +46,14 @@ What only Telecom gives, and so is still missing after this PR:
 
 Those are the follow-up ticket's acceptance criteria. That ticket would replace `CallAudio`'s routing with Telecom's endpoints, keep the notification as is, and fall back to this path when `addCall` fails.
 
+## Would a real call fix T-231's slow speech while locked?
+
+T-231 (evidence from T-212) found Radio in the `moderate` cpuset and the `background` cpu cgroup, on cores 0 to 2, while the S23+ is locked, even with a foreground service running. The orchestrator's hypothesis: a call that Android knows about might raise Radio to the `foreground` or `top-app` group. In stock Android (AOSP), probably not. The code, read on `main` and checked on `android-14.0.0_r1`:
+
+- **Radio's own foreground service, whatever its type or notification style**, already counts as a foreground service: `OomAdjuster.computeOomAdjLSP` sets `PROCESS_STATE_FOREGROUND_SERVICE`, adj 200 and `SCHED_GROUP_DEFAULT`, which `android_util_Process.cpp` maps to the `foreground` cpuset. The screen-off rule (`!isDeviceFullyAwake()` drops processes to `SCHED_GROUP_RESTRICTED`) applies only from `PROCESS_STATE_BOUND_FOREGROUND_SERVICE` up, so it doesn't touch a foreground service. The CallStyle notification plays no part in this.
+- **Telecom's transactional API**, which `core-telecom` uses on SDK 34 and up, binds nothing in the app. `VoipCallMonitor` starts a foreground-service delegate for the call (`startForegroundServiceDelegate`, phone-call type), which gives the same state as above: `foreground`.
+- **A self-managed `ConnectionService`** is bound by Telecom with `BIND_FOREGROUND_SERVICE` but without `BIND_SCHEDULE_LIKE_TOP_APP` (`ServiceBinder.java`). Alone, that binding is demoted to `restricted` when the screen is off. Only the in-call UI (the dialer's `InCallService`) is bound with `BIND_SCHEDULE_LIKE_TOP_APP` and gets `top-app`.
+
+So stock Android already gives Radio's call service `foreground`, and Telecom wouldn't raise it to `top-app`. The `background` and `moderate` that T-212 measured come from Samsung's own policy. Whether Samsung treats a `phoneCall` service, communication mode or a Telecom call differently isn't documented anywhere I found. Only a measurement can tell. That's step 7 of `docs/proof/T-273/README.md`'s phone recipes: read `/proc/<pid>/cgroup` and `Cpus_allowed_list` during a locked call, on main and on this PR. If this PR doesn't move the cpuset, that's the test for T-277 (Telecom).
+
 **To reverse:** remove `phoneCall` from the manifest and `goForeground`, return `CallRuntime`'s playback to media, and drop `CallAudio` and `CallButtons` from `CallService`; the notification falls back to a plain one by removing the style.

@@ -29,6 +29,12 @@ Install the PR's APK, then:
 4. Have someone ring the phone during a Radio call. Expect: Radio's reply stops, the notification says "On hold: phone call". Answer, talk, hang up: the Radio call is back, listening (hands-free). Again, turning the ringing call down: the same.
 5. With wired headphones that have a button (or earbuds whose tap sends play-pause), press it once during a call: the call ends.
 6. Locked-screen call (T-211, T-241): lock the phone mid-call; the call keeps going, replies play, and the chip shows on the lock screen's status bar.
+7. Where Samsung puts Radio during a locked call (T-231's question; see the research note's last section). Do this on main's APK first, then on this PR's. Start a call, lock the phone, and while a reply plays run:
+   ```
+   pid=$(adb shell pidof dev.burooj.cockpitradio)
+   for i in 1 2 3 4 5; do adb shell "cat /proc/$pid/cgroup; grep Cpus_allowed_list /proc/$pid/status; dumpsys activity processes dev.burooj.cockpitradio | grep -E 'curProcState|curSchedGroup|setAdj'"; sleep 3; done
+   ```
+   Then save each run under `docs/proof/T-231/`. Before this PR, T-212 saw `cpuset:/moderate`, `cpu:/background` and `0-2`. If this PR shows `foreground` or wider cores, the phone-call service or call mode is what moved it. If nothing changes, Telecom (T-277) is the next thing to measure.
 
 ## Not done, and what to know
 
