@@ -1,0 +1,13 @@
+# PR #35 round 3 red run: the table test and timeline on 6778199's marker rule (merged with origin/main; Feel.kt unchanged)
+> Task :call:test FAILED
+FeelTimelineTest > "radio that felt off" straight after another word reaches the bot whole FAILED
+FeltOffTest > the phrase as Burooj's words is known as such FAILED
+FeltOffTest > each phrase marks, or reaches the bot whole FAILED
+150 tests completed, 3 failed
+
+"I returned the old radio that felt off.": expected (I returned the old radio that felt off., false), was (I returned the old, true)
+"I love radio that felt off": expected (I love radio that felt off, false), was (I love, true)
+"I bought a cheap radio that felt off": expected (I bought a cheap radio that felt off, false), was (I bought a cheap, true)
+"that answer was too long radio that felt off": expected (that answer was too long radio that felt off, false), was (that answer was too long, true)
+"that answer was too long okay radio that felt off": expected (that answer was too long okay radio that felt off, false), was (that answer was too long, true)
+"too long radio that felt off, keep it short": expected (too long radio that felt off, keep it short, false), was (too long keep it short, true)

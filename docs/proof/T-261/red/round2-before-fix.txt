@@ -1,0 +1,17 @@
+# PR #35 round 2 red run: the new tests on 1dd4cc1's code
+> Task :call:test FAILED
+FeelTimelineTest > words about a car radio reach the bot whole and mark nothing FAILED
+FeelTimelineTest > a spotter hit heard in a newer stretch waits for that stretch's transcript, not the last one in FAILED
+FeltOffTest > Cockpit Radio is the app's own name, and calling it marks FAILED
+FeltOffTest > an unpunctuated marker after other words counts only where its clause ends FAILED
+FeltOffTest > words said to the bot about a radio are never eaten FAILED
+FeltOffTest > "off-putting" is not "off" FAILED
+114 tests completed, 6 failed
+
+Failure reasons:
+- words about a car radio reach the bot whole and mark nothing -> expected:<[]> but was:<[FeltOffMark(at=4550, botId=otto, settings=CallSettings(handsFree=true, endOfTurn=Pause, pauseMs=1200, turnModelMaxPauseMs=3000
+- a spotter hit heard in a newer stretch waits for that stretch's transcript, not  -> radio as a thing overrules the hit expected:<[]> but was:<[FeltOffMark(at=3200, botId=otto, settings=CallSettings(handsFree=true, endOfTurn=Pause, pau
+- Cockpit Radio is the app's own name, and calling it marks -> expected:<(, true)> but was:<(Cockpit, true)>
+- an unpunctuated marker after other words counts only where its clause ends -> expected:<(too long radio that felt off yesterday, false)> but was:<(too long yesterday, true)>
+- words said to the bot about a radio are never eaten -> car radio that felt off yesterday expected:<(car radio that felt off yesterday, false)> but was:<(car yesterday, true)>
+- "off-putting" is not "off" -> expected:<(Radio, that felt off-putting, false)> but was:<(putting, true)>

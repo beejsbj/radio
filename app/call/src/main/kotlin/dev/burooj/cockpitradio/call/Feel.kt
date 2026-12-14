@@ -15,62 +15,95 @@ object FeltOff {
     const val SAME_MARK_MS = 5_000L
 
     /** The longest pause between two stretches of speech that one marker can be split across:
-     *  "Radio, [pause] that felt off". Provisional (PR #29 round 2). */
+     *  "Radio, [pause] that felt off". The start comes off only while the turn holding it is unsent:
+     *  a pause long enough to end the turn sends it with "Radio," (T-261). Provisional. */
     const val SPLIT_GAP_MS = 2_000L
 
+    /** How long after its stretch of speech ended a keyword-spotter hit can still belong to it. On
+     *  the S23+ the spotter reported phrases about 650 ms after they were said (T-261). Provisional. */
+    const val SPOT_LAG_MS = 2_000L
+
     private val WORDS = listOf("radio", "that", "felt", "off")
-    private const val GAP = """[\s,.;:!?-]"""
+    private const val GAP = """[\s,.;:!?\u2026-]"""
 
-    // Where a sentence starts: the start of a stretch (a pause), or after a full stop, question or
-    // exclamation mark. "On the radio, that felt off" is Burooj talking about the radio.
-    private const val SENTENCE_START = """(^|[.!?\u2026])[\s,;:-]*"""
+    /** Words said to Radio before its name: "Okay, Radio, …", "Hey Radio …" (T-261). */
+    private val LEAD_INS = setOf("okay", "ok", "hey", "um", "uh", "so", "well", "hmm", "yeah")
 
-    // "Radio, that felt off" at a sentence start, with any punctuation the recogniser puts between
-    // the words. "Radio" is part of the phrase: "that felt off" alone is Burooj talking to the bot.
-    private val PHRASE = Regex(
-        SENTENCE_START + """radio\b$GAP*that\s+felt\s+off\b$GAP*""",
-        RegexOption.IGNORE_CASE,
-    )
+    /** "Cockpit Radio", the app's own name, called like "Radio" (PR #35 round 2). Provisional. */
+    private const val OWN_NAME = "cockpit"
 
-    // Anywhere, for telling a phrase mid-sentence from no phrase at all.
-    private val ANYWHERE = Regex("""\bradio\b$GAP*that\s+felt\s+off\b""", RegexOption.IGNORE_CASE)
+    private val CLAUSE_BREAK = Regex("""[.!?\u2026,;:]""")
+    private val WORD = Regex("""[\p{L}']+""")
 
-    // The phrase split by a pause after its first k words (k = 1..3): the stretch before ends with
-    // them, at a sentence start; the stretch after begins with the rest.
+    // The whole phrase, and the phrase's first k words at the end of a stretch (split by a pause).
+    // "off" ends the phrase only as a word of its own: "off-putting" is another word.
+    private const val OFF_END = """\b(?!-\w)"""
+    private val PHRASE = Regex("""\bradio\b$GAP*that\s+felt\s+off$OFF_END$GAP*""", RegexOption.IGNORE_CASE)
     private val HEADS = (1..3).associateWith { k ->
-        Regex(SENTENCE_START + WORDS.take(k).joinToString("$GAP+") + """\b$GAP*$""", RegexOption.IGNORE_CASE)
+        Regex("""\b""" + WORDS.take(k).joinToString("$GAP+") + """\b$GAP*$""", RegexOption.IGNORE_CASE)
     }
     private val TAILS = (1..3).associateWith { k ->
-        Regex("""^$GAP*""" + WORDS.drop(k).joinToString("""\s+""") + """\b$GAP*""", RegexOption.IGNORE_CASE)
+        Regex("""^$GAP*""" + WORDS.drop(k).joinToString("""\s+""") + OFF_END + """$GAP*""", RegexOption.IGNORE_CASE)
     }
     private val SPACES = Regex("""\s+""")
 
     private fun tidy(text: String) = text.replace(SPACES, " ").trim()
 
     /**
-     * [transcript] without the marker phrase, and whether it held one. The phrase is said to Radio,
-     * never to the bot, so it comes off where it starts the stretch or a sentence; the words around
-     * it stay. Said mid-sentence ("on the radio, that felt off") it is Burooj's words.
+     * Where the marker said with "radio" at [radioAt] starts, lead-in words and all, or null when
+     * it isn't the marker. Burooj's words are never eaten to make a mark, so "radio" (or the
+     * lead-ins before it, or "Cockpit" before it) must start a clause: the start of the stretch,
+     * or straight after `. ! ? … , ; :`. Any other word right before it ("the old radio that felt
+     * off", "on the radio", "car radio") and the whole line is his, sent to the bot.
      */
-    fun strip(transcript: String): Pair<String, Boolean> {
-        if (!PHRASE.containsMatchIn(transcript)) return transcript to false
-        return tidy(transcript.replace(PHRASE) { it.groupValues[1] + " " }) to true
+    private fun markerStart(text: String, radioAt: Int): Int? {
+        var words = WORD.findAll(text.substring(0, radioAt)).toList()
+        var start = radioAt
+        // "Cockpit Radio" is the app's own name: it counts as "Radio", and comes off with it.
+        words.lastOrNull()?.takeIf { it.value.lowercase() == OWN_NAME && text.substring(it.range.last + 1, radioAt).isBlank() }?.let {
+            start = it.range.first
+            words = words.dropLast(1)
+        }
+        // The lead-ins said right before the name come off with it.
+        val leadIns = words.takeLastWhile { it.value.lowercase() in LEAD_INS }
+        leadIns.firstOrNull()?.let { start = it.range.first }
+        val before = words.getOrNull(words.size - 1 - leadIns.size) ?: return 0
+        return start.takeIf { CLAUSE_BREAK.containsMatchIn(text.substring(before.range.last + 1, start)) }
     }
 
-    /** Whether [transcript] says the phrase where it is not the marker (mid-sentence). */
+    /**
+     * [transcript] without the marker phrase, and whether it held one. The phrase is said to Radio,
+     * never to the bot, so it comes off with any lead-in words; the words around it stay. Not at a
+     * clause start ("on the radio, that felt off") the whole line is Burooj's words.
+     */
+    fun strip(transcript: String): Pair<String, Boolean> {
+        for (match in PHRASE.findAll(transcript)) {
+            val from = markerStart(transcript, match.range.first) ?: continue
+            val rest = transcript.substring(match.range.last + 1)
+            return tidy(transcript.substring(0, from) + " " + rest) to true
+        }
+        return transcript to false
+    }
+
+    /** Whether [transcript] says the phrase where it is not the marker ("on the radio, …"). */
     fun saidMidSentence(transcript: String): Boolean =
-        ANYWHERE.containsMatchIn(transcript) && !PHRASE.containsMatchIn(transcript)
+        PHRASE.containsMatchIn(transcript) && !strip(transcript).second
 
     /**
-     * The phrase split across a pause: how many of its words [before] ends with (at a sentence
-     * start) when [after] begins with the rest, or 0 when it isn't.
+     * The phrase split across a pause: how many of its words [before] ends with (where the marker
+     * can start) when [after] begins with the rest, or 0 when it isn't.
      */
-    fun splitAt(before: String, after: String): Int =
-        (3 downTo 1).firstOrNull { k -> HEADS.getValue(k).containsMatchIn(before) && TAILS.getValue(k).containsMatchIn(after) } ?: 0
+    fun splitAt(before: String, after: String): Int = (3 downTo 1).firstOrNull { k ->
+        val head = HEADS.getValue(k).find(before)
+        head != null && markerStart(before, head.range.first) != null && TAILS.getValue(k).containsMatchIn(after)
+    } ?: 0
 
-    /** [before] without the phrase's first [k] words at its end. */
-    fun withoutHead(before: String, k: Int): String =
-        tidy(before.replace(HEADS.getValue(k)) { it.groupValues[1] })
+    /** [before] without the phrase's first [k] words at its end, and their lead-ins. */
+    fun withoutHead(before: String, k: Int): String {
+        val head = HEADS.getValue(k).find(before) ?: return before
+        val from = markerStart(before, head.range.first) ?: return before
+        return tidy(before.substring(0, from))
+    }
 
     /** [after] without the phrase's last 4 - [k] words at its start. */
     fun withoutTail(after: String, k: Int): String = tidy(after.replace(TAILS.getValue(k), ""))

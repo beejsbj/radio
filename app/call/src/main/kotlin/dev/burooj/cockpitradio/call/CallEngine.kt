@@ -35,13 +35,14 @@ package dev.burooj.cockpitradio.call
  * the live voice never does (ADR 0002).
  *
  * Feel feedback (T-214):
- *  - "Radio, that felt off", said where a stretch of speech or a sentence starts, in either kind
- *    of call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot,
- *    the settings, and the transcript of the [FeltOff.WINDOW_MS] before it. The phrase comes off
- *    the turn, even split across a pause ([FeltOff.SPLIT_GAP_MS]), so it never reaches the bot;
- *    the rest of the turn still goes. Said mid-sentence ("on the radio, that felt off") it is
- *    Burooj's words. The keyword spotter's hit waits for the stretch's transcript, which can
- *    overrule it (mid-sentence) but needn't confirm it (a recogniser can garble "Radio").
+ *  - "Radio, that felt off", with or without lead-in words ("Okay, Radio, …"), in either kind of
+ *    call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot, the
+ *    settings, and the transcript of the [FeltOff.WINDOW_MS] before it. The phrase comes off the
+ *    turn, even split across a pause ([FeltOff.SPLIT_GAP_MS]) while the turn is unsent, so it
+ *    never reaches the bot; the rest of the turn still goes. Not at a clause start ("on the radio,
+ *    that felt off") it is Burooj's words. The keyword spotter's hit counts for the stretch it was
+ *    heard in, whose transcript can overrule it (words, not the marker) but needn't confirm it (a recogniser
+ *    can garble "Radio"); a hit with no stretch of its own is dropped (T-261).
  *  - Every turn sent emits one [CallAction.RecordTiming] once its fate is known: its reply began to
  *    play, never will, went unanswered, or the call ended first. A switch to another bot keeps the
  *    timings of the turns already sent, each under the bot it went to.
@@ -90,8 +91,19 @@ class CallEngine(private val callId: String) {
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
 
-    /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). */
+    /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). A
+     *  stretch that began after it shows it had none, and drops it (T-261). */
     private var spottedMarkAt: Long? = null
+
+    /** The last stretch whose transcript is in, and whether it said the phrase as Burooj's words,
+     *  for a spotter hit that comes after it (T-261). */
+    private var lastHeard: Heard? = null
+
+    private class Heard(val startedAt: Long, val endedAt: Long, val saidAsWords: Boolean)
+
+    /** When the latest stretch of speech began: one that began after [lastHeard] ended has no
+     *  transcript yet, and a spotter hit then belongs to it (PR #35 round 2). */
+    private var speechStartedAt: Long? = null
 
     /** The line of the reply playing now, for a mark made while it plays (T-214). */
     private var playingLine: TranscriptLine? = null
@@ -156,18 +168,17 @@ class CallEngine(private val callId: String) {
             is CallEvent.Run -> run(event)
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
-            is CallEvent.SpeechStarted ->
+            is CallEvent.SpeechStarted -> {
+                speechStartedAt = event.at
                 if (listening) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     if (playing == null) unanswered = null
                     apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
                 } else emptyList()
+            }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
             is CallEvent.KeywordHit -> when {
-                event.keyword == Keyword.ThatFeltOff -> {
-                    spottedMarkAt = event.at
-                    emptyList()
-                }
+                event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
                 listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null))
                 else -> emptyList()
             }
@@ -291,9 +302,12 @@ class CallEngine(private val callId: String) {
         val midSentence = !marked && (FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         lastStretch = if (marked) null else event.copy(transcript = text)
-        // The spotter's hit counts unless this transcript has the words mid-sentence.
-        val spotted = spottedMarkAt
-        spottedMarkAt = null
+        lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence)
+        // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
+        // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.
+        val held = spottedMarkAt
+        val spotted = held?.takeIf { it >= event.startedAt && it <= event.endedAt + FeltOff.SPOT_LAG_MS }
+        if (held != null && (spotted != null || held < event.startedAt)) spottedMarkAt = null
         val markAt = if (marked) spotted ?: event.at else spotted?.takeUnless { midSentence }
         val stretch = if (text != event.transcript) event.copy(transcript = text) else event
         if (settings.handsFree) {
@@ -327,6 +341,19 @@ class CallEngine(private val callId: String) {
         windowOpenedAt = null
         windowClosedAt = null
         return sendTurn(at, text, speechEndedAt)
+    }
+
+    /** The keyword spotter heard the marker at [at]. If the stretch it was said in is already
+     *  transcribed, that transcript decides now; otherwise the hit waits for it (T-261). */
+    private fun spottedFeltOff(at: Long): List<CallAction> {
+        val newer = speechStartedAt
+        val heard = lastHeard?.takeIf { at >= it.startedAt && at <= it.endedAt + FeltOff.SPOT_LAG_MS }
+            ?.takeUnless { newer != null && newer > it.endedAt && newer <= at }
+        if (heard == null) {
+            spottedMarkAt = at
+            return emptyList()
+        }
+        return if (heard.saidAsWords) emptyList() else markFeltOff(at)
     }
 
     /**
