@@ -101,9 +101,10 @@ class ConversationScreenTest {
         compose.waitForIdle()
 
         // T-269 wave 2: the reason in words, then Retry as its own button (it was "· tap to try again" on the line).
+        // Retry puts it back in the queue; the outbox may deliver it at once, so "no longer refused" is the check.
         compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.").assertExists()
         compose.onNodeWithText("Retry").performClick()
-        compose.waitUntil(5_000) { runBlocking { store.conversation("otto").first() }.messages.single().delivery == Delivery.Sending }
+        compose.waitUntil(5_000) { runBlocking { store.conversation("otto").first() }.messages.single().delivery != Delivery.Failed }
     }
 
     @Test fun `a turn the store records as failed offers Retry, which asks the same question again as a new message`() {
@@ -112,7 +113,8 @@ class ConversationScreenTest {
         runBlocking {
             store.queueSend("otto", "what's the weather?", "c_1")
             store.markSent("otto", "c_1")
-            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", "2026-12-14T09:00:00.000Z"))
+            // Stamped by the store's own clock (an empty time), so it sorts after the question, as a live failure does.
+            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", ""))
         }
         val model = RadioViewModel(backend, store, Outbox(store, backend))
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
