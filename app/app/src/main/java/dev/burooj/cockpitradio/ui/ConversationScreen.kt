@@ -255,7 +255,7 @@ fun ConversationContent(
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
             key(bot.id) {
-                MessageActionsHost(messages, working = stream.working, onRetry = onRetry, onEdit = onEdit, onResend = onResend, voice = voice) {
+                MessageActionsHost(messages, working = stream.working, onRetry = onRetry, onEdit = onEdit, onDiscard = onDiscard, onResend = onResend, voice = voice) {
                 Messages(
                     bot,
                     messages,

@@ -87,7 +87,7 @@ val LocalMessageActions = compositionLocalOf { MessageActions() }
 
 /**
  * Holds the action sheet for the messages in [content]: a held message opens it. [onEdit] gets an unsent message's
- * words for the composer; [onResend] asks a failed turn's question again, as a new message.
+ * words for the composer, and [onDiscard] lets it go; [onResend] asks a failed turn's question again, as a new message.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,6 +96,7 @@ fun MessageActionsHost(
     working: Boolean,
     onRetry: (String) -> Unit,
     onEdit: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     onResend: (text: String, voiceMessage: Boolean) -> Unit,
     voice: VoiceMessages,
     onShare: (String) -> Unit = rememberShare(),
@@ -106,7 +107,9 @@ fun MessageActionsHost(
     val actions = MessageActions(
         open = { sheetFor = it },
         retry = onRetry,
-        edit = { onEdit(it.text) },
+        // Edit takes the words back and lets the refused message go, unless it has files: those stay with it,
+        // so nothing is lost; Burooj can still discard it.
+        edit = { onEdit(it.text); if (it.attachments.isEmpty()) onDiscard(it.id) },
         turnRetry = retryable,
         resend = { onResend(it.text, it.voiceMessage) },
     )
@@ -271,7 +274,7 @@ private fun SheetAction(label: String, icon: Int, onClick: () -> Unit) {
  * message is marked not sent only when the backend said no to it, so nothing went through, and a retry keeps its
  * id, so it can never arrive twice. A message whose fate is unknown (a send cut off mid-way) is not marked; it stays
  * "Sending", and the outbox repeats it under the same id by itself, so it offers no Retry. Edit puts its words back in
- * the composer. Discard (T-251) lets it go, files and all, once Burooj says yes: it can't be undone.
+ * the composer and lets the refused message go; one with files stays, so the files aren't lost. Discard (T-251) lets it go, files and all, once Burooj says yes: it can't be undone.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -344,13 +347,25 @@ internal fun isFailedTurn(message: ChatMessage): Boolean = message.author == Aut
  * The latest failed turn, if asking again still makes sense: the bot isn't working, nothing was said after the
  * notice, and what Burooj asked was delivered, was words (typed or a voice message), and had no files (the phone no
  * longer holds a delivered message's files, so a retry would quietly drop them). Otherwise null, and no Retry shows.
+ *
+ * Which question: a failed turn's notice knows its turn, and the store marks the message each turn ran for (the
+ * backend names it on `turn.started` and `turn.completed`), so with two questions sent it is the one whose turn
+ * failed, and a turn no message here started has no Retry. A restart's notice knows no turn: it means the one
+ * question asked since the bot last spoke, and none when two are waiting, since either could be the one cut off.
  */
 internal fun turnRetry(messages: List<ChatMessage>, working: Boolean): TurnRetry? {
     if (working) return null
     val at = messages.indexOfLast(::isFailedTurn)
     if (at < 0) return null
     if (messages.drop(at + 1).any { it.author != Author.Notice }) return null
-    val asked = messages.subList(0, at).lastOrNull { it.author == Author.Burooj } ?: return null
+    val before = messages.subList(0, at)
+    val turn = messages[at].turn
+    val asked = if (turn != null) {
+        before.lastOrNull { it.author == Author.Burooj && it.turn == turn } ?: return null
+    } else {
+        val waiting = before.takeLastWhile { it.author != Author.Bot }.filter { it.author == Author.Burooj }
+        waiting.singleOrNull() ?: return null
+    }
     if (asked.kind != MessageKind.Text && asked.kind != MessageKind.VoiceMessage) return null
     if (asked.delivery != Delivery.Sent || asked.attachments.isNotEmpty() || asked.text.isBlank()) return null
     return TurnRetry(messages[at].id, asked.text, voiceMessage = asked.kind == MessageKind.VoiceMessage)
@@ -394,7 +409,8 @@ fun ConversationNotice(message: ChatMessage) {
             modifier = Modifier.padding(top = 6.dp).heightIn(min = 36.dp),
         ) {
             Icon(painterResource(R.drawable.ic_retry), contentDescription = null, modifier = Modifier.size(16.dp))
-            Text("Retry", Modifier.padding(start = 6.dp))
+            // After a restart nothing failed as such: the reply was cut off, so the button says what it does.
+            Text(if (message.id.startsWith("restart:")) "Ask again" else "Retry", Modifier.padding(start = 6.dp))
         }
     }
 }

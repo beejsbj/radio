@@ -39,7 +39,7 @@ import java.io.File
 /**
  * Builder B's states for T-269 wave 2, in light and dark, as PNGs for Burooj to look at: the composer with words
  * (the filled Send), the composer while dictating (the waveform), the failure states (an unsent message, a failed
- * turn), and the sheet a held reply opens. Written to build/screenshots/T-269/wave2-b/<state>/{light,dark}.png and
+ * turn, and a failed turn's Retry), and the sheet a held reply opens. Written to build/screenshots/T-269/wave2-b/<state>/{light,dark}.png and
  * committed under docs/proof/T-269/wave2-b/.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -57,8 +57,8 @@ class ComposerActionsScreenshotTest {
             "Two things:\n\n- **2:30** call with the landlord about the lease\n- **4:00** dentist, 20 minutes away\n\n" +
                 "Want me to set a reminder to leave at 3:35?",
         ),
-        ChatMessage("c2", Author.Burooj, "Yes, and move the landlord call to tomorrow."),
-        ChatMessage("turn:t2", Author.Notice, TURN_FAILED),
+        ChatMessage("c2", Author.Burooj, "Yes, and move the landlord call to tomorrow.", turn = "t2"),
+        ChatMessage("turn:t2", Author.Notice, TURN_FAILED, turn = "t2"),
         ChatMessage("c3", Author.Burooj, "Here's the lease scan", delivery = Delivery.Failed, problem = "That file is over 20 MB, which is the most Radio sends."),
     )
 
@@ -107,6 +107,13 @@ class ComposerActionsScreenshotTest {
         settle()
         compose.onNodeWithText("Not sent: That file is over 20 MB, which is the most Radio sends.").assertExists()
         save("composer-and-failures", dark)
+    }
+
+    /** The latest turn failed and nothing came after it: its notice offers Retry, which asks c2 again. */
+    private fun failedTurn(dark: Boolean) {
+        show(dark, conversation.take(4), voice())
+        compose.onNodeWithText("Retry").assertExists()
+        save("failed-turn-retry", dark)
     }
 
     private fun dictating(dark: Boolean) {
@@ -160,6 +167,8 @@ class ComposerActionsScreenshotTest {
 
     @Test fun `composer and failures, light`() = composing(dark = false)
     @Test fun `composer and failures, dark`() = composing(dark = true)
+    @Test fun `failed turn with Retry, light`() = failedTurn(dark = false)
+    @Test fun `failed turn with Retry, dark`() = failedTurn(dark = true)
     @Test fun `dictating, light`() = dictating(dark = false)
     @Test fun `dictating, dark`() = dictating(dark = true)
     @Test fun `actions sheet, light`() = holding(dark = false)

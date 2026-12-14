@@ -8,6 +8,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.call.RecorderPhase
 import dev.burooj.cockpitradio.call.RecorderStatus
@@ -76,6 +79,7 @@ class ComposerActionsTest {
                         onSend = { log += "send $it" }, onAnswer = { _, _ -> }, onRetry = { log += "retry $it" },
                         onCall = {}, onBack = {}, voice = voice,
                         onEdit = { log += "edit $it" },
+                        onDiscard = { log += "discard $it" },
                         onResend = { text, spoken -> log += "resend $text voice=$spoken" },
                     )
                 }
@@ -106,6 +110,13 @@ class ComposerActionsTest {
         assertEquals(listOf("send hello Otto"), log)
         assertEquals(listOf(HapticFeedbackType.ContextClick), haptics.done)
         compose.onNodeWithTag("mic").assertExists()
+    }
+
+    @Test fun `Send is a full 48 dp touch target, though the round button drawn is 40`() {
+        show()
+        compose.onNodeWithTag("composer-field").performTextInput("hello")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Send").assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
     }
 
     @Test fun `the plus offers a voice message beside photo, camera and file, and it starts recording`() {
@@ -194,12 +205,28 @@ class ComposerActionsTest {
 
     // Failures ------------------------------------------------------------------------------------------
 
-    @Test fun `an unsent message says why, and offers Retry and Edit`() {
+    @Test fun `an unsent message says why, and offers Retry, Edit and Discard`() {
         show(listOf(ChatMessage("c1", Author.Burooj, "hello", delivery = Delivery.Failed, problem = "The file is too large.")))
         compose.onNodeWithText("Not sent: The file is too large.").assertExists()
-        compose.onNodeWithText("Edit").performClick()
+        compose.onNodeWithText("Discard").assertExists()
         compose.onNodeWithText("Retry").performClick()
-        assertEquals(listOf("edit hello", "retry c1"), log)
+        assertEquals(listOf("retry c1"), log)
+    }
+
+    @Test fun `Edit takes a refused message's words back to the composer, and lets the refused message go`() {
+        show(listOf(ChatMessage("c1", Author.Burooj, "hello", delivery = Delivery.Failed, problem = "No.")))
+        compose.onNodeWithText("Edit").performClick()
+        assertEquals(listOf("edit hello", "discard c1"), log)
+    }
+
+    @Test fun `Edit on a refused message with files only refills the composer, so the files aren't lost`() {
+        val withFile = ChatMessage(
+            "c1", Author.Burooj, "the report", delivery = Delivery.Failed, problem = "No.",
+            attachments = listOf(MessageAttachment("report.pdf", "application/pdf", 1)),
+        )
+        show(listOf(withFile))
+        compose.onNodeWithText("Edit").performClick()
+        assertEquals(listOf("edit the report"), log)
     }
 
     @Test fun `a message still on its way offers no Retry, because the outbox repeats it under the same id`() {
@@ -240,6 +267,32 @@ class ComposerActionsTest {
         assertNull("a cancelled turn was stopped on purpose", turnRetry(listOf(asked, ChatMessage("turn:t1", Author.Notice, "The turn was cancelled.")), false))
         val cutOff = ChatMessage("restart:e2", Author.Notice, "The backend restarted, so this reply was cut off.")
         assertEquals("a restart cut the reply off", TurnRetry("restart:e2", asked.text, false), turnRetry(listOf(asked, cutOff), false))
+    }
+
+    @Test fun `with two questions sent, Retry asks again the one whose turn failed, not the latest`() {
+        val first = ChatMessage("c1", Author.Burooj, "first", turn = "t1")
+        val second = ChatMessage("c2", Author.Burooj, "second")
+        val firstFailed = ChatMessage("turn:t1", Author.Notice, TURN_FAILED, turn = "t1")
+        assertEquals(TurnRetry("turn:t1", "first", false), turnRetry(listOf(first, second, firstFailed), working = false))
+        assertNull(
+            "a turn none of these messages started (another client's) offers no Retry",
+            turnRetry(listOf(first.copy(turn = null), second, firstFailed), working = false),
+        )
+        val cutOff = ChatMessage("restart:e2", Author.Notice, "The backend restarted, so this reply was cut off.")
+        assertNull("a restart with two questions waiting can't say which was cut off", turnRetry(listOf(first, second, cutOff), false))
+        val answered = ChatMessage("r1", Author.Bot, "done")
+        assertEquals(
+            "a restart after an answered question means the one asked since",
+            TurnRetry("restart:e2", "second", false),
+            turnRetry(listOf(first, answered, second, cutOff), false),
+        )
+    }
+
+    @Test fun `a restart's notice offers Ask again, which says what it does`() {
+        show(listOf(asked, ChatMessage("restart:e2", Author.Notice, "The backend restarted, so this reply was cut off.")))
+        compose.onAllNodesWithText("Retry").assertCountEquals(0)
+        compose.onNodeWithText("Ask again").performClick()
+        assertEquals(listOf("resend what's the weather? voice=false"), log)
     }
 
     @Test fun `while the bot works again the failed turn shows no Retry`() {

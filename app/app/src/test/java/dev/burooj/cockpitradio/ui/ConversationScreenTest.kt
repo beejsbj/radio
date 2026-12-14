@@ -132,6 +132,30 @@ class ConversationScreenTest {
         compose.onAllNodesWithText("Retry").assertCountEquals(0)
     }
 
+    @Test fun `with two questions sent, the failed turn's Retry asks the one whose turn failed`() {
+        val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication(), "screen-turn-failed-two.db"), Dispatchers.Main.immediate)
+        runBlocking {
+            store.queueSend("otto", "first", "c_1")
+            store.queueSend("otto", "second", "c_2")
+            store.markSent("otto", "c_1")
+            store.markSent("otto", "c_2")
+            // The plugin names the message a turn is for, on turn.started and again on turn.completed.
+            store.apply(ConversationEvent.TurnStarted(0, "otto", "t1", "c_1"))
+            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", "", clientMessageId = "c_1"))
+        }
+        val model = RadioViewModel(backend, store, Outbox(store, backend))
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(5_000) {
+            runBlocking { store.conversation("otto").first() }.messages.count { it.author == Author.Burooj } == 3
+        }
+        val mine = runBlocking { store.conversation("otto").first() }.messages.filter { it.author == Author.Burooj }
+        assertEquals(listOf("first", "second", "first"), mine.map { it.text })
+    }
+
     // T-251: a message refused for good can be let go from the screen, after Burooj confirms, and the conversation says so.
     private fun failedMessage(dbName: String, files: Int = 0): RadioViewModel {
         val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
