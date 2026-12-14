@@ -21,6 +21,10 @@ Upstream fetches `Supertonic-3-LiteRT` from `main`, lists none of its files in `
 
 Not changed: a Supertonic file already on the phone is not hashed again. Only files fetched by this build are checked; the readiness check still uses the size floors.
 
+### 3. The speaker-embedding model is hash-checked (T-216)
+
+The own-voice gate uses upstream's `SpeakerEmbedder` (ReDimNet2-B6, MIT, 51.2 MB), which upstream already pins to commit `e911e3f063899805f3d94ee5d1db53fff8e9f3e8` but does not hash. Here its two files carry `REDIMNET_SHA256`: the graph's Hugging Face LFS hash, and the licence file's hash computed from the file at that commit. A mismatch deletes the file and fails the download, as for Supertonic. `src/test/kotlin/audio/soniqo/speech/SpeakerEmbeddingDownloadTest.kt` covers it. The changed spot is marked "Cockpit Radio change".
+
 ## How it builds
 
 The Kotlin layer compiles from this copy. The native libraries (`libspeech_android.so`, `libonnxruntime.so`, `libLiteRt.so`, `libc++_shared.so`, arm64-v8a only) come from soniqo's published `audio.soniqo:speech:0.0.29` AAR, the build of the same tag. The `extractSoniqoNative` task checks the AAR's SHA-256 before unpacking it. `src/main/cpp` is kept for reference and is not compiled.
