@@ -1,0 +1,18 @@
+# T-271 Gradle runs, summarised (raw logs trimmed). Mac lane, one build at a time.
+
+## Red: the new tests with SettingsLinks.open stubbed to main's behaviour (3 of 11 fail)
+SettingsLinksTest > when every screen fails Radio's own settings page opens, with a hint on where to look FAILED
+SettingsLinksTest > a screen Android refuses to start falls through to the next one FAILED
+SettingsLinksTest > a screen that is missing falls through to the next one FAILED
+11 tests completed, 3 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 38s
+[radio-mac-gradle] exit 1, elapsed 38s
+
+## Green, full lane :app:testDebugUnitTest :call:test :speech:test (app 616, call 161, speech 17, 0 failures)
+BUILD SUCCESSFUL in 48s
+[radio-mac-gradle] exit 0, elapsed 48s
+
+## assembleDebug, its own run
+BUILD SUCCESSFUL in 13s
+[radio-mac-gradle] exit 0, elapsed 14s

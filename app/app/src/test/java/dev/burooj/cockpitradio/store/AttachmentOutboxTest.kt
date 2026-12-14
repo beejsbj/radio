@@ -176,4 +176,75 @@ class AttachmentOutboxTest {
         assertEquals("a_000000000001", shown.attachments.single().remoteId)
         assertNull(shown.attachments.single().localPath)
     }
+
+    // T-251: a message refused for good can be let go, with its files, and the conversation says so.
+    @Test fun `a message refused for good can be discarded with its files, and the conversation says so`() = runTest {
+        val backend = RecordingBackend()
+        val db = JdbcSqlDatabase(tmp.newFile("radio.db"))
+        val store = ConversationStore(db, UnconfinedTestDispatcher(testScheduler), clock = { "2026-12-13T10:00:00.000Z" })
+        val big = staged("big.pdf", "application/pdf", "BIGBIGBIG")
+        val photo = staged("secret-name.png", "image/png", "P")
+        store.queueSend("otto", "the report", "c_1", listOf(big, photo))
+        backend.refuseFiles = BackendException.Http(413, "Each attachment can be up to 20 MB.")
+        Outbox(store, backend).drain("otto")
+        assertTrue("held for a retry until Burooj decides", java.io.File(big.path).exists())
+
+        assertTrue(store.discardFailed("otto", "c_1"))
+
+        val shown = store.conversation("otto").first().messages
+        assertNull("the message is gone", shown.firstOrNull { it.id == "c_1" })
+        assertEquals(listOf("A message that couldn't be sent was discarded, with its files."), shown.map { it.text })
+        assertFalse("its files are deleted from the phone", java.io.File(big.path).exists())
+        assertFalse(java.io.File(photo.path).exists())
+        assertEquals("nothing is held any more", emptySet<String>(), store.heldAttachmentPaths())
+        // The file names go too: a row left behind would keep "secret-name.png" on the phone after Burooj let it go.
+        assertEquals("no attachment row is left", emptyList<Any>(), db.query("SELECT name FROM attachment"))
+    }
+
+    @Test fun `a message with no files is discarded with a note that does not mention files`() = runTest {
+        val store = TestScopeStore(tmp.newFile("radio.db"), testScheduler)
+        store.queueSend("otto", "just words", "c_1")
+        store.markNotSent("otto", "c_1", "The backend no longer accepts this phone's key.")
+
+        assertTrue(store.discardFailed("otto", "c_1"))
+
+        assertEquals(listOf("A message that couldn't be sent was discarded."), store.conversation("otto").first().messages.map { it.text })
+    }
+
+    @Test fun `a single file is noted as its file`() = runTest {
+        val store = TestScopeStore(tmp.newFile("radio.db"), testScheduler)
+        store.queueSend("otto", "look", "c_1", listOf(staged("a.jpg", "image/jpeg", "X")))
+        store.markNotSent("otto", "c_1", "too large")
+
+        assertTrue(store.discardFailed("otto", "c_1"))
+
+        assertEquals(listOf("A message that couldn't be sent was discarded, with its file."), store.conversation("otto").first().messages.map { it.text })
+    }
+
+    @Test fun `only a message marked not sent can be discarded, so a sending one is never lost this way`() = runTest {
+        val store = TestScopeStore(tmp.newFile("radio.db"), testScheduler)
+        val photo = staged("a.jpg", "image/jpeg", "X")
+        store.queueSend("otto", "look", "c_1", listOf(photo))
+
+        assertFalse(store.discardFailed("otto", "c_1"))
+        assertFalse(store.discardFailed("otto", "no-such-message"))
+
+        assertEquals(Delivery.Sending, store.conversation("otto").first().messages.single().delivery)
+        assertTrue(java.io.File(photo.path).exists())
+    }
+
+    // T-251 (Opus's note on #23): the start-up sweep's one call had no direct test, and on a cold start it is what opens the database.
+    @Test fun `the files held for undelivered messages are read from a fresh store, off the caller's thread`() = runTest {
+        val dbFile = tmp.newFile("radio.db")
+        val first = TestScopeStore(dbFile, testScheduler)
+        val a = staged("a.jpg", "image/jpeg", "A")
+        val b = staged("b.pdf", "application/pdf", "B")
+        first.queueSend("otto", "two", "c_1", listOf(a, b))
+
+        val fresh = TestScopeStore(dbFile, testScheduler) // a process start: nothing opened yet
+        assertEquals(setOf(a.path, b.path), fresh.heldAttachmentPaths())
+
+        fresh.markSent("otto", "c_1")
+        assertEquals("a delivered message's files are no longer held", emptySet<String>(), fresh.heldAttachmentPaths())
+    }
 }

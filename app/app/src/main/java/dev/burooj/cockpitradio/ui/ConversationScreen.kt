@@ -1,6 +1,12 @@
+// Adapted from T3 Code (https://github.com/pingdotgg/t3code) at ef54fc1:
+//   apps/mobile/src/features/threads/ThreadFeed.tsx (Burooj's message, lines 2623-2905; the bot's reply,
+//     2914-2986; the entrance, 437)
+//   apps/mobile/src/features/threads/thread-work-log.tsx and work-log-layout.tsx (the tool row's sizes)
+// MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,10 +29,11 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +49,7 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -67,6 +76,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
@@ -74,7 +84,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.R
@@ -94,6 +106,7 @@ import dev.burooj.cockpitradio.store.Conversation
 import dev.burooj.cockpitradio.store.SyncStatus
 import dev.burooj.cockpitradio.ui.markdown.Markdown
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 
 /**
  * One bot's conversation (T-222), read only from the phone's copy (the conversation store): replies
@@ -103,8 +116,10 @@ import kotlinx.coroutines.flow.drop
 @Composable
 fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Unit, onBack: () -> Unit) {
     val bots by model.bots.collectAsStateWithLifecycle()
-    val conversation by remember(botId) { model.conversation(botId) }
-        .collectAsStateWithLifecycle(initialValue = Conversation())
+    // Null until the stored copy has been read, so an empty conversation can be told from one not loaded yet.
+    val stored by remember(botId) { model.conversation(botId).map<Conversation, Conversation?> { it } }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val conversation = stored ?: Conversation()
     val stream by model.status.collectAsStateWithLifecycle()
     val loadingOlder by model.loadingOlder.collectAsStateWithLifecycle()
     val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == botId }
@@ -149,10 +164,12 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onSend = { model.send(botId, it) },
             onAnswer = { cardId, choice -> model.answer(botId, cardId, choice) },
             onRetry = { model.retry(botId, it) },
+            onDiscard = { model.discard(botId, it) },
             onCall = { onCall(bot) },
             onBack = onBack,
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
             hasOlder = conversation.hasOlder,
+            loaded = stored != null,
             loadingOlder = loadingOlder,
             onLoadOlder = { model.loadOlder(botId) },
             draft = draft,
@@ -186,6 +203,8 @@ fun ConversationContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onAnswerChoices: (cardId: String, choices: List<String>) -> Unit = { _, _ -> },
+    /** Lets a message marked not sent go, with its files (T-251). */
+    onDiscard: (String) -> Unit = {},
     /** Older messages exist beyond the top of [messages] (T-229): reaching the top asks for them. */
     hasOlder: Boolean = false,
     loadingOlder: Boolean = false,
@@ -199,6 +218,8 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
+    /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
+    loaded: Boolean = true,
 ) {
     Scaffold(
         modifier = modifier,
@@ -246,9 +267,11 @@ fun ConversationContent(
                     onAnswer = onAnswer,
                     onAnswerChoices = onAnswerChoices,
                     onRetry = onRetry,
+                    onDiscard = onDiscard,
                     hasOlder = hasOlder,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
+                    loaded = loaded,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -291,9 +314,11 @@ private fun Messages(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     hasOlder: Boolean,
     loadingOlder: Boolean,
     onLoadOlder: () -> Unit,
+    loaded: Boolean,
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -335,15 +360,27 @@ private fun Messages(
     LaunchedEffect(hasOlder, placed, atTop, oldest) {
         if (hasOlder && placed && atTop) onLoadOlder()
     }
+    // Only rows that arrive while the screen is open fade in, as T3 Code's fresh rows do (T-269): not what
+    // the phone already held when it opened, and not older pages loaded above.
+    val arrivals = rememberArrivals(messages, loaded)
     Box(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("messages"),
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(messages, key = { it.id }, contentType = { it.kind }) { message ->
-                Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+            itemsIndexed(messages, key = { _, it -> it.id }, contentType = { _, it -> it.kind }) { index, message ->
+                Box(
+                    Modifier
+                        .animateItem(
+                            fadeInSpec = if (message.id in arrivals) tween(ENTRANCE_MS) else null,
+                            placementSpec = null,
+                            fadeOutSpec = null,
+                        )
+                        .padding(bottom = gapAfter(message, messages.getOrNull(index + 1))),
+                ) {
+                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
+                }
             }
         }
         if (loadingOlder) {
@@ -357,6 +394,59 @@ private fun Messages(
                 Text("Loading earlier messages…", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
+    }
+}
+
+/** T3 Code's entrance: a new row fades in over 220 ms. */
+private const val ENTRANCE_MS = 220
+
+/**
+ * The ids of the messages that arrived while this list was open. What the phone held when the screen
+ * opened (its first loaded showing, which may be empty) is history, and so is every older page loaded
+ * above it later; neither animates.
+ */
+@Composable
+private fun rememberArrivals(messages: List<ChatMessage>, loaded: Boolean): Set<String> {
+    val state = remember { ArrivalState() }
+    return remember(messages, loaded) { state.update(messages, loaded) }
+}
+
+internal class ArrivalState {
+    private var known: Set<String>? = null
+    private val arrivals = mutableSetOf<String>()
+
+    /** [loaded] false: the stored copy hasn't been read yet, so nothing shown is history or new yet. */
+    fun update(messages: List<ChatMessage>, loaded: Boolean = true): Set<String> {
+        if (!loaded) return emptySet()
+        val ids = messages.map { it.id }
+        val first = known ?: run {
+            known = ids.toSet()
+            return emptySet()
+        }
+        // Rows above the oldest message still shown from the opening are an older page; rows below it that
+        // weren't there are new. If none of the opening's messages is left (deleted, or it opened empty),
+        // every unseen row is new.
+        val floor = ids.indexOfFirst { it in first }
+        ids.forEachIndexed { i, id -> if (id !in first && i > floor) arrivals += id }
+        return arrivals.toSet()
+    }
+}
+
+/**
+ * The space under a row: T3 Code's turn rhythm in place of a flat gap. A bot's reply that ends its turn
+ * (Burooj speaks next, or nothing follows) gets 18 dp, any other reply 4 dp; Burooj's message sits 7 dp
+ * above what answers it, 4 dp above his own next one.
+ */
+private fun gapAfter(message: ChatMessage, next: ChatMessage?): Dp {
+    val burooj = message.author == Author.Burooj
+    val nextBurooj = next?.author == Author.Burooj
+    return when {
+        message.author == Author.Notice -> 10.dp
+        message.kind == MessageKind.Tool -> 4.dp
+        message.kind == MessageKind.Approval || message.kind == MessageKind.Question -> 12.dp
+        burooj -> if (nextBurooj) 4.dp else 7.dp
+        !message.streaming && (next == null || nextBurooj) -> 18.dp
+        else -> 4.dp
     }
 }
 
@@ -377,6 +467,7 @@ private fun Item(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
 ) {
     when {
         message.author == Author.Notice -> Text(
@@ -390,22 +481,29 @@ private fun Item(
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
         message.kind == MessageKind.VoiceTurn -> VoiceTurnBubble(message)
-        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry)
+        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry, onDiscard)
         else -> BotReply(message)
     }
 }
 
-/** Burooj's typed message: right-aligned, on the accent colour. */
+/**
+ * Whether Burooj's bubble is on the accent colour. T-269 took T3 Code's neutral bubble (a provisional
+ * pick, PICK.md); `true` puts it back on `primary`.
+ */
+private const val MY_BUBBLE_ON_ACCENT = false
+
+/** Burooj's typed message: right-aligned in T3 Code's quiet bubble, radius 20, at most 85% of the width. */
 @Composable
-private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
+private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit, onDiscard: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 8.dp),
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.widthIn(max = 320.dp).padding(start = 48.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = if (MY_BUBBLE_ON_ACCENT) scheme.primary else scheme.surfaceContainerHigh,
+            contentColor = if (MY_BUBBLE_ON_ACCENT) scheme.onPrimary else scheme.onSurface,
+            modifier = Modifier.maxWidthFraction(0.85f),
         ) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                 // A message he recorded (T-224) is its transcript: the words, marked as spoken. No audio is kept.
                 if (message.kind == MessageKind.VoiceMessage) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
                     Icon(painterResource(R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(14.dp))
@@ -430,59 +528,81 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
                     .then(if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier),
             )
         }
+        // Burooj can let a failed message go, files and all (T-251), after being asked: it can't be undone.
+        if (message.delivery == Delivery.Failed) {
+            var asking by remember { mutableStateOf(false) }
+            Text(
+                "Discard",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 2.dp, end = 6.dp).clickable { asking = true },
+            )
+            if (asking) {
+                val files = message.attachments.size
+                AlertDialog(
+                    onDismissRequest = { asking = false },
+                    text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
+                    confirmButton = {
+                        TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
+                    },
+                    dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
+                )
+            }
+        }
     }
 }
 
-/** A bot's reply, in Markdown, on a card. */
+/** At most [fraction] of the width offered, as T3 Code's bubble's `maxWidth: "85%"`. */
+private fun Modifier.maxWidthFraction(fraction: Float) = layout { measurable, constraints ->
+    val cap = if (constraints.hasBoundedWidth) (constraints.maxWidth * fraction).toInt() else constraints.maxWidth
+    val placeable = measurable.measure(constraints.copy(minWidth = minOf(constraints.minWidth, cap), maxWidth = cap))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/** A bot's reply: its Markdown as plain full-width text, no card, as T3 Code draws an answer. */
 @Composable
 private fun BotReply(message: ChatMessage) {
-    Column(Modifier.fillMaxWidth()) {
-    Surface(
-        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Markdown(
-            message.text,
-            Modifier.padding(horizontal = 18.dp, vertical = 14.dp).animateContentSize(),
-            streaming = message.streaming,
-        )
-    }
-    // A reply to a voice message (T-224) can be played; a typed message's reply never has this.
-    if (message.kind == MessageKind.VoiceReply) VoiceReplyPlay(message)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Markdown(message.text, Modifier.animateContentSize(), streaming = message.streaming)
+        // A reply to a voice message (T-224) can be played; a typed message's reply never has this.
+        if (message.kind == MessageKind.VoiceReply) VoiceReplyPlay(message)
     }
 }
 
-/** The "working" line: what the bot is doing with a tool, with the expressive loading shape while it runs. */
+/**
+ * The "working" line: what the bot is doing with a tool, at T3 Code's quiet work-row size (at least 28 dp
+ * tall, a 14 dp mark in a 21 dp slot, text 14/19), with the expressive loading shape while it runs.
+ * shortcut: one row per tool; slice 2 folds a turn's tools into one "Worked for" row.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ToolLine(bot: Bot, message: ChatMessage) {
+    val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.padding(horizontal = 4.dp),
+        Modifier.heightIn(min = 28.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(21.dp), contentAlignment = Alignment.CenterStart) {
             if (message.streaming) {
-                LoadingIndicator(Modifier.size(24.dp), color = MaterialTheme.colorScheme.tertiary)
+                LoadingIndicator(Modifier.size(14.dp), color = scheme.tertiary)
             } else {
-                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+                Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(6.dp).background(scheme.outline, CircleShape))
+                }
             }
         }
-        val scheme = MaterialTheme.colorScheme
         Text(
             androidx.compose.ui.text.buildAnnotatedString {
                 if (message.streaming) {
-                    pushStyle(androidx.compose.ui.text.SpanStyle(color = scheme.primary, fontWeight = FontWeight.SemiBold))
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = scheme.onSurface, fontWeight = FontWeight.Medium))
                     append("Working… ")
                     pop()
                 }
                 append("${bot.name} ")
                 append(message.text)
             },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (message.streaming) scheme.onSurface else scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+            color = scheme.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )

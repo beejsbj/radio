@@ -7,6 +7,7 @@ The bridge is whatever hosts the bots. In production it is the Hermes Agent adap
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import warnings
@@ -156,6 +157,11 @@ silence_header_warnings()
 # phone that has left the network otherwise holds its request open until TCP gives up, hours later. 60 s tolerates a
 # link of a few hundred bytes a second.
 READ_IDLE_SECONDS = 60.0
+# And the whole body (T-251): one read at a time is bounded, but a client sending a few dozen bytes a minute passes every
+# one of them. The body gets this long, or Content-Length at this rate if that is more (a 20 MB file at 2 KB/s is
+# nearly three hours, which the rate allows and nobody on a phone will ever need).
+READ_DEADLINE_SECONDS = 120.0
+MIN_BODY_RATE = 2048
 
 
 class RequestTimeout(UploadError):
@@ -178,15 +184,41 @@ def _part_identity(part) -> tuple[Optional[str], Optional[str]]:
     return name, filename
 
 
-async def _within(awaitable, idle: float):
-    """``awaitable``, unless the client says nothing for ``idle`` seconds."""
+async def _within(awaitable, idle: float, until: Optional[float] = None):
+    """``awaitable``, unless the client says nothing for ``idle`` seconds or the body's deadline (``until``, on the
+    loop's clock) has passed."""
+    remaining = idle if until is None else min(idle, until - asyncio.get_running_loop().time())
+    if remaining <= 0:
+        if asyncio.iscoroutine(awaitable):
+            awaitable.close()
+        raise RequestTimeout("The upload took too long and was dropped; send it again.")
     try:
-        return await asyncio.wait_for(awaitable, idle)
+        return await asyncio.wait_for(awaitable, remaining)
     except asyncio.TimeoutError:
         raise RequestTimeout("The upload stalled and was dropped; send it again.") from None
 
 
-async def _read_form(request: web.Request, store: AttachmentStore, idle: float = READ_IDLE_SECONDS) -> tuple[dict[str, Any], list[Upload]]:
+@contextlib.contextmanager
+def _form_errors():
+    """What aiohttp's multipart parser may raise, answered 400 with nothing of the header in the answer or the log. Used
+    around the parser's own calls only (T-251): a bug in our code between them must surface as one, not as a quiet 400."""
+    try:
+        yield
+    except (HttpProcessingError, ValueError, LookupError):
+        # A part header it can't parse (an invalid or over-long one, too many headers) is an HttpProcessingError or a
+        # ValueError; an extended file name in an encoding Python doesn't know is a LookupError, and an empty one an
+        # IndexError (a LookupError too). Their text can hold the header, file name included, so it is dropped here.
+        raise BadUpload("The attachment form is malformed.") from None
+    except RuntimeError as exc:
+        # Only the one aiohttp raises for a first part named ``_charset_`` with a value too long to be an encoding name.
+        # Any other RuntimeError is not a bad form but a bug, and surfaces as one.
+        if "Invalid default charset" not in str(exc):
+            raise
+        raise BadUpload("The attachment form is malformed.") from None
+
+
+async def _read_form(request: web.Request, store: AttachmentStore, idle: float = READ_IDLE_SECONDS,
+                     deadline: Optional[float] = None) -> tuple[dict[str, Any], list[Upload]]:
     """A message sent as ``multipart/form-data``: its text fields, and each ``attachment`` part. The
     limits are enforced as the bytes arrive, so an oversized file is refused without being buffered.
     Every byte of the body counts against the total, including the parts that are ignored, and so does
@@ -194,7 +226,10 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
     a file) may take more than ``idle`` seconds: a client that stalls is dropped (408), one that is merely slow is not.
 
     A form aiohttp can't parse (a malformed part header, such as a NUL in a file name) is answered 400
-    here, with nothing of the header in the answer or the log: the error handler would log its text."""
+    here, with nothing of the header in the answer or the log: the error handler would log its text.
+
+    The whole body has a deadline too (``deadline`` seconds, or Content-Length at ``MIN_BODY_RATE`` if that is longer): a
+    client that sends just enough to pass each read is dropped (408) when it runs out."""
     if request.content_length is not None and request.content_length > store.max_total_bytes + 1024 * 1024:
         raise store.too_large()
     try:
@@ -207,8 +242,12 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
     parts = 0
     # Room for the files, the form's own fields, and a few the client may add; no more.
     max_parts = store.max_count + len(_FORM_FIELDS) + _SPARE_PARTS
+    loop = asyncio.get_running_loop()
+    floor = READ_DEADLINE_SECONDS if deadline is None else deadline
+    until = loop.time() + max(floor, (request.content_length or 0) / MIN_BODY_RATE)
     try:
-        part = await _within(reader.next(), idle)
+        with _form_errors():
+            part = await _within(reader.next(), idle, until)
         while part is not None:
             parts += 1
             if parts > max_parts:
@@ -216,12 +255,13 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
             if not isinstance(part, BodyPartReader):
                 # A part that is itself multipart (nested forms): aiohttp hands back a reader for it, not a part.
                 raise BadUpload("The attachment form is malformed.")
-            name, filename = _part_identity(part)
+            with _form_errors():
+                name, filename = _part_identity(part)
             if name == "attachment" and filename is not None:
                 if len(uploads) >= store.max_count:
                     raise store.too_many()
                 data = bytearray()
-                while chunk := await _within(part.read_chunk(16384), idle):
+                while chunk := await _within(part.read_chunk(16384), idle, until):
                     data += chunk
                     total += len(chunk)
                     if len(data) > store.max_bytes or total > store.max_total_bytes:
@@ -229,7 +269,7 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
                 uploads.append(Upload(clean_name(filename), part.headers.get("Content-Type", ""), bytes(data)))
             elif name in _FORM_FIELDS:
                 raw = bytearray()
-                while chunk := await _within(part.read_chunk(8192), idle):
+                while chunk := await _within(part.read_chunk(8192), idle, until):
                     raw += chunk
                     total += len(chunk)
                     if total > store.max_total_bytes:
@@ -239,30 +279,20 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
                 fields[name] = raw.decode("utf-8")
             else:
                 # Not one of ours: read it only to count it, and throw it away.
-                while chunk := await _within(part.read_chunk(16384), idle):
+                while chunk := await _within(part.read_chunk(16384), idle, until):
                     total += len(chunk)
                     if total > store.max_total_bytes:
                         raise store.too_large()
-            part = await _within(reader.next(), idle)
+            with _form_errors():
+                part = await _within(reader.next(), idle, until)
     except UnicodeDecodeError as exc:
         raise BadUpload("Text must be UTF-8.") from exc
-    except (HttpProcessingError, ValueError, LookupError):
-        # aiohttp's own parse errors. A part header it can't parse (an invalid or over-long one, too many headers) is an
-        # HttpProcessingError or a ValueError; an extended file name in an encoding Python doesn't know is a LookupError,
-        # and an empty one an IndexError (a LookupError too). Their text can hold the header, file name included, so it is
-        # dropped here rather than reaching a log.
-        raise BadUpload("The attachment form is malformed.") from None
-    except RuntimeError as exc:
-        # Only the one aiohttp raises for a first part named ``_charset_`` with a value too long to be an encoding name.
-        # Any other RuntimeError is not a bad form but a bug, and surfaces as one.
-        if "Invalid default charset" not in str(exc):
-            raise
-        raise BadUpload("The attachment form is malformed.") from None
     return fields, uploads
 
 
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
                heartbeat_seconds: float = HEARTBEAT_SECONDS, read_idle_seconds: float = READ_IDLE_SECONDS,
+               read_deadline_seconds: Optional[float] = None,
                push: Optional[PushRegistry] = None,
                ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None,
                attachments=None, judge: Optional[judging.JudgeChain] = None,
@@ -369,7 +399,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             if attachments is None:
                 return _json(contract.error_body("not_found", "This backend does not take attachments."), 404)
             try:
-                body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                body, uploads = await _read_form(request, attachments, read_idle_seconds, read_deadline_seconds)
                 types = await asyncio.to_thread(attachments.check, uploads)
             except UploadError as exc:
                 return _json(contract.error_body(exc.code, exc.message), exc.status)
