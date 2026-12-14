@@ -46,7 +46,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** What a screen shows for one bot: its messages in order, and whether older ones can still be fetched. */
-data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false)
+/** [synced]: a catch-up has answered for this bot at least once, so an empty [messages] means nothing was said. */
+data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val synced: Boolean = false)
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
 data class PendingSend(
@@ -185,6 +186,8 @@ class ConversationStore private constructor(
                 is_default INTEGER NOT NULL, sort INTEGER NOT NULL
             )""",
         )
+        // How far Burooj has read each conversation (T-269): the newest bot-side time when he last had it open.
+        db.execute("CREATE TABLE IF NOT EXISTS read_mark (bot TEXT PRIMARY KEY, read_at TEXT NOT NULL)")
         db.execute(
             """CREATE TABLE IF NOT EXISTS sync_state (
                 bot          TEXT PRIMARY KEY,
@@ -199,12 +202,14 @@ class ConversationStore private constructor(
     }
 
     /**
-     * The schema is version 3. A database a development build of T-210 created (before the turn and
+     * The schema is version 4. A database a development build of T-210 created (before the turn and
      * stream-cursor columns existed) has no version; it is brought up to 1 in place. Version 2 (T-222)
      * adds what a row is (`kind`) and a card's choices and answer; existing rows read as plain
      * messages. Version 3 (T-229) adds the gap cursor and the history log's id to the sync progress; a
-     * database without them has no gap and no known log, which is what it was. The next schema change adds a step here keyed on the version, rather than dropping
-     * what is stored.
+     * database without them has no gap and no known log, which is what it was. Version 4 (T-269) adds
+     * read marks: what was stored before the update counts as read, so an updated phone opens with no
+     * unread badges, even before the bot list is fetched again. The next schema change adds a step here
+     * keyed on the version, rather than dropping what is stored.
      */
     private fun migrate(db: SqlDatabase) {
         val version = db.query("PRAGMA user_version").single().values.single() as Long
@@ -223,6 +228,14 @@ class ConversationStore private constructor(
             addColumnIfMissing(db, "sync_state", "gap_floor", "INTEGER")
             addColumnIfMissing(db, "sync_state", "gap_cursor", "INTEGER")
             addColumnIfMissing(db, "sync_state", "log_id", "TEXT")
+            if (version < 4) {
+                // Version 4 (T-269): createTables made read_mark empty; mark each stored conversation read up to its newest reply.
+                db.execute(
+                    """INSERT OR IGNORE INTO read_mark (bot, read_at)
+                       SELECT bot, COALESCE(MAX(CASE WHEN author = 'bot' THEN created_at END), '') FROM message GROUP BY bot""",
+                )
+                db.execute("INSERT OR IGNORE INTO read_mark (bot, read_at) SELECT id, '' FROM bot")
+            }
             db.execute("PRAGMA user_version = $SCHEMA_VERSION")
         }
     }
@@ -272,6 +285,56 @@ class ConversationStore private constructor(
                 "INSERT INTO bot (id, name, description, color, face_url, is_default, sort) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 b.id, b.name, b.description, b.color, b.faceUrl, if (b.isDefault) 1 else 0, i,
             )
+            // A bot the phone has never marked starts read (T-269): only what arrives from now on is new.
+            if (db.query("SELECT 1 AS x FROM read_mark WHERE bot = ?", b.id).isEmpty()) markReadNow(b.id)
+        }
+    }
+
+    // The bot list's line for each bot (T-269) -------------------------------------------------------
+
+    /** Every listed bot's newest line, unread count and waiting card, at once and again after every change. */
+    fun summaries(): Flow<Map<String, BotSummary>> =
+        changed.onStart { emit(Unit) }
+            .map { loadSummaries() }
+            .distinctUntilChanged()
+
+    /**
+     * Burooj has read [botId]'s conversation up to its newest message. The mark is the newest stored time on
+     * the bot's side, so it compares only with times the backend gave, never with the phone's clock.
+     */
+    suspend fun markRead(botId: String) = write { markReadNow(botId) }
+
+    private fun markReadNow(botId: String) = db.execute(
+        "INSERT OR REPLACE INTO read_mark (bot, read_at) VALUES (?, COALESCE((SELECT MAX(created_at) FROM message WHERE bot = ? AND author = 'bot'), ''))",
+        botId, botId,
+    )
+
+    private suspend fun loadSummaries(): Map<String, BotSummary> = read {
+        db.query("SELECT id FROM bot ORDER BY sort").associate { row ->
+            val bot = row["id"] as String
+            // The newest row a person would call a message: tool lines are the bot at work, not something it said.
+            val last = db.query(
+                """SELECT author, text, kind, created_at FROM message WHERE bot = ? AND author <> 'notice'
+                   AND COALESCE(kind, 'text') <> '$KIND_TOOL' ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                bot,
+            ).firstOrNull()
+            val unread = db.query(
+                """SELECT COUNT(*) AS n FROM message WHERE bot = ? AND author = 'bot'
+                   AND COALESCE(kind, 'text') IN ('text', '$KIND_VOICE_REPLY')
+                   AND created_at > COALESCE((SELECT read_at FROM read_mark WHERE bot = ?), '')""",
+                bot, bot,
+            ).single()["n"] as Long
+            val waiting = db.query(
+                "SELECT 1 AS x FROM message WHERE bot = ? AND kind IN ('$KIND_APPROVAL', '$KIND_QUESTION') AND card IS NOT NULL AND answer_state IS NULL LIMIT 1",
+                bot,
+            ).isNotEmpty()
+            bot to BotSummary(
+                lastLine = last?.let { previewLine(it["text"] as String, it["kind"] as String?) },
+                lastFromBurooj = last?.get("author") == "burooj",
+                lastAt = last?.get("created_at") as String?,
+                unread = unread.toInt(),
+                needsYou = waiting,
+            )
         }
     }
 
@@ -283,7 +346,7 @@ class ConversationStore private constructor(
 
     private suspend fun load(botId: String): Conversation = read {
         val rows = db.query(
-            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state FROM message WHERE bot = ?
+            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state, turn FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
                         CASE WHEN author = 'burooj' AND delivery <> 'sent' THEN '' ELSE created_at END,
                         COALESCE(position, 9223372036854775807), rowid""",
@@ -317,10 +380,11 @@ class ConversationStore private constructor(
                 card = (row["card"] as String?)?.let { decodeCard(it, row["answer"] as String?, row["answer_state"] as String?) },
                 problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
                 attachments = attachments[row["id"] as String].orEmpty(),
+                turn = row["turn"] as String?,
             )
         }
         val state = readState(botId)
-        Conversation(messages, hasOlder = state.watermark != null && !state.atStart)
+        Conversation(messages, hasOlder = state.watermark != null && !state.atStart, synced = state.watermark != null || state.atStart)
     }
 
     private fun loadAttachments(botId: String): Map<String, List<MessageAttachment>> =
@@ -582,7 +646,10 @@ class ConversationStore private constructor(
             }
             is ConversationEvent.MessageDeleted ->
                 db.execute("DELETE FROM message WHERE bot = ? AND id = ? AND author = 'bot'", event.botId, event.messageId)
-            is ConversationEvent.TurnStarted -> setWorking(event.botId, true)
+            is ConversationEvent.TurnStarted -> {
+                setWorking(event.botId, true)
+                linkTurn(event.botId, event.clientMessageId, event.turnId)
+            }
             is ConversationEvent.Working -> setWorking(event.botId, event.working)
             is ConversationEvent.TurnCompleted -> {
                 setWorking(event.botId, false)
@@ -599,7 +666,9 @@ class ConversationStore private constructor(
                     "cancelled" -> "The turn was cancelled."
                     else -> null
                 }
-                if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() })
+                // turn.completed names the message again, for a phone that missed turn.started.
+                if (event.turnId != null) linkTurn(event.botId, event.clientMessageId, event.turnId)
+                if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() }, turn = event.turnId)
             }
             // The "working" line: one row per tool, still working until the tool (or its turn) ends.
             is ConversationEvent.ToolStarted -> if (!exists(event.botId, event.toolId)) {
@@ -675,11 +744,17 @@ class ConversationStore private constructor(
     }
 
     /** Adds the app's own line to the conversation once: replaying the event that caused it adds nothing. */
-    private fun addNotice(botId: String, id: String, text: String, at: String) {
+    private fun addNotice(botId: String, id: String, text: String, at: String, turn: String? = null) {
         db.execute(
-            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at) VALUES (?, ?, 'notice', ?, 1, 'sent', ?)",
-            botId, id, text, at,
+            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at, turn) VALUES (?, ?, 'notice', ?, 1, 'sent', ?, ?)",
+            botId, id, text, at, turn,
         )
+    }
+
+    /** Marks Burooj's message [clientMessageId] as the one turn [turnId] ran for, so a failed turn knows its question. */
+    private fun linkTurn(botId: String, clientMessageId: String?, turnId: String) {
+        if (clientMessageId == null || turnId.isEmpty()) return
+        db.execute("UPDATE message SET turn = ? WHERE bot = ? AND id = ? AND author = 'burooj'", turnId, botId, clientMessageId)
     }
 
     /**
@@ -895,7 +970,7 @@ class ConversationStore private constructor(
             )
         }
 
-        private const val SCHEMA_VERSION = 3
+        private const val SCHEMA_VERSION = 4
 
         /** How many heard voice replies are remembered for each bot; older ones are forgotten. */
         const val HEARD_PER_BOT = 500
@@ -909,5 +984,43 @@ class ConversationStore private constructor(
 /** Hermes Agent's streaming cursor never belongs in the stored text. */
 private fun cleaned(text: String) = Transcript.cleanStreamingText(text)
 
+/**
+ * One bot's line in the bot list (T-269): the newest thing said ([lastLine], plain text, one line), whether
+ * Burooj said it, when ([lastAt], the stored time), how many of the bot's messages he hasn't read, and
+ * whether an approval or question is waiting for him.
+ */
+data class BotSummary(
+    val lastLine: String? = null,
+    val lastFromBurooj: Boolean = false,
+    val lastAt: String? = null,
+    val unread: Int = 0,
+    val needsYou: Boolean = false,
+)
+
 /** A voice reply the live stream has just finished (T-224): [at] is the plugin's time for it, ISO-8601. */
 data class LiveVoiceReply(val botId: String, val messageId: String, val text: String, val at: String)
+
+/**
+ * A message as one plain line for the bot list (T-269): its first line that says something, without the
+ * Markdown marks around it. Cards and voice rows say what they are.
+ */
+internal fun previewLine(text: String, kind: String?): String {
+    val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("```") && !it.matches(Regex("^[-*_|: ]{3,}$")) }
+        ?: return when (kind) {
+            "approval" -> "Asked for approval"
+            "question" -> "Asked a question"
+            else -> "Sent a file"
+        }
+    val plain = line
+        .replace(Regex("^#{1,6}\\s+"), "")
+        .replace(Regex("^>\\s*"), "")
+        .replace(Regex("^([-*+]|\\d+[.)])\\s+"), "")
+        .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
+        .replace(Regex("[*_`~]{1,3}"), "")
+        .trim()
+    return when (kind) {
+        "approval" -> "Needs approval: $plain"
+        "voice_turn" -> "In a call: $plain"
+        else -> plain
+    }
+}

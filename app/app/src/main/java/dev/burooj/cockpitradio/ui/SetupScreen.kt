@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +18,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,10 +33,17 @@ import dev.burooj.cockpitradio.push.SetupState
  * Samsung's "Never sleeping apps". Each step says whether it is done and opens the screen that
  * does it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SetupScreen(state: SetupState, actions: SetupActions) {
-    Scaffold(topBar = { TopAppBar(title = { Text("Notifications") }) }) { padding ->
+    Scaffold(topBar = {
+        // Matches the app shell (T-269 wave 2): Material 3 Expressive's flexible bar.
+        MediumFlexibleTopAppBar(
+            title = { Text("Notifications") },
+            subtitle = { Text("Replies when Radio is closed") },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+        )
+    }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),

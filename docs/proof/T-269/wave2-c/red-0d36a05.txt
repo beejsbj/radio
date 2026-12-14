@@ -1,0 +1,13 @@
+Run at 0d36a05 (Mac lane, targeted: FaceRedrawTest, CalmFaceRedrawTest, HeldPresenceTest, BotPresenceTest,
+ShellScreenshotTest, BotListSemanticsTest, ConversationScreenTest): 37 tests, 1 failed.
+The redraw fix (145d1d2) is green here; finding A's test is red before its fix (f8313c6).
+
+BotListSemanticsTest: 3 tests, 0 failed
+BotPresenceTest: 12 tests, 1 failed
+    FAILED > a second failure shows its alert even with only ready between the two
+        java.lang.AssertionError: expected:<Failed> but was:<Idle>
+CalmFaceRedrawTest: 1 tests, 0 failed
+ConversationScreenTest: 9 tests, 0 failed
+FaceRedrawTest: 2 tests, 0 failed
+HeldPresenceTest: 3 tests, 0 failed
+ShellScreenshotTest: 7 tests, 0 failed

@@ -1,0 +1,8 @@
+[radio-mac-gradle] lock held; building /private/tmp/claude-501/-Users-burooj--t3-worktrees-cockpit-radio-t3-f0305f54-80d1fbaaf9440520/c7fbd651-9572-44d9-84a6-580e3f578655/scratchpad/red2-wt: :app:testDebugUnitTest --tests *ThemeTest*
+> Task :app:testDebugUnitTest FAILED
+ThemeTest > a code block has a tone of its own, apart from the cards around it, in both palettes FAILED
+    java.lang.AssertionError at ThemeTest.kt:31
+ThemeTest > every type slot, the emphasized ones too, is DM Sans FAILED
+    java.lang.AssertionError at ThemeTest.kt:24
+2 tests completed, 2 failed
+BUILD FAILED in 47s

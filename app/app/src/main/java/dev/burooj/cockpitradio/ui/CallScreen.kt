@@ -104,7 +104,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
                 )
             }
             Spacer(Modifier.height(32.dp))
-            BotFace(bot, size = 112)
+            BotFace(bot, size = 112, decorative = true)
             Spacer(Modifier.height(16.dp))
             Text(bot.name, style = MaterialTheme.typography.headlineMedium)
             Text(
@@ -157,7 +157,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
 /** Talk works once the voice and the stream are up, except while the last turn is still being
  *  recognised: a re-tap then would only be ignored (the engine keeps that turn whole). */
 private fun canTalk(phase: CallPhase): Boolean = when (phase) {
-    CallPhase.Ready, CallPhase.Listening, CallPhase.Waiting, CallPhase.Speaking, CallPhase.NoAnswer -> true
+    CallPhase.Ready, CallPhase.Listening, CallPhase.Waiting, CallPhase.Speaking, CallPhase.NoAnswer, CallPhase.GateClosed -> true
     is CallPhase.Preparing, is CallPhase.NeedsDownloadConsent, CallPhase.VoiceFailed, CallPhase.Connecting, CallPhase.Recognising, CallPhase.Ended -> false
 }
 
@@ -201,6 +201,7 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.Waiting -> "Asking $name…"
     CallPhase.Speaking -> "$name is speaking"
     CallPhase.NoAnswer -> "No answer from $name"
+    CallPhase.GateClosed -> "Say a bot's name to talk again"
     CallPhase.Ended -> "Call ended"
 }
 

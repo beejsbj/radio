@@ -1,0 +1,4 @@
+# Final run at the head, trimmed to results. From the test reports: app 626, call 184, speech 19 tests; 0 failures, 0 errors, 0 skipped.
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :app:testDebugUnitTest :call:test :speech:test --rerun-tasks --continue
+BUILD SUCCESSFUL in 1m 38s
+59 actionable tasks: 59 executed

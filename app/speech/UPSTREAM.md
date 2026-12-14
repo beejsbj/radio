@@ -21,6 +21,10 @@ Upstream fetches `Supertonic-3-LiteRT` from `main`, lists none of its files in `
 
 Not changed: a Supertonic file already on the phone is not hashed again. Only files fetched by this build are checked; the readiness check still uses the size floors.
 
+### 3. The speaker-embedding model is hash-checked (T-216)
+
+The own-voice gate uses upstream's `SpeakerEmbedder` (ReDimNet2-B6, MIT, 51.2 MB), which upstream already pins to commit `e911e3f063899805f3d94ee5d1db53fff8e9f3e8` but does not hash. Here its two files carry `REDIMNET_SHA256`: the graph's Hugging Face LFS hash, and the licence file's hash computed from the file at that commit. A mismatch deletes the file and fails the download, as for Supertonic. `src/test/kotlin/audio/soniqo/speech/SpeakerEmbeddingDownloadTest.kt` covers it. The changed spot is marked "Cockpit Radio change".
+
 ### 4. The event log line carries no message text (T-282)
 
 `src/main/cpp/jni_bridge.cpp`, `dispatch_event`: upstream logs each pipeline event at INFO with `text='%.60s'`, which put the first 60 characters of every transcript and reply in logcat. Here the line logs `text_len=%zu` (`event.text.size()`) in place of the text. The file has a modification notice at the top. `src/test/kotlin/audio/soniqo/speech/NativeLogTest.kt` covers it. This copy's C++ is not compiled by this build (see "How it builds"), so the change reaches a phone only when the native libraries are built from source. Upstream's prebuilt `libspeech_android.so` in the 0.0.29 AAR still has the old format string. Carry this change forward on every update.

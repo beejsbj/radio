@@ -13,6 +13,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -41,6 +53,7 @@ import dev.burooj.cockpitradio.calling.FeedbackSender
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.ui.FeelScreen
+import dev.burooj.cockpitradio.ui.OwnVoiceSection
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
@@ -129,6 +142,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Radio(
     vault: DeviceKeyVault,
@@ -168,6 +182,8 @@ private fun Radio(
     LaunchedEffect(updater) { updater.check(manual = false) }
     // Burooj may have just allowed "Install unknown apps" in Settings; the waiting update carries on.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updater.permissionMayHaveChanged() }
+    // Back from elsewhere with the home showing offline: ask for the bots again (T-269).
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshBotsIfOffline() }
     val updateActions = remember(updater) {
         UpdateActions(
             installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?",
@@ -244,17 +260,39 @@ private fun Radio(
             },
         )
     }
-    if (running != null) {
+    // One key per screen, so moving between them animates (T-269 wave 2): a deeper screen slides in from the
+    // end and goes back out the same way; a call fades up over everything.
+    val screen = when {
+        running != null -> "call"
+        pendingShare != null -> "share"
+        showFeel -> "feel"
+        showSetup -> "setup"
+        botId == null -> "home"
+        else -> "bot:$botId"
+    }
+    // A call or share that has just ended still draws while its screen fades out (the #53 review's nit 10).
+    val fadingCall = rememberLast(running)
+    val fadingShare = rememberLast(pendingShare)
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = { screenTransition(initialState, targetState, spatial, effects) },
+        label = "screen",
+    ) { shown ->
+    val callShown = running ?: fadingCall
+    val shareShown = pendingShare ?: fadingShare
+    if (shown == "call" && callShown != null) {
         // Collected, not read once: the call may move to another bot (T-215).
-        val callState by running.state.collectAsStateWithLifecycle()
+        val callState by callShown.state.collectAsStateWithLifecycle()
         val bots by model.bots.collectAsStateWithLifecycle()
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
             ?: Bot(callState.botId, callState.botName, null, null, null, false)
-        CallScreen(running, bot)
-    } else if (pendingShare != null) {
+        CallScreen(callShown, bot)
+    } else if (shown == "share" && shareShown != null) {
         // Something was shared to Radio: which bot is it for? (T-223)
-        val share = pendingShare!!
-        BackHandler { model.cancelShare() }
+        val share = shareShown
+        BackHandler(enabled = pendingShare != null) { model.cancelShare() }
         val bots by model.bots.collectAsStateWithLifecycle()
         SharePickerScreen(
             share, bots,
@@ -266,10 +304,10 @@ private fun Radio(
             },
             onCancel = model::cancelShare,
         )
-    } else if (showFeel) {
+    } else if (shown == "feel") {
         BackHandler { showFeel = false }
-        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false })
-    } else if (showSetup) {
+        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false }, voice = { OwnVoiceSection() })
+    } else if (shown == "setup") {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()
         var version by remember { mutableStateOf(0) }
@@ -300,7 +338,7 @@ private fun Radio(
             )
         }
         SetupScreen(setupState, controller)
-    } else if (botId == null) {
+    } else if (shown == "home") {
         val pushSettings = remember { PushSettings(context) }
         BotListScreen(
             model = model,
@@ -312,15 +350,44 @@ private fun Radio(
             onSetup = { showSetup = true },
             onFeel = { showFeel = true },
         )
-    } else {
+    } else if (shown.startsWith("bot:")) {
+        val shownBot = shown.removePrefix("bot:")
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).
         BackHandler { openBot = null }
         ConversationScreen(
             model = model,
-            botId = botId,
+            botId = shownBot,
             // The call speaks with the Feel page's voice engine, in this bot's voice for it (T-214).
             onCall = { bot -> CallService.start(context, bot, feelStore.current.voiceEngine) },
             onBack = { openBot = null },
         )
     }
+    }
 }
+
+/** [value], or the last non-null one it had: what an exiting screen draws while it fades. */
+@Composable
+private fun <T : Any> rememberLast(value: T?): T? {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return value ?: last[0] as T?
+}
+
+/** How one screen gives way to the next: forward slides in from the end, back slides out to it, a call fades and grows. */
+private fun AnimatedContentTransitionScope<String>.screenTransition(
+    from: String,
+    to: String,
+    spatial: FiniteAnimationSpec<IntOffset>,
+    effects: FiniteAnimationSpec<Float>,
+): ContentTransform {
+    if (from == "call" || to == "call") {
+        return (fadeIn(effects) + scaleIn(effects, initialScale = 0.94f)).togetherWith(fadeOut(effects))
+    }
+    val sign = if (depth(to) >= depth(from)) 1 else -1
+    return (slideInHorizontally(spatial) { sign * it / 3 } + fadeIn(effects))
+        .togetherWith(slideOutHorizontally(spatial) { -sign * it / 4 } + fadeOut(effects))
+}
+
+/** Home is the root; every other screen is one step in. */
+private fun depth(screen: String) = if (screen == "home") 0 else 1
