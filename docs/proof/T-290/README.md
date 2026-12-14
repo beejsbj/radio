@@ -12,3 +12,11 @@ the conversation's committed PNGs are unchanged. Pictures: `before/` and `after/
 | 4 Long-press actions and Markdown | `criterion 4 - ...` (sheet on both sides, rendered Markdown, Select text without `**`, preview without dashes) |
 
 Bot Chat's Retry stays; Edit and Discard are hidden for a Bot Chat send, because nothing sits behind them yet (`UnsentNote` with a null `onDiscard`).
+
+## Round 2 (review B1)
+
+A header (face and name) on every change of speaker, this bot included, so a line is never read as the words of the bot above it; consecutive
+lines from one bot share one header; Burooj's lines carry none. Each bot's name is in its own accent (BotTheme's toned colour, the one its face
+uses). Red: `red-round2.txt` (8 of 30 Bot Chat tests fail at `9210ae65` plus the new tests). Green: the whole `dev.burooj.cockpitradio.ui` package,
+280 of 280, which includes every conversation screenshot test. Pictures: `after/bot-chat-turns-light.png` and `-dark.png` (Otto after the Librarian
+and after Klaw; Klaw twice in a row), and `after/bot-chat-light.png` and `-dark.png` redrawn. T-268's own pictures are back as main has them.
