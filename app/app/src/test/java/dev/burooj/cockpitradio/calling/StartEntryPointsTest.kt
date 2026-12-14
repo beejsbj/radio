@@ -117,7 +117,7 @@ class StartEntryPointsTest {
     @Test
     fun `another app's own action sent to the exported entry starts no call, even when Radio holds the role`() {
         holdAssistantRole()
-        for (action in listOf(StartCallActivity.ACTION_TILE, Intent.ACTION_VIEW, Intent.ACTION_MAIN, null)) {
+        for (action in listOf("dev.burooj.cockpitradio.action.TILE_START_CALL", Intent.ACTION_VIEW, Intent.ACTION_MAIN, null)) {
             val other = Intent().setClassName(context, StartCallActivity::class.java.name).apply { if (action != null) setAction(action) }
 
             Robolectric.buildActivity(StartCallActivity::class.java, other).setup()

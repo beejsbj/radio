@@ -16,18 +16,17 @@ import androidx.core.content.ContextCompat
 /** What counts as "a headset or the car is connected" for wake listening (T-220; spec user story 7). */
 object Headsets {
     /**
-     * Output device types that mean Burooj is wearing something or sitting in the car: wired and USB
-     * headsets and headphones, Bluetooth headsets and car kits (calls or media), LE Audio headsets and
-     * hearing aids. The phone's own speaker and earpiece, an HDMI display and a dock do not count.
+     * Device types that mean Burooj is wearing a headset or sitting in the car, and that have a microphone to
+     * speak into: wired and USB headsets, Bluetooth hands-free (SCO) headsets and car kits, and LE Audio
+     * headsets. A speaker or a watch, earbuds that only play music (A2DP), wired headphones with no
+     * microphone, hearing aids, the phone's own speaker and earpiece, a display and a dock do not count, so
+     * a speaker in the house cannot turn the microphone on (PR #37 round 2).
      */
     private val TYPES = setOf(
         AudioDeviceInfo.TYPE_WIRED_HEADSET,
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
         AudioDeviceInfo.TYPE_USB_HEADSET,
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
         AudioDeviceInfo.TYPE_BLE_HEADSET,
-        AudioDeviceInfo.TYPE_HEARING_AID,
     )
 
     /** Whether any of the [outputTypes] connected is a headset or car, or the phone is in car mode ([carMode]). */

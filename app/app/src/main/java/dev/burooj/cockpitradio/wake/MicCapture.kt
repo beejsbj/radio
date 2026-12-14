@@ -22,7 +22,7 @@ internal class MicCapture(
     private val record: Recorder,
     private val spotter: Spotting,
     private val onHit: (WakeTarget) -> Unit,
-    private val onStopped: (MicCapture) -> Unit = {},
+    private val onStopped: (MicCapture) -> Unit,
 ) : WakeCapture {
     /** What [MicCapture] needs of an [AudioRecord]; a test gives it a fake one. */
     interface Recorder {
@@ -39,43 +39,60 @@ internal class MicCapture(
     }
 
     @Volatile private var running = true
+    private val finished = java.util.concurrent.atomic.AtomicBoolean(false)
     private val thread = Thread(::loop, "radio-wake").apply { isDaemon = true }
 
     fun begin() = thread.start()
 
     private fun loop() {
-        val frame = FloatArray(AudioInput.FRAME)
-        record.start()
-        while (running) {
-            val n = record.read(frame)
-            if (n <= 0) {
-                if (running) Log.w(TAG, "microphone read returned $n; wake listening stops")
-                break
+        try {
+            val frame = FloatArray(AudioInput.FRAME)
+            record.start()
+            while (running) {
+                val n = record.read(frame)
+                if (n <= 0) {
+                    if (running) Log.w(TAG, "microphone read returned $n; wake listening stops")
+                    break
+                }
+                val heard = try {
+                    spotter.push(frame, n)
+                } catch (e: Exception) {
+                    Log.e(TAG, "keyword spotter failed", e)
+                    break
+                }
+                // One hit wakes one call; the listener closes this capture from inside onHit.
+                heard.firstOrNull()?.let(onHit)
             }
-            val heard = try {
-                spotter.push(frame, n)
-            } catch (e: Exception) {
-                Log.e(TAG, "keyword spotter failed", e)
-                break
-            }
-            // One hit wakes one call; the listener closes this capture from inside onHit.
-            heard.firstOrNull()?.let(onHit)
+        } catch (e: Exception) {
+            Log.e(TAG, "microphone failed", e)
+        } finally {
+            // However the loop ended, the microphone goes back. If nobody asked for that, say so, so the
+            // listener doesn't believe it is still listening (PR #37 round 2).
+            val byItself = running
+            running = false
+            release()
+            if (byItself) onStopped(this)
         }
+    }
+
+    private fun release() {
+        if (!finished.compareAndSet(false, true)) return
+        runCatching { record.stop() }
+        runCatching { record.release() }
+        runCatching { spotter.reset() }
     }
 
     override fun close() {
         running = false
-        runCatching { record.stop() }
         if (Thread.currentThread() != thread) runCatching { thread.join(1_000) }
-        record.release()
-        runCatching { spotter.reset() }
+        release()
     }
 
     companion object {
         private const val TAG = "RadioWake"
 
         /** The open capture, listening; null when Android refuses the microphone (no permission, or another app has it). */
-        fun open(spotter: WakeSpotter, onHit: (WakeTarget) -> Unit): MicCapture? {
+        fun open(spotter: WakeSpotter, onHit: (WakeTarget) -> Unit, onStopped: (MicCapture) -> Unit): MicCapture? {
             val bytes = maxOf(
                 AudioRecord.getMinBufferSize(AudioInput.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT),
                 AudioInput.FRAME * 4 * 4,
@@ -104,7 +121,7 @@ internal class MicCapture(
                 Log.w(TAG, "microphone did not initialise")
                 return null
             }
-            return MicCapture(AudioRecorder(record), spotter, onHit).also { it.begin() }
+            return MicCapture(AudioRecorder(record), spotter, onHit, onStopped).also { it.begin() }
         }
     }
 }

@@ -84,16 +84,23 @@ class WakeListener(
     @get:Synchronized
     val listening: Boolean get() = capture != null
 
+    // A capture is closed outside the lock: closing waits for the capture's thread, and that thread may be
+    // waiting for the lock (to report a hit), so closing inside it would stall the caller for the wait's whole length.
+
     /** The phone's state changed (or is being reported again): open or close the capture to match. */
-    @Synchronized
     fun update(next: ListeningInputs) {
+        val stale = synchronized(this) { apply(next) }
+        close(stale)
+    }
+
+    private fun apply(next: ListeningInputs): WakeCapture? {
         inputs = next
         if (next.callRunning) waking = false
         if (ListeningPolicy.shouldListen(next) && !waking) {
             if (capture == null) capture = openCapture()
-        } else {
-            closeCapture()
+            return null
         }
+        return take()
     }
 
     /**
@@ -101,31 +108,61 @@ class WakeListener(
      * that arrives after it closed (a late callback) starts nothing.
      */
     fun heard(target: WakeTarget) {
-        val started = synchronized(this) {
+        val taken = synchronized(this) {
             if (capture == null) return
-            closeCapture()
             waking = true
-            true
+            take()
         }
-        if (started && !onWake(target)) {
+        close(taken)
+        if (!onWake(target)) {
             // The call couldn't start (no service, no permission): listen again if the policy still says to.
-            synchronized(this) {
+            val stale = synchronized(this) {
                 waking = false
-                update(inputs)
+                apply(inputs)
             }
+            close(stale)
         }
+    }
+
+    /**
+     * [which] ended by itself (the microphone failed, or the spotter did) and has already given the microphone
+     * back. The listener stops believing it is listening; the next [update] may open a new capture, so whoever
+     * retries decides when. A report from a capture that is no longer the open one is ignored.
+     */
+    fun captureStopped(which: WakeCapture) {
+        val stopped = synchronized(this) {
+            if (capture !== which) return
+            take()
+        }
+        close(stopped)
+    }
+
+    /**
+     * The call a wake phrase asked for never showed up as running (it was given up on before anyone could see
+     * it): stop waiting for it, and listen again if the policy says to.
+     */
+    fun abandonWake() {
+        val stale = synchronized(this) {
+            if (!waking) return
+            waking = false
+            apply(inputs)
+        }
+        close(stale)
     }
 
     /** Close the capture, whatever the inputs say (the service is stopping). */
-    @Synchronized
     fun shutDown() {
-        waking = false
-        closeCapture()
+        val taken = synchronized(this) {
+            waking = false
+            take()
+        }
+        close(taken)
     }
 
-    private fun closeCapture() {
+    private fun take(): WakeCapture? = capture.also { capture = null }
+
+    private fun close(capture: WakeCapture?) {
         capture?.let { runCatching { it.close() } }
-        capture = null
     }
 }
 

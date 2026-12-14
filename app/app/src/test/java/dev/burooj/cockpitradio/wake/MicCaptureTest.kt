@@ -5,6 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -13,6 +16,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * PR #37 round 2: the wake loop gives the microphone back however it ends. A read error or a spotter
  * failure used to leave the AudioRecord recording, and nothing said wake listening had stopped.
  */
+@RunWith(RobolectricTestRunner::class)
+// Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
+@Config(sdk = [34])
 class MicCaptureTest {
     private class FakeRecorder(private val reads: List<Int>) : MicCapture.Recorder {
         val released = CountDownLatch(1)

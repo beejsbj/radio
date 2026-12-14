@@ -7,42 +7,33 @@ import dev.burooj.cockpitradio.MainActivity
 
 /**
  * Where Android's assistant gestures land (T-220; spec user stories 4 and 5): a long press of the side key,
- * a headset's button, a car's voice button, and the quick-settings tile. It starts a call with the default
- * bot and goes away; it draws nothing of its own (a transparent window, so Radio counts as in front for the
- * moment a microphone service may be started).
+ * a headset's button, a car's voice button. It starts a call with the default bot and goes away; it draws
+ * nothing of its own (a transparent window, so Radio counts as in front for the moment a microphone service
+ * may be started). The quick-settings tile has its own entry, [TileStartActivity], which is not exported.
  *
  * Why an activity and not a `VoiceInteractionService`: Android's assistant role asks for either an activity
  * that handles `ACTION_ASSIST` or a voice interaction service with its own session and recognition service
  * (roles.xml, AssistantRoleBehavior). The activity is the smaller of the two, and all Radio needs from the role
  * is that the key reaches it. `ACTION_VOICE_COMMAND` is what a Bluetooth headset or car sends for its voice
- * button. If a call is already open, the key brings its screen forward instead.
+ * button.
  *
- * It is exported, as the assist action requires, so another app can start a call this way too. It starts a
- * call with the default bot and nothing else; Android shows the microphone indicator.
+ * It is exported, as the assist action requires, so any app could start it. So it acts only on those two
+ * actions, and only while Radio really is the default assistant ([AssistantRole.isHeld]); anything else just
+ * brings Radio's screen forward and starts nothing, as does a call already open or starting (PR #37 round 2).
  */
 class StartCallActivity : Activity() {
     private var done = false
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        // Radio is in front from here (a transparent window), so the call may start its microphone service.
-    }
 
     override fun onResume() {
         super.onResume()
         if (done) return
         done = true
-        val source = if (intent?.action == ACTION_TILE) Source.Tile else Source.Assistant
-        if (Calls.current.value != null) {
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK))
+        val assistGesture = intent?.action == Intent.ACTION_ASSIST || intent?.action == Intent.ACTION_VOICE_COMMAND
+        if (assistGesture && AssistantRole.isHeld(this) && !Calls.isActive) {
+            CallService.start(this, CallService.DEFAULT_BOT, "Otto", source = Source.Assistant)
         } else {
-            CallService.start(this, CallService.DEFAULT_BOT, "Otto", source = source)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         finish()
-    }
-
-    companion object {
-        /** The explicit action the tile uses; the assistant gestures use the system's own. */
-        const val ACTION_TILE = "dev.burooj.cockpitradio.action.TILE_START_CALL"
     }
 }

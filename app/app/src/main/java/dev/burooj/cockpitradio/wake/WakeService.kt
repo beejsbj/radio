@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.burooj.cockpitradio.calling.CallService
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Wake phrases (T-220; spec user stories 1 to 3, 7, 8): "Hey Otto", "Hey Radio". It decides nothing about
@@ -49,13 +52,20 @@ class WakeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var listener: WakeListener
     private lateinit var headsets: HeadsetWatcher
-    private var spotter: WakeSpotter? = null
+    private val spotter = SpotterSlot<WakeSpotter>()
+    private val handler = Handler(Looper.getMainLooper())
     private var spotterLoaded = false
     private var callActive = false
     private var observing = false
     private var statusShown = ""
     private var listeningSince = 0L
-    private var wakes = 0
+    private val wakes = AtomicInteger()
+
+    // After the microphone stopped by itself: how many times in a row, and whether a retry is due ("Paused").
+    private var failures = 0
+    private var paused = false
+    private val retry = Runnable { paused = false; refresh() }
+    private val settle = Runnable { settleWake() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,7 +77,8 @@ class WakeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!goForeground("Starting")) return START_NOT_STICKY
+        // Every start must call startForeground again; saying what the notification says already, so it doesn't flicker.
+        if (!goForeground(statusShown.ifEmpty { "Starting" })) return START_NOT_STICKY
         if (!observing) {
             observing = true
             headsets.start()
@@ -75,9 +86,13 @@ class WakeService : Service() {
             Calls.active.onEach { active -> callActive = active; refresh() }.launchIn(scope)
             // The bundle is a few MB of model: load it off the main thread, then listen if the policy says so.
             scope.launch {
-                spotter = withContext(Dispatchers.IO) { WakeSpotter.load(filesDir) }
+                // The slot is offered inside the IO block: if the service stopped meanwhile, the spotter is closed there
+                // and then, rather than lost when the cancelled coroutine returns.
+                withContext(Dispatchers.IO) {
+                    spotter.offer(WakeSpotter.load(filesDir) { e -> Log.w(TAG, "the keyword bundle could not be loaded: ${e.javaClass.simpleName}") })
+                }
                 spotterLoaded = true
-                if (spotter == null) Log.w(TAG, "wake phrases off: no keyword bundle with wake phrases on the phone")
+                if (spotter.current == null) Log.w(TAG, "wake phrases off: no usable keyword bundle with wake phrases on the phone")
                 refresh()
             }
         }
@@ -87,8 +102,10 @@ class WakeService : Service() {
 
     override fun onDestroy() {
         if (observing) headsets.stop()
+        handler.removeCallbacks(retry)
+        handler.removeCallbacks(settle)
         listener.shutDown()
-        spotter?.let { runCatching { it.close() } }
+        spotter.close()
         scope.cancel()
         super.onDestroy()
     }
@@ -107,7 +124,7 @@ class WakeService : Service() {
                 setting = setting,
                 headsetOrCar = headsets.connected(),
                 // Without the bundle there is nothing to hear with, so the microphone stays shut.
-                micAllowed = micAllowed && spotterLoaded && spotter != null,
+                micAllowed = micAllowed && spotterLoaded && spotter.current != null && !paused,
                 callRunning = callActive,
             ),
         )
@@ -115,24 +132,56 @@ class WakeService : Service() {
         if (listening && !wasListening) listeningSince = android.os.SystemClock.elapsedRealtime()
         if (!listening && wasListening) {
             // Numbers only, for the false-wake and battery proofs (docs/proof/T-220): never what was said.
-            Log.i(TAG, "wake-listening-stopped listenedS=${(android.os.SystemClock.elapsedRealtime() - listeningSince) / 1000} wakes=$wakes")
+            Log.i(TAG, "wake-listening-stopped listenedS=${(android.os.SystemClock.elapsedRealtime() - listeningSince) / 1000} wakes=${wakes.get()}")
         }
-        showStatus(if (listening) "Listening for wake phrases" else "Ready")
+        showStatus(
+            when {
+                listening -> "Listening for wake phrases"
+                spotterLoaded && spotter.current == null -> "Wake phrases unavailable"
+                paused -> "Paused: microphone unavailable"
+                else -> "Ready"
+            },
+        )
     }
 
     private fun openCapture(): WakeCapture? {
-        val spotter = spotter ?: return null
-        return MicCapture.open(spotter, ::heard)
+        val spotter = spotter.current ?: return null
+        return MicCapture.open(spotter, ::heard, ::stopped)
+    }
+
+    /**
+     * The capture ended by itself (on its thread): the microphone is already back. Say so, show "Paused", and try again
+     * after a wait that grows (2 s, 10 s, 30 s, then every 2 minutes) so a microphone that keeps failing isn't hammered.
+     */
+    private fun stopped(capture: MicCapture) {
+        handler.post {
+            listener.captureStopped(capture)
+            if (android.os.SystemClock.elapsedRealtime() - listeningSince > STABLE_MS) failures = 0
+            val wait = RETRY_MS[minOf(failures, RETRY_MS.lastIndex)]
+            failures++
+            Log.w(TAG, "wake listening stopped by itself; trying again in ${wait / 1000} s")
+            paused = true
+            handler.removeCallbacks(retry)
+            handler.postDelayed(retry, wait)
+            refresh()
+        }
+    }
+
+    /** A call asked for by a wake phrase that never showed up as running (abandoned too fast to see): listen again. */
+    private fun settleWake() {
+        if (!callActive) listener.abandonWake()
+        refresh()
     }
 
     /** A wake phrase was heard (on the capture's thread). */
     private fun heard(target: WakeTarget) = listener.heard(target)
 
     private fun startCall(target: WakeTarget): Boolean = try {
-        wakes++
         // The phrase says which bot; it says nothing else, and is never logged.
-        Log.i(TAG, "wake-hit n=$wakes")
+        Log.i(TAG, "wake-hit n=${wakes.incrementAndGet()}")
         CallService.start(this, target.botId, target.botName, source = Source.WakePhrase)
+        handler.removeCallbacks(settle)
+        handler.postDelayed(settle, SETTLE_MS)
         true
     } catch (e: RuntimeException) {
         Log.w(TAG, "a wake phrase was heard but the call could not start: ${e.message}")
@@ -174,6 +223,13 @@ class WakeService : Service() {
 
     companion object {
         private const val TAG = "RadioWake"
+        private val RETRY_MS = longArrayOf(2_000, 10_000, 30_000, 120_000)
+
+        /** A capture that lasted this long was healthy: the next failure starts the back-off over. */
+        private const val STABLE_MS = 60_000L
+
+        /** How long a call started by a wake phrase has to show up as running before the listener hears again. */
+        private const val SETTLE_MS = 30_000L
     }
 }
 

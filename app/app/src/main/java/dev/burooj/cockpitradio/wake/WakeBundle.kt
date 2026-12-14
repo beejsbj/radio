@@ -60,13 +60,25 @@ internal class WakeSpotter private constructor(private val spotter: KeywordSpott
         private const val THRESHOLD = 0.3f
         private const val BOOST = 1.0f
 
-        /** The spotter, or null when the bundle on the phone holds no wake phrases (a bundle built before T-220). */
-        fun load(filesDir: File): WakeSpotter? {
+        /**
+         * The spotter, or null when the bundle on the phone holds no wake phrases (one built before T-220), is
+         * damaged, or can't be loaded here. Never throws: Radio carries on without wake phrases (PR #37 round 2).
+         */
+        fun load(filesDir: File, onFailure: (Throwable) -> Unit = {}): WakeSpotter? = try {
             val dir = File(filesDir, CommandSpotter.DIR)
-            val keywords = File(dir, "keywords.json").takeIf { it.isFile && File(dir, "config.json").isFile } ?: return null
-            val entries = WakeBundle.parse(keywords.readText()).takeIf { it.isNotEmpty() } ?: return null
-            val phrases = entries.map { KeywordPhrase(it.phrase.phrase, it.tokens, acousticThreshold = THRESHOLD, contextBoost = BOOST) }
-            return WakeSpotter(KeywordSpotter(KeywordSpotterConfig(dir.absolutePath, phrases)), entries.map { it.phrase })
+            val keywords = File(dir, "keywords.json").takeIf { it.isFile && File(dir, "config.json").isFile }
+            val entries = keywords?.let { WakeBundle.parse(it.readText()) }?.takeIf { it.isNotEmpty() }
+            if (entries == null) null else {
+                val phrases = entries.map { KeywordPhrase(it.phrase.phrase, it.tokens, acousticThreshold = THRESHOLD, contextBoost = BOOST) }
+                WakeSpotter(KeywordSpotter(KeywordSpotterConfig(dir.absolutePath, phrases)), entries.map { it.phrase })
+            }
+        } catch (e: Exception) {
+            onFailure(e)
+            null
+        } catch (e: LinkageError) {
+            // The keyword library itself is missing or the wrong build for this phone.
+            onFailure(e)
+            null
         }
     }
 }

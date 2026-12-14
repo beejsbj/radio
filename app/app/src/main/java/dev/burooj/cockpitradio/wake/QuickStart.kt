@@ -20,8 +20,9 @@ import dev.burooj.cockpitradio.calling.Source
  * The lock-screen way in (T-220; spec user story 6): a quiet notification, public on the lock screen,
  * with one button, "Start call", that starts a call with the default bot. Pressing it is a notification
  * interaction, which Android lets start a microphone service from the background, so it works with Radio
- * closed. Whether Android asks for the phone to be unlocked first is Android's call (the action does
- * not set `setAuthenticationRequired`); a secure lock screen normally does.
+ * closed. The action requires authentication (`setAuthenticationRequired(true)`): on a locked phone Android
+ * shows the keyguard first, so nobody who merely picks the phone up can open the microphone from the lock
+ * screen. (Left unset, Android decides, which is no promise: PR #37 round 2.)
  *
  * It is the same notification as [WakeService]'s: while that service runs it carries the service's
  * status ("Listening for wake phrases"), and otherwise it is posted plain. One id, so one notification.
@@ -63,7 +64,7 @@ object QuickStart {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(open)
-            .addAction(0, "Start call", start)
+            .addAction(NotificationCompat.Action.Builder(0, "Start call", start).setAuthenticationRequired(true).build())
             .build()
     }
 

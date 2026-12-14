@@ -159,6 +159,72 @@ class WakeListeningTest {
         assertEquals(1, mic.open)
     }
 
+    // PR #37 round 2: a capture that ended by itself (a read error, a failed spotter) is no longer listening.
+    @Test
+    fun `a capture that ended by itself leaves the listener not listening, and a later update may open a new one`() {
+        val captures = mutableListOf<WakeCapture>()
+        val listener = WakeListener({ WakeCapture { }.also { captures += it } }) { true }
+        listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
+        assertTrue(listener.listening)
+
+        listener.captureStopped(captures.single())
+
+        assertFalse("it says it is not listening", listener.listening)
+        listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
+        assertEquals("and the retry opens another", 2, captures.size)
+        assertTrue(listener.listening)
+    }
+
+    @Test
+    fun `a stop reported by a capture that is no longer the open one is ignored`() {
+        val captures = mutableListOf<WakeCapture>()
+        val listener = WakeListener({ WakeCapture { }.also { captures += it } }) { true }
+        val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
+        listener.update(headset)
+        listener.update(headset.copy(headsetOrCar = false))
+        listener.update(headset)
+
+        listener.captureStopped(captures.first())
+
+        assertTrue("the new capture is still open", listener.listening)
+    }
+
+    // Closing a capture waits for its thread, which may be waiting for the listener's lock to report a hit:
+    // so the listener must not close it while holding the lock (it used to stall Main for a second).
+    @Test
+    fun `a capture is closed without the listener's lock held`() {
+        lateinit var listener: WakeListener
+        var lockFreeWhenClosed: Boolean? = null
+        listener = WakeListener({
+            WakeCapture {
+                val probe = Thread { listener.listening }.apply { start() }
+                probe.join(2_000)
+                lockFreeWhenClosed = !probe.isAlive
+            }
+        }) { true }
+        listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
+
+        listener.update(ListeningInputs(headsetOrCar = false, micAllowed = true))
+
+        assertEquals(true, lockFreeWhenClosed)
+    }
+
+    @Test
+    fun `a call a wake phrase asked for that never showed up as running does not leave the listener shut for good`() {
+        val mic = FakeMic()
+        val listener = WakeListener(mic::capture) { true }
+        val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
+        listener.update(headset)
+        listener.heard(WakeTarget("otto", "Otto"))
+        listener.update(headset)
+        assertEquals("waiting for the call", 0, mic.open)
+
+        listener.abandonWake()
+
+        assertTrue(listener.listening)
+        assertEquals(1, mic.open)
+    }
+
     // Each wake phrase reaches the right bot (spec user stories 1 to 3).
     private val table = listOf(
         WakePhrase("hey otto", "otto", "Otto"),
