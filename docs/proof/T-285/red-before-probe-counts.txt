@@ -1,0 +1,11 @@
+T-285 red: a start whose voice lookup throws at once, counted when CallService.startCommand returns.
+"early" = the audio was already back in normal mode, i.e. the exact failure of CallServiceCallAudioTest.kt:64
+("a starting call is already in communication mode expected:<3> but was:<0>").
+
+Mac (8 cores), probe source: StartRaceProbe.kt.txt, 300 runs per row, busy threads = CPU burners in the same JVM
+  immediate throw, 0 burners : early 0 / 300
+  immediate throw, 8 burners : early 10 / 300
+  immediate throw, 24 burners: early 8 / 300
+
+GitHub Actions (ubuntu-latest, 4 cores), a diagnostic PR (closed, throwaway), run 49363124946, 200 runs per row
+  immediate throw (what the test did): in communication mode 193, audio already given back 7, never started 0
