@@ -2,6 +2,9 @@
 //   apps/mobile/global.css (DM Sans and the type sizes)
 //   apps/mobile/src/native/EnrichedMarkdownText.tsx (the code block's syntax colours)
 // MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
+// Values from Threebot (https://github.com/beejsbj/threebot) at 5867dfd:
+//   shared/avatar-color.mts (the contrast formula that tones a bot's colour)
+// MIT License, Copyright (c) 2026 Threebot contributors. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -23,6 +26,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.R
 
 /*
@@ -116,7 +127,7 @@ private val NightCockpit = darkColorScheme(
 
 /**
  * Colours Material 3 has no role for. One meaning per colour (PICK.md): green is "gate open", amber is
- * "direct mode". The code block follows the palette (T-269): a white panel in light, a dark one in dark,
+ * "direct mode". The code block follows the palette (T-269): a soft lavender-grey panel in light, a dark one in dark,
  * with T3 Code's syntax colours for each.
  */
 @Immutable
@@ -135,7 +146,8 @@ data class RadioColors(
 private val LavenderExtras = RadioColors(
     gateOpen = Color(0xFF148653), gateOpenContainer = Color(0xFFE3F7ED),
     directMode = Color(0xFFB45309), directModeContainer = Color(0xFFFEF3C7),
-    codeBackground = Color(0xFFFFFFFF), codeText = Color(0xFF1B1830),
+    // A tone of its own (review of #49): white was the approval card's surfaceContainerLowest, told apart only by a hairline.
+    codeBackground = Color(0xFFF1EFF7), codeText = Color(0xFF1B1830),
     codeKeyword = Color(0xFFCF222E), codeString = Color(0xFF0A3069), codeComment = Color(0xFF6E7781),
 )
 
@@ -147,6 +159,9 @@ private val NightExtras = RadioColors(
 )
 
 val LocalRadioColors = staticCompositionLocalOf { LavenderExtras }
+
+/** The extra colours for [dark], as [RadioTheme] provides them. */
+internal fun radioExtras(dark: Boolean): RadioColors = if (dark) NightExtras else LavenderExtras
 
 /** The palette for [dark]; screens read it through MaterialTheme.colorScheme, never directly. */
 fun radioColorScheme(dark: Boolean): ColorScheme = if (dark) NightCockpit else StudioLavender
@@ -165,12 +180,32 @@ val DmSans = FontFamily(
 
 private fun TextStyle.dmSans() = copy(fontFamily = DmSans)
 
-/** Material 3's scale in DM Sans; the body sizes are T3 Code's (text-base 16/23, text-sm 14/19). */
-private val RadioTypography = Typography().run {
+/**
+ * Material 3's scale in DM Sans; the body sizes are T3 Code's (text-base 16/23, text-sm 14/19). Expressive
+ * emphasis (T-269 wave 2): display and headline sizes are bold and drawn a little tighter, titles are medium
+ * or bold, so a screen's name and a bot's name carry weight while the body stays quiet.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+internal val RadioTypography = Typography().run {
     copy(
-        displayLarge = displayLarge.dmSans(), displayMedium = displayMedium.dmSans(), displaySmall = displaySmall.dmSans(),
-        headlineLarge = headlineLarge.dmSans(), headlineMedium = headlineMedium.dmSans(), headlineSmall = headlineSmall.dmSans(),
-        titleLarge = titleLarge.dmSans(), titleMedium = titleMedium.dmSans(), titleSmall = titleSmall.dmSans(),
+        // The emphasized slots too: Material 3 Expressive's components draw with them (review of #49).
+        displayLargeEmphasized = displayLargeEmphasized.dmSans(), displayMediumEmphasized = displayMediumEmphasized.dmSans(),
+        displaySmallEmphasized = displaySmallEmphasized.dmSans(), headlineLargeEmphasized = headlineLargeEmphasized.dmSans(),
+        headlineMediumEmphasized = headlineMediumEmphasized.dmSans(), headlineSmallEmphasized = headlineSmallEmphasized.dmSans(),
+        titleLargeEmphasized = titleLargeEmphasized.dmSans(), titleMediumEmphasized = titleMediumEmphasized.dmSans(),
+        titleSmallEmphasized = titleSmallEmphasized.dmSans(), bodyLargeEmphasized = bodyLargeEmphasized.dmSans(),
+        bodyMediumEmphasized = bodyMediumEmphasized.dmSans(), bodySmallEmphasized = bodySmallEmphasized.dmSans(),
+        labelLargeEmphasized = labelLargeEmphasized.dmSans(), labelMediumEmphasized = labelMediumEmphasized.dmSans(),
+        labelSmallEmphasized = labelSmallEmphasized.dmSans(),
+        displayLarge = displayLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
+        displayMedium = displayMedium.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp),
+        displaySmall = displaySmall.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineLarge = headlineLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineMedium = headlineMedium.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
+        headlineSmall = headlineSmall.dmSans().copy(fontWeight = FontWeight.Bold),
+        titleLarge = titleLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+        titleMedium = titleMedium.dmSans().copy(fontWeight = FontWeight.Medium),
+        titleSmall = titleSmall.dmSans().copy(fontWeight = FontWeight.Medium),
         bodyLarge = bodyLarge.dmSans().copy(fontSize = 16.sp, lineHeight = 23.sp),
         bodyMedium = bodyMedium.dmSans().copy(fontSize = 14.sp, lineHeight = 19.sp),
         bodySmall = bodySmall.dmSans(),
@@ -178,17 +213,108 @@ private val RadioTypography = Typography().run {
     )
 }
 
+/**
+ * Material 3 Expressive's shape scale, a step rounder than the baseline (T-269 wave 2): 20 dp for large is
+ * the radius of Burooj's bubble, so cards, sheets and bubbles share one curve. The full-round shapes
+ * (buttons, faces, the composer) come from the components and MaterialShapes.
+ */
+val RadioShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    largeIncreased = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp),
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RadioTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalRadioColors provides if (darkTheme) NightExtras else LavenderExtras) {
+    CompositionLocalProvider(LocalRadioColors provides radioExtras(darkTheme)) {
         MaterialExpressiveTheme(
             colorScheme = radioColorScheme(darkTheme),
             motionScheme = MotionScheme.expressive(),
+            shapes = RadioShapes,
             typography = RadioTypography,
             content = content,
         )
     }
+}
+
+/**
+ * The theme around one bot's conversation (T-269 wave 2): the palette's accent roles take the bot's own
+ * colour, so its replies' links, bullets and quote bars, its buttons and its cards are in its colour, and
+ * each conversation has its own identity at a glance. The colour is toned until it reads (contrast 4.5 on
+ * every surface, and for text on it), so a pale or a dark bot colour stays legible in both palettes.
+ *
+ * Provisional: to go back to one accent for every bot, call `content()` instead of wrapping it.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun BotTheme(bot: Bot, content: @Composable () -> Unit) {
+    val base = MaterialTheme.colorScheme
+    val scheme = remember(base, bot.id, bot.color) { base.withAccent(botColor(bot)) }
+    MaterialExpressiveTheme(
+        colorScheme = scheme,
+        motionScheme = MaterialTheme.motionScheme,
+        shapes = MaterialTheme.shapes,
+        typography = MaterialTheme.typography,
+        content = content,
+    )
+}
+
+/**
+ * [this] palette with [accent] in the primary roles, toned until it reads at 4.5 on every surface the
+ * palette has (the page, and the containers a list row or card sits on), and until white or near-black
+ * text reads at 4.5 on it.
+ */
+fun ColorScheme.withAccent(accent: Color): ColorScheme {
+    val dark = surface.luminance() < 0.5f
+    val toward = if (dark) Color.White else Color.Black
+    val behind = listOf(surface, surfaceContainerLowest, surfaceContainerLow, surfaceContainer, surfaceContainerHigh, surfaceContainerHighest)
+    fun onColour(c: Color) = if (contrast(Color.White, c) >= contrast(OnAccentDark, c)) Color.White else OnAccentDark
+    fun reads(c: Color) = behind.all { contrast(c, it) >= 4.5f } && contrast(onColour(c), c) >= 4.5f
+    var primary = accent
+    var step = 0
+    while (!reads(primary) && step < 50) primary = lerp(accent, toward, ++step * 0.02f)
+    return copy(
+        primary = primary,
+        onPrimary = onColour(primary),
+        primaryContainer = lerp(surface, accent, if (dark) 0.26f else 0.16f),
+        onPrimaryContainer = onSurface,
+        surfaceTint = primary,
+        inversePrimary = lerp(accent, if (dark) Color.Black else Color.White, 0.3f),
+    )
+}
+
+/** Text on a light accent: near-black rather than black, as the palette's own text is. */
+private val OnAccentDark = Color(0xFF141414)
+
+/**
+ * A face's body in [color], toned only as far as it takes to stand apart from the page and the list row
+ * ([FACE_CONTRAST]): a white or near-page bot on the light palette greys, a black one on the dark lifts.
+ * Threebot's own colours already stand apart and are left as they are.
+ */
+fun ColorScheme.faceFill(color: Color): Color {
+    val dark = surface.luminance() < 0.5f
+    val toward = if (dark) Color.White else Color.Black
+    val behind = listOf(surface, surfaceContainer)
+    var fill = color
+    var step = 0
+    while (behind.any { contrast(fill, it) < FACE_CONTRAST } && step < 50) fill = lerp(color, toward, ++step * 0.02f)
+    return fill
+}
+
+/** How far a face's body stands from the page and the list row: enough to see, low enough to leave Threebot's colours alone. */
+const val FACE_CONTRAST = 1.5f
+
+/** WCAG contrast ratio, 1 to 21 (Threebot's avatar-color.mts). */
+fun contrast(a: Color, b: Color): Float {
+    val x = a.luminance()
+    val y = b.luminance()
+    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
 }
 
 /** A bot's colour from the backend (`#rrggbb` or `hsl(h s% l%)`), or null. */

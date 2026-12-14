@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,13 +60,13 @@ fun SharePickerScreen(content: SharedContent, bots: BotsState, onPick: (Bot) -> 
             HorizontalDivider()
             Box(Modifier.fillMaxSize()) {
                 when (bots) {
-                    BotsState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    BotsState.Loading -> ShellLoading("Finding your bots…")
                     is BotsState.Failed -> Text(bots.reason, Modifier.padding(24.dp))
                     is BotsState.Loaded -> LazyColumn(Modifier.fillMaxSize()) {
                         items(bots.bots, key = { it.id }) { bot ->
                             ListItem(
                                 modifier = Modifier.clickable { onPick(bot) },
-                                leadingContent = { BotFace(bot) },
+                                leadingContent = { BotFace(bot, decorative = true) },
                                 headlineContent = { Text(bot.name) },
                             )
                             HorizontalDivider()

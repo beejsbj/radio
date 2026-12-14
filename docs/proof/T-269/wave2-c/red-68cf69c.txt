@@ -1,0 +1,22 @@
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+BotSummaryTest > each bot's newest line shows, and whether Burooj said it FAILED
+    java.util.NoSuchElementException at BotSummaryTest.kt:38
+BotSummaryTest > an approval waiting for Burooj marks the bot as needing him, until it is answered FAILED
+    java.util.NoSuchElementException at BotSummaryTest.kt:95
+BotSummaryTest > a conversation the phone has never marked starts read, so a first start is not a wall of badges FAILED
+    java.util.NoSuchElementException at BotSummaryTest.kt:87
+BotSummaryTest > what the bot says after Burooj last read the conversation is unread, until he opens it FAILED
+    java.util.NoSuchElementException at BotSummaryTest.kt:62
+BotPresenceTest > a running turn with nothing showing yet is thinking FAILED
+    java.lang.AssertionError at BotPresenceTest.kt:26
+BotPresenceTest > a presence holds its beat, so a flicker of work never shows, but waiting shows at once FAILED
+    java.lang.AssertionError at BotPresenceTest.kt:52
+BotPresenceTest > an open approval waits for Burooj, even offline, and an answered one doesn't FAILED
+    java.lang.AssertionError at BotPresenceTest.kt:38
+BotPresenceTest > a running tool is working, and a reply being written is replying FAILED
+    java.lang.AssertionError at BotPresenceTest.kt:31
+BotPresenceTest > no live stream is offline, and a turn that ended in a notice failed FAILED
+    java.lang.AssertionError at BotPresenceTest.kt:44
+10 tests completed, 9 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 1m 3s
