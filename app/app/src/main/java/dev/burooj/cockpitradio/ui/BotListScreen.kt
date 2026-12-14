@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -130,6 +131,9 @@ fun BotListContent(
     onOpenBotChat: (String) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // A long press on a bot opens its face picker.
+    var picking by remember { mutableStateOf<Bot?>(null) }
+    picking?.let { bot -> FacePickerSheet(bot, onDismiss = { picking = null }) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -198,6 +202,7 @@ fun BotListContent(
                                 offline = state.offline,
                                 shape = segmentShape(index, state.bots.size),
                                 onClick = { onOpen(bot.id) },
+                                onLongClick = { picking = bot },
                                 onBotChat = { onOpenBotChat(bot.id) },
                                 modifier = Modifier.animateItem(),
                             )
@@ -256,6 +261,7 @@ private fun BotRow(
     offline: Boolean,
     shape: RoundedCornerShape,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onBotChat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -271,8 +277,9 @@ private fun BotRow(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            // One node for TalkBack: the tap and what the row says are the same stop.
-            Modifier.clickable(onClick = onClick)
+            // One node for TalkBack: the tap, the long press and what the row says are the same stop.
+            Modifier
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Change face")
                 .semantics { contentDescription = rowDescription(bot, summary, presence) }
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .animateContentSize(),

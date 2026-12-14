@@ -1,5 +1,12 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -10,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -63,8 +71,24 @@ fun ConversationTopBar(
                 }
             },
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BotFace(bot, size = 40, presence = presence, modifier = Modifier.testTag("top-bar-face"))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The face is a button: a tap or a long press opens the face picker. The button is 48 dp, a
+                    // full touch target, around the 40 dp drawing.
+                    var picking by remember { mutableStateOf(false) }
+                    Box(
+                        Modifier
+                            .testTag("top-bar-face-button")
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClickLabel = "Change face", onClick = { picking = true },
+                                onLongClickLabel = "Change face", onLongClick = { picking = true },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BotFace(bot, size = 40, presence = presence, modifier = Modifier.testTag("top-bar-face"))
+                    }
+                    if (picking) FacePickerSheet(bot, onDismiss = { picking = false })
                     Column {
                         Text(bot.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val line = conversationStatus(bot, presence, stream)

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.net.Network
 import android.os.Bundle
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,6 +55,7 @@ import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.ui.OwnVoiceSection
+import dev.burooj.cockpitradio.ui.face.prewarmFaces
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
@@ -68,6 +70,8 @@ import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
+import dev.burooj.cockpitradio.ui.FaceChoices
+import dev.burooj.cockpitradio.ui.LocalFaceChoices
 import dev.burooj.cockpitradio.ui.RadioTheme
 import dev.burooj.cockpitradio.ui.UpdateActions
 import dev.burooj.cockpitradio.update.InstallConfirmations
@@ -101,6 +105,8 @@ class MainActivity : ComponentActivity() {
         val vault = DeviceKeyVault(applicationContext)
         // Ask the push service for Radio's address again and tell the backend afresh (disk and binder work).
         lifecycleScope.launch(Dispatchers.IO) { PushSetup.onAppStart(applicationContext) }
+        // The faces' outlines take a few milliseconds each to trace: build them now, off the main thread.
+        lifecycleScope.launch(Dispatchers.Default) { prewarmFaces() }
         requestedBot.value = intent?.getStringExtra(EXTRA_BOT)
         // Only a fresh start takes the share: a rotation or recreation redelivers the same intent, and the
         // share it carried was already handed on (or dismissed).
@@ -116,12 +122,16 @@ class MainActivity : ComponentActivity() {
                         vault.hasKey()
                     }
                 }
-                when (val keyed = hasKey) {
-                    null -> Surface(Modifier.fillMaxSize()) {}
-                    else -> Radio(
-                        vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null },
-                        sharedContent.value, onSharedContentHandled = { sharedContent.value = null },
-                    )
+                // The faces Burooj picked for his bots, kept on the phone.
+                val faces = remember { FaceChoices.open(applicationContext) }
+                CompositionLocalProvider(LocalFaceChoices provides faces) {
+                    when (val keyed = hasKey) {
+                        null -> Surface(Modifier.fillMaxSize()) {}
+                        else -> Radio(
+                            vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null },
+                            sharedContent.value, onSharedContentHandled = { sharedContent.value = null },
+                        )
+                    }
                 }
             }
         }

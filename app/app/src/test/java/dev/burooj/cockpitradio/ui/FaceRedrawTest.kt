@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
 import android.provider.Settings
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -72,6 +73,24 @@ class FaceRedrawTest {
         )
         val waiting = pixels()
         assertTrue("the waiting face's pixels should differ from the idle face's (${idle.size} pixels)", changed(idle, waiting) > 0)
+    }
+
+    @Test fun `with animations off, a picked face draws at once`() {
+        // The Opus review of #2, blocker 1: picking the octopus changed 0 of 9,216 pixels.
+        reduceMotion(true)
+        val faces = FaceChoices(null).apply { choose("otto", "ball") }
+        compose.setContent {
+            CompositionLocalProvider(LocalFaceChoices provides faces) {
+                RadioTheme(darkTheme = false) { BotFace(otto, size = 96, modifier = Modifier.testTag("face")) }
+            }
+        }
+        compose.waitForIdle()
+        val ball = pixels()
+
+        faces.choose("otto", "octopus")
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.waitForIdle()
+        assertTrue("the octopus should differ from the ball", changed(ball, pixels()) > 0)
     }
 
     @Test fun `with animations off, a new colour for the bot draws`() {
