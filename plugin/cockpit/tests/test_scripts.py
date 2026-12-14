@@ -102,7 +102,7 @@ def _home_with_install(tmp_path: Path) -> Path:
     (home / "plugins" / "cockpit" / "adapter.py").write_text("# installed copy\n")
     config = {
         "plugins": {"enabled": ["cockpit"]},
-        "platforms": {"cockpit": {"enabled": True, "extra": {"host": "<bjslab tailnet address>", "port": 8643}}},
+        "platforms": {"cockpit": {"enabled": True, "extra": {"host": "192.0.2.10", "port": 8643}}},
         "gateway": {
             "multiplex_profiles": True,
             "profile_routes": [
@@ -192,6 +192,8 @@ def _install_setup(tmp_path: Path) -> tuple[Path, Path]:
     repo.mkdir()  # rsync 3.2 won't make the destination's parent
     subprocess.run(["rsync", "-a", "--exclude", ".testdeps", "--exclude", "__pycache__", "--exclude", "*.pyc",
                     f"{PLUGIN_DIR}/", f"{repo / 'plugin'}/"], check=True)
+    # install.sh reads bjslab's address and the ntfy secret's id through tools/local-config.sh (T-274).
+    subprocess.run(["rsync", "-a", f"{PLUGIN_DIR.parent / 'tools'}/", f"{repo / 'tools'}/"], check=True)
     _git(repo, "init", "-q")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "plugin")
@@ -473,3 +475,36 @@ def test_uninstall_then_install_leaves_a_profiles_other_cockpit_display_keys_int
     assert result.returncode == 0, result.stderr
     assert _config_of(home, "otto")["display"]["platforms"]["cockpit"] == {"live_status": "full", "tool_progress": False}
     assert _config_of(home, "rose")["display"]["platforms"]["cockpit"] == {"tool_progress": False}
+
+
+def test_install_listens_on_the_host_of_this_machines_backend_url_and_names_its_ntfy_secret(tmp_path):
+    """T-274: the tailnet address and the Bitwarden id are machine-local settings, not in the repository."""
+    repo, home = _install_setup(tmp_path)
+    settings = tmp_path / "local.properties"
+    settings.write_text("cockpit.backendUrl=http://198.51.100.7:8643/cockpit/v0\n"
+                        "bws.ntfyTokenSecretId=22222222-2222-4222-8222-222222222222\n")
+    env = {**os.environ, "HERMES_HOME": str(home), "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+           "COCKPIT_RADIO_CONFIG": str(settings)}
+    for name in ("COCKPIT_PYTHON", "COCKPIT_HOST", "COCKPIT_NTFY_TOKEN_SECRET_ID"):
+        env.pop(name, None)
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    extra = yaml.safe_load((home / "config.yaml").read_text())["platforms"]["cockpit"]["extra"]
+    assert extra["host"] == "198.51.100.7"
+    assert extra["ntfy_token_secret_id"] == "22222222-2222-4222-8222-222222222222"
+
+
+def test_install_refuses_without_this_machines_backend_url(tmp_path):
+    repo, home = _install_setup(tmp_path)
+    env = {**os.environ, "HERMES_HOME": str(home), "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+           "COCKPIT_RADIO_CONFIG": str(tmp_path / "no-such-settings")}
+    for name in ("COCKPIT_PYTHON", "COCKPIT_HOST", "COCKPIT_NTFY_TOKEN_SECRET_ID"):
+        env.pop(name, None)
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
+
+    assert result.returncode != 0
+    assert "cockpit.backendUrl" in result.stderr
+    assert "cockpit" not in (yaml.safe_load((home / "config.yaml").read_text()).get("platforms") or {})

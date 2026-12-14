@@ -1,0 +1,12 @@
+Cockpit Radio
+Copyright 2026 Burooj
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+Radio includes and builds on third-party work, each part under its own licence:
+
+  - THIRD_PARTY_NOTICES (repository root): code and values ported from T3 Code and
+    Threebot (MIT), and the DM Sans font (SIL Open Font License 1.1). See ADR 0005.
+  - app/speech/NOTICE and app/speech/LICENSE: the soniqo speech-android SDK (Apache-2.0),
+    the native libraries its published AAR bundles, and the speech models the app
+    downloads on the phone (not part of this repository), each with its licence.

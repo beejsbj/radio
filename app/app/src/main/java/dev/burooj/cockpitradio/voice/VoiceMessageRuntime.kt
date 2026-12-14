@@ -71,7 +71,17 @@ class VoiceMessageRuntime(
     private val onDraft: (CallBot, String) -> Unit,
 ) {
     private val recorder = VoiceMessageRecorder()
-    private val events = Channel<VoiceMessageEvent>(Channel.UNLIMITED)
+    /** What the screen and the microphone say, in order, plus [Unload]: both are handled one at a time. */
+    private val events = Channel<Any>(Channel.UNLIMITED)
+
+    /** Free the recogniser and microphone for good, in order with the events before it. */
+    private object Unload
+
+    /** [Unload] for memory pressure: it only applies if the screen is still not in front when it is handled. */
+    private object Trim
+
+    /** Whether the screen is in front: set by [opened], cleared by [paused], read where the models might be dropped. */
+    @Volatile private var inFront = false
     private val _ui = MutableStateFlow(MessageUi())
     val ui: StateFlow<MessageUi> = _ui.asStateFlow()
 
@@ -80,15 +90,45 @@ class VoiceMessageRuntime(
     private var mic: MessageMic? = null
     private var micReady = false
     private val ticks = mutableListOf<Job>()
-    private val worker: Job = scope.launch { for (event in events) handle(event) }
+    private val worker: Job = scope.launch {
+        for (event in events) when (event) {
+            is VoiceMessageEvent -> handle(event)
+            Unload -> unload()
+            Trim -> if (!inFront) unload()
+        }
+    }
 
     // What the screen says ---------------------------------------------------------------------------
 
-    fun opened(bot: CallBot, spokenTrigger: Boolean) = post { VoiceMessageEvent.Opened(it, bot, spokenTrigger) }
-    fun closed() {
+    fun opened(bot: CallBot, spokenTrigger: Boolean) {
+        inFront = true
+        post { VoiceMessageEvent.Opened(it, bot, spokenTrigger) }
+    }
+
+    /**
+     * The screen is no longer in front but may come back at once (the notification shade, a dialog, split screen): the
+     * microphone goes off and a recording in progress is handed back, but the recogniser and its speech models stay
+     * loaded, so coming back doesn't reload them (it takes seconds). They stay for as long as the screen is paused (no
+     * timeout), until it stops ([closed], from ON_STOP) or the phone is short of memory ([trimmed]).
+     */
+    fun paused() {
+        inFront = false
         // At once, not in the queue: the queue may be waiting on the models in openMic(), which must then not turn the microphone on.
         generation++
         post { VoiceMessageEvent.Closed(it) }
+    }
+
+    /** The screen is stopped or gone: everything [paused] does, and the recogniser and microphone are freed for good. */
+    fun closed() {
+        paused()
+        events.trySend(Unload)
+    }
+    /**
+     * The phone is short of memory: a screen that is paused gives the models up (its next visit loads them again); a
+     * screen in front keeps them, it is using them.
+     */
+    fun trimmed() {
+        if (!inFront) events.trySend(Trim)
     }
     fun spokenTriggerChanged(enabled: Boolean) = post { VoiceMessageEvent.SpokenTriggerChanged(it, enabled) }
     fun pressed() = post { VoiceMessageEvent.ControlPressed(it) }
@@ -141,14 +181,20 @@ class VoiceMessageRuntime(
         _ui.update { it.copy(status = recorder.status) }
         for (action in actions) perform(action)
         if (event is VoiceMessageEvent.Closed) {
-            // Off the screen the recogniser has no job: free it, so no native model or microphone is held.
+            // The microphone is off whatever state the recorder was in (the privacy property of leaving the screen);
+            // the recogniser stays for a quick return, unless [Unload] follows.
+            mic?.close()
             ticks.forEach { it.cancel() }
             ticks.clear()
-            mic?.release()
-            mic = null
-            micReady = false
             _ui.update { MessageUi() }
         }
+    }
+
+    /** Off the screen the recogniser has no job: free it, so no native model or microphone is held. */
+    private fun unload() {
+        mic?.release()
+        mic = null
+        micReady = false
     }
 
     private suspend fun perform(action: VoiceMessageAction) {
@@ -237,6 +283,7 @@ private class FrontMic(
     }
 
     override fun open(): Boolean = front.openGate()
-    override fun close() = front.closeGate()
+    // Closing the microphone ends the recording, so what the recogniser half-heard is dropped with it.
+    override fun close() = front.closeGate(dropTurn = true)
     override fun release() = front.close()
 }

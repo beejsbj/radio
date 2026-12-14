@@ -1,0 +1,18 @@
+# T-272 Gradle runs, summarised (raw logs trimmed). Mac lane, one build at a time.
+
+## Red, on main's behaviour: the new tests with the hint stubbed (3 of 60 fail)
+UpdateBannerTest > the first install's banner says what to choose if Android asks to scan the app FAILED
+UpdaterTest > an install that was aborted says it was cancelled, not that Android didn't answer, and Try again is one tap FAILED
+UpdaterTest > the first install says Android may ask to scan the app, and later installs don't FAILED
+60 tests completed, 3 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 42s
+[radio-mac-gradle] exit 1, elapsed 42s
+
+## Green, full lane :app:testDebugUnitTest :call:test :speech:test (one run, no flake this time)
+BUILD SUCCESSFUL in 49s
+[radio-mac-gradle] exit 0, elapsed 49s
+
+## assembleDebug, its own run
+BUILD SUCCESSFUL in 16s
+[radio-mac-gradle] exit 0, elapsed 17s
