@@ -1,0 +1,19 @@
+Round 2 red at 9210ae65 + failing tests: 8 of 30 Bot Chat tests fail
+
+FAIL each message is labelled with who wrote it, the other bot by name
+     java.lang.AssertionError: Failed to assert count of nodes. Reason: Expected '2' nodes but could not find any node that satisfies: (Text + InputText + EditableText contains 'Otto' (ignoreCase: false)) 
+FAIL round 2 - in the fixture Otto's replies after Burooj and the Librarian are each headed once
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'speaker-bc_102') 
+FAIL round 2 - consecutive lines from one bot share one header
+     java.lang.AssertionError: Failed to assert count of nodes. Reason: Did not expect any node but found '1' node that satisfies: (TestTag = 'speaker-t5') Node found: Node #949 at (l=40.0, t=522.0, r=168.
+FAIL round 2 - each bot's name is in its own accent, readable on the page, in dark
+     java.lang.AssertionError: Klaw's name is its accent expected:<Color(0.6117647, 0.44313726, 1.0, 1.0, sRGB IEC61966-2.1)> but was:<Color(0.6627451, 0.49411765, 0.99607843, 1.0, sRGB IEC61966-2.1)>
+FAIL round 2 - each bot's name is in its own accent, readable on the page, in light
+     java.lang.AssertionError: Librarian's name is its accent (the colour its face uses) expected:<Color(0.4392157, 0.32156864, 0.6666667, 1.0, sRGB IEC61966-2.1)> but was:<Color(0.36862746, 0.2784314, 0.6
+pass criterion 3 - reading back, a new line leaves the list where it is, and Jump to latest returns
+FAIL round 2 - Otto speaking right after another bot has his own header
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'speaker-t3') 
+FAIL turns light
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'speaker-t3') 
+FAIL turns dark
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'speaker-t3') 

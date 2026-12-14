@@ -26,4 +26,25 @@ object BotChatFixture {
             connected = true,
         )
     }
+
+    private val librarian = Sender(Sender.Kind.BOT, "librarian", "Librarian")
+    private val klaw = Sender(Sender.Kind.BOT, "klaw", "Klaw")
+    private val ottoSays = Sender(Sender.Kind.BOT, "otto", "Otto")
+
+    /**
+     * Bots taking turns (T-290 round 2): Otto speaks right after the Librarian and after Klaw, and Klaw speaks twice in a row,
+     * so a header is needed for who is speaking, and not repeated for one bot's second line. Synthetic.
+     */
+    fun turns() = BotChatState(
+        lines = listOf(
+            BotChatLine("t1", Sender.Burooj, "Who has the atlas?", "2025-12-13T00:00:00.000Z"),
+            BotChatLine("t2", librarian, "I do. It is due Friday.", "2025-12-13T00:00:05.000Z"),
+            BotChatLine("t3", ottoSays, "Then I will remind you on Thursday.", "2025-12-13T00:00:10.000Z"),
+            BotChatLine("t4", klaw, "Noted.", "2025-12-13T00:00:15.000Z"),
+            BotChatLine("t5", klaw, "Also: the **globe** is in the map room.", "2025-12-13T00:00:16.000Z"),
+            BotChatLine("t6", ottoSays, "Thanks, both.", "2025-12-13T00:00:20.000Z"),
+        ),
+        loading = false,
+        connected = true,
+    )
 }

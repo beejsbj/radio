@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -47,10 +48,10 @@ class BotChatScreenTest {
         show()
         compose.onNodeWithText("Bot Chat").assertExists()
         compose.onNodeWithText("Otto is working…").assertExists()
-        // The Librarian's message, delivered into Otto's Bot Chat by message_agent, carries its name.
-        compose.onNodeWithText("🤖 Librarian").assertExists()
+        // The Librarian's message, delivered into Otto's Bot Chat by message_agent, carries its name (and its face, T-290).
+        compose.onNodeWithText("Librarian").assertExists()
         compose.onNodeWithText("The atlas is due Friday.").assertExists()
-        // Otto's own messages are labelled Otto, twice; Burooj's carry no label.
+        // Every change of speaker is headed, Otto's two turns too (T-290 round 2); Burooj's carry no label.
         compose.onAllNodesWithText("Otto", useUnmergedTree = true).assertCountEquals(2)
         compose.onNodeWithText("Ask Librarian when the atlas is due.").assertExists()
         compose.onAllNodesWithText("Burooj").assertCountEquals(0)
@@ -70,14 +71,18 @@ class BotChatScreenTest {
 
     @Test fun `Burooj's sends show on their way, and one refused for good says why and can be tried again`() {
         show()
-        compose.onNodeWithText("Sending…").assertExists()
+        // The conversation's own wording for a send on its way (T-290).
+        compose.onNodeWithText("Sending").assertExists()
         compose.onNodeWithText("Not sent: Hermes Agent refused this message (invalid_params).").assertExists()
         // Visible, not squeezed to nothing beside a long reason (the first screenshots showed it so).
-        compose.onNodeWithText("Try again").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
-        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText("Retry").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
+        compose.onNodeWithText("Retry").performClick()
+        // A Bot Chat send can be tried again but not edited or discarded: nothing behind those buttons yet.
+        compose.onAllNodesWithText("Edit").assertCountEquals(0)
+        compose.onAllNodesWithText("Discard").assertCountEquals(0)
         // Passed to the busy session's owner: it may have arrived, so it says so and offers no retry.
         compose.onNodeWithText("Passed on while Otto was busy. Radio can't confirm it arrived: check the chat.").assertExists()
-        compose.onAllNodesWithText("Try again").assertCountEquals(1)
+        compose.onAllNodesWithText("Retry").assertCountEquals(1)
         assertEquals(listOf("c_bad"), retried)
     }
 
@@ -110,32 +115,16 @@ class BotChatScreenTest {
         assertEquals(dev.burooj.cockpitradio.backend.StreamCursor("ep1", 5), backend.streamRequests.last())
     }
 
-    @Test fun `the other bot's name is readable in light and dark`() {
-        val schemes = mutableListOf<androidx.compose.material3.ColorScheme>()
-        compose.setContent {
-            RadioTheme(darkTheme = false) { schemes += androidx.compose.material3.MaterialTheme.colorScheme }
-            RadioTheme(darkTheme = true) { schemes += androidx.compose.material3.MaterialTheme.colorScheme }
-        }
-        compose.waitForIdle()
-        for (colors in schemes.distinct()) {
-            val label = otherBotLabelColor(colors).luminance()
-            val back = colors.background.luminance()
-            val ratio = (maxOf(label, back) + 0.05) / (minOf(label, back) + 0.05)
-            assertTrue("contrast $ratio on ${colors.background}", ratio >= 4.5)
-        }
-        assertEquals(2, schemes.distinct().size)
-    }
-
     @Test fun `typing and sending hands the text to the Bot Chat`() {
         show()
-        compose.onNodeWithTag("bot-chat-input").performTextInput("Ask Librarian about the map.")
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithTag("composer-field").performTextInput("Ask Librarian about the map.")
+        compose.onNodeWithContentDescription("Send").performClick()
         assertEquals(listOf("Ask Librarian about the map."), sent)
     }
 
     @Test fun `a bot without a Bot Chat says so, with nowhere to type`() {
         show(BotChatState(loading = false, problem = "\"rose\" has no Bot Chat."))
         compose.onNodeWithText("\"rose\" has no Bot Chat.").assertExists()
-        compose.onAllNodesWithText("Send").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Send").assertCountEquals(0)
     }
 }
