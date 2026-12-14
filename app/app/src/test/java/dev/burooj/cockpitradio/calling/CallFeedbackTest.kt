@@ -160,6 +160,30 @@ class CallFeedbackTest {
         assertEquals("the newest line is kept", 8_000L, record.transcript.last().atMs)
     }
 
+    // T-261 4: trimming keeps the first line, the reply that was playing, and the newest ones.
+    @Test
+    fun `a marker trimmed to fit keeps the reply that was playing and the newest lines`() {
+        val heavy = "\"é\u0001😀 ".repeat(400)
+        val reply = TranscriptLine(0, Speaker.Bot("otto"), "the reply that was playing")
+        val lines = listOf(reply) + (1..80).map { TranscriptLine(it * 100L, Speaker.Burooj, "$it $heavy") }
+        val record = feedback().marker(FeltOffMark(9_500, "otto", CallSettings(), lines))
+
+        assertTrue("encodes to ${bytes(record)} bytes", bytes(record) <= 64 * 1024)
+        assertEquals("the reply that was playing", record.transcript.first().text)
+        assertEquals(8_000L, record.transcript.last().atMs)
+    }
+
+    @Test
+    fun `a marker over 60 lines keeps the reply that was playing too`() {
+        val reply = TranscriptLine(0, Speaker.Bot("otto"), "the reply that was playing")
+        val lines = listOf(reply) + (1..70).map { TranscriptLine(it * 100L, Speaker.Burooj, "line $it") }
+        val record = feedback().marker(FeltOffMark(9_500, "otto", CallSettings(), lines))
+
+        assertEquals(60, record.transcript.size)
+        assertEquals("the reply that was playing", record.transcript.first().text)
+        assertEquals("line 70", record.transcript.last().text)
+    }
+
     @Test
     fun `the largest timings the app can build fit the intake's 64 KiB, keeping the newest turns`() {
         val feel = feedback()

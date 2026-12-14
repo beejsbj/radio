@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -58,7 +60,7 @@ interface ApkInstaller {
      * [onNeedsConfirmation] is called when Android asks Burooj to confirm. When it installs
      * successfully Android usually kills this process first, so callers must not rely on a return.
      */
-    suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit): UpdateFailure?
+    suspend fun install(apk: File, sha256: String, onNeedsConfirmation: () -> Unit, mayCommit: suspend () -> Boolean = { true }): UpdateFailure?
 
     fun abandonStaleSessions() {}
 }
@@ -87,12 +89,22 @@ class Updater(
     private val scope: CoroutineScope,
     private val pending: PendingInstallStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    /** Whether a call is running. */
+    /** Whether a call is running or starting. */
     private val callActive: Flow<Boolean> = flowOf(false),
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private var job: Job? = null
+
+    /**
+     * Which job the screen belongs to: every start and every Cancel moves it on, and a job that
+     * isn't the current one changes nothing (T-247). Without it, a job that had passed its last
+     * check when Cancel was tapped could still write Failed or Updated over the cleared banner.
+     */
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Held by Cancel's move-and-clear and by a job's check-and-write, so a write can't land between Cancel's two steps. */
+    private val stateLock = Any()
 
     /** Called once when the process starts: says so when the last update took, and forgets it when it didn't. */
     fun noteEarlierInstall() {
@@ -153,11 +165,13 @@ class Updater(
             return
         }
         _state.value = UpdateState.Downloading(build, 0)
-        job = scope.launch { run(build) }
+        val mine = generation.incrementAndGet()
+        job = scope.launch { run(build, mine) }
     }
 
     private fun retry(failed: AppBuild) {
         _state.value = UpdateState.Checking
+        val mine = generation.incrementAndGet()
         job = scope.launch {
             val build = try {
                 val latest = source.latestBuild()
@@ -172,7 +186,7 @@ class Updater(
                 return@launch
             }
             _state.value = UpdateState.Downloading(build, 0)
-            run(build)
+            run(build, mine)
         }
     }
 
@@ -189,9 +203,12 @@ class Updater(
     fun cancel() {
         val s = _state.value
         if (s !is UpdateState.Installing && s !is UpdateState.Downloading && s !is UpdateState.WaitingForCall) return
+        synchronized(stateLock) {
+            generation.incrementAndGet()
+            _state.value = UpdateState.Idle
+        }
         job?.cancel()
         pending.forget()
-        _state.value = UpdateState.Idle
     }
 
     /** Back to saying nothing, for a banner Burooj dismissed. */
@@ -204,7 +221,11 @@ class Updater(
         else -> false
     }
 
-    private suspend fun run(build: AppBuild) {
+    private suspend fun run(build: AppBuild, mine: Int) {
+        // Only the job the screen belongs to may change it.
+        fun show(s: UpdateState) {
+            synchronized(stateLock) { if (generation.get() == mine) _state.value = s }
+        }
         val dir = File(cacheDir, DIR)
         val apk = File(dir, "radio-${build.versionCode}.apk")
         try {
@@ -212,7 +233,7 @@ class Updater(
                 dir.deleteRecursively()
                 dir.mkdirs()
                 val part = File(dir, apk.name + ".part")
-                source.downloadApk(build, part) { bytes -> _state.value = UpdateState.Downloading(build, bytes) }
+                source.downloadApk(build, part) { bytes -> show(UpdateState.Downloading(build, bytes)) }
                 val wrong = verify(build, part)
                 if (wrong != null) {
                     part.delete()
@@ -222,31 +243,42 @@ class Updater(
                 wrong
             }
             if (failure != null) {
-                _state.value = UpdateState.Failed(failure, build)
+                show(UpdateState.Failed(failure, build))
                 return
             }
             // Installing replaces this process, and a running call lives in it: hold the install until the call ends.
             // The download and the check are already done, so the install is quick when the call is over.
-            if (callActive.first()) {
-                _state.value = UpdateState.WaitingForCall(build)
-                callActive.first { running -> !running }
-            }
-            _state.value = UpdateState.Installing(build)
-            pending.remember(build.versionCode, build.versionName)
-            val refused = installer.install(apk, build.sha256) { _state.value = UpdateState.Installing(build, needsConfirmation = true) }
-            if (refused != null) {
+            // A call can also start while the file is copied into Android's session, so the installer asks again
+            // just before it commits (T-247); if one has started it gives the session up and the wait begins again.
+            while (true) {
+                if (callActive.first()) {
+                    show(UpdateState.WaitingForCall(build))
+                    callActive.first { running -> !running }
+                }
+                // Cancel may have come in as the call ended: then nothing more is done.
+                currentCoroutineContext().ensureActive()
+                show(UpdateState.Installing(build))
+                pending.remember(build.versionCode, build.versionName)
+                val refused = installer.install(
+                    apk, build.sha256,
+                    onNeedsConfirmation = { show(UpdateState.Installing(build, needsConfirmation = true)) },
+                    mayCommit = { !callActive.first() },
+                )
+                if (refused is UpdateFailure.CallStarted) {
+                    pending.forget()
+                    continue
+                }
                 pending.forget()
-                _state.value = UpdateState.Failed(refused, build)
-            } else {
+                if (refused != null) show(UpdateState.Failed(refused, build))
                 // Still running after a successful install: Android didn't need to replace this process yet.
-                pending.forget()
-                _state.value = UpdateState.Updated(build.versionName)
+                else show(UpdateState.Updated(build.versionName))
+                return
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             pending.forget()
-            _state.value = UpdateState.Failed(failureOf(e), build)
+            show(UpdateState.Failed(failureOf(e), build))
         } finally {
             withContext(NonCancellable) { withContext(io) { File(cacheDir, DIR).deleteRecursively() } }
         }

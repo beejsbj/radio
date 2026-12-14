@@ -8,7 +8,6 @@ import dev.burooj.cockpitradio.calling.Calls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.map
 
 /** The process's one [Updater], so its state survives the screen being recreated. */
 object Updates {
@@ -30,7 +29,7 @@ object Updates {
             cacheDir = context.cacheDir,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             pending = PreferencesPendingInstall(context),
-            callActive = Calls.current.map { it != null },
+            callActive = Calls.active,
         ).also {
             it.noteEarlierInstall()
             Log.i("CockpitRadioUpdate", "updater ready, installed version ${packageInfo().longVersionCode}")

@@ -1,0 +1,6 @@
+> Task :speech:testDebugUnitTest
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :speech:test
+> Task :app:testDebugUnitTest
+BUILD SUCCESSFUL in 1m 5s

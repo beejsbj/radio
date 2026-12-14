@@ -5,10 +5,13 @@ import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import org.robolectric.RuntimeEnvironment
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -21,6 +24,12 @@ import org.robolectric.annotation.Config
 // Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
 @Config(sdk = [34])
 class CallServiceTest {
+    // Calls is process-wide: a test that leaves a start or a call behind (an Error from a lookup skips every
+    // clear, as the process would die in production) must not decide another test's first assertion.
+    private fun resetCalls() { Calls.starting(false); Calls.ended() }
+    @Before fun resetCallsBefore() = resetCalls()
+    @After fun resetCallsAfter() = resetCalls()
+
     private fun deliver(action: String): CallService =
         Robolectric.buildService(CallService::class.java, Intent().setAction(action)).create().startCommand(0, 1).get()
 
@@ -112,6 +121,28 @@ class CallServiceTest {
 
             assertTrue("End still stops it", shadowOf(service).isStoppedBySelf)
             assertTrue(shadowOf(service).isForegroundStopped)
+        } finally {
+            CallService.voiceLookup = ::lookupVoice
+        }
+    }
+
+    // T-247 item 2: the updater holds an install while a call runs, and for the moment an adb start looks
+    // up its voice no call exists yet, so the hold couldn't see it.
+    @Test fun `a call that is still looking up its voice already counts as a call for the update hold`() {
+        val lookup = CompletableDeferred<String>()
+        CallService.voiceLookup = { _, _, _ -> lookup.await() }
+        try {
+            assertFalse("no call before the start", kotlinx.coroutines.runBlocking { Calls.active.first() })
+            val controller = Robolectric.buildService(
+                CallService::class.java,
+                CallService.startIntent(context, "otto", "Otto", null),
+            ).create().startCommand(0, 1)
+
+            assertNull("no call yet: the voice is still being looked up", Calls.current.value)
+            assertTrue("the hold sees the start", kotlinx.coroutines.runBlocking { Calls.active.first() })
+
+            controller.withIntent(Intent().setAction(CallService.ACTION_END)).startCommand(0, 2)
+            assertFalse("a start that was ended is no call", kotlinx.coroutines.runBlocking { Calls.active.first() })
         } finally {
             CallService.voiceLookup = ::lookupVoice
         }
