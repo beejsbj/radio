@@ -83,7 +83,7 @@ fun feedRows(messages: List<ChatMessage>): List<FeedRow> {
     return rows
 }
 
-private fun sameTurn(a: ChatMessage, b: ChatMessage) = a.turnId == null || b.turnId == null || a.turnId == b.turnId
+private fun sameTurn(a: ChatMessage, b: ChatMessage) = a.turn == null || b.turn == null || a.turn == b.turn
 
 /** An ISO-8601 time as the store keeps it, or null when it is missing or unreadable. */
 fun instantOf(at: String): Instant? {

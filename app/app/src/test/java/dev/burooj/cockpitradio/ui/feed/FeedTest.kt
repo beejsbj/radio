@@ -16,7 +16,7 @@ import java.time.Instant
 /** T-269 wave 2: a turn's tools fold into one work-log row, and the activity row says what the bot is doing. */
 class FeedTest {
     private fun tool(id: String, label: String, at: String, running: Boolean = false, turn: String? = "t1") =
-        ChatMessage(id, Author.Bot, label, streaming = running, kind = MessageKind.Tool, at = at, turnId = turn)
+        ChatMessage(id, Author.Bot, label, streaming = running, kind = MessageKind.Tool, at = at, turn = turn)
 
     private val you = ChatMessage("u1", Author.Burooj, "deploy it", at = "2026-12-14T10:00:00Z")
 
@@ -25,7 +25,7 @@ class FeedTest {
             you,
             tool("k1", "is reading deploy.log…", "2026-12-14T10:00:01Z"),
             tool("k2", "is running kubectl rollout status…", "2026-12-14T10:00:20Z"),
-            ChatMessage("r1", Author.Bot, "Shipped.", at = "2026-12-14T10:03:13Z", turnId = "t1"),
+            ChatMessage("r1", Author.Bot, "Shipped.", at = "2026-12-14T10:03:13Z", turn = "t1"),
         ))
         assertEquals(listOf("u1", "work:k1", "r1"), rows.map { it.key })
         val log = rows[1] as WorkLog

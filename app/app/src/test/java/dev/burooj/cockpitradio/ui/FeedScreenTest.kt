@@ -130,10 +130,10 @@ class FeedScreenTest {
 
     @Test fun `a receipt, a work log's header and an answer chip are 48 dp tall`() {
         show(mutableStateOf(listOf(
-            ChatMessage("t", Author.Bot, "is reading deploy.log…", kind = MessageKind.Tool, turnId = "t1"),
-            ChatMessage("a", Author.Bot, why, kind = MessageKind.Approval, turnId = "t1",
+            ChatMessage("t", Author.Bot, "is reading deploy.log…", kind = MessageKind.Tool, turn = "t1"),
+            ChatMessage("a", Author.Bot, why, kind = MessageKind.Approval, turn = "t1",
                 card = Card(ConversationFixture.approvalChoices, CardState.Answered, "once", command = "ls")),
-            ChatMessage("q", Author.Bot, "Which region?", kind = MessageKind.Question, turnId = "t1",
+            ChatMessage("q", Author.Bot, "Which region?", kind = MessageKind.Question, turn = "t1",
                 card = Card(listOf("eu-west", "us-east").map { CardChoice(it, it) })),
         )))
         compose.onNodeWithText("Allowed once").assertHeightIsAtLeast(48.dp)

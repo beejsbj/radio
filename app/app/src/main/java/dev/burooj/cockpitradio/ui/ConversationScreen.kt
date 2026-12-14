@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,7 +47,6 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -206,6 +204,8 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onDismissNotice = { model.dismissNotice(botId) },
             onDraftTextTaken = { model.consumeDraftText(botId) },
             voice = voice,
+            onEdit = { model.keepAsDraft(botId, it) },
+            onResend = { text, voiceMessage -> model.resend(botId, text, voiceMessage) },
         )
     }
     }
@@ -240,6 +240,10 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
+    /** An unsent message's words, taken back to the composer to edit (T-269). */
+    onEdit: (String) -> Unit = {},
+    /** A failed turn's question, asked again as a new message (T-269). */
+    onResend: (text: String, voiceMessage: Boolean) -> Unit = { _, _ -> },
     /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
     loaded: Boolean = true,
 ) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
@@ -252,6 +256,7 @@ fun ConversationContent(
         Column(Modifier.fillMaxSize().imePadding()) {
             // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
             key(bot.id) {
+                MessageActionsHost(messages, working = stream.working, onRetry = onRetry, onEdit = onEdit, onDiscard = onDiscard, onResend = onResend, voice = voice) {
                 Messages(
                     bot,
                     messages,
@@ -267,6 +272,7 @@ fun ConversationContent(
                     modifier = Modifier.weight(1f),
                     working = stream.working,
                 )
+                }
             }
             Composer(
                 bot, draft, onSend = onSend, onPickPhoto = onPickPhoto, onTakePhoto = onTakePhoto, onPickFile = onPickFile,
@@ -572,20 +578,14 @@ private fun Item(
     onDiscard: (String) -> Unit,
 ) {
     when {
-        message.author == Author.Notice -> Text(
-            message.text,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-        )
+        message.author == Author.Notice -> ConversationNotice(message)
         // Tools reach the list folded into work-log rows; one on its own is drawn the same way.
         message.kind == MessageKind.Tool -> WorkLogRow(feedRows(listOf(message)).single() as WorkLog)
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
-        message.kind == MessageKind.VoiceTurn -> VoiceTurnBubble(message)
-        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry, onDiscard)
-        else -> BotReply(message)
+        message.kind == MessageKind.VoiceTurn -> HoldForActions(message) { VoiceTurnBubble(message) }
+        message.author == Author.Burooj -> HoldForActions(message) { MyBubble(message, waitingForSignal, onRetry, onDiscard) }
+        else -> HoldForActions(message) { BotReply(message) }
     }
 }
 
@@ -617,40 +617,15 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
         }
         // What Burooj attached (T-223) goes with the message; a message of only a file has no bubble of words.
         if (message.attachments.isNotEmpty()) AttachmentTiles(message.attachments, Modifier.padding(top = 6.dp))
-        val note = when (message.delivery) {
-            Delivery.Sending -> if (waitingForSignal) "Waiting for signal" else "Sending"
-            Delivery.Failed -> message.problem?.let { "Not sent: $it · tap to try again" } ?: "Not sent · tap to try again"
-            Delivery.Sent -> null
-        }
-        if (note != null) {
+        // Refused for good: why, with Retry, Edit and Discard (T-269, T-251). Still on its way: a quiet line.
+        UnsentNote(message, onDiscard)
+        if (message.delivery == Delivery.Sending) {
             Text(
-                note,
+                if (waitingForSignal) "Waiting for signal" else "Sending",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (message.delivery == Delivery.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, end = 6.dp)
-                    .then(if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, end = 6.dp),
             )
-        }
-        // Burooj can let a failed message go, files and all (T-251), after being asked: it can't be undone.
-        if (message.delivery == Delivery.Failed) {
-            var asking by remember { mutableStateOf(false) }
-            Text(
-                "Discard",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(top = 2.dp, end = 6.dp).clickable { asking = true },
-            )
-            if (asking) {
-                val files = message.attachments.size
-                AlertDialog(
-                    onDismissRequest = { asking = false },
-                    text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
-                    confirmButton = {
-                        TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
-                    },
-                    dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
-                )
-            }
         }
     }
 }

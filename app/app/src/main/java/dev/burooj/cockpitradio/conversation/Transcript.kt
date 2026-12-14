@@ -104,8 +104,12 @@ data class ChatMessage(
      * backend confirms a send. Empty when nobody said.
      */
     val at: String = "",
-    /** The bot's turn this row belongs to, when the backend said (T-269: the work log folds a turn's tools). */
-    val turnId: String? = null,
+    /**
+     * The turn this row belongs to: for Burooj's message, the turn the bot ran for it; for a turn's notice, that
+     * turn. It lets a failed turn's Retry ask again the question that turn was for, and the work log fold a
+     * turn's tools (T-269).
+     */
+    val turn: String? = null,
 )
 
 /**
