@@ -179,6 +179,7 @@ fun BotListContent(
                                 bot,
                                 summaries[bot.id] ?: BotSummary(),
                                 now = now,
+                                offline = state.offline,
                                 shape = segmentShape(index, state.bots.size),
                                 onClick = { onOpen(bot.id) },
                                 modifier = Modifier.animateItem(),
@@ -191,17 +192,19 @@ fun BotListContent(
     }
 }
 
-/** What a bot's face shows on the list. */
-internal fun rowPresence(summary: BotSummary, offline: Boolean): BotPresence =
-    if (summary.needsYou) BotPresence.Waiting else BotPresence.Idle // stub: red first
+/** What a bot's face shows on the list: a waiting card first, since it waits on Burooj; else grey while offline. */
+internal fun rowPresence(summary: BotSummary, offline: Boolean): BotPresence = when {
+    summary.needsYou -> BotPresence.Waiting
+    offline -> BotPresence.Offline
+    else -> BotPresence.Idle
+}
 
-/** One line for the whole list: who needs Burooj, else how much is new, else that all is read. */
+/** One line for the whole list: who needs Burooj, else how much is new, else that all is read. Offline is the pill's to say. */
 internal fun homeSubtitle(state: BotsState, summaries: Map<String, BotSummary>): String {
     val bots = (state as? BotsState.Loaded)?.bots ?: return when (state) {
         BotsState.Loading -> "Finding your bots…"
         else -> "Not connected"
     }
-    if (state.offline) return "Offline · showing saved bots"
     val waiting = bots.filter { summaries[it.id]?.needsYou == true }
     if (waiting.size == 1) return "${waiting.single().name} needs you"
     if (waiting.size > 1) return "${waiting.size} bots need you"
@@ -229,7 +232,7 @@ private fun segmentShape(index: Int, count: Int): RoundedCornerShape {
 }
 
 @Composable
-private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, shape: RoundedCornerShape, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, offline: Boolean, shape: RoundedCornerShape, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val unread = summary.unread > 0
     val accent = MaterialTheme.colorScheme.withAccent(botColor(bot)).primary
     Surface(
@@ -243,7 +246,7 @@ private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, shape: Rou
             Modifier.clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp).animateContentSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BotFace(bot, size = 52, presence = if (summary.needsYou) BotPresence.Waiting else BotPresence.Idle)
+            BotFace(bot, size = 52, presence = rowPresence(summary, offline))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
