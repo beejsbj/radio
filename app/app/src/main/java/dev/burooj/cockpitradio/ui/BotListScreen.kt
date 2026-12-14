@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,8 @@ fun BotListScreen(
     showSetupHint: Boolean = false,
     onSetup: () -> Unit = {},
     onFeel: () -> Unit = {},
+    /** Opens a bot's Bot Chat (T-268); shown on the bots that have one. */
+    onOpenBotChat: (String) -> Unit = {},
 ) {
     val state by model.bots.collectAsStateWithLifecycle()
     val summaries by model.summaries.collectAsStateWithLifecycle()
@@ -103,6 +106,7 @@ fun BotListScreen(
         onSetup = onSetup,
         onFeel = onFeel,
         now = now,
+        onOpenBotChat = onOpenBotChat,
     )
 }
 
@@ -122,6 +126,8 @@ fun BotListContent(
     onSetup: () -> Unit = {},
     onFeel: () -> Unit = {},
     now: ZonedDateTime = ZonedDateTime.now(),
+    /** Opens a bot's Bot Chat (T-268); offered on the bots that have one. */
+    onOpenBotChat: (String) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -192,6 +198,7 @@ fun BotListContent(
                                 offline = state.offline,
                                 shape = segmentShape(index, state.bots.size),
                                 onClick = { onOpen(bot.id) },
+                                onBotChat = { onOpenBotChat(bot.id) },
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -242,7 +249,16 @@ private fun segmentShape(index: Int, count: Int): RoundedCornerShape {
 }
 
 @Composable
-private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, offline: Boolean, shape: RoundedCornerShape, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BotRow(
+    bot: Bot,
+    summary: BotSummary,
+    now: ZonedDateTime,
+    offline: Boolean,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+    onBotChat: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val unread = summary.unread > 0
     val scheme = MaterialTheme.colorScheme
     // Toned against the row's own surface, once per bot colour rather than on every recomposition.
@@ -304,6 +320,11 @@ private fun BotRow(bot: Bot, summary: BotSummary, now: ZonedDateTime, offline: B
                         unread -> UnreadBadge(summary.unread, accent, accented.onPrimary, Modifier.padding(start = 8.dp))
                     }
                 }
+            }
+            // The bot's Bot Chat (T-268), its own conversation: a second stop beside the row's own.
+            if (bot.botChat) {
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = onBotChat) { Text("Bot Chat") }
             }
         }
     }
