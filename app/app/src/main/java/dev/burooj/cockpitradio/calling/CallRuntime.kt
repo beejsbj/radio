@@ -13,10 +13,12 @@ import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.CallStatus
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.voice.AudioInput
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.TurnModel
@@ -70,6 +72,8 @@ sealed interface CallPhase {
     data object Speaking : CallPhase
     /** The bot didn't answer the last turn (CallAction.NoAnswer); Burooj can ask again. */
     data object NoAnswer : CallPhase
+    /** The own-voice gate closed (T-216): only a line that calls a bot by name goes now. */
+    data object GateClosed : CallPhase
     data object Ended : CallPhase
 }
 
@@ -106,6 +110,8 @@ class CallRuntime(
     private val judge: Judge = callJudge(backend) { Log.i(TAG, it) },
     /** Debug proofs only: send the call's feedback even in a [dryRun] (T-214's marker proof). */
     feedbackInDryRun: Boolean = false,
+    /** Burooj's voice print, when he has enrolled (T-216): a hands-free call then runs the own-voice gate. */
+    private val ownVoice: OwnVoiceProfile? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** Sends Burooj's turns. Ending the call does not cancel it, so a turn sent as the call ends
@@ -138,6 +144,9 @@ class CallRuntime(
 
     private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
+    /** The own-voice gate runs in hands-free calls only, once Burooj has enrolled (T-216). */
+    private val checksVoice = ownVoice != null && settings.handsFree
+
     private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
         // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
         override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
@@ -157,6 +166,8 @@ class CallRuntime(
         }
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) =
             post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript) }
+        override fun onSegment(startedAt: Long, endedAt: Long, transcript: String, ownVoice: OwnVoice) =
+            post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript, ownVoice) }
         override fun onEndOfTurn() = post { CallEvent.EndOfTurn(now()) }
         override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {
             val playback = when {
@@ -180,10 +191,10 @@ class CallRuntime(
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
         }
         override fun onKeyword(at: Long, keyword: Keyword) = post { CallEvent.KeywordHit(at, keyword) }
-    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput)
+    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, ownVoice = ownVoice.takeIf { checksVoice })
 
     fun start() {
-        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, settings) }
+        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, settings, ownVoice = checksVoice) }
         scope.launch { voice.prepare() }
         scope.launch { learnRoster() }
         if (!dryRun) serially { follow(bot.id) }
@@ -415,6 +426,7 @@ class CallRuntime(
             status.speaking -> CallPhase.Speaking
             status.asking -> CallPhase.Waiting
             status.unanswered != null -> CallPhase.NoAnswer
+            status.gateClosed -> CallPhase.GateClosed
             else -> CallPhase.Ready
         }
     }

@@ -26,6 +26,7 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.voice.FileInput
+import dev.burooj.cockpitradio.voice.OwnVoiceStore
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.CoroutineScope
@@ -186,6 +187,7 @@ class CallService : Service() {
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
             dryRun = proofFiles != null,
             feedbackInDryRun = proof.feedback,
+            ownVoice = OwnVoiceStore.of(this).usable(),
         )
         Calls.started(runtime)
         starting = false

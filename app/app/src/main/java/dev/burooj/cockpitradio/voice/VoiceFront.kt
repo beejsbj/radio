@@ -20,6 +20,7 @@ import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.call.Keyword
+import dev.burooj.cockpitradio.call.OwnVoice
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,11 @@ import kotlin.concurrent.write
  * - Every [speak] ends in exactly one [Listener.onPlayback] with started = false.
  * - Losing audio focus, or a phone call starting, stops playback and reports
  *   [Listener.onInterrupted], so the runtime can shut the gate.
+ * - Own voice (T-216, [ownVoice]): with Burooj's voice print, a hands-free front keeps each stretch's
+ *   audio in memory ([StretchAudio]), checks it against the print once it is transcribed
+ *   ([OwnVoiceCheck]), and reports the answer with the segment. The check runs on the turn model's
+ *   thread, before the turn model, so segments still arrive in order. If the voice model won't
+ *   load, every stretch is reported unjudged, which the gate treats as someone else's: it fails closed.
  * - Audio lives only in memory on its way through. Nothing is written anywhere.
  *
  * Threading: the public methods are called from the call runtime's one serial queue. The native
@@ -86,6 +92,10 @@ class VoiceFront(
     private val trackFactory: ((sampleRate: Int) -> AudioTrack)? = null,
     /** Called on a reply's own thread just before it asks for audio focus; tests hold a reply here. */
     private val beforeFocus: (utteranceId: String) -> Unit = {},
+    /** Burooj's voice print, when he has enrolled (T-216): a hands-free front checks every stretch against it. */
+    private val ownVoice: OwnVoiceProfile? = null,
+    /** Loads the voice printer; tests pass a stand-in. */
+    private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(PLAYBACK) },
 ) {
@@ -95,6 +105,10 @@ class VoiceFront(
         suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean
         fun onReady()
         fun onSegment(startedAt: Long, endedAt: Long, transcript: String)
+
+        /** Hands-free with a voice print (T-216): a segment, with the own-voice check's answer. */
+        fun onSegment(startedAt: Long, endedAt: Long, transcript: String, ownVoice: OwnVoice) =
+            onSegment(startedAt, endedAt, transcript)
         fun onEndOfTurn()
         fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean)
         /** Something outside the call took the audio (a phone call, another app). */
@@ -134,6 +148,11 @@ class VoiceFront(
     // Read by the microphone loop and written by it, by adopt() and by close(): visible across all of them.
     @Volatile private var spotter: CommandSpotter? = null
     private val turnAudio = TurnAudio(TurnModel.WINDOW)
+    // Own voice (T-216). The check's printer is native, guarded by [native] like the turn model.
+    private val checksVoice = handsFree && ownVoice != null
+    private val stretch = StretchAudio()
+    private var voiceCheck: OwnVoiceCheck? = null
+    private var printer: VoicePrinter? = null
     @Volatile private var pausedAt: Long? = null
     // A pause's turn-model question, asked once the recogniser has finished with the stretch.
     @Volatile private var pendingJudgement: Pair<Long, FloatArray>? = null
@@ -253,14 +272,17 @@ class VoiceFront(
         // once the load returns.
         var model: TurnModel? = null
         var commands: CommandSpotter? = null
+        var prints: VoicePrinter? = null
         try {
             voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
             if (handsFree) withContext(Dispatchers.IO) { loadHandsFree(dir).let { model = it.first; commands = it.second } }
+            if (checksVoice) prints = withContext(Dispatchers.IO) { loadVoicePrinter() }
         } catch (e: Throwable) {
+            prints?.let { runCatching { it.close() } }
             closeAllFor(e, p, model, commands)
             throw e
         }
-        adopt(p, model, commands)
+        adopt(p, model, commands, prints)
     }
 
     /**
@@ -268,15 +290,26 @@ class VoiceFront(
      * report ready. False when the call ended first; then they are freed here. Tests call this with
      * their own pipeline.
      */
-    internal fun adopt(p: SpeechPipeline, model: TurnModel? = null, commands: CommandSpotter? = null): Boolean {
+    internal fun adopt(
+        p: SpeechPipeline,
+        model: TurnModel? = null,
+        commands: CommandSpotter? = null,
+        prints: VoicePrinter? = null,
+    ): Boolean {
         // close() may have run while the models were being built: then free them here.
         val kept = native.write {
-            if (closing) false else true.also { pipeline = p; turnModel = model; spotter = commands }
+            if (closing) false else true.also {
+                pipeline = p; turnModel = model; spotter = commands
+                printer = prints
+                // Without a printer the check answers "unjudged" to everything: the gate fails closed.
+                voiceCheck = ownVoice?.takeIf { handsFree }?.let { OwnVoiceCheck(prints, it) }
+            }
         }
         if (!kept) {
             p.close()
             model?.close()
             commands?.close()
+            prints?.let { runCatching { it.close() } }
             return false
         }
         scope.launch { collect(p) }
@@ -309,6 +342,27 @@ class VoiceFront(
         spotterFailed = { e -> Log.e(TAG, "keyword spotter failed", e) },
     )
 
+    /** The own-voice check's printer (T-216), or null, with the problem shown, when it won't load.
+     *  Tests call it directly: the rest of [load] needs native libraries. */
+    internal fun loadVoicePrinter(): VoicePrinter? = try {
+        loadPrinter()
+    } catch (e: Exception) {
+        Log.e(TAG, "own voice: the voice model failed to load", e)
+        listener.onProblem("Your voice check didn't load, so this call sends nothing you say. " +
+            "Enrol again on the Feel page, or remove your voice there to talk without it.")
+        null
+    }
+
+    /** The own-voice check's answer on one stretch's [audio] (T-216). Turn model's thread. */
+    private fun checkVoice(audio: FloatArray): OwnVoice {
+        val started = clock()
+        val result = native.read { voiceCheck?.judge(audio) } ?: OwnVoiceCheck.Result(OwnVoice.Unjudged)
+        // The answer and its time; the score only in debug builds, for tuning. Never what was said.
+        Log.i(TAG, if (BuildConfig.DEBUG) "own voice ${result.voice} score=${result.score} in ${clock() - started} ms"
+            else "own voice ${result.voice} in ${clock() - started} ms")
+        return result.voice
+    }
+
     private suspend fun collect(p: SpeechPipeline) {
         p.events.collect { event ->
             when (event) {
@@ -316,6 +370,7 @@ class VoiceFront(
                     val now = clock()
                     lastEngineEventAt = now
                     if (speechStartedAt == null) speechStartedAt = now
+                    if (checksVoice && gateOpen) stretch.begin()
                     if (handsFree && gateOpen) {
                         // Call-clock times, so the proof can set spotter hits against speech.
                         Log.i(TAG, "speech started atMs=$now")
@@ -325,6 +380,7 @@ class VoiceFront(
                 is SpeechEvent.SpeechEnded -> {
                     val now = clock()
                     lastEngineEventAt = now
+                    if (checksVoice) stretch.end((HANDS_FREE_PAUSE_MS * SAMPLE_RATE / 1000).toInt())
                     if (handsFree && gateOpen) pauseHeard(now - HANDS_FREE_PAUSE_MS)
                 }
                 is SpeechEvent.PartialTranscription -> lastEngineEventAt = clock()
@@ -336,8 +392,12 @@ class VoiceFront(
                         pausedAt?.let { Log.i(TAG, "segment in %d ms after the pause (stt %.0f ms)".format(now - it, event.sttMs)) }
                         // Every stretch closes with a segment, blank or not, so the engine knows
                         // the speech it heard starting has ended.
-                        if (gateOpen) listener.onSegment(speechStartedAt ?: now, pausedAt ?: now, text)
-                        pendingJudgement?.let { (at, audio) -> pendingJudgement = null; judge(at, audio) }
+                        if (checksVoice) {
+                            reportChecked(speechStartedAt ?: now, pausedAt ?: now, text)
+                        } else {
+                            if (gateOpen) listener.onSegment(speechStartedAt ?: now, pausedAt ?: now, text)
+                            pendingJudgement?.let { (at, audio) -> pendingJudgement = null; judge(at, audio) }
+                        }
                     } else if (text.isNotEmpty()) {
                         synchronized(segments) { segments += Triple(speechStartedAt ?: now, now, text) }
                     }
@@ -346,6 +406,22 @@ class VoiceFront(
                 is SpeechEvent.Error -> Log.w(TAG, "pipeline: ${event.message}")
                 else -> Unit
             }
+        }
+    }
+
+    /**
+     * Hands-free with a voice print (T-216): check the stretch that ended, then report it, then ask
+     * the turn model, all on the turn model's thread so segments keep their order. A stretch with no
+     * words carries nothing to check, and is reported unjudged.
+     */
+    private fun reportChecked(from: Long, to: Long, text: String) {
+        val audio = stretch.take()
+        val pause = pendingJudgement
+        pendingJudgement = null
+        scope.launch(turnModelThread) {
+            val voice = if (text.isEmpty() || audio == null) OwnVoice.Unjudged else checkVoice(audio)
+            if (gateOpen && !closing) listener.onSegment(from, to, text, voice)
+            pause?.let { (at, turn) -> judge(at, turn) }
         }
     }
 
@@ -401,6 +477,7 @@ class VoiceFront(
         pausedAt = null
         pendingJudgement = null
         turnAudio.reset()
+        stretch.reset()
         withPipeline { spotter?.let { s -> runCatching { s.reset() } } }
         if (input != null) {
             gateOpen = true
@@ -475,6 +552,7 @@ class VoiceFront(
      *  keyword spotter. False once the pipeline is gone. */
     private fun onFrame(buf: FloatArray, read: Int): Boolean {
         val frame = if (read == buf.size) buf else buf.copyOf(read)
+        if (checksVoice) stretch.append(frame, read)
         val hits = withPipeline { p ->
             p.pushAudio(frame)
             if (!handsFree) return@withPipeline emptyList()
@@ -754,6 +832,9 @@ class VoiceFront(
                     spotter = null
                     turnModel?.let { runCatching { it.close() } }
                     turnModel = null
+                    voiceCheck = null
+                    printer?.let { runCatching { it.close() } }
+                    printer = null
                 } finally {
                     lock.unlock()
                 }
