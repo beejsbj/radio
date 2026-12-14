@@ -1,0 +1,15 @@
+Red: round 2's new tests against the unfixed code (a643924), Mac lane. Each fails on its assertion:
+CallAudioTest > a call ending during a phone call withdraws Radio's own request and leaves the phone call's mode alone FAILED
+CallAudioTest > a phone call reported after the call stopped holds nothing FAILED
+CallAudioTest > a headset reported after the call stopped is not routed to FAILED
+CallAudioTest > a setup that fails half-way gives communication mode back FAILED
+CallNotificationTest > the service shows it from the start, as a phone-call foreground service FAILED
+19 tests completed, 5 failed
+> Task :app:testDebugUnitTest FAILED
+
+Failure messages:
+java.lang.AssertionError: Radio's request is gone expected:<0> but was:<3>
+java.lang.AssertionError: expected:<[]> but was:<[true]>
+java.lang.AssertionError: expected null, but was:<CallOutput(id=5, type=26)>
+java.lang.AssertionError: expected:<0> but was:<3>
+java.lang.AssertionError: the bot's face on the first notification

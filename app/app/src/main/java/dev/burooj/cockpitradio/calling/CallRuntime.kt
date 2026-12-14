@@ -176,7 +176,7 @@ class CallRuntime(
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
         }
         override fun onKeyword(at: Long, keyword: Keyword) = post { CallEvent.KeywordHit(at, keyword) }
-    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput)
+    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK)
 
     fun start() {
         post { CallEvent.CallStarted(now(), bot, CallMode.Direct, settings) }
@@ -222,6 +222,9 @@ class CallRuntime(
     fun allowDownload() = serially { downloadConsent?.complete(true) }
 
     fun end() = post { CallEvent.EndRequested(now()) }
+
+    /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
+    fun resumeAfterHold() = post { afterHold(settings.handsFree, engine.micOpen, now()) }
 
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
     /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
@@ -407,6 +410,15 @@ class CallRuntime(
          * the turn. Push-to-talk only while talking. Hands-free the gate stays open while a reply
          * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
          */
+        /**
+         * What the end of a phone call that held the call tells the engine (T-273): hands-free, the
+         * talk control's press, so the microphone comes back as the interruption had shut it. Not if
+         * the microphone is somehow still open, where a press would send the turn; push-to-talk waits
+         * for Burooj's own press.
+         */
+        fun afterHold(handsFree: Boolean, micOpen: Boolean, at: Long): CallEvent? =
+            if (handsFree && !micOpen) CallEvent.TalkPressed(at) else null
+
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
 
