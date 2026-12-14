@@ -1,0 +1,26 @@
+T-291 red: BotListCallSearchTest against main + only an unused `onCall` parameter on BotListContent (so the file compiles).
+
+RED   while searching the call button steps aside
+      java.lang.AssertionError: Failed to inject touch input.
+pass  no call button while the bots are loading
+      
+RED   typing filters the list by name, ignoring case, and clearing brings every bot back
+      java.lang.AssertionError: Failed to inject touch input.
+pass  no call button without a default bot, while loading, or when the list failed
+      
+RED   the call button calls the default bot, not the bot at the top of the list
+      java.lang.AssertionError: Failed to inject touch input.
+RED   the call button never covers the setup card
+      java.lang.AssertionError: Failed to retrieve bounds of the node.
+RED   the search icon is there at 9 bots and is a 48 dp target
+      java.lang.AssertionError: Assert failed: The component with ContentDescription = 'Search bots' (ignoreCase: false) is not displayed!
+pass  search sits behind an icon from 9 bots, and not before
+      
+RED   the call button collapses to its icon on scroll, keeps its name and size, and opens again on the way back
+      java.lang.AssertionError: Failed to assert count of nodes.
+RED   the call button never covers the last bot row
+      java.lang.AssertionError: Failed to retrieve bounds of the node.
+RED   a name that matches nothing says so
+      java.lang.AssertionError: Failed to inject touch input.
+RED   the call button says who it calls, is at least 48 dp, and has a TalkBack name
+      java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'Call Otto' (ignoreCase: false) is not displayed!
