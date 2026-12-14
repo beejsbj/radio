@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.ui
 
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import dev.burooj.cockpitradio.backend.Bot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -33,6 +34,28 @@ class ThemeTest {
             val code = radioExtras(dark).codeBackground
             assertNotEquals("code vs surfaceContainerLowest (dark=$dark)", scheme.surfaceContainerLowest, code)
             assertNotEquals("code vs surface (dark=$dark)", scheme.surface, code)
+        }
+    }
+
+    /**
+     * T-288, criterion 2 (WCAG 1.4.11): Material 3 draws an unchecked switch, an outlined field and the work log's
+     * chevron in `outline`, and those need 3:1 against whatever they sit on. It was a translucent 1.3:1 / 1.5:1.
+     */
+    @Test fun `outline reads at 3 to 1 against the page and every surface, in both palettes`() {
+        for (dark in listOf(false, true)) {
+            val scheme = radioColorScheme(dark)
+            val surfaces = mapOf(
+                "background" to scheme.background, "surface" to scheme.surface, "surfaceBright" to scheme.surfaceBright,
+                "surfaceDim" to scheme.surfaceDim, "surfaceVariant" to scheme.surfaceVariant,
+                "surfaceContainerLowest" to scheme.surfaceContainerLowest, "surfaceContainerLow" to scheme.surfaceContainerLow,
+                "surfaceContainer" to scheme.surfaceContainer, "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+            )
+            surfaces.forEach { (name, behind) ->
+                // Composited over the surface, so a translucent outline is judged by what it draws, not by its RGB.
+                val c = contrast(scheme.outline.compositeOver(behind), behind)
+                assertTrue("outline on $name (dark=$dark): $c", c >= 3.0f)
+            }
         }
     }
 
