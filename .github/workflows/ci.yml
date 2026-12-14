@@ -138,9 +138,9 @@ jobs:
             -alias androiddebugkey -storepass android -keypass android \
             -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Cockpit Radio CI throwaway"
           echo "RADIO_DEBUG_KEYSTORE=$key" >> "$GITHUB_ENV"
-      # No ~/.cockpit-radio/local.properties here, so the app is built with app/app/build.gradle.kts's fallback
-      # backend URL. Once T-274's prep (#56) is on main, that fallback is the placeholder cockpit-backend.invalid
-      # and the build warns: right for tests and for an APK nobody installs, and plugin/publish-app.sh refuses it.
+      # No ~/.cockpit-radio/local.properties here, so app/app/build.gradle.kts builds against its placeholder
+      # backend, cockpit-backend.invalid, and warns (T-274): right for tests and for an APK nobody installs,
+      # and plugin/publish-app.sh refuses such an APK.
       # app/build.sh keeps the project's own JVM settings (sized for bjslab's 2 GiB job slot), so CI
       # builds the way bjslab does. shortcut: one Gradle worker is slow on a 4-core runner; pass a
       # bigger heap and more workers here if CI time starts to matter.
