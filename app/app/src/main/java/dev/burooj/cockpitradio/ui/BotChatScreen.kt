@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.RadioGraph
 import dev.burooj.cockpitradio.backend.Bot
@@ -53,6 +54,7 @@ import dev.burooj.cockpitradio.botchat.BotChatState
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.ui.markdown.Markdown
+import kotlinx.coroutines.launch
 
 /**
  * A bot's Bot Chat (T-268): its Hermes Agent session where it can message other bots, as its own conversation.
@@ -82,8 +84,14 @@ fun BotChatRoute(radio: RadioViewModel, botId: String, onBack: () -> Unit) {
 fun BotChatScreen(bot: Bot, model: BotChatModel, onBack: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    // The stream and the outbox run while the screen is shown, and stop when it goes.
-    LaunchedEffect(model) { model.run() }
+    // Burooj's sends are delivered while the screen is shown, in the background too.
+    LaunchedEffect(model) { model.deliverWhileShown() }
+    // The stream only while the app is in front: in the background it would keep the plugin re-reading the whole
+    // Bot Chat on bjslab every 30 s. Coming back reconnects with `after`, as the conversation screen does.
+    LifecycleStartEffect(model) {
+        val following = scope.launch { model.follow() }
+        onStopOrDispose { following.cancel() }
+    }
     BotChatContent(
         bot = bot,
         state = state,

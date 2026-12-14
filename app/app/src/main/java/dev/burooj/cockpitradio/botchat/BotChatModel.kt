@@ -88,11 +88,29 @@ class BotChatModel(
     /** Sends made or retried from this screen and not yet superseded by a history read after the backend took them. */
     private val sentHere = mutableSetOf<String>()
 
-    /** Runs until cancelled (the screen goes away): follows the Bot Chat and delivers what Burooj sends. */
+    /**
+     * Where a message the backend sent without a position sorts: just after the newest one with a position when it
+     * arrived. The plugin's echo of Burooj's send has none, and it must sit above the replies to it.
+     */
+    private val anchors = HashMap<String, Double>()
+
+    // The stream's epoch and the last event seen in it, kept across stops so coming back resumes with `after`;
+    // with no event seen there is no cursor, so no `after`.
+    private var epoch: String? = null
+    private var seen = 0L
+    // Told to resync: the next stream opens from nothing, and its history read starts afresh.
+    private var afresh = false
+
+    /** Runs until cancelled: delivers and follows. The screen runs the two halves itself, following only while started. */
     suspend fun run() = coroutineScope {
-        launch { sends.sends(botId).collect { outgoing = it; publish() } }
-        launch { deliver() }
+        launch { deliverWhileShown() }
         follow()
+    }
+
+    /** Runs while the screen is shown, in the background too: shows and delivers Burooj's sends. */
+    suspend fun deliverWhileShown() = coroutineScope {
+        launch { sends.sends(botId).collect { outgoing = it; publish() } }
+        deliver()
     }
 
     fun send(text: String, scope: CoroutineScope) {
@@ -123,87 +141,99 @@ class BotChatModel(
 
     private suspend fun deliver() {
         var wait = FIRST_RETRY_MS
+        var handedOver = false
         while (true) {
             if (outbox.drain(botId) is Drain.WillRetry) {
-                schedule()
+                // Once per outage: each schedule replaces the system's job, which would cancel a pass it is making
+                // through the Radio conversation's outbox.
+                // shortcut: the scheduler replaces (ExistingWorkPolicy.REPLACE) for every caller, so a send queued or
+                // retried still restarts a running pass; upgrade with a policy that neither cancels it nor grows a
+                // chain (APPEND_OR_REPLACE adds a job per call) if passes are seen to be cut short.
+                if (!handedOver) schedule()
+                handedOver = true
                 withTimeoutOrNull(wait) { kicks.receive() }
                 wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
             } else {
                 wait = FIRST_RETRY_MS
+                handedOver = false
                 kicks.receive()
             }
         }
     }
 
-    private suspend fun follow() {
-        // The stream's epoch and the last event seen in it; with no event seen there is no cursor, so no `after`.
-        var epoch: String? = null
-        var seen = 0L
-        fun cursor() = if (seen > 0) StreamCursor(epoch, seen) else null
+    /** Follows the Bot Chat until cancelled (the app goes to the background), resuming from the last event seen. */
+    suspend fun follow() {
         var wait = FIRST_RETRY_MS
-        // Told to resync: the next stream opens from nothing, and its history read starts afresh.
-        var afresh = false
         var resyncedLast = false
-        while (true) {
-            var endedOnResync = false
-            try {
-                backend.botChatEvents(botId, cursor()).collect { event ->
-                    when (event) {
-                        is BotChatEvent.Opened -> {
-                            epoch = event.epoch
-                            seen = event.seq
-                            _state.update { it.copy(connected = true) }
-                            wait = FIRST_RETRY_MS
-                            resyncedLast = false
-                            // Opened, then read: what was stored before the stream opened comes from history.
-                            loadNewest(fresh = event.restarted || afresh)
-                            afresh = false
-                        }
-                        is BotChatEvent.Message -> {
-                            seen = event.seq
-                            if (event.logId != null && logId != null && event.logId != logId) {
-                                // Hermes Agent replaced the Bot Chat: a new conversation, read afresh.
-                                loadNewest(fresh = true)
-                            } else {
-                                stored[event.message.messageId] = event.message
-                                publish()
+        try {
+            while (true) {
+                var endedOnResync = false
+                try {
+                    backend.botChatEvents(botId, if (seen > 0) StreamCursor(epoch, seen) else null).collect { event ->
+                        when (event) {
+                            is BotChatEvent.Opened -> {
+                                epoch = event.epoch
+                                seen = event.seq
+                                _state.update { it.copy(connected = true) }
+                                wait = FIRST_RETRY_MS
+                                resyncedLast = false
+                                // Opened, then read: what was stored before the stream opened comes from history.
+                                loadNewest(fresh = event.restarted || afresh)
+                                afresh = false
+                            }
+                            is BotChatEvent.Message -> {
+                                seen = event.seq
+                                if (event.logId != null && logId != null && event.logId != logId) {
+                                    // Hermes Agent replaced the Bot Chat (or compacted it): a new conversation, read afresh.
+                                    loadNewest(fresh = true)
+                                } else {
+                                    val message = event.message
+                                    if (message.position == null && message.messageId !in anchors) {
+                                        val newest = stored.values.mapNotNull { it.position }.maxOrNull() ?: 0L
+                                        anchors[message.messageId] = newest + 0.5 + anchors.size * 1e-6
+                                    }
+                                    stored[message.messageId] = message
+                                    publish()
+                                }
+                            }
+                            is BotChatEvent.Working -> {
+                                seen = event.seq
+                                _state.update { it.copy(working = event.working) }
+                            }
+                            is BotChatEvent.Other -> seen = event.seq
+                            is BotChatEvent.Resync -> {
+                                // The backend can't replay what this stream missed: forget the cursor, and read
+                                // history afresh once the next stream opens.
+                                epoch = null
+                                seen = 0
+                                afresh = true
+                                endedOnResync = true
                             }
                         }
-                        is BotChatEvent.Working -> {
-                            seen = event.seq
-                            _state.update { it.copy(working = event.working) }
-                        }
-                        is BotChatEvent.Other -> seen = event.seq
-                        is BotChatEvent.Resync -> {
-                            // The backend can't replay what this stream missed: forget the cursor, and read
-                            // history afresh once the next stream opens.
-                            epoch = null
-                            seen = 0
-                            afresh = true
-                            endedOnResync = true
-                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: BackendException) {
+                    if (!e.retryable) {
+                        _state.update { it.copy(loading = false, problem = e.message) }
+                        return
+                    }
+                } catch (e: Exception) {
+                    // A broken connection the client didn't wrap: reconnect from the cursor.
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: BackendException) {
-                if (!e.retryable) {
-                    _state.update { it.copy(loading = false, connected = false, problem = e.message) }
-                    return
+                _state.update { it.copy(connected = false) }
+                // A resync is the backend's answer, not a failure: reconnect at once, but only once in a row, so a
+                // stream that resyncs again before it opens backs off as any failure does.
+                if (endedOnResync && !resyncedLast) {
+                    resyncedLast = true
+                    continue
                 }
-            } catch (e: Exception) {
-                // A broken connection the client didn't wrap: reconnect from the cursor.
+                resyncedLast = endedOnResync
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
             }
+        } finally {
             _state.update { it.copy(connected = false) }
-            // A resync is the backend's answer, not a failure: reconnect at once, but only once in a row, so a
-            // stream that resyncs again before it opens backs off as any failure does.
-            if (endedOnResync && !resyncedLast) {
-                resyncedLast = true
-                continue
-            }
-            resyncedLast = endedOnResync
-            delay(wait)
-            wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
         }
     }
 
@@ -212,7 +242,10 @@ class BotChatModel(
         val taken = outgoing.filter { it.state == BotChatSend.State.SENT }.map { it.id }.toSet()
         val page = backend.botChatHistory(botId)
         sentHere -= taken
-        if (fresh || (logId != null && page.logId != logId)) stored.clear()
+        if (fresh || (logId != null && page.logId != logId)) {
+            stored.clear()
+            anchors.clear()
+        }
         logId = page.logId
         page.messages.forEach { stored[it.messageId] = it }
         _state.update { it.copy(loading = false, problem = null) }
@@ -220,15 +253,15 @@ class BotChatModel(
     }
 
     private fun publish() {
-        val inSession = stored.values.sortedWith(compareBy(nullsLast()) { it.position }).map {
+        val inSession = stored.values.sortedBy { it.position?.toDouble() ?: anchors[it.messageId] ?: Double.MAX_VALUE }.map {
             BotChatLine(it.messageId, it.sender, it.text, it.createdAt)
         }
-        val seen = stored.keys
+        val inStore = stored.keys
         // A forwarded one is stored under the owner's own id: the same words from Burooj in the session replace it.
         // shortcut: matched by text alone, so an older message of the same words hides it too; upgrade when the
         // contract tells Radio the id the owner stored it under.
         val burooj = stored.values.filter { it.sender == Sender.Burooj }.map { it.text }.toSet()
-        val mine = outgoing.filter { it.id !in seen }.mapNotNull { send ->
+        val mine = outgoing.filter { it.id !in inStore }.mapNotNull { send ->
             val delivery = when (send.state) {
                 BotChatSend.State.QUEUED -> BotChatLine.Delivery.Sending
                 BotChatSend.State.NOT_SENT -> BotChatLine.Delivery.NotSent(send.notSentReason ?: "Not sent.")
