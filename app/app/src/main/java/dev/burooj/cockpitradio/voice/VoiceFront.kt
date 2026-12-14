@@ -86,8 +86,10 @@ class VoiceFront(
     private val trackFactory: ((sampleRate: Int) -> AudioTrack)? = null,
     /** Called on a reply's own thread just before it asks for audio focus; tests hold a reply here. */
     private val beforeFocus: (utteranceId: String) -> Unit = {},
+    /** How replies play: media by default; a call's play as voice communication, to follow its route (T-273). */
+    private val playback: AudioAttributes = PLAYBACK,
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
-    private val openPrimer: () -> AutoCloseable = { OutputPrimer(PLAYBACK) },
+    private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
 ) {
     interface Listener {
         fun onModelsProgress(percent: Int)
@@ -808,7 +810,7 @@ class VoiceFront(
     private fun newTrack(sampleRate: Int): AudioTrack {
         val min = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         return AudioTrack.Builder()
-            .setAudioAttributes(PLAYBACK)
+            .setAudioAttributes(playback)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -833,7 +835,7 @@ class VoiceFront(
         if (playingId.get() != utteranceId) return@synchronized null
         focus?.let { audio.abandonAudioFocusRequest(it) }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(PLAYBACK)
+            .setAudioAttributes(playback)
             .setOnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     interrupt("Another app took the audio")

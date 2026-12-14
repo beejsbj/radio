@@ -2,29 +2,26 @@ package dev.burooj.cockpitradio.calling
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.burooj.cockpitradio.BuildConfig
-import dev.burooj.cockpitradio.MainActivity
-import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.feel.FeelStore
+import dev.burooj.cockpitradio.push.BotFaces
 import dev.burooj.cockpitradio.voice.FileInput
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.voice.VoiceEngine
@@ -43,9 +40,10 @@ import java.io.File
 /**
  * Keeps a call alive while the screen is off and the phone is locked (spec: System integration).
  *
- * A foreground service of type microphone and media playback, with a silent notification that
- * says who the call is with and offers End call. It owns the one [CallRuntime] there is; the call
- * screen reads it from [Calls].
+ * A foreground service of type phone call, microphone and media playback, showing Android's
+ * ongoing-call notification ([CallNotification]): who the call is with, Hang up, and the status-bar
+ * chip. While the call is open its audio is a call's ([CallAudio]) and a headset's button hangs up
+ * ([CallButtons]) (T-273). It owns the one [CallRuntime] there is; the call screen reads it from [Calls].
  *
  * Start a call from a shell (how the phone proofs do it):
  * `adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService
@@ -63,6 +61,14 @@ class CallService : Service() {
     private var startJob: Job? = null
     /** Who the call being started is with, for the notification while there is no call yet. */
     private var startingName: String? = null
+    private var startingBotId: String? = null
+
+    // The running call's audio and headset button, and whether a phone call holds it (T-273). Main thread.
+    private var audio: CallAudio? = null
+    private var buttons: CallButtons? = null
+    private var held = false
+    /** When the call began, for the notification's timer. */
+    private var startedAt = System.currentTimeMillis()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,6 +107,7 @@ class CallService : Service() {
 
     /** Stopped from outside (by the system, or the app's process going down): end the call too. */
     override fun onDestroy() {
+        callOver()
         scope.cancel()
         setStarting(false)
         Calls.current.value?.end()
@@ -117,6 +124,7 @@ class CallService : Service() {
         // An End that comes while the call is still looking up its bot's voice stops that start too,
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
+        callOver()
         setStarting(false)
         startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -141,6 +149,8 @@ class CallService : Service() {
         if (starting) return
         setStarting(true)
         startingName = botName
+        startingBotId = botId
+        startedAt = System.currentTimeMillis()
         val vault = DeviceKeyVault(applicationContext)
         // Debug proofs only: files in the app's own private files, never anything else.
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
@@ -183,6 +193,8 @@ class CallService : Service() {
             backend,
             CallBot(botId, botName, voice),
             onEnded = {
+                // Called on the call's own queue; the audio and the button are the main thread's.
+                Handler(mainLooper).post(::callOver)
                 proofWake?.takeIf { it.isHeld }?.release()
                 Calls.ended(runtime.endedCall)
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -195,60 +207,63 @@ class CallService : Service() {
             feedbackInDryRun = proof.feedback,
         )
         Calls.started(runtime)
+        callAsACall(runtime)
         setStarting(false)
         startingName = null
         runtime.start()
     }
 
+    /** The call is a call to Android too (T-273): call audio, held by a phone call, and the headset's button. */
+    private fun callAsACall(runtime: CallRuntime) {
+        audio = CallAudio(PlatformCallAudio(this)) { phoneCall ->
+            held = phoneCall
+            Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(runtime.state.value.botName))
+            if (!phoneCall) runtime.resumeAfterHold()
+        }.also { it.start() }
+        buttons = CallButtons(this) { runtime.end() }
+    }
+
+    /** Give the audio back and let go of the headset's button. Main thread; more than once is harmless. */
+    private fun callOver() {
+        audio?.stop()
+        audio = null
+        buttons?.close()
+        buttons = null
+        held = false
+    }
+
     /**
-     * Foreground as microphone and media playback when Android allows the microphone (Radio is in
-     * front and has RECORD_AUDIO), else media playback alone, which still keeps the call and its
-     * spoken replies alive. A later press of Talk, made in front, upgrades it.
+     * Foreground as a phone call (T-273), with microphone and media playback when Android allows the
+     * microphone (Radio is in front and has RECORD_AUDIO), else without the microphone, which still
+     * keeps the call and its spoken replies alive. A later press of Talk, made in front, upgrades it.
+     * If Android refuses the phone-call type, the call carries on as before it existed.
      */
     private fun goForeground(botName: String) {
         val notification = notification(botName)
         val canRecord = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val both = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        try {
-            startForeground(NOTIFICATION_ID, notification, if (canRecord) both else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } catch (e: SecurityException) {
-            Log.i(TAG, "microphone not allowed from here; media playback only (${e.message})")
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } catch (e: IllegalStateException) {
-            Log.i(TAG, "microphone not allowed from here; media playback only (${e.message})")
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        val playback = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        val mic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or playback
+        val call = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        val tries = (if (canRecord) listOf(mic or call, mic) else emptyList()) + listOf(playback or call, playback)
+        for ((i, types) in tries.withIndex()) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, types)
+                return
+            } catch (e: RuntimeException) {
+                // SecurityException, or IllegalStateException (ForegroundServiceStartNotAllowedException).
+                if (e !is SecurityException && e !is IllegalStateException || i == tries.lastIndex) throw e
+                Log.i(TAG, "foreground types $types not allowed from here; trying fewer (${e.message})")
+            }
         }
     }
 
+    /** The ongoing-call notification for [botName], with its face: the bot the running call is with, or the one it is starting with. */
     private fun notification(botName: String): Notification {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(CHANNEL) == null) {
-            // Silent: no sound, no vibration. The call itself is the only thing that speaks.
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Calls", NotificationManager.IMPORTANCE_LOW).apply {
-                    setSound(null, null)
-                    enableVibration(false)
-                    description = "Shown while a call is open."
-                },
-            )
-        }
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val end = PendingIntent.getService(
-            this, 1, Intent(this, CallService::class.java).setAction(ACTION_END), PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_call)
-            .setContentTitle("Call with $botName")
-            .setContentText("Direct mode")
-            .setOngoing(true)
-            .setSilent(true)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setContentIntent(open)
-            .addAction(0, "End call", end)
-            .build()
+        val botId = Calls.current.value?.state?.value?.botId ?: startingBotId
+        // A cached picture, or the bot's initial; a small file read.
+        val face = botId?.let { BotFaces(this).face(it, null, size = 128) }
+        return CallNotification.build(this, botName, face, held, startedAt)
     }
 
     companion object {
@@ -275,7 +290,6 @@ class CallService : Service() {
         /** How an adb or proof start finds the bot's voice; a test swaps it for one it can hold still. */
         @VisibleForTesting
         internal var voiceLookup: suspend (Backend, String, VoiceEngine) -> String = ::lookupVoice
-        private const val CHANNEL = "calls"
         private const val NOTIFICATION_ID = 21
         private const val TAG = "RadioCallService"
 

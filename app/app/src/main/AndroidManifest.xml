@@ -12,6 +12,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Real call mode (T-273): the call's service is a phone call to Android (MANAGE_OWN_CALLS is what
+         the phoneCall type asks for; Radio doesn't register calls with Telecom yet), its notification asks
+         for the status-bar chip, and its audio runs in communication mode. All install-time permissions. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The in-app updater (T-235): install an APK through PackageInstaller (Burooj allows "Install
          unknown apps" for Radio once), and, as the installer of record, do it with no confirmation
          screen where Android allows. -->
@@ -100,6 +107,6 @@
         <service
             android:name=".calling.CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback" />
+            android:foregroundServiceType="phoneCall|microphone|mediaPlayback" />
     </application>
 </manifest>
