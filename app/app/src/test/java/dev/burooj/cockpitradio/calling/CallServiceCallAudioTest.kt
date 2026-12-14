@@ -49,7 +49,16 @@ class CallServiceCallAudioTest {
         CallService.afterPhoneCall = { resumed++ }
     }
 
+    // Every service this class starts is destroyed when its test ends (T-285). A test that stopped nothing left a
+    // start job looking up its voice on Dispatchers.IO; when that job got to `CallService.voiceLookup` after
+    // swapBack() had put the real one back (which answers "" when it fails, never throws), it began a real call
+    // and set the process-wide Calls.current in whatever test ran next, and that test's start found "a call is
+    // already running" and never claimed the audio. onDestroy cancels the service's scope, so no job outlives its test.
+    private val built = mutableListOf<ServiceController<CallService>>()
+
     @After fun swapBack() {
+        built.forEach { runCatching { it.destroy() } }
+        built.clear()
         lookup.cancel()
         CallService.callAudioDevices = ::PlatformCallAudio
         CallService.voiceLookup = ::lookupVoice
@@ -60,6 +69,7 @@ class CallServiceCallAudioTest {
     private fun starting(): ServiceController<CallService> =
         Robolectric.buildService(CallService::class.java, CallService.startIntent(context, "otto", "Otto", null))
             .create().startCommand(0, 1)
+            .also { built += it }
             .also {
                 // [DIAG-t285] what the service logged and whether it already stopped, so a CI failure names its cause
                 val why = org.robolectric.shadows.ShadowLog.getLogs().filter { it.type >= android.util.Log.WARN || it.msg.contains("DIAG-t285") }
