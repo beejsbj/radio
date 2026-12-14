@@ -97,8 +97,8 @@ class SwappedGraphTest {
     private companion object {
         const val SIZE = 1_000
 
-        /** `make_adapter.py --style table`, padded: its graph file is just over 1,100,000 bytes. */
-        const val ADAPTER_GRAPH_BYTES = 1_100_064L
+        /** `make_adapter.py --style table`, padded: its graph file is 1,100,081 bytes. */
+        const val ADAPTER_GRAPH_BYTES = 1_100_081L
 
         /** The same graph before the padding. */
         const val FIRST_BUILD_BYTES = 985_749L
