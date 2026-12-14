@@ -8,7 +8,6 @@ package dev.burooj.cockpitradio.ui.feed
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -80,13 +78,13 @@ private fun CardHeader(kicker: String, title: String, accent: Color, icon: Int?)
  * A tap opens the card again.
  */
 @Composable
-private fun Receipt(text: String, about: String?, positive: Boolean, onOpen: () -> Unit, monospaceAbout: Boolean) {
+private fun Receipt(text: String, about: String?, positive: Boolean, onOpen: () -> Unit, monospaceAbout: Boolean, openLabel: String = "Show card") {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp) // a full touch target (review of #64)
-            .clickable(role = Role.Button, onClickLabel = "Show card", onClick = onOpen)
+            .clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -103,7 +101,7 @@ private fun Receipt(text: String, about: String?, positive: Boolean, onOpen: () 
                 " · $about",
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
                 fontFamily = if (monospaceAbout) FontFamily.Monospace else null,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                color = metaText(scheme),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -124,11 +122,13 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
     val open = card.state == CardState.Open
     val labelOf = { answer: String -> card.choices.firstOrNull { it.choice == answer }?.label ?: answer }
     val receipt = CardText.approvalReceipt(card, labelOf)
-    val command = card.command?.let(CardText::cleanCommand)
+    // A missing command reaches the store as "" (the Opus re-check of #3): that's no command.
+    val written = card.command?.trim()?.takeIf { it.isNotEmpty() }
+    val command = written?.let(CardText::cleanCommand)
     var reopened by rememberSaveable(message.id) { mutableStateOf(false) }
     if (receipt != null && !reopened) {
         // The command exactly as it ran, never the cleaned form: this is the record of what Burooj allowed.
-        Receipt(receipt, card.command?.trim(), CardText.positive(card), onOpen = { reopened = true }, monospaceAbout = true)
+        Receipt(receipt, written?.let(CardText::visible), CardText.positive(card), onOpen = { reopened = true }, monospaceAbout = true)
         return
     }
     // "Always" changes what Hermes Agent asks from then on, so it takes a second, deliberate tap.
@@ -150,19 +150,19 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
                 accent,
                 R.drawable.ic_shield,
             )
-            if (command != null) {
-                val written = card.command!!.trim()
+            if (command != null && written != null) {
                 var asWritten by rememberSaveable(message.id) { mutableStateOf(false) }
                 Surface(shape = RoundedCornerShape(12.dp), color = scheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().testTag("command")) {
                     SelectionContainer {
+                        // Wrapped, never scrolled sideways, so the whole command is in view; every invisible
+                        // character shows as its code (the Opus re-check of #3).
                         Text(
-                            if (asWritten) written else command,
+                            CardText.visible(if (asWritten) written else command),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
                             color = scheme.onSurface,
-                            softWrap = false,
-                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
@@ -181,7 +181,7 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
                     )
                 }
             }
-            val body = CardText.approvalBody(message.text, card.command)
+            val body = CardText.approvalBody(message.text, written)
             if (body.isNotEmpty()) Markdown(body, color = scheme.onSurfaceVariant)
             if (open && command != null) {
                 Text(
@@ -207,7 +207,7 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
                 }
                 else -> CardOutcome(card, labelOf)
             }
-            if (receipt != null) Receipt(receipt, null, CardText.positive(card), onOpen = { reopened = false }, monospaceAbout = false)
+            if (receipt != null) Receipt(receipt, null, CardText.positive(card), onOpen = { reopened = false }, monospaceAbout = false, openLabel = "Hide card")
         }
     }
 }
@@ -322,7 +322,7 @@ fun QuestionCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
                 ) { Text("Send answers") }
             }
             if (!open) CardOutcome(card, labelOf = { it })
-            if (receipt != null) Receipt(receipt, null, CardText.positive(card), onOpen = { reopened = false }, monospaceAbout = false)
+            if (receipt != null) Receipt(receipt, null, CardText.positive(card), onOpen = { reopened = false }, monospaceAbout = false, openLabel = "Hide card")
         }
     }
 }

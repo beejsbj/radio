@@ -1,0 +1,37 @@
+# Review round 3 (the Opus re-check of #3), red first, Mac lane, before the fix
+
+## ui.feed.* at 4b0da7a (legacy graphics)
+ApprovalTrustTest > the receipt that folds an opened card says so to TalkBack FAILED
+    org.junit.ComparisonFailure at ApprovalTrustTest.kt:92
+ApprovalTrustTest > an invisible character in a command is shown, not hidden FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:76
+ApprovalTrustTest > the feed's quiet text and the waiting line read at 4_5 or better, in both palettes FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:102
+ApprovalTrustTest > a missing command shows the prompt whole, with no empty box FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:81
+CardTextTest > with no command the first line stays, since it is all there is FAILED
+    org.junit.ComparisonFailure at CardTextTest.kt:70
+CardTextTest > every invisible character in a command is shown as its code FAILED
+    org.junit.ComparisonFailure at CardTextTest.kt:74
+25 tests completed, 6 failed
+> Task :app:testDebugUnitTest FAILED
+
+The two width tests passed here: without native graphics Robolectric measures text at about 0 px, so nothing overflows. They now run with native graphics.
+
+## ApprovalTrustTest with native graphics, before the fix
+ApprovalTrustTest > the receipt that folds an opened card says so to TalkBack FAILED
+    org.junit.ComparisonFailure at ApprovalTrustTest.kt:96
+ApprovalTrustTest > an invisible character in a command is shown, not hidden FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:80
+ApprovalTrustTest > the feed's quiet text and the waiting line read at 4_5 or better, in both palettes FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:106
+ApprovalTrustTest > a missing command shows the prompt whole, with no empty box FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:85
+ApprovalTrustTest > a command padded with spaces shows its tail FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:61
+ApprovalTrustTest > a long chain shows every step, the reset and the delete too FAILED
+    java.lang.AssertionError at ApprovalTrustTest.kt:61
+6 tests completed, 6 failed
+> Task :app:testDebugUnitTest FAILED
+
+First width failure: text is 851 px wide in a 352 px box

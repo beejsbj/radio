@@ -83,11 +83,14 @@ import java.time.format.DateTimeFormatter
 val LocalFeedClock = staticCompositionLocalOf<() -> Instant> { { Instant.now() } }
 
 /** The time now, once a second while [ticking]. */
-/** The feed's quiet text: step counts, step times, a receipt's command. Stub (red first). */
-internal fun metaText(scheme: ColorScheme): Color = scheme.outline
+/**
+ * The feed's quiet text: step counts, step times, a receipt's command. A text role, at least 4.5:1 on the
+ * page in both palettes; `outline` is a border colour, 1.3 to 1.5:1 as text (the Opus re-check of #3).
+ */
+internal fun metaText(scheme: ColorScheme): Color = scheme.onSurfaceVariant
 
-/** The activity line while the bot waits on Burooj. Stub (red first). */
-internal fun waitingText(scheme: ColorScheme): Color = scheme.tertiary
+/** The activity line while the bot waits on Burooj: the bot's accent, which its theme tones to 4.5:1 on the page. */
+internal fun waitingText(scheme: ColorScheme): Color = scheme.primary
 
 @Composable
 private fun rememberNow(ticking: Boolean): Instant {
@@ -182,7 +185,7 @@ fun WorkLogRow(log: WorkLog, modifier: Modifier = Modifier) {
                 color = if (log.failed) scheme.error else scheme.onSurfaceVariant,
                 maxLines = 1,
             )
-            Text(" · ${stepCount(log)}", style = rowText, color = scheme.outline, maxLines = 1)
+            Text(" · ${stepCount(log)}", style = rowText, color = metaText(scheme), maxLines = 1)
             val turn by animateFloatAsState(if (open) 90f else 0f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "chevron")
             Icon(
                 painterResource(R.drawable.ic_chevron_right),
@@ -220,7 +223,7 @@ private fun StepRow(step: WorkStep) {
             Text(
                 stepTime.format(at.atZone(ZoneId.systemDefault())),
                 style = MaterialTheme.typography.labelSmall,
-                color = scheme.outline,
+                color = metaText(scheme),
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
@@ -291,7 +294,7 @@ fun ActivityRow(bot: Bot, activity: Activity, leaving: Boolean, modifier: Modifi
             style = rowText.copy(
                 brush = if (sweeping) sweepBrush(scheme.onSurfaceVariant, scheme.primary, ACTIVITY_SWEEP_MS, ACTIVITY_SWEEP_REST_MS) else null,
             ),
-            color = if (activity.mood == BotPresence.Waiting) scheme.tertiary else scheme.onSurfaceVariant,
+            color = if (activity.mood == BotPresence.Waiting) waitingText(scheme) else scheme.onSurfaceVariant,
             fontWeight = if (activity.mood == BotPresence.Waiting) FontWeight.Medium else null,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

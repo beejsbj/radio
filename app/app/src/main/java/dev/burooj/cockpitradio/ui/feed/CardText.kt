@@ -5,6 +5,7 @@ package dev.burooj.cockpitradio.ui.feed
 
 import dev.burooj.cockpitradio.conversation.Card
 import dev.burooj.cockpitradio.conversation.CardState
+import java.util.Locale
 
 /**
  * The words on approval and question cards (T-269 wave 2). The cleaned command and the plain sentence on
@@ -18,7 +19,7 @@ object CardText {
      * unquoted body (only its first word is the command), an env prefix or a chain after it all stay as
      * written. Burooj approves on this text (review of #64, round 2).
      */
-    private val WRAPPER = Regex("""^(?:/usr)?(?:/bin/)?(?:ba)?sh\s+-c\s+'([^']+)'$""")
+    private val WRAPPER = Regex("""^(?:(?:/usr)?/bin/)?(?:ba)?sh\s+-c\s+'([^']+)'$""")
 
     /**
      * [command] as Burooj reads it: without an exact `bash -c '…'` wrapper, and with `~` for [home], the bot's
@@ -30,8 +31,25 @@ object CardText {
         return if (home.isNullOrEmpty() || home == "/") inner else tilde(inner, home.trimEnd('/'))
     }
 
-    /** [command] for display, with every invisible character shown. Stub: unchanged (red first). */
-    fun visible(command: String): String = command
+    /**
+     * [command] for display, with every character a reader can't see shown as its code, `⟨U+202E⟩`:
+     * controls (`\r` too), format characters (bidi overrides, zero-width ones, tags) and line or paragraph
+     * separators, so what Burooj reads can't differ from what runs (the Opus re-check of #3). New lines and
+     * tabs stay, since a reader sees them.
+     */
+    fun visible(command: String): String {
+        val out = StringBuilder(command.length)
+        var i = 0
+        while (i < command.length) {
+            val point = command.codePointAt(i)
+            val hidden = point != '\n'.code && point != '\t'.code && Character.getType(point).toByte() in HIDDEN
+            if (hidden) out.append("⟨U+").append(String.format(Locale.ROOT, "%04X", point)).append('⟩') else out.appendCodePoint(point)
+            i += Character.charCount(point)
+        }
+        return out.toString()
+    }
+
+    private val HIDDEN = setOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR)
 
     /** [home] as `~` where the shell would expand `~` to it: a word's start, outside quotes, ending the path segment. */
     private fun tilde(text: String, home: String): String {
@@ -72,8 +90,8 @@ object CardText {
         var body = text.trim()
         val firstBreak = body.indexOf("\n\n")
         val first = if (firstBreak < 0) body else body.substring(0, firstBreak)
-        if (command != null && !first.contains('\n') && first.contains("your OK", ignoreCase = true)) body = if (firstBreak < 0) "" else body.substring(firstBreak + 2)
-        if (command != null) {
+        if (!command.isNullOrBlank() && !first.contains('\n') && first.contains("your OK", ignoreCase = true)) body = if (firstBreak < 0) "" else body.substring(firstBreak + 2)
+        if (!command.isNullOrBlank()) {
             val fence = Regex("""```[^\n]*\n(.*?)\n?```\n?""", RegexOption.DOT_MATCHES_ALL)
             fence.find(body)?.takeIf { it.groupValues[1].trim() == command.trim() }?.let { body = body.removeRange(it.range) }
         }
