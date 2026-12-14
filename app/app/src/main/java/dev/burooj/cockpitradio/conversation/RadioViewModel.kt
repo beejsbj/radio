@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,28 +105,50 @@ class RadioViewModel(
     private var syncJob: Job? = null
     private var syncBot: String? = null
 
+    /** The bot list's fetch and its retries; declared before init, which starts the first. */
+    private var botsJob: Job? = null
+
     init {
         viewModelScope.launch { runner.run() }
         refreshBots()
     }
 
-    /** Shows the bots stored from last time at once, then asks the backend for the current list. */
+    /**
+     * Shows the bots stored from last time at once, then asks the backend for the current list. The home
+     * calls it when Radio comes to the front, a reconnect calls it, and so does a tap on the offline pill.
+     * While the backend can't be reached the list shows as offline and is asked again by itself, each wait
+     * twice the last (5 s up to 160 s, about five minutes in all), then left to those three.
+     */
     fun refreshBots() {
-        viewModelScope.launch {
-            val stored = store.bots()
-            if (stored.isNotEmpty()) _bots.value = BotsState.Loaded(stored)
-            try {
-                // The default bot first; the rest as the backend ordered them.
-                val listed = backend.listBots().sortedByDescending { it.isDefault }
-                store.saveBots(listed)
-                _bots.value = BotsState.Loaded(listed)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Couldn't refresh the bot list", e)
-                _bots.value = if (stored.isEmpty()) BotsState.Failed(e.message ?: e.toString()) else BotsState.Loaded(stored, offline = true)
+        botsJob?.cancel()
+        botsJob = viewModelScope.launch {
+            // A retry keeps what is on screen; only the first load shows the stored list on its own.
+            if (_bots.value !is BotsState.Loaded) {
+                val stored = store.bots()
+                if (stored.isNotEmpty()) _bots.value = BotsState.Loaded(stored)
+            }
+            var wait = BOT_RETRY_FIRST_SECONDS
+            while (!fetchBots() && wait <= BOT_RETRY_LAST_SECONDS) {
+                delay(wait * 1_000)
+                wait *= 2
             }
         }
+    }
+
+    /** One ask for the bot list. False when the backend couldn't be reached. */
+    private suspend fun fetchBots(): Boolean = try {
+        // The default bot first; the rest as the backend ordered them.
+        val listed = backend.listBots().sortedByDescending { it.isDefault }
+        store.saveBots(listed)
+        _bots.value = BotsState.Loaded(listed)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        runCatching { Log.w(TAG, "Couldn't refresh the bot list", e) }
+        val stored = store.bots()
+        _bots.value = if (stored.isEmpty()) BotsState.Failed(e.message ?: e.toString()) else BotsState.Loaded(stored, offline = true)
+        false
     }
 
     /** [botId]'s conversation from the phone's copy. Emits at once, then on every change. */
@@ -372,7 +395,21 @@ class RadioViewModel(
     }
 
     /** Signal came back: try what's queued now instead of at the next retry. */
-    fun networkAvailable() = runner.kick()
+    fun networkAvailable() {
+        runner.kick()
+        // The bot list too (T-269). The network callback runs on its own thread; the refresh is the main thread's.
+        viewModelScope.launch { refreshBotsIfOffline() }
+    }
+
+    /** Asks for the bot list again if it is showing as offline or couldn't be loaded; Radio coming to the front calls it. */
+    fun refreshBotsIfOffline() {
+        val stale = when (val bots = _bots.value) {
+            BotsState.Loading -> false
+            is BotsState.Loaded -> bots.offline
+            is BotsState.Failed -> true
+        }
+        if (stale) refreshBots()
+    }
 
     override fun onCleared() {
         syncJob?.cancel()
@@ -382,7 +419,10 @@ class RadioViewModel(
     companion object {
         private const val TAG = "RadioViewModel"
 
-        /** Red-first stub (review of #53). */
+        /** The bot list's first automatic retry while offline; each later one waits twice as long. */
         const val BOT_RETRY_FIRST_SECONDS = 5L
+
+        /** The longest automatic wait; after it, only a reconnect, the pill or coming back to Radio asks again. */
+        const val BOT_RETRY_LAST_SECONDS = 160L
     }
 }

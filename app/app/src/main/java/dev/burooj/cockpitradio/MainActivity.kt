@@ -181,6 +181,8 @@ private fun Radio(
     LaunchedEffect(updater) { updater.check(manual = false) }
     // Burooj may have just allowed "Install unknown apps" in Settings; the waiting update carries on.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updater.permissionMayHaveChanged() }
+    // Back from elsewhere with the home showing offline: ask for the bots again (T-269).
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshBotsIfOffline() }
     val updateActions = remember(updater) {
         UpdateActions(
             installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?",
