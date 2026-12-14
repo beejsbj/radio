@@ -20,9 +20,9 @@ import java.io.RandomAccessFile
 /**
  * T-231's adapter A/B puts a different graph (the wrapped dynamic Kokoro graph, a small proto beside its weights
  * file) at the cached path of `kokoro-e2e-realtime.onnx` in a debug build, with `adb`. This pins down what the
- * model manager does with such a file: it keeps it, if the file clears the size floor. The only rules a cached
- * model file meets are that it exists and is over a size floor (`MIN_SIZES`, 1,000,000 bytes for this name), and
- * that the pinned revision marker still matches; nothing hashes it or compares it with the size the server
+ * model manager does with such a file: it keeps it, if the file clears the size floor and starts like an ONNX model
+ * (`isValidModel`: 1,000,000 bytes for this name, and a first byte of 0x08), and the pinned revision marker still
+ * matches; nothing hashes it or compares it with the size the server
  * announces. The adapter's first build was 985,749 bytes, under the floor, and the manager would have fetched it
  * again; `make_adapter.py` now pads its graph file past the floor.
  */
@@ -60,12 +60,13 @@ class SwappedGraphTest {
 
     private fun fetchedGraph() = synchronized(requested) { requested.any { it.endsWith("/kokoro-e2e-realtime.onnx") } }
 
-    private fun swapGraph(bytes: Long): File {
+    /** A sparse stand-in of [bytes] that starts the way a serialized ONNX model does (0x08 0x09: ir_version 9). */
+    private fun swapGraph(bytes: Long, head: ByteArray = ONNX_HEAD): File {
         val graph = File(modelDir, "kokoro-e2e-realtime.onnx")
         RandomAccessFile(graph, "rw").use {
-            it.setLength(bytes) // sparse: the content does not matter to the manager
+            it.setLength(bytes)
             it.seek(0)
-            it.write(byteArrayOf(1, 2, 3, 4))
+            it.write(head)
         }
         return graph
     }
@@ -79,7 +80,7 @@ class SwappedGraphTest {
 
         assertFalse("the swapped graph was not downloaded again", fetchedGraph())
         assertEquals(ADAPTER_GRAPH_BYTES, graph.length())
-        assertEquals(listOf<Byte>(1, 2, 3, 4), graph.readBytes().take(4))
+        assertEquals(ONNX_HEAD.toList(), graph.inputStream().use { it.readNBytes(4) }.toList())
         assertTrue(ModelManager.isValidModel(graph, "kokoro-e2e-realtime.onnx", KokoroPack.MULTILINGUAL.repo))
     }
 
@@ -94,7 +95,20 @@ class SwappedGraphTest {
         assertEquals(SIZE.toLong(), graph.length())
     }
 
+    @Test fun `control - a file that does not start like an ONNX model is fetched again`() {
+        ensure()
+        val graph = swapGraph(ADAPTER_GRAPH_BYTES, byteArrayOf(1, 2, 3, 4))
+        synchronized(requested) { requested.clear() }
+
+        ensure()
+
+        assertTrue("the model manager checks the first byte", fetchedGraph())
+        assertEquals(SIZE.toLong(), graph.length())
+    }
+
     private companion object {
+        val ONNX_HEAD = byteArrayOf(0x08, 0x09, 0x12, 0x07)
+
         const val SIZE = 1_000
 
         /** `make_adapter.py --style table`, padded: its graph file is 1,100,081 bytes. */
