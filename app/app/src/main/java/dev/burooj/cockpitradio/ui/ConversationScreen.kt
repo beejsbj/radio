@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +48,7 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import android.net.Uri
@@ -101,6 +103,7 @@ import dev.burooj.cockpitradio.store.Conversation
 import dev.burooj.cockpitradio.store.SyncStatus
 import dev.burooj.cockpitradio.ui.markdown.Markdown
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 
 /**
  * One bot's conversation (T-222), read only from the phone's copy (the conversation store): replies
@@ -110,8 +113,10 @@ import kotlinx.coroutines.flow.drop
 @Composable
 fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Unit, onBack: () -> Unit) {
     val bots by model.bots.collectAsStateWithLifecycle()
-    val conversation by remember(botId) { model.conversation(botId) }
-        .collectAsStateWithLifecycle(initialValue = Conversation())
+    // Null until the stored copy has been read, so an empty conversation can be told from one not loaded yet.
+    val stored by remember(botId) { model.conversation(botId).map<Conversation, Conversation?> { it } }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val conversation = stored ?: Conversation()
     val stream by model.status.collectAsStateWithLifecycle()
     val loadingOlder by model.loadingOlder.collectAsStateWithLifecycle()
     val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == botId }
@@ -156,10 +161,12 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onSend = { model.send(botId, it) },
             onAnswer = { cardId, choice -> model.answer(botId, cardId, choice) },
             onRetry = { model.retry(botId, it) },
+            onDiscard = { model.discard(botId, it) },
             onCall = { onCall(bot) },
             onBack = onBack,
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
             hasOlder = conversation.hasOlder,
+            loaded = stored != null,
             loadingOlder = loadingOlder,
             onLoadOlder = { model.loadOlder(botId) },
             draft = draft,
@@ -193,6 +200,8 @@ fun ConversationContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onAnswerChoices: (cardId: String, choices: List<String>) -> Unit = { _, _ -> },
+    /** Lets a message marked not sent go, with its files (T-251). */
+    onDiscard: (String) -> Unit = {},
     /** Older messages exist beyond the top of [messages] (T-229): reaching the top asks for them. */
     hasOlder: Boolean = false,
     loadingOlder: Boolean = false,
@@ -206,6 +215,8 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
+    /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
+    loaded: Boolean = true,
 ) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
     Scaffold(
         modifier = modifier,
@@ -223,9 +234,11 @@ fun ConversationContent(
                     onAnswer = onAnswer,
                     onAnswerChoices = onAnswerChoices,
                     onRetry = onRetry,
+                    onDiscard = onDiscard,
                     hasOlder = hasOlder,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
+                    loaded = loaded,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -236,7 +249,8 @@ fun ConversationContent(
             )
         }
         // The empty and offline states (T-269 wave 2): designed, never a blank screen.
-        if (messages.isEmpty() && !hasOlder) EmptyConversation(bot, Modifier.align(Alignment.Center))
+        // Only once the stored copy is read: an empty list before that is not yet an empty conversation.
+        if (loaded && messages.isEmpty() && !hasOlder) EmptyConversation(bot, Modifier.align(Alignment.Center))
         OfflinePill(stream, Modifier.align(Alignment.TopCenter))
         }
     }
@@ -250,9 +264,11 @@ private fun Messages(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     hasOlder: Boolean,
     loadingOlder: Boolean,
     onLoadOlder: () -> Unit,
+    loaded: Boolean,
     modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -296,7 +312,7 @@ private fun Messages(
     }
     // Only rows that arrive while the screen is open fade in, as T3 Code's fresh rows do (T-269): not what
     // the phone already held when it opened, and not older pages loaded above.
-    val arrivals = rememberArrivals(messages)
+    val arrivals = rememberArrivals(messages, loaded)
     Box(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("messages"),
@@ -313,7 +329,7 @@ private fun Messages(
                         )
                         .padding(bottom = gapAfter(message, messages.getOrNull(index + 1))),
                 ) {
-                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
                 }
             }
         }
@@ -335,33 +351,33 @@ private fun Messages(
 private const val ENTRANCE_MS = 220
 
 /**
- * The ids of the messages that arrived while this list was open: added after its first non-empty showing,
- * and below the oldest message it showed then. Everything the phone held when the screen opened, and every
- * older page loaded above it later, is history, and doesn't animate.
+ * The ids of the messages that arrived while this list was open. What the phone held when the screen
+ * opened (its first loaded showing, which may be empty) is history, and so is every older page loaded
+ * above it later; neither animates.
  */
 @Composable
-private fun rememberArrivals(messages: List<ChatMessage>): Set<String> {
+private fun rememberArrivals(messages: List<ChatMessage>, loaded: Boolean): Set<String> {
     val state = remember { ArrivalState() }
-    return remember(messages) { state.update(messages) }
+    return remember(messages, loaded) { state.update(messages, loaded) }
 }
 
 internal class ArrivalState {
     private var known: Set<String>? = null
-    private var oldestKnown: String? = null
     private val arrivals = mutableSetOf<String>()
 
-    fun update(messages: List<ChatMessage>): Set<String> {
+    /** [loaded] false: the stored copy hasn't been read yet, so nothing shown is history or new yet. */
+    fun update(messages: List<ChatMessage>, loaded: Boolean = true): Set<String> {
+        if (!loaded) return emptySet()
         val ids = messages.map { it.id }
-        val first = known
-        if (first == null) {
-            if (ids.isNotEmpty()) {
-                known = ids.toSet()
-                oldestKnown = ids.first()
-            }
+        val first = known ?: run {
+            known = ids.toSet()
             return emptySet()
         }
-        val floor = ids.indexOf(oldestKnown)
-        ids.forEachIndexed { i, id -> if (id !in first && floor >= 0 && i > floor) arrivals += id }
+        // Rows above the oldest message still shown from the opening are an older page; rows below it that
+        // weren't there are new. If none of the opening's messages is left (deleted, or it opened empty),
+        // every unseen row is new.
+        val floor = ids.indexOfFirst { it in first }
+        ids.forEachIndexed { i, id -> if (id !in first && i > floor) arrivals += id }
         return arrivals.toSet()
     }
 }
@@ -401,6 +417,7 @@ private fun Item(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
 ) {
     when {
         message.author == Author.Notice -> Text(
@@ -414,7 +431,7 @@ private fun Item(
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
         message.kind == MessageKind.VoiceTurn -> VoiceTurnBubble(message)
-        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry)
+        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry, onDiscard)
         else -> BotReply(message)
     }
 }
@@ -427,7 +444,7 @@ private const val MY_BUBBLE_ON_ACCENT = false
 
 /** Burooj's typed message: right-aligned in T3 Code's quiet bubble, radius 20, at most 85% of the width. */
 @Composable
-private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
+private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit, onDiscard: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
@@ -460,6 +477,27 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
                 modifier = Modifier.padding(top = 4.dp, end = 6.dp)
                     .then(if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier),
             )
+        }
+        // Burooj can let a failed message go, files and all (T-251), after being asked: it can't be undone.
+        if (message.delivery == Delivery.Failed) {
+            var asking by remember { mutableStateOf(false) }
+            Text(
+                "Discard",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 2.dp, end = 6.dp).clickable { asking = true },
+            )
+            if (asking) {
+                val files = message.attachments.size
+                AlertDialog(
+                    onDismissRequest = { asking = false },
+                    text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
+                    confirmButton = {
+                        TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
+                    },
+                    dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
+                )
+            }
         }
     }
 }
