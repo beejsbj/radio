@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -100,6 +102,7 @@ class BotChatModel(
     private var seen = 0L
     // Told to resync: the next stream opens from nothing, and its history read starts afresh.
     private var afresh = false
+    private val oneAtATime = Mutex()
 
     /** Runs until cancelled: delivers and follows. The screen runs the two halves itself, following only while started. */
     suspend fun run() = coroutineScope {
@@ -161,8 +164,14 @@ class BotChatModel(
         }
     }
 
-    /** Follows the Bot Chat until cancelled (the app goes to the background), resuming from the last event seen. */
-    suspend fun follow() {
+    /**
+     * Follows the Bot Chat until cancelled (the app goes to the background), resuming from the last event seen. One at a
+     * time: a quick stop and start waits for the old stream to finish closing, so its end can't mark the new one
+     * disconnected.
+     */
+    suspend fun follow() = oneAtATime.withLock { followStream() }
+
+    private suspend fun followStream() {
         var wait = FIRST_RETRY_MS
         var resyncedLast = false
         try {
