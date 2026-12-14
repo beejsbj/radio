@@ -1,0 +1,72 @@
+package dev.burooj.cockpitradio.calling
+
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.StreamCursor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+/**
+ * Follows one bot's live stream for the length of a call, reconnecting where it left off. It owns
+ * the [StreamCursor] a reconnect sends: the epoch the stream last opened in, and the newest seq
+ * seen in that epoch.
+ *
+ * When the backend restarts, the stream opens again from 0 ([ConversationEvent.StreamOpened] with
+ * `restarted`), so the cursor moves to the new epoch at seq 0 at once. Otherwise a second drop
+ * before any event in the new epoch would reconnect with the old epoch's cursor, be told "restarted"
+ * again, and tell the engine the turn it just sent was lost (a false "No answer").
+ *
+ * A second restart before any event in the new epoch isn't reported as a restart again: the cursor
+ * is already at seq 0 in the new epoch, so the stream just replays from the start. The turn that
+ * was running is then ended by the call engine's silence limit, not by a restart notice.
+ */
+internal class BotStreamFollower(
+    private val backend: Backend,
+    private val botId: String,
+    private val isDone: () -> Boolean,
+    private val onOpened: () -> Unit,
+    private val onEvent: (ConversationEvent) -> Unit,
+    private val onUnauthorized: (String?) -> Unit,
+    private val log: (String) -> Unit,
+) {
+    /** Where the next connection resumes; null until the stream has opened. */
+    var cursor: StreamCursor? = null
+        private set
+
+    suspend fun run() {
+        var epoch: String? = null
+        var backoffMs = FIRST_BACKOFF_MS
+        while (!isDone()) {
+            try {
+                backend.events(botId, cursor).collect { event ->
+                    backoffMs = FIRST_BACKOFF_MS
+                    if (event is ConversationEvent.StreamOpened) {
+                        epoch = event.epoch
+                        // The numbering began again: resume from the start of the new epoch, not
+                        // from the old epoch's seq.
+                        if (event.restarted) cursor = StreamCursor(event.epoch, event.seq)
+                        onOpened()
+                    } else {
+                        cursor = StreamCursor(epoch, event.seq)
+                    }
+                    onEvent(event)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendException.Unauthorized) {
+                onUnauthorized(e.message)
+                return
+            } catch (e: Exception) {
+                log("bot stream dropped: ${e.message}")
+            }
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+        }
+    }
+
+    private companion object {
+        const val FIRST_BACKOFF_MS = 1_000L
+        const val MAX_BACKOFF_MS = 15_000L
+    }
+}

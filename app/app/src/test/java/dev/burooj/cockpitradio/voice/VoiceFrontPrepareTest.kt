@@ -1,0 +1,94 @@
+package dev.burooj.cockpitradio.voice
+
+import android.app.Application
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** T-230: what a call hears while its speech models are fetched, and when the fetch fails or isn't agreed to. */
+@RunWith(RobolectricTestRunner::class)
+// Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
+@Config(sdk = [34])
+class VoiceFrontPrepareTest {
+    private val app = RuntimeEnvironment.getApplication() as Application
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val heard = CopyOnWriteArrayList<String>()
+    private var consent = true
+    private var network = ModelNetwork.Unmetered
+    private var ensured = 0
+    private var failWith: Exception? = null
+
+    private val store = SpeechModelStore(scope, object : ModelPlatform {
+        override fun bytesToFetch(context: Context, engine: VoiceEngine) = 330_000_000L
+        override fun network(context: Context) = network
+        override suspend fun ensure(context: Context, engine: VoiceEngine, onPercent: (Int) -> Unit): String {
+            ensured++
+            failWith?.let { throw it }
+            return "/no/such/models"
+        }
+    })
+
+    private val voice = VoiceFront(
+        app, scope, System::currentTimeMillis,
+        object : VoiceFront.Listener {
+            override fun onModelsProgress(percent: Int) {}
+            override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
+                heard += "consent:$bytes:$mobile"
+                return consent
+            }
+            override fun onReady() { heard += "ready" }
+            override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
+            override fun onEndOfTurn() {}
+            override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {}
+            override fun onInterrupted(reason: String) {}
+            override fun onProblem(message: String) { heard += "problem:$message" }
+            override fun onModelsFailed(message: String) { heard += "failed:$message" }
+        },
+        buildPipeline = { error("not reached in these tests") },
+        models = store,
+    )
+
+    @After fun tearDown() = scope.cancel()
+
+    @Test fun `a download that fails is reported as the models failing, not as a passing problem`() = runBlocking<Unit> {
+        failWith = java.io.IOException("the connection dropped")
+        voice.prepare()
+        assertEquals(listOf("failed:Speech models failed to load: the connection dropped"), heard.toList())
+    }
+
+    @Test fun `a metered network asks first, and a no downloads nothing`() = runBlocking<Unit> {
+        network = ModelNetwork.Mobile
+        consent = false
+        voice.prepare()
+        assertEquals(listOf("consent:330000000:true"), heard.toList())
+        assertEquals("nothing was fetched", 0, ensured)
+    }
+
+    @Test fun `a yes on a metered network fetches`() = runBlocking<Unit> {
+        network = ModelNetwork.Mobile
+        voice.prepare()
+        assertTrue(heard.first().startsWith("consent:"))
+        assertEquals("fetched once", 1, ensured)
+        // The models were fetched; what follows (building the pipeline) is not these tests' business.
+        assertTrue(heard.last().contains("not reached in these tests"))
+    }
+
+    @Test fun `an unmetered network downloads without asking`() = runBlocking<Unit> {
+        voice.prepare()
+        assertFalse(heard.any { it.startsWith("consent:") })
+        assertEquals(1, ensured)
+    }
+}

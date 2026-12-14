@@ -4,9 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
-import dev.burooj.cockpitradio.backend.BackendException
-import dev.burooj.cockpitradio.backend.ConversationEvent
-import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -62,6 +59,8 @@ sealed interface CallPhase {
     data class Preparing(val percent: Int) : CallPhase
     /** The models must download on a metered network: about [megabytes] MB. Waits for a tap. */
     data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean) : CallPhase
+    /** The speech models couldn't be fetched or loaded (the problem says why): this call has no voice. */
+    data object VoiceFailed : CallPhase
     /** The voice is ready but the bot's stream hasn't opened yet. */
     data object Connecting : CallPhase
     data object Ready : CallPhase
@@ -130,7 +129,8 @@ class CallRuntime(
     private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
     private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
-        override fun onModelsProgress(percent: Int) = serially { preparing = CallPhase.Preparing(percent) }
+        // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
+        override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
 
         override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
             val answer = CompletableDeferred<Boolean>()
@@ -161,6 +161,10 @@ class CallRuntime(
             post { interruption(settings.handsFree, engine.status, now()) }
         }
         override fun onProblem(message: String) = _state.update { it.copy(problem = message) }
+        override fun onModelsFailed(message: String) {
+            _state.update { it.copy(problem = message) }
+            serially { preparing = CallPhase.VoiceFailed }
+        }
         override fun onSpeechStarted(at: Long) = post { CallEvent.SpeechStarted(at) }
         override fun onTurnModel(pausedAt: Long, probability: Float) = post {
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
@@ -340,34 +344,14 @@ class CallRuntime(
     }
 
     /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot(botId: String) {
-        var after: StreamCursor? = null
-        var epoch: String? = null
-        var backoffMs = 1_000L
-        while (scope.isActive && !ended) {
-            try {
-                backend.events(botId, after).collect { event ->
-                    backoffMs = 1_000L
-                    if (event is ConversationEvent.StreamOpened) {
-                        epoch = event.epoch
-                        serially { streamOpen = true }
-                    } else {
-                        after = StreamCursor(epoch, event.seq)
-                    }
-                    event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: BackendException.Unauthorized) {
-                _state.update { it.copy(problem = e.message) }
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "bot stream dropped: ${e.message}")
-            }
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
-        }
-    }
+    private suspend fun followBot(botId: String) = BotStreamFollower(
+        backend, botId,
+        isDone = { !scope.isActive || ended },
+        onOpened = { serially { streamOpen = true } },
+        onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
+        onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
+        log = { Log.w(TAG, it) },
+    ).run()
 
     private fun finish() {
         if (ended) return

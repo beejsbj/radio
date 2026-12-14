@@ -158,7 +158,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
  *  recognised: a re-tap then would only be ignored (the engine keeps that turn whole). */
 private fun canTalk(phase: CallPhase): Boolean = when (phase) {
     CallPhase.Ready, CallPhase.Listening, CallPhase.Waiting, CallPhase.Speaking, CallPhase.NoAnswer -> true
-    is CallPhase.Preparing, is CallPhase.NeedsDownloadConsent, CallPhase.Connecting, CallPhase.Recognising, CallPhase.Ended -> false
+    is CallPhase.Preparing, is CallPhase.NeedsDownloadConsent, CallPhase.VoiceFailed, CallPhase.Connecting, CallPhase.Recognising, CallPhase.Ended -> false
 }
 
 @Composable
@@ -188,6 +188,7 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     is CallPhase.Preparing ->
         (if (phase.percent > 0) "Getting voice ready… ${phase.percent}%" else "Getting voice ready…") +
             "\nThe download carries on if you end the call."
+    CallPhase.VoiceFailed -> "The voice didn't load.\nEnd the call and try again."
     is CallPhase.NeedsDownloadConsent ->
         "Download about ${phase.megabytes} MB ${if (phase.mobile) "on mobile data" else "on this metered network"}?"
     CallPhase.Connecting -> "Connecting to $name…"

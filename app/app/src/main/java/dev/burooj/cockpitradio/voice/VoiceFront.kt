@@ -78,6 +78,14 @@ class VoiceFront(
     private val handsFree: Boolean = false,
     private val input: AudioInput? = null,
     private val engine: VoiceEngine = VoiceEngine.Default,
+    /** Makes the native pipeline from its config; tests pass a stand-in that doesn't load the native library. */
+    private val buildPipeline: (SpeechConfig) -> SpeechPipeline = { SpeechPipeline(it) },
+    /** Where the speech models come from; tests pass a store with a stand-in platform. */
+    private val models: SpeechModelStore = SpeechModels.store,
+    /** Makes the track a reply plays on, given its sample rate; null for the real one. Tests slow it down. */
+    private val trackFactory: ((sampleRate: Int) -> AudioTrack)? = null,
+    /** Called on a reply's own thread just before it asks for audio focus; tests hold a reply here. */
+    private val beforeFocus: (utteranceId: String) -> Unit = {},
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(PLAYBACK) },
 ) {
@@ -92,6 +100,9 @@ class VoiceFront(
         /** Something outside the call took the audio (a phone call, another app). */
         fun onInterrupted(reason: String)
         fun onProblem(message: String)
+
+        /** The speech models couldn't be fetched or loaded: the voice won't come up in this call. */
+        fun onModelsFailed(message: String) = onProblem(message)
 
         /** Hands-free: speech began. */
         fun onSpeechStarted(at: Long) = Unit
@@ -136,7 +147,14 @@ class VoiceFront(
     private val playingId = AtomicReference<String?>(null)
     private var speakJob: Job? = null
     private val audio = context.getSystemService(AudioManager::class.java)
-    @Volatile private var focus: AudioFocusRequest? = null
+    // Audio focus: the request each reply made last, and who may give it up (see [requestFocus]).
+    private val focusLock = Any()
+    private var focus: AudioFocusRequest? = null // guarded by focusLock
+    // Held while a reply's start or stop is reported, so the reports of one reply come in order.
+    private val playbackLock = Any()
+    // The mode listener: registered only while the call is open (see [adopt] and [close]).
+    private val modeLock = Any()
+    private var modeListening = false // guarded by modeLock
 
     // The reply's primer (T-231), held here rather than in speakJob so that stopping the reply or
     // ending the call stops it at once, not when native synthesis gets round to returning.
@@ -167,72 +185,77 @@ class VoiceFront(
      */
     suspend fun prepare() {
         try {
-            if (!SpeechModels.downloading(engine)) {
-                val needed = withContext(Dispatchers.IO) { SpeechModels.bytesToFetch(context, engine) }
-                val network = SpeechModels.network(context)
-                if (needed > 0 && network != SpeechModels.Network.Unmetered &&
-                    !listener.onDownloadNeedsConsent(needed, mobile = network == SpeechModels.Network.Mobile)
-                ) {
-                    return
-                }
+            val consent = withContext(Dispatchers.IO) { models.consentNeeded(context, engine) }
+            if (consent != null) {
+                if (!listener.onDownloadNeedsConsent(consent.bytes, consent.mobile)) return
+                models.consentGiven(engine)
             }
-            val download = SpeechModels.fetch(context, engine)
-            val progress = scope.launch { SpeechModels.percent(engine).collect { listener.onModelsProgress(it) } }
+            val download = models.fetch(context, engine)
+            val progress = scope.launch { models.percent(engine).collect { listener.onModelsProgress(it) } }
             val dir = try { download.await() } finally { progress.cancel() }
-            if (closing) return
-            // The constructor can't be interrupted, and withContext throws CancellationException once it
-            // returns if the call has ended meanwhile, which would drop the finished pipeline unfreed.
-            var built: SpeechPipeline? = null
-            try {
-                withContext(Dispatchers.IO) {
-                    // The threads the models start are the ones a reply renders on (T-231).
-                    val before = SynthesisThreads.threadIds()
-                    built = SpeechPipeline(
-                        SpeechConfig(
-                            modelDir = dir,
-                            ttsModel = engine.model,
-                            pipelineMode = PipelineMode.TRANSCRIBE_ONLY,
-                            enableEnhancer = false,
-                            // The call engine ends the turn, not the recogniser: keep decoding across
-                            // sentence ends. Push-to-talk splits speech at 0.8 s pauses; hands-free at
-                            // short pauses, each of which the turn model then judges.
-                            continueAfterEou = true,
-                            endOfSpeechSilenceSec = if (handsFree) HANDS_FREE_PAUSE_MS / 1000f else 0.8f,
-                            // Hands-free: stream speech-to-text while Burooj speaks, so only the last
-                            // half-second is left to transcribe when he pauses. Without it speech-core
-                            // transcribes the whole stretch after the pause, about 2 s on the S23+, and
-                            // the turn waits for that transcript (docs/proof/T-213, phone run 2).
-                            emitPartialTranscriptions = handsFree,
-                        ),
-                    )
-                    threads.modelThreads = SynthesisThreads.threadIds() - before
-                }
-            } catch (e: CancellationException) {
-                built?.close()
-                throw e
-            }
-            val p = built ?: return
-            // Until the pipeline is handed over below, it and the hands-free models are freed here if
-            // anything fails, or if the call ends while they load: as above, withContext then throws
-            // once the load returns.
-            var model: TurnModel? = null
-            var commands: CommandSpotter? = null
-            try {
-                voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
-                if (handsFree) withContext(Dispatchers.IO) { loadHandsFree(dir).let { model = it.first; commands = it.second } }
-            } catch (e: Throwable) {
-                p.close()
-                model?.close()
-                commands?.close()
-                throw e
-            }
-            adopt(p, model, commands)
+            load(dir)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "speech models failed", e)
-            listener.onProblem("Speech models failed to load: ${e.message ?: e.javaClass.simpleName}")
+            listener.onModelsFailed("Speech models failed to load: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * Build the pipeline (and, hands-free, the turn model and keyword spotter) from the models in
+     * [dir] and [adopt] it. Whatever is built is freed here if the call ends, or anything fails,
+     * before it is adopted. Tests call this with a [buildPipeline] of their own.
+     */
+    internal suspend fun load(dir: String) {
+        if (closing) return
+        // The constructor can't be interrupted, and withContext throws CancellationException once it
+        // returns if the call has ended meanwhile, which would drop the finished pipeline unfreed.
+        var built: SpeechPipeline? = null
+        try {
+            withContext(Dispatchers.IO) {
+                // The threads the models start are the ones a reply renders on (T-231).
+                val before = SynthesisThreads.threadIds()
+                built = buildPipeline(
+                    SpeechConfig(
+                        modelDir = dir,
+                        ttsModel = engine.model,
+                        pipelineMode = PipelineMode.TRANSCRIBE_ONLY,
+                        enableEnhancer = false,
+                        // The call engine ends the turn, not the recogniser: keep decoding across
+                        // sentence ends. Push-to-talk splits speech at 0.8 s pauses; hands-free at
+                        // short pauses, each of which the turn model then judges.
+                        continueAfterEou = true,
+                        endOfSpeechSilenceSec = if (handsFree) HANDS_FREE_PAUSE_MS / 1000f else 0.8f,
+                        // Hands-free: stream speech-to-text while Burooj speaks, so only the last
+                        // half-second is left to transcribe when he pauses. Without it speech-core
+                        // transcribes the whole stretch after the pause, about 2 s on the S23+, and
+                        // the turn waits for that transcript (docs/proof/T-213, phone run 2).
+                        emitPartialTranscriptions = handsFree,
+                    ),
+                )
+                threads.modelThreads = SynthesisThreads.threadIds() - before
+            }
+        } catch (e: CancellationException) {
+            built?.close()
+            throw e
+        }
+        val p = built ?: return
+        // Until the pipeline is handed over below, it and the hands-free models are freed here if
+        // anything fails, or if the call ends while they load: as above, withContext then throws
+        // once the load returns.
+        var model: TurnModel? = null
+        var commands: CommandSpotter? = null
+        try {
+            voices = VoiceChoice(VoiceAssets.availableVoices(engine, File(dir))) { Log.w(TAG, it) }
+            if (handsFree) withContext(Dispatchers.IO) { loadHandsFree(dir).let { model = it.first; commands = it.second } }
+        } catch (e: Throwable) {
+            p.close()
+            model?.close()
+            commands?.close()
+            throw e
+        }
+        adopt(p, model, commands)
     }
 
     /**
@@ -253,8 +276,13 @@ class VoiceFront(
         }
         scope.launch { collect(p) }
         withPipeline { it.start() }
-        if (closing) return false
-        audio.addOnModeChangedListener(context.mainExecutor, modeListener)
+        // Under the lock close() takes before it removes the listener: registered here, it is removed
+        // there; and when close() came first, it is never registered.
+        synchronized(modeLock) {
+            if (closing) return false
+            audio.addOnModeChangedListener(context.mainExecutor, modeListener)
+            modeListening = true
+        }
         listener.onReady()
         return true
     }
@@ -569,8 +597,13 @@ class VoiceFront(
             var renderedAt = handedAt
             var chunks = 0
             var underruns: Int? = null
+            var myFocus: AudioFocusRequest? = null
             try {
-                if (!requestFocus()) {
+                beforeFocus(utteranceId)
+                // Null: a newer reply replaced this one before it got here; it touches nothing.
+                val asked = requestFocus(utteranceId) ?: return@launch
+                myFocus = asked.request
+                if (!asked.granted) {
                     failed = "Another app has the audio"
                     return@launch
                 }
@@ -586,12 +619,27 @@ class VoiceFront(
                                 boost.chunk()
                                 chunks++
                                 if (firstAudioAt == null) stopPrimer(utteranceId)
-                                val tr = t ?: newTrack(chunk.sampleRate).also {
-                                    t = it
-                                    track = it
+                                val tr = t ?: (trackFactory ?: ::newTrack)(chunk.sampleRate).let { made ->
+                                    // Starting and stopping are reported one after the other, and the front's
+                                    // track is only ever the current reply's. A reply replaced or stopped while
+                                    // its track was being made reports no start, plays nothing, doesn't touch
+                                    // the track field (it may hold the next reply's) and frees what it made.
+                                    val current = synchronized(playbackLock) {
+                                        (playingId.get() == utteranceId).also { current ->
+                                            if (current) {
+                                                t = made
+                                                track = made
+                                                made.play()
+                                                listener.onPlayback(utteranceId, started = true, finished = false)
+                                            }
+                                        }
+                                    }
+                                    if (!current) {
+                                        runCatching { made.release() }
+                                        return@synthesizeStreaming
+                                    }
                                     sampleRate = chunk.sampleRate
-                                    it.play()
-                                    listener.onPlayback(utteranceId, started = true, finished = false)
+                                    made
                                 }
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
                                 // First audio is when the speaker has it: after the primer stopped,
@@ -628,7 +676,8 @@ class VoiceFront(
                 underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 t?.let { runCatching { it.pause(); it.flush() }; it.release() }
                 if (track === t) track = null
-                abandonFocus()
+                // Only a request this reply made: one that was replaced before it asked made none.
+                myFocus?.let { abandonOwnFocus(it) }
                 val timing = SpokenTiming(
                     utteranceId, firstAudioAt?.minus(handedAt), renderedAt - handedAt,
                     frames * 1_000 / maxOf(sampleRate, 1), chunks, failed, underruns,
@@ -645,12 +694,17 @@ class VoiceFront(
     }
 
     fun stopPlayback() {
-        val id = playingId.getAndSet(null) ?: return
+        // Reported under the lock a reply's start is reported under, so a start never follows its stop.
+        // The native calls come after it: they take the pipeline's lock, which the reply's own thread
+        // may hold while it waits for this one.
+        synchronized(playbackLock) {
+            val id = playingId.getAndSet(null) ?: return
+            listener.onPlayback(id, started = false, finished = false)
+        }
         stopPrimer()
         withPipeline { runCatching { it.cancelSynthesis() } }
         runCatching { track?.pause(); track?.flush() }
         speakJob?.cancel()
-        listener.onPlayback(id, started = false, finished = false)
     }
 
     /** Something else took the audio: stop speaking and ask the runtime to shut the gate. */
@@ -665,8 +719,12 @@ class VoiceFront(
      * once every call into it has returned (on [cleanup], since the call's scope is cancelled next).
      */
     fun close() {
-        if (closing) return
-        closing = true
+        synchronized(modeLock) {
+            if (closing) return
+            closing = true
+            if (modeListening) runCatching { audio.removeOnModeChangedListener(modeListener) }
+            modeListening = false
+        }
         gateOpen = false
         playingId.set(null)
         stopPrimer()
@@ -678,7 +736,6 @@ class VoiceFront(
         effects = emptyList()
         runCatching { r?.stop() }
         input?.stop()
-        runCatching { audio.removeOnModeChangedListener(modeListener) }
         val jobs = listOfNotNull(micJob, closeJob, speakJob)
         cleanup.launch {
             val done = withTimeoutOrNull(CLOSE_TIMEOUT_MS) { jobs.joinAll() } != null
@@ -702,7 +759,7 @@ class VoiceFront(
                 // Freeing it now could crash in native code; leaking one pipeline is the lesser harm.
                 Log.e(TAG, "a native speech call is still running; leaving the pipeline unfreed")
             }
-            abandonFocus()
+            abandonAllFocus()
         }
     }
 
@@ -742,8 +799,17 @@ class VoiceFront(
             .build()
     }
 
-    /** Ask for transient focus; losing it (a call, another app) stops the reply. */
-    private fun requestFocus(): Boolean {
+    private class Focus(val request: AudioFocusRequest, val granted: Boolean)
+
+    /**
+     * Ask for transient focus for [utteranceId]'s reply; losing it (a call, another app) stops the
+     * reply. All under one lock: the request an earlier reply made is given up first (two held at
+     * once would tell the first it lost focus), and a reply that a newer one replaced asks for
+     * nothing (null). [abandonOwnFocus] gives a reply's own request up only while it is the one held.
+     */
+    private fun requestFocus(utteranceId: String): Focus? = synchronized(focusLock) {
+        if (playingId.get() != utteranceId) return@synchronized null
+        focus?.let { audio.abandonAudioFocusRequest(it) }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(PLAYBACK)
             .setOnAudioFocusChangeListener { change ->
@@ -753,10 +819,21 @@ class VoiceFront(
             }
             .build()
         focus = request
-        return audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        Focus(request, audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
     }
 
-    private fun abandonFocus() {
+    /**
+     * Give up [request], this reply's own, but only while it is the one held: a newer reply's request
+     * replaced it, and its end must not take that one away.
+     */
+    private fun abandonOwnFocus(request: AudioFocusRequest) = synchronized(focusLock) {
+        if (focus !== request) return@synchronized
+        audio.abandonAudioFocusRequest(request)
+        focus = null
+    }
+
+    /** Give up whatever is held: the call ends. */
+    private fun abandonAllFocus() = synchronized(focusLock) {
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
     }
