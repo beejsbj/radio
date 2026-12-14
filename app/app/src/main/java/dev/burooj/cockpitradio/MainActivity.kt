@@ -7,12 +7,25 @@ import android.net.Uri
 import android.provider.Settings
 import android.net.Network
 import android.os.Bundle
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -42,6 +55,7 @@ import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.ui.OwnVoiceSection
+import dev.burooj.cockpitradio.ui.face.prewarmFaces
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
@@ -52,9 +66,12 @@ import dev.burooj.cockpitradio.push.PushSetup
 import dev.burooj.cockpitradio.push.SetupController
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.store.scheduleIfPending
+import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
+import dev.burooj.cockpitradio.ui.FaceChoices
+import dev.burooj.cockpitradio.ui.LocalFaceChoices
 import dev.burooj.cockpitradio.ui.RadioTheme
 import dev.burooj.cockpitradio.ui.UpdateActions
 import dev.burooj.cockpitradio.update.InstallConfirmations
@@ -88,6 +105,8 @@ class MainActivity : ComponentActivity() {
         val vault = DeviceKeyVault(applicationContext)
         // Ask the push service for Radio's address again and tell the backend afresh (disk and binder work).
         lifecycleScope.launch(Dispatchers.IO) { PushSetup.onAppStart(applicationContext) }
+        // The faces' outlines take a few milliseconds each to trace: build them now, off the main thread.
+        lifecycleScope.launch(Dispatchers.Default) { prewarmFaces() }
         requestedBot.value = intent?.getStringExtra(EXTRA_BOT)
         // Only a fresh start takes the share: a rotation or recreation redelivers the same intent, and the
         // share it carried was already handed on (or dismissed).
@@ -103,12 +122,16 @@ class MainActivity : ComponentActivity() {
                         vault.hasKey()
                     }
                 }
-                when (val keyed = hasKey) {
-                    null -> Surface(Modifier.fillMaxSize()) {}
-                    else -> Radio(
-                        vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null },
-                        sharedContent.value, onSharedContentHandled = { sharedContent.value = null },
-                    )
+                // The faces Burooj picked for his bots, kept on the phone.
+                val faces = remember { FaceChoices.open(applicationContext) }
+                CompositionLocalProvider(LocalFaceChoices provides faces) {
+                    when (val keyed = hasKey) {
+                        null -> Surface(Modifier.fillMaxSize()) {}
+                        else -> Radio(
+                            vault, keyed, requestedBot.value, onRequestedBotHandled = { requestedBot.value = null },
+                            sharedContent.value, onSharedContentHandled = { sharedContent.value = null },
+                        )
+                    }
                 }
             }
         }
@@ -121,7 +144,15 @@ class MainActivity : ComponentActivity() {
         // From the process's own scope, not the activity's: onDestroy cancels the activity's within
         // moments, and a cancelled check would leave a queued message for the next app open (T-238 F3).
         val graph = RadioGraph.get(this)
-        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store) }
+        graph.scope.launch { graph.scheduler.scheduleIfPending(graph.store, graph.botChatSends) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // A Bot Chat send queued before Radio was last killed goes out now, without opening its Bot Chat (T-268):
+        // the worker drains it. (The Radio conversation's own runner drains its queue when its screen starts.)
+        val graph = RadioGraph.get(this)
+        graph.scope.launch { graph.botChatSends?.let { graph.scheduler.scheduleIfPending(graph.store, it) } }
     }
 
     companion object {
@@ -130,6 +161,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Radio(
     vault: DeviceKeyVault,
@@ -169,6 +201,8 @@ private fun Radio(
     LaunchedEffect(updater) { updater.check(manual = false) }
     // Burooj may have just allowed "Install unknown apps" in Settings; the waiting update carries on.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updater.permissionMayHaveChanged() }
+    // Back from elsewhere with the home showing offline: ask for the bots again (T-269).
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshBotsIfOffline() }
     val updateActions = remember(updater) {
         UpdateActions(
             installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?",
@@ -193,6 +227,7 @@ private fun Radio(
         if (confirming) lifecycleOwner.lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { InstallConfirmations.show(activity) }
     }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
+    var openBotChat by rememberSaveable { mutableStateOf<String?>(null) }
     // Warm the pictures once the bot list is known, so a push with Radio closed already has faces.
     val knownBots by model.bots.collectAsStateWithLifecycle()
     LaunchedEffect(knownBots) {
@@ -245,17 +280,40 @@ private fun Radio(
             },
         )
     }
-    if (running != null) {
+    // One key per screen, so moving between them animates (T-269 wave 2): a deeper screen slides in from the
+    // end and goes back out the same way; a call fades up over everything.
+    val screen = when {
+        running != null -> "call"
+        pendingShare != null -> "share"
+        showFeel -> "feel"
+        showSetup -> "setup"
+        openBotChat != null -> "botchat:$openBotChat"
+        botId == null -> "home"
+        else -> "bot:$botId"
+    }
+    // A call or share that has just ended still draws while its screen fades out (the #53 review's nit 10).
+    val fadingCall = rememberLast(running)
+    val fadingShare = rememberLast(pendingShare)
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = { screenTransition(initialState, targetState, spatial, effects) },
+        label = "screen",
+    ) { shown ->
+    val callShown = running ?: fadingCall
+    val shareShown = pendingShare ?: fadingShare
+    if (shown == "call" && callShown != null) {
         // Collected, not read once: the call may move to another bot (T-215).
-        val callState by running.state.collectAsStateWithLifecycle()
+        val callState by callShown.state.collectAsStateWithLifecycle()
         val bots by model.bots.collectAsStateWithLifecycle()
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
             ?: Bot(callState.botId, callState.botName, null, null, null, false)
-        CallScreen(running, bot)
-    } else if (pendingShare != null) {
+        CallScreen(callShown, bot)
+    } else if (shown == "share" && shareShown != null) {
         // Something was shared to Radio: which bot is it for? (T-223)
-        val share = pendingShare!!
-        BackHandler { model.cancelShare() }
+        val share = shareShown
+        BackHandler(enabled = pendingShare != null) { model.cancelShare() }
         val bots by model.bots.collectAsStateWithLifecycle()
         SharePickerScreen(
             share, bots,
@@ -267,10 +325,10 @@ private fun Radio(
             },
             onCancel = model::cancelShare,
         )
-    } else if (showFeel) {
+    } else if (shown == "feel") {
         BackHandler { showFeel = false }
         FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false }, voice = { OwnVoiceSection() })
-    } else if (showSetup) {
+    } else if (shown == "setup") {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()
         var version by remember { mutableStateOf(0) }
@@ -301,7 +359,11 @@ private fun Radio(
             )
         }
         SetupScreen(setupState, controller)
-    } else if (botId == null) {
+    } else if (shown.startsWith("botchat:")) {
+        // A bot's Bot Chat (T-268); leaving it closes its stream. Drawn from the key, so it still shows while it fades.
+        BackHandler { openBotChat = null }
+        BotChatRoute(model, shown.removePrefix("botchat:"), onBack = { openBotChat = null })
+    } else if (shown == "home") {
         val pushSettings = remember { PushSettings(context) }
         BotListScreen(
             model = model,
@@ -312,16 +374,46 @@ private fun Radio(
             showSetupHint = !pushSettings.setupDone,
             onSetup = { showSetup = true },
             onFeel = { showFeel = true },
+            onOpenBotChat = { openBotChat = it },
         )
-    } else {
+    } else if (shown.startsWith("bot:")) {
+        val shownBot = shown.removePrefix("bot:")
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).
         BackHandler { openBot = null }
         ConversationScreen(
             model = model,
-            botId = botId,
+            botId = shownBot,
             // The call speaks with the Feel page's voice engine, in this bot's voice for it (T-214).
             onCall = { bot -> CallService.start(context, bot, feelStore.current.voiceEngine) },
             onBack = { openBot = null },
         )
     }
+    }
 }
+
+/** [value], or the last non-null one it had: what an exiting screen draws while it fades. */
+@Composable
+private fun <T : Any> rememberLast(value: T?): T? {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return value ?: last[0] as T?
+}
+
+/** How one screen gives way to the next: forward slides in from the end, back slides out to it, a call fades and grows. */
+private fun AnimatedContentTransitionScope<String>.screenTransition(
+    from: String,
+    to: String,
+    spatial: FiniteAnimationSpec<IntOffset>,
+    effects: FiniteAnimationSpec<Float>,
+): ContentTransform {
+    if (from == "call" || to == "call") {
+        return (fadeIn(effects) + scaleIn(effects, initialScale = 0.94f)).togetherWith(fadeOut(effects))
+    }
+    val sign = if (depth(to) >= depth(from)) 1 else -1
+    return (slideInHorizontally(spatial) { sign * it / 3 } + fadeIn(effects))
+        .togetherWith(slideOutHorizontally(spatial) { -sign * it / 4 } + fadeOut(effects))
+}
+
+/** Home is the root; every other screen is one step in. */
+private fun depth(screen: String) = if (screen == "home") 0 else 1

@@ -10,3 +10,5 @@ Radio includes and builds on third-party work, each part under its own licence:
   - app/speech/NOTICE and app/speech/LICENSE: the soniqo speech-android SDK (Apache-2.0),
     the native libraries its published AAR bundles, and the speech models the app
     downloads on the phone (not part of this repository), each with its licence.
+    Modified: the build changes four bytes of the AAR's libspeech_android.so so it no
+    longer logs transcript text (Apache-2.0 section 4(b); app/speech/UPSTREAM.md, T-284).

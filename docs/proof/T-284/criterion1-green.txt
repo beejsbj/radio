@@ -1,0 +1,11 @@
+# T-284 criterion 1, GREEN: the same build with the patch wired into extractSoniqoNative
+# command: radio-mac-gradle <worktree> :app:assembleDebug
+> Task :app:packageDebug
+> Task :app:verifyDebugSpeechLogPatched
+app-debug.apk!lib/arm64-v8a/libspeech_android.so: text='%.60s' absent, text='%.0s' present once
+> Task :app:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleDebug
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+BUILD SUCCESSFUL in 17s

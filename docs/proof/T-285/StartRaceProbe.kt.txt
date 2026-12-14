@@ -1,0 +1,48 @@
+package dev.burooj.cockpitradio.calling
+
+import android.media.AudioManager.MODE_IN_COMMUNICATION
+import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** T-285 throwaway probe (not committed): how often has a start whose lookup throws at once already given the audio back when startCommand returns? */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class StartRaceProbe {
+    @Test fun `probe`() {
+        val n = (System.getenv("PROBE_N") ?: "300").toInt()
+        val cores = Runtime.getRuntime().availableProcessors()
+        for ((gated, burners) in listOf(false to 0, true to 0, false to cores, true to cores, false to cores * 3, true to cores * 3)) {
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val burn = List(burners) { Thread { var x = 0L; while (!stop.get()) x++ }.apply { isDaemon = true; start() } }
+        val failLookupAtOnce = !gated
+        var early = 0
+        repeat(n) {
+            Calls.starting(false); Calls.ended()
+            val audio = FakeCallAudio()
+            val gate = CompletableDeferred<String>()
+            CallService.callAudioDevices = { audio }
+            CallService.voiceLookup = if (failLookupAtOnce) { _, _, _ -> throw IllegalStateException("the lookup broke") } else { _, _, _ -> gate.await() }
+            val controller = Robolectric.buildService(CallService::class.java, CallService.startIntent(RuntimeEnvironment.getApplication(), "otto", "Otto", null))
+                .create().startCommand(0, 1)
+            if (audio.mode != MODE_IN_COMMUNICATION) early++
+            gate.completeExceptionally(IllegalStateException("the lookup broke"))
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!shadowOf(controller.get()).isStoppedBySelf && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(2)
+            }
+        }
+        stop.set(true)
+        println("[PROBE-t285] cores=$cores burners=$burners gated=${!failLookupAtOnce} runs=$n gaveAudioBackBeforeStartCommandReturned=$early")
+        }
+        CallService.callAudioDevices = ::PlatformCallAudio
+        CallService.voiceLookup = ::lookupVoice
+        Calls.starting(false); Calls.ended()
+    }
+}
