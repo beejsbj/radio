@@ -317,11 +317,9 @@ fun UnsentNote(message: ChatMessage, onDiscard: (String) -> Unit) {
                 Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Discard", Modifier.padding(start = 6.dp))
             }
-            TextButton(
-                onClick = { actions.retry(message.id) },
-                shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = error),
-            ) {
+            // As quiet as Edit and Discard: a refusal the phone itself made (a file over 20 MB) fails the same way again,
+            // so Retry is not the loud one (T-288). The reason above stays red.
+            TextButton(onClick = { actions.retry(message.id) }, shapes = ButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_retry), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Retry", Modifier.padding(start = 6.dp))
             }

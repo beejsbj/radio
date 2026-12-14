@@ -264,6 +264,27 @@ class ComposerActionsTest {
         assertEquals(listOf("edit the report"), log)
     }
 
+    /** T-288, criterion 9: Retry was error-red, the loudest action, even for a refusal that fails the same way again. */
+    @Test fun `Retry is drawn in the same quiet colour as Edit and Discard`() {
+        show(listOf(ChatMessage("c1", Author.Burooj, "hello", delivery = Delivery.Failed, problem = "That file is over 20 MB.")))
+        fun colour(label: String): androidx.compose.ui.graphics.Color {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(label).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            return layouts.single().layoutInput.style.color
+        }
+        assertEquals("Retry like Edit", colour("Edit"), colour("Retry"))
+        assertEquals("Discard like Edit", colour("Edit"), colour("Discard"))
+        // The reason above them is the one thing in red.
+        assertTrue("the reason keeps the error colour", colour("Retry") != colourOfReason())
+    }
+
+    private fun colourOfReason(): androidx.compose.ui.graphics.Color {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("Not sent: That file is over 20 MB.").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        return layouts.single().layoutInput.style.color
+    }
+
     @Test fun `a message still on its way offers no Retry, because the outbox repeats it under the same id`() {
         show(listOf(ChatMessage("c1", Author.Burooj, "hello", delivery = Delivery.Sending)))
         compose.onNodeWithText("Sending").assertExists()
