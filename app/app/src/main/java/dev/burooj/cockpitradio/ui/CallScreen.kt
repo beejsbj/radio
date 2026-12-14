@@ -104,7 +104,7 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
                 )
             }
             Spacer(Modifier.height(32.dp))
-            BotFace(bot, size = 112)
+            BotFace(bot, size = 112, decorative = true)
             Spacer(Modifier.height(16.dp))
             Text(bot.name, style = MaterialTheme.typography.headlineMedium)
             Text(

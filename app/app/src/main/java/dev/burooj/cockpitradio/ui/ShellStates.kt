@@ -65,7 +65,7 @@ private fun FacedState(
 @Composable
 fun EmptyConversation(bot: Bot, modifier: Modifier = Modifier, offline: Boolean = false) {
     FacedState(
-        face = { BotFace(bot, size = 96, presence = if (offline) BotPresence.Offline else BotPresence.Idle) },
+        face = { BotFace(bot, size = 96, presence = if (offline) BotPresence.Offline else BotPresence.Idle, decorative = true) },
         heading = "Say hello to ${bot.name}",
         body = bot.description?.takeIf { it.isNotBlank() } ?: "Type below, or call ${bot.name} to talk it through.",
         modifier = modifier.testTag("empty-conversation"),
@@ -92,7 +92,7 @@ fun ShellLoading(text: String, modifier: Modifier = Modifier) {
 fun ShellProblem(heading: String, body: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         FacedState(
-            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Failed) },
+            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Failed, decorative = true) },
             heading = heading,
             body = body,
             action = { Button(onClick = onRetry, shapes = ButtonDefaults.shapes()) { Text("Try again") } },
@@ -105,7 +105,7 @@ fun ShellProblem(heading: String, body: String, onRetry: () -> Unit, modifier: M
 fun EmptyBots(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         FacedState(
-            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Offline) },
+            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Offline, decorative = true) },
             heading = "No bots yet",
             body = "Bots show up here once the cockpit plugin on bjslab lists them for Radio.",
         )
