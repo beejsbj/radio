@@ -27,13 +27,28 @@ Files in Radio that take code or values from T3 Code:
 - app/app/src/main/java/dev/burooj/cockpitradio/ui/ConversationScreen.kt
     Burooj's message, the bot's reply, the turn spacing and the entrance fade, from
     apps/mobile/src/features/threads/ThreadFeed.tsx; the tool row's sizes, from
-    apps/mobile/src/features/threads/thread-work-log.tsx and work-log-layout.tsx.
+    apps/mobile/src/features/threads/thread-work-log.tsx and work-log-layout.tsx; the
+    jump-to-latest button's size and timing, from
+    apps/mobile/src/features/threads/floating-working-control.tsx.
 - app/app/src/main/java/dev/burooj/cockpitradio/ui/markdown/Markdown.kt
     The code block's header, divider and copy button, from
     apps/mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/MarkdownBlocks.kt
     and apps/mobile/src/native/CodeBlockFrame.tsx; the Markdown sizes, from
     apps/mobile/src/native/EnrichedMarkdownText.tsx; the copy haptic, from
     apps/mobile/src/lib/copyTextWithHaptic.ts.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Feed.kt
+    The duration copy ("3m 12s"), from packages/shared/src/orchestrationTimingCopy.ts;
+    the run fold's "Working for" and "Worked for", from
+    apps/mobile/src/features/threads/ThreadFeed.tsx.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/FeedRows.kt
+    The work-log rows and the sweep across a running row, from
+    apps/mobile/src/features/threads/thread-work-log.tsx, work-log-layout.tsx and
+    work-shimmer-steps.ts; the fold's ticking label and chevron, from
+    apps/mobile/src/features/threads/ThreadFeed.tsx.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Cards.kt
+    The approval card's header sizes and the answer rows' height, from
+    apps/mobile/src/features/threads/PendingApprovalCard.tsx and
+    PendingUserInputCard.tsx. (Its receipts come from Threebot, below.)
 - app/app/src/main/java/dev/burooj/cockpitradio/ui/Theme.kt
     The type sizes and the choice of DM Sans, from apps/mobile/global.css; the code
     block's syntax colours, from apps/mobile/src/native/EnrichedMarkdownText.tsx.
@@ -61,7 +76,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-
 ================================================================================
 Threebot
 https://github.com/beejsbj/threebot
@@ -81,6 +95,15 @@ Files in Radio that take code or values from Threebot:
 - app/app/src/main/java/dev/burooj/cockpitradio/ui/Theme.kt
     The contrast formula that tones a bot's colour for each palette, from
     shared/avatar-color.mts.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/markdown/StreamingMarkdown.kt
+    Holding half-written Markdown steady while it streams, from
+    web/src/lib/streamingMarkdown.ts.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/CardText.kt
+    The one-line receipt a resolved card shrinks to, from
+    web/src/components/RequestReceipt.tsx.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/feed/Cards.kt
+    The receipt row that opens the card again, from
+    web/src/components/RequestReceipt.tsx.
 
 MIT License
 

@@ -91,7 +91,9 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun Markdown(text: String, modifier: Modifier = Modifier, streaming: Boolean = false, color: Color = MaterialTheme.colorScheme.onSurface) {
-    val blocks = rememberBlocks(text)
+    // While it streams, half-written Markdown is held steady (T-269 wave 2) so no marker shows and then vanishes.
+    val steady = remember(text, streaming) { if (streaming) StreamingMarkdown.steady(text) else text }
+    val blocks = rememberBlocks(steady)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { index, block ->
             val caret = streaming && index == blocks.lastIndex

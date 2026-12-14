@@ -1,0 +1,15 @@
+T-285 green: the same probe, but the lookup is gated and fails only after startCommand has returned and the
+mode was checked (what CallServiceCallAudioTest now does).
+
+Mac (8 cores), 300 runs per row
+  gated, 0 burners : early 0 / 300
+  gated, 8 burners : early 0 / 300
+  gated, 24 burners: early 0 / 300
+
+GitHub Actions (ubuntu-latest, 4 cores), run 49363124946, 200 runs
+  gated: in communication mode 200, audio already given back 0, never started 0
+
+Second cause, same probe, A destroyed when its test ends (what the class does now):
+Mac (8 cores), 300 runs per row
+  A destroyed, 0 burners : B did not claim 0 / 300
+  A destroyed, 8 burners : B did not claim 0 / 300

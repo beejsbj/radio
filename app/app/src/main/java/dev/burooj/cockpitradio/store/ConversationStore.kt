@@ -346,7 +346,7 @@ class ConversationStore private constructor(
 
     private suspend fun load(botId: String): Conversation = read {
         val rows = db.query(
-            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state, turn FROM message WHERE bot = ?
+            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state, created_at, turn FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
                         CASE WHEN author = 'burooj' AND delivery <> 'sent' THEN '' ELSE created_at END,
                         COALESCE(position, 9223372036854775807), rowid""",
@@ -380,6 +380,7 @@ class ConversationStore private constructor(
                 card = (row["card"] as String?)?.let { decodeCard(it, row["answer"] as String?, row["answer_state"] as String?) },
                 problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
                 attachments = attachments[row["id"] as String].orEmpty(),
+                at = row["created_at"] as String? ?: "",
                 turn = row["turn"] as String?,
             )
         }

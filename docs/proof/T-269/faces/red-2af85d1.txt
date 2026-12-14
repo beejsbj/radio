@@ -1,0 +1,21 @@
+Red run at 2af85d1 (Mac lane, targeted: FaceCostTest, FaceRedrawTest, FaceShapesTest): 13 tests, 7 failed,
+each for the reason the Opus review of #2 gave. Byte counts are per frame, after 30 warm-up frames, over 300.
+
+FaceCostTest: 4 tests, 4 failed
+    FAILED > drawing a face allocates nothing on a frame
+        java.lang.AssertionError: bytes per frame: [(toque, 158), (owl, 152), (coin, 316), (rose, 221), (mote, 1052), (flame, 1017), (wisp, 1018)]
+    FAILED > the top bar's face is a 48 dp button that opens the picker
+        java.lang.AssertionError: Actual width is 40.0.dp, expected at least 48.0.dp (tolerance: 0.5.dp)
+    FAILED > the picker's section titles are headings
+        java.lang.AssertionError: Failed to assert the following: (Heading is defined)
+    FAILED > stepping a face allocates nothing on a frame
+        java.lang.AssertionError: bytes per frame: [(toque, 32), (owl, 32), (coin, 32), (rose, 32), (mote, 0), (flame, 0), (wisp, 0), (morph, 57)]
+FaceRedrawTest: 3 tests, 1 failed
+    FAILED > with animations off, a picked face draws at once
+        java.lang.AssertionError: the octopus should differ from the ball
+FaceShapesTest: 6 tests, 2 failed
+    FAILED > building the face library costs less than a frame
+        java.lang.AssertionError: building the library took 71.135917 ms at best, on this computer
+    FAILED > the accountant wears the coins
+        org.junit.ComparisonFailure: expected:<[coin]> but was:<[triangle]>
+    out: buildFaceLibrary: 73.6 ms, 72.4 ms, 71.1 ms

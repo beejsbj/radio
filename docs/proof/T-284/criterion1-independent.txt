@@ -1,0 +1,8 @@
+# T-284 criterion 1, independent of Gradle: unzip the built debug APK and scan its libspeech_android.so (arm64-v8a is the only ABI the app packages)
+APK original   text='%.60s' occurrences: 0
+APK patched    text='%.0s'  occurrences: 1
+AAR 0.0.29 original arm64-v8a occurrences: 1
+AAR 0.0.29 original x86_64    occurrences: 1   (not packaged: the app's abiFilters is arm64-v8a)
+size, AAR vs APK: 1741320 vs 1741320 bytes
+bytes that differ, AAR vs APK: 4 (4: '60s'' became '0s' ')
+the line in the APK: event type=%d text='%.0s'  audio=%zu stt=%.0fms tts=%.0fms
