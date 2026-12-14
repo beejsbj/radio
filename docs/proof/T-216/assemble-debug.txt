@@ -1,0 +1,4 @@
+# assembleDebug at the head, trimmed to the result.
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: assembleDebug
+BUILD SUCCESSFUL in 14s
+74 actionable tasks: 11 executed, 63 up-to-date

@@ -54,6 +54,7 @@ import dev.burooj.cockpitradio.calling.FeedbackSender
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.ui.FeelScreen
+import dev.burooj.cockpitradio.ui.OwnVoiceSection
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
@@ -312,7 +313,7 @@ private fun Radio(
         )
     } else if (shown == "feel") {
         BackHandler { showFeel = false }
-        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false })
+        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false }, voice = { OwnVoiceSection() })
     } else if (shown == "setup") {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()

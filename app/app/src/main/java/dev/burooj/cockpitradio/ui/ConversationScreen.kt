@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -33,7 +32,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,9 +46,6 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -182,6 +177,8 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onDismissNotice = { model.dismissNotice(botId) },
             onDraftTextTaken = { model.consumeDraftText(botId) },
             voice = voice,
+            onEdit = { model.keepAsDraft(botId, it) },
+            onResend = { text, voiceMessage -> model.resend(botId, text, voiceMessage) },
         )
     }
     }
@@ -216,6 +213,10 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
+    /** An unsent message's words, taken back to the composer to edit (T-269). */
+    onEdit: (String) -> Unit = {},
+    /** A failed turn's question, asked again as a new message (T-269). */
+    onResend: (text: String, voiceMessage: Boolean) -> Unit = { _, _ -> },
     /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
     loaded: Boolean = true,
     /** False until a catch-up has answered for this bot once: before that, empty is not yet "nothing said". */
@@ -232,6 +233,7 @@ fun ConversationContent(
         Column(Modifier.fillMaxSize().imePadding()) {
             // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
             key(bot.id) {
+                MessageActionsHost(messages, working = stream.working, onRetry = onRetry, onEdit = onEdit, onDiscard = onDiscard, onResend = onResend, voice = voice) {
                 Messages(
                     bot,
                     messages,
@@ -246,6 +248,7 @@ fun ConversationContent(
                     loaded = loaded,
                     modifier = Modifier.weight(1f),
                 )
+                }
             }
             Composer(
                 bot, draft, onSend = onSend, onPickPhoto = onPickPhoto, onTakePhoto = onTakePhoto, onPickFile = onPickFile,
@@ -429,19 +432,13 @@ private fun Item(
     onDiscard: (String) -> Unit,
 ) {
     when {
-        message.author == Author.Notice -> Text(
-            message.text,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-        )
+        message.author == Author.Notice -> ConversationNotice(message)
         message.kind == MessageKind.Tool -> ToolLine(bot, message)
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
-        message.kind == MessageKind.VoiceTurn -> VoiceTurnBubble(message)
-        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry, onDiscard)
-        else -> BotReply(message)
+        message.kind == MessageKind.VoiceTurn -> HoldForActions(message) { VoiceTurnBubble(message) }
+        message.author == Author.Burooj -> HoldForActions(message) { MyBubble(message, waitingForSignal, onRetry, onDiscard) }
+        else -> HoldForActions(message) { BotReply(message) }
     }
 }
 
@@ -473,40 +470,15 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
         }
         // What Burooj attached (T-223) goes with the message; a message of only a file has no bubble of words.
         if (message.attachments.isNotEmpty()) AttachmentTiles(message.attachments, Modifier.padding(top = 6.dp))
-        val note = when (message.delivery) {
-            Delivery.Sending -> if (waitingForSignal) "Waiting for signal" else "Sending"
-            Delivery.Failed -> message.problem?.let { "Not sent: $it · tap to try again" } ?: "Not sent · tap to try again"
-            Delivery.Sent -> null
-        }
-        if (note != null) {
+        // Refused for good: why, with Retry, Edit and Discard (T-269, T-251). Still on its way: a quiet line.
+        UnsentNote(message, onDiscard)
+        if (message.delivery == Delivery.Sending) {
             Text(
-                note,
+                if (waitingForSignal) "Waiting for signal" else "Sending",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (message.delivery == Delivery.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, end = 6.dp)
-                    .then(if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, end = 6.dp),
             )
-        }
-        // Burooj can let a failed message go, files and all (T-251), after being asked: it can't be undone.
-        if (message.delivery == Delivery.Failed) {
-            var asking by remember { mutableStateOf(false) }
-            Text(
-                "Discard",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(top = 2.dp, end = 6.dp).clickable { asking = true },
-            )
-            if (asking) {
-                val files = message.attachments.size
-                AlertDialog(
-                    onDismissRequest = { asking = false },
-                    text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
-                    confirmButton = {
-                        TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
-                    },
-                    dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
-                )
-            }
         }
     }
 }
@@ -755,66 +727,6 @@ private fun VoiceTurnBubble(message: ChatMessage) {
                     Text("Said in a call", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary)
                     Text("“${message.text}”", style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Composer(
-    bot: Bot,
-    draft: Draft,
-    onSend: (String) -> Unit,
-    onPickPhoto: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickFile: () -> Unit,
-    onRemoveAttachment: (String) -> Unit,
-    onDismissNotice: () -> Unit,
-    onDraftTextTaken: () -> Unit,
-    voice: VoiceMessages,
-) {
-    var text by rememberSaveable { mutableStateOf("") }
-    // Words a share put in the composer (T-223): taken once, in front of anything Burooj had started typing.
-    LaunchedEffect(draft.prefill) {
-        draft.prefill?.let {
-            text = if (text.isBlank()) it else "$it\n$text"
-            onDraftTextTaken()
-        }
-    }
-    Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        DraftPreviews(draft.attachments, draft.notice, onRemove = onRemoveAttachment, onDismissNotice = onDismissNotice)
-        if (voice.available) RecordingStrip(bot, voice)
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Row(Modifier.padding(start = 2.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                AttachButton(onPickPhoto, onTakePhoto, onPickFile)
-                if (voice.available) MicControl(voice)
-                TextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Message ${bot.name}…") },
-                    maxLines = 5,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                )
-                IconButton(
-                    onClick = {
-                        onSend(text)
-                        text = ""
-                    },
-                    enabled = text.isNotBlank() || draft.attachments.isNotEmpty(),
-                ) {
-                    Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
                 }
             }
         }

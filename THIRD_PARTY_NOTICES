@@ -19,6 +19,11 @@ Licence: MIT
 
 Files in Radio that take code or values from T3 Code:
 
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/Composer.kt
+    Values only: the composer's radius, border and growth, from
+    apps/mobile/src/features/threads/ThreadComposer.tsx and ComposerSurface.tsx; the filled
+    send circle and its disabled fill, from ComposerToolbar.tsx; the dictation bars over
+    the empty draft, from ComposerDictationControl.tsx.
 - app/app/src/main/java/dev/burooj/cockpitradio/ui/ConversationScreen.kt
     Burooj's message, the bot's reply, the turn spacing and the entrance fade, from
     apps/mobile/src/features/threads/ThreadFeed.tsx; the tool row's sizes, from

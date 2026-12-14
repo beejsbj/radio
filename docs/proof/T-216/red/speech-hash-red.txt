@@ -1,0 +1,10 @@
+# Trimmed to test results (PR #45 round 3, to keep the diff to its evidence).
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :speech:testDebugUnitTest --tests audio.soniqo.speech.SpeakerEmbeddingDownloadTest
+> Task :speech:testDebugUnitTest FAILED
+SpeakerEmbeddingDownloadTest > a graph that doesn't match its hash fails the download and is deleted FAILED
+    java.lang.AssertionError at SpeakerEmbeddingDownloadTest.kt:67
+SpeakerEmbeddingDownloadTest > both files are pinned to one commit and carry their published SHA-256 FAILED
+    java.lang.AssertionError at SpeakerEmbeddingDownloadTest.kt:55
+2 tests completed, 2 failed
+BUILD FAILED in 19s
+16 actionable tasks: 16 executed

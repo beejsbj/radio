@@ -346,7 +346,7 @@ class ConversationStore private constructor(
 
     private suspend fun load(botId: String): Conversation = read {
         val rows = db.query(
-            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state FROM message WHERE bot = ?
+            """SELECT id, author, text, complete, delivery, error, kind, card, answer, answer_state, turn FROM message WHERE bot = ?
                ORDER BY (author = 'burooj' AND delivery <> 'sent'),
                         CASE WHEN author = 'burooj' AND delivery <> 'sent' THEN '' ELSE created_at END,
                         COALESCE(position, 9223372036854775807), rowid""",
@@ -380,6 +380,7 @@ class ConversationStore private constructor(
                 card = (row["card"] as String?)?.let { decodeCard(it, row["answer"] as String?, row["answer_state"] as String?) },
                 problem = (row["error"] as? String)?.takeIf { row["delivery"] == "failed" },
                 attachments = attachments[row["id"] as String].orEmpty(),
+                turn = row["turn"] as String?,
             )
         }
         val state = readState(botId)
@@ -645,7 +646,10 @@ class ConversationStore private constructor(
             }
             is ConversationEvent.MessageDeleted ->
                 db.execute("DELETE FROM message WHERE bot = ? AND id = ? AND author = 'bot'", event.botId, event.messageId)
-            is ConversationEvent.TurnStarted -> setWorking(event.botId, true)
+            is ConversationEvent.TurnStarted -> {
+                setWorking(event.botId, true)
+                linkTurn(event.botId, event.clientMessageId, event.turnId)
+            }
             is ConversationEvent.Working -> setWorking(event.botId, event.working)
             is ConversationEvent.TurnCompleted -> {
                 setWorking(event.botId, false)
@@ -662,7 +666,9 @@ class ConversationStore private constructor(
                     "cancelled" -> "The turn was cancelled."
                     else -> null
                 }
-                if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() })
+                // turn.completed names the message again, for a phone that missed turn.started.
+                if (event.turnId != null) linkTurn(event.botId, event.clientMessageId, event.turnId)
+                if (notice != null) addNotice(event.botId, "turn:${event.turnId ?: event.seq}", notice, event.at.ifEmpty { clock() }, turn = event.turnId)
             }
             // The "working" line: one row per tool, still working until the tool (or its turn) ends.
             is ConversationEvent.ToolStarted -> if (!exists(event.botId, event.toolId)) {
@@ -738,11 +744,17 @@ class ConversationStore private constructor(
     }
 
     /** Adds the app's own line to the conversation once: replaying the event that caused it adds nothing. */
-    private fun addNotice(botId: String, id: String, text: String, at: String) {
+    private fun addNotice(botId: String, id: String, text: String, at: String, turn: String? = null) {
         db.execute(
-            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at) VALUES (?, ?, 'notice', ?, 1, 'sent', ?)",
-            botId, id, text, at,
+            "INSERT OR IGNORE INTO message (bot, id, author, text, complete, delivery, created_at, turn) VALUES (?, ?, 'notice', ?, 1, 'sent', ?, ?)",
+            botId, id, text, at, turn,
         )
+    }
+
+    /** Marks Burooj's message [clientMessageId] as the one turn [turnId] ran for, so a failed turn knows its question. */
+    private fun linkTurn(botId: String, clientMessageId: String?, turnId: String) {
+        if (clientMessageId == null || turnId.isEmpty()) return
+        db.execute("UPDATE message SET turn = ? WHERE bot = ? AND id = ? AND author = 'burooj'", turnId, botId, clientMessageId)
     }
 
     /**
