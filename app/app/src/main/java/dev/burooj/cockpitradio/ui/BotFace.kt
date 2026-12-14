@@ -188,8 +188,14 @@ private class FacePaths {
         val n = FaceCharacter.POINT_COUNT
         fun x(i: Int) = p[(i % n) * 2]
         fun y(i: Int) = p[(i % n) * 2 + 1]
-        body.moveTo((x(0) + x(1)) / 2, (y(0) + y(1)) / 2)
-        for (i in 1..n) body.quadraticTo(x(i), y(i), (x(i) + x(i + 1)) / 2, (y(i) + y(i + 1)) / 2)
+        if (frame.sharp) {
+            // Hard-edged shapes (a star, a shard, a crown) keep their corners.
+            body.moveTo(x(0), y(0))
+            for (i in 1 until n) body.lineTo(x(i), y(i))
+        } else {
+            body.moveTo((x(0) + x(1)) / 2, (y(0) + y(1)) / 2)
+            for (i in 1..n) body.quadraticTo(x(i), y(i), (x(i) + x(i + 1)) / 2, (y(i) + y(i + 1)) / 2)
+        }
         body.close()
         eyes.rewind()
         polygon(eyes, frame.leftEye)

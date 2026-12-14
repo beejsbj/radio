@@ -22,7 +22,8 @@ class FaceShapesTest {
         assertTrue("every basic shape stays", names.containsAll(basics))
         val characters = FACE_LIBRARY.filter { it.kind == FaceKind.Character }.map { it.name }
         assertTrue(characters.containsAll(listOf("toque", "octopus", "rose", "dog", "cat", "catdog")))
-        assertTrue("three to five more characters", characters.size in 9..11)
+        assertTrue("more characters, soft and hard-edged", characters.size >= 12)
+        assertTrue("not all of them round: some keep hard edges", FACE_LIBRARY.count { it.sharp } >= 8)
         assertTrue("spirits, the spren-like ones", FACE_LIBRARY.count { it.kind == FaceKind.Spirit } >= 4)
         assertTrue("Material 3 Expressive's own shapes join the basics", FACE_LIBRARY.count { it.kind == FaceKind.Basic } >= basics.size + 5)
     }

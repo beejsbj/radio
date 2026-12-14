@@ -9,8 +9,11 @@ import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.ui.face.isFaceShape
 import kotlin.math.abs
 
-/** The silhouettes a bot with no name match is given by its id, chosen to read as friendly at 24 to 56 dp. */
-private val BOT_SHAPES = listOf("ball", "cloud", "squircle", "clover", "flower", "drop", "blob", "pebble", "hex", "dome", "spark", "gem")
+/** The shapes a bot with no name match is given by its id: soft ones and hard-edged ones, for variety. */
+private val BOT_SHAPES = listOf(
+    "ball", "cloud", "squircle", "clover", "flower", "drop", "blob", "pebble", "hex", "dome", "spark", "gem",
+    "triangle", "star", "shard", "urchin", "pixel", "wonky", "cog",
+)
 
 /** Words in a bot's name that suggest a face: whole words only, so "Catalog" is not a cat. */
 private val NAME_MATCHES = listOf(

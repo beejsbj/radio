@@ -53,7 +53,7 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w640dp-h1400dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w640dp-h2100dp-xhdpi")
 class FaceScreenshotTest {
     @get:Rule val compose = createComposeRule()
 

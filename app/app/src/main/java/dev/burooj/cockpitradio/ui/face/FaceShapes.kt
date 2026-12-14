@@ -53,7 +53,8 @@ data class Detail(val x0: Float, val y0: Float, val cx: Float, val cy: Float, va
 
 /**
  * A face shape: its [outline], its [eyes], the [details] cut into it, and, for a spirit, a [glow] and a
- * [halo] around it and a slow [drift] up and down ([drift] body radii, [driftSpeed] times a second).
+ * [halo] around it and a slow [drift] up and down ([drift] body radii, [driftSpeed] times a second). A
+ * [sharp] shape keeps hard edges and corners; the rest are drawn as smooth curves.
  */
 class FaceShape(
     val name: String,
@@ -67,6 +68,7 @@ class FaceShape(
     val drift: Float = 0f,
     val driftSpeed: Float = 0.25f,
     val sparks: Int = 0,
+    val sharp: Boolean = false,
 )
 
 private val BASIC_LABELS = listOf(
@@ -217,21 +219,124 @@ private fun fitted(outline: Outline): Outline {
 
 private val HULL by lazy { eyeHull() }
 
-/** The largest eyes, at the centre, that stay clear of the [outline]'s edge in every presence. */
-private fun fitEyes(outline: Outline): EyeAnchor {
+/** The largest eyes (up to [cap]) at ([x], [y]) that stay clear of the [outline]'s edge in every presence. */
+private fun fitEyes(outline: Outline, x: Float = 0f, y: Float = 0f, cap: Float = 1f): EyeAnchor {
     val margin = 7f
-    var scale = 1f
-    while (scale > 0.4f) {
-        val fits = HULL.all { (x, y) ->
-            val px = x * scale
-            val py = y * scale
+    var scale = cap
+    while (scale > 0.3f) {
+        val fits = HULL.all { (hx, hy) ->
+            val px = x * RADIUS + hx * scale
+            val py = y * RADIUS + hy * scale
             hypot(px, py) + margin <= outline.radius(atan2(py, px), 0f) * RADIUS * 0.99f
         }
         if (fits) break
         scale -= 0.02f
     }
-    return EyeAnchor(scale = scale)
+    return EyeAnchor(x, y, scale)
 }
+
+/**
+ * A hard-edged shape from [parts], scaled to fit the square, with the largest eyes (up to [cap]) that fit
+ * at ([x], [y]) in the unscaled parts.
+ */
+private fun sharp(
+    name: String, label: String, kind: FaceKind, parts: List<Part>,
+    x: Float = 0f, y: Float = 0f, cap: Float = 0.9f, details: List<Detail> = emptyList(),
+): FaceShape {
+    val table = reach(parts)
+    val k = 1f / table.max()
+    for (i in table.indices) table[i] *= k
+    val outline = TableOutline(table)
+    val lines = details.map { Detail(it.x0 * k, it.y0 * k, it.cx * k, it.cy * k, it.x1 * k, it.y1 * k, it.width * k) }
+    return FaceShape(name, label, kind, outline, fitEyes(outline, x * k, y * k, cap), lines, sharp = true)
+}
+
+/** A straight-edged polygon through [points] (x, y, x, y, …). */
+private fun polygon(vararg points: Float) = corners(0f, *points)
+
+/** A star of [n] points, [outer] at its tips and [inner] between them, its first tip at [rotation]. */
+private fun starPoints(n: Int, outer: Float, inner: Float, rotation: Float = -PI.toFloat() / 2) = FloatArray(n * 4) { i ->
+    val k = i / 2
+    val a = rotation + k * PI.toFloat() / n
+    val r = if (k % 2 == 0) outer else inner
+    if (i % 2 == 0) r * cos(a) else r * sin(a)
+}
+
+/** Hard-edged basics: angles and corners, lopsided on purpose. */
+private fun edges(): List<FaceShape> = listOf(
+    sharp("triangle", "Triangle", FaceKind.Basic, listOf(polygon(0f, -0.95f, 0.95f, 0.72f, -0.95f, 0.72f)), y = 0.28f),
+    sharp("star", "Star", FaceKind.Basic, listOf(polygon(*starPoints(5, 1f, 0.62f))), y = 0.06f),
+    sharp(
+        "shard", "Shard", FaceKind.Basic,
+        listOf(polygon(0.05f, -1f, 0.55f, -0.5f, 0.78f, 0.28f, 0.25f, 0.95f, -0.5f, 0.74f, -0.8f, -0.05f, -0.38f, -0.66f)),
+        y = 0.05f,
+    ),
+    sharp("urchin", "Urchin", FaceKind.Basic, listOf(polygon(*starPoints(14, 1f, 0.74f, rotation = 0f)))),
+    sharp(
+        "pixel", "Pixel", FaceKind.Basic,
+        listOf(box(0f, 0f, 0.3f, 0.92f, 0.001f), box(0f, 0f, 0.6f, 0.8f, 0.001f), box(0f, 0f, 0.8f, 0.6f, 0.001f), box(0f, 0f, 0.92f, 0.3f, 0.001f)),
+    ),
+    sharp("wonky", "Wonky", FaceKind.Basic, listOf(polygon(-0.78f, -0.62f, 0.62f, -0.86f, 0.86f, 0.66f, -0.66f, 0.8f))),
+    sharp(
+        "cog", "Cog", FaceKind.Basic,
+        listOf(circle(0f, 0f, 0.74f)) + (0 until 8).map { i ->
+            val a = i * TAU / 8
+            val c = cos(a)
+            val s = sin(a)
+            val tooth = floatArrayOf(0.62f, -0.13f, 0.98f, -0.13f, 0.98f, 0.13f, 0.62f, 0.13f)
+            polygon(*FloatArray(8) { j -> if (j % 2 == 0) tooth[j] * c - tooth[j + 1] * s else tooth[j - 1] * s + tooth[j] * c })
+        },
+        cap = 0.85f,
+    ),
+)
+
+/** Hard-edged characters: a fox, a bat, a robot, a crown and a horned imp. */
+private fun sharpCharacters(): List<FaceShape> = listOf(
+    sharp(
+        "fox", "Fox", FaceKind.Character,
+        listOf(
+            polygon(-0.9f, -0.3f, 0.9f, -0.3f, 0.42f, 0.5f, 0f, 0.92f, -0.42f, 0.5f),
+            polygon(-0.86f, -0.3f, -0.62f, -1f, -0.2f, -0.3f),
+            polygon(0.86f, -0.3f, 0.62f, -1f, 0.2f, -0.3f),
+        ),
+        y = -0.02f, cap = 0.8f,
+    ),
+    sharp(
+        "bat", "Bat", FaceKind.Character,
+        listOf(
+            ellipse(0f, 0.05f, 0.5f, 0.56f),
+            polygon(-0.3f, -0.25f, -1f, -0.55f, -0.82f, 0.05f, -0.62f, -0.05f, -0.5f, 0.3f, -0.3f, 0.3f),
+            polygon(0.3f, -0.25f, 1f, -0.55f, 0.82f, 0.05f, 0.62f, -0.05f, 0.5f, 0.3f, 0.3f, 0.3f),
+            polygon(-0.4f, -0.3f, -0.34f, -0.75f, -0.12f, -0.42f),
+            polygon(0.4f, -0.3f, 0.34f, -0.75f, 0.12f, -0.42f),
+        ),
+        y = 0.06f, cap = 0.72f,
+    ),
+    sharp(
+        "robot", "Robot", FaceKind.Character,
+        listOf(
+            box(0f, 0.12f, 0.76f, 0.62f, 0.08f), box(0f, -0.62f, 0.05f, 0.18f, 0.02f), circle(0f, -0.86f, 0.12f),
+            box(-0.84f, 0.1f, 0.1f, 0.22f, 0.02f), box(0.84f, 0.1f, 0.1f, 0.22f, 0.02f),
+        ),
+        y = 0.06f, cap = 0.84f,
+        details = listOf(line(-0.42f, 0.52f, 0.42f, 0.52f, 0.07f)),
+    ),
+    sharp(
+        "crown", "Crown", FaceKind.Character,
+        listOf(box(0f, 0.42f, 0.82f, 0.4f, 0.02f), polygon(-0.82f, 0.05f, -0.82f, -0.78f, -0.42f, -0.2f, 0f, -0.9f, 0.42f, -0.2f, 0.82f, -0.78f, 0.82f, 0.05f)),
+        y = 0.38f, cap = 0.72f,
+    ),
+    sharp(
+        "imp", "Imp", FaceKind.Character,
+        listOf(
+            ellipse(0f, 0.08f, 0.74f, 0.62f),
+            polygon(-0.6f, -0.2f, -0.86f, -0.95f, -0.22f, -0.42f),
+            polygon(0.6f, -0.2f, 0.86f, -0.95f, 0.22f, -0.42f),
+            polygon(-0.74f, 0.3f, -0.5f, 0.92f, -0.28f, 0.55f, 0f, 0.96f, 0.28f, 0.55f, 0.5f, 0.92f, 0.74f, 0.3f),
+        ),
+        y = 0.04f, cap = 0.8f,
+    ),
+)
 
 private fun line(x0: Float, y0: Float, x1: Float, y1: Float, width: Float) = Detail.line(x0, y0, x1, y1, width)
 private fun curve(x0: Float, y0: Float, cx: Float, cy: Float, x1: Float, y1: Float, width: Float) = Detail(x0, y0, cx, cy, x1, y1, width)
@@ -400,6 +505,10 @@ private fun spirits(): List<FaceShape> = listOf(
         Outline { a, t -> 0.66f + 0.2f * lobe(6 * a, 6 * t * 0.12f * TAU / 6, 2.4f) },
         EyeAnchor(0f, 0.02f, 0.68f), halo = true,
     ),
+    // A glint: a four-pointed flash of light in a ring, turning.
+    Outline { a, t -> 0.5f + 0.48f * abs(cos(2 * (a - t * 0.05f * TAU))).pow(6) }.let { glint ->
+        FaceShape("glint", "Glint", FaceKind.Spirit, glint, fitEyes(glint), glow = true, halo = true, sharp = true)
+    },
     // A swirl: five petals leaning one way, turning.
     FaceShape(
         "swirl", "Swirl", FaceKind.Spirit,
@@ -423,7 +532,7 @@ private fun materials(): List<FaceShape> = listOf(
 ).map { (name, shape) -> still(name, shape.first, FaceKind.Basic, reach(shape.second)) }
 
 /** Every face a bot can wear, in the picker's order. */
-val FACE_LIBRARY: List<FaceShape> = characters() + spirits() +
+val FACE_LIBRARY: List<FaceShape> = characters() + sharpCharacters() + spirits() + edges() +
     BASIC_LABELS.map { (name, label) ->
         val outline = fitted(BASIC_OUTLINES.getValue(name))
         FaceShape(name, label, FaceKind.Basic, outline, fitEyes(outline))

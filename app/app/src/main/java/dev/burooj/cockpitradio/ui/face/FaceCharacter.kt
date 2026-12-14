@@ -28,7 +28,7 @@ const val RADIUS = 114.27f
 const val CENTER = RADIUS
 const val VIEW_HALF = RADIUS * 1.1f
 private const val TAU = (PI * 2).toFloat()
-private const val POINTS = 144
+private const val POINTS = 240
 private const val MAX_DETAILS = 8
 private const val MAX_SPARKS = 3
 private const val EYE_POINTS = 28
@@ -128,6 +128,9 @@ class FaceFrame {
 
     /** How far the face is folded into its effect, 0 to 1. */
     var fold = 0f
+
+    /** Whether the body is drawn with straight edges and hard corners instead of smooth curves. */
+    var sharp = false
 
     /** The effect's dots: x, y, radius and opacity, in view coordinates. */
     val dots = FloatArray(2 * 4)
@@ -238,6 +241,7 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         val drift = if (frozen) 0f else wave(t, mix(from.driftSpeed, to.driftSpeed, m)) * mix(from.drift, to.drift, m) * RADIUS
         val dy = bob * open + drop + drift
         bodyPoints(scale, 1 - squash, 1 + squash, dy, m, t)
+        frame.sharp = if (m < 0.5f) from.sharp else to.sharp
         details(scale, 1 - squash, 1 + squash, dy, m, open)
         val pulse = if (frozen) 1f else 0.86f + 0.14f * wave(t, 0.45f)
         frame.glowAlpha = mix(if (from.glow) 1f else 0f, if (to.glow) 1f else 0f, m) * pulse
