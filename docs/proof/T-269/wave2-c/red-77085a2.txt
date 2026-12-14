@@ -1,0 +1,47 @@
+Red run of the #53 round 2 tests (Sonnet's review), Mac lane, at 77085a2 plus one test-import fix
+(bbb21e8: onAllNodes is a member, not an import). Stubs only: nothing fixed yet.
+
+RadioViewModelBotsTest: 5 tests, 4 failed
+  RED  while the backend stays away, each retry waits longer than the last, and they stop
+       java.lang.AssertionError: expected:<2> but was:<1>
+  pass opening a conversation marks it read, and closing it marks what arrived while it was open
+  RED  a reconnect, a tap on the offline pill, or coming back to the app asks again at once
+       java.lang.AssertionError: expected:<true> but was:<false>
+  RED  asking again while still offline keeps the offline pill, without a flash of online
+       java.lang.AssertionError: expected:<[Loaded(bots=[Bot(id=otto, name=Otto, description=null, color=null, faceUrl=null, isDefault=true, voice=
+  RED  an offline home comes back online by itself once the backend answers
+       java.lang.AssertionError: expected:<true> but was:<false>
+ConversationStoreTest: 31 tests, 5 failed (the 26 that pass are unchanged and not listed)
+  RED  a version 2 database gains T-229's gap and log id columns and keeps its sync progress
+       java.lang.AssertionError: expected:<4> but was:<3>
+  RED  a 0_1_41 database keeps everything it holds, and nothing in it shows as unread
+       java.lang.AssertionError: expected:<4> but was:<3>
+  RED  the database carries a schema version for the first migration to start from
+       java.lang.AssertionError: expected:<4> but was:<3>
+  RED  opening an upgraded database again changes nothing
+       java.lang.AssertionError: expected:<4> but was:<3>
+  RED  a version 1 database gains T-222's columns and keeps every message
+       java.lang.AssertionError: expected:<4> but was:<3>
+BotListSemanticsTest: 3 tests, 3 failed
+  RED  a face on its own says whose it is and how it is
+       java.lang.AssertionError: Failed to assert count of nodes. Reason: Expected exactly '1' node but could not find any node that satisfies: (Co
+  RED  the offline pill on the home tries again when tapped
+       java.lang.AssertionError: expected:<1> but was:<0>
+  RED  each row is one tappable node that says who it is, how it is, and what is new
+       java.lang.AssertionError: Failed to assert count of nodes. Reason: Expected exactly '1' node but could not find any node that satisfies: ((O
+ThemeTest: 5 tests, 2 failed
+  RED  a bot's face shows against the page and the list row, whatever its colour, in both palettes
+       java.lang.AssertionError: white face on the page (dark=false): 1.0566952
+  pass Threebot's own colours are left as they are on a face
+  RED  a bot's accent reads at 4_5 on every surface it can sit on, and its text reads on it, in both palettes
+       java.lang.AssertionError: red on surfaceContainer (dark=false): 4.2731867
+  pass a code block has a tone of its own, apart from the cards around it, in both palettes
+  pass every type slot, the emphasized ones too, is DM Sans
+
+Notes:
+- The 0.1.41 test stops at its first assert (version 3, expected 4); the unread assert after it is
+  the reviewer's scratch probe, red at 1315f25 (unread 2, expected 0).
+- "opening a conversation marks it read..." passes before the fix: the code already marks on open and
+  close. It is the guard the reviews asked for: removing either markRead makes it fail.
+- "Threebot's own colours are left as they are" passes against the stub, which changes nothing; it
+  guards the real toning.

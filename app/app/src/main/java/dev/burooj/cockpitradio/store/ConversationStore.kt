@@ -46,7 +46,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** What a screen shows for one bot: its messages in order, and whether older ones can still be fetched. */
-data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false)
+/** [synced]: a catch-up has answered for this bot at least once, so an empty [messages] means nothing was said. */
+data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val synced: Boolean = false)
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
 data class PendingSend(
@@ -201,12 +202,14 @@ class ConversationStore private constructor(
     }
 
     /**
-     * The schema is version 3. A database a development build of T-210 created (before the turn and
+     * The schema is version 4. A database a development build of T-210 created (before the turn and
      * stream-cursor columns existed) has no version; it is brought up to 1 in place. Version 2 (T-222)
      * adds what a row is (`kind`) and a card's choices and answer; existing rows read as plain
      * messages. Version 3 (T-229) adds the gap cursor and the history log's id to the sync progress; a
-     * database without them has no gap and no known log, which is what it was. The next schema change adds a step here keyed on the version, rather than dropping
-     * what is stored.
+     * database without them has no gap and no known log, which is what it was. Version 4 (T-269) adds
+     * read marks: what was stored before the update counts as read, so an updated phone opens with no
+     * unread badges, even before the bot list is fetched again. The next schema change adds a step here
+     * keyed on the version, rather than dropping what is stored.
      */
     private fun migrate(db: SqlDatabase) {
         val version = db.query("PRAGMA user_version").single().values.single() as Long
@@ -225,6 +228,14 @@ class ConversationStore private constructor(
             addColumnIfMissing(db, "sync_state", "gap_floor", "INTEGER")
             addColumnIfMissing(db, "sync_state", "gap_cursor", "INTEGER")
             addColumnIfMissing(db, "sync_state", "log_id", "TEXT")
+            if (version < 4) {
+                // Version 4 (T-269): createTables made read_mark empty; mark each stored conversation read up to its newest reply.
+                db.execute(
+                    """INSERT OR IGNORE INTO read_mark (bot, read_at)
+                       SELECT bot, COALESCE(MAX(CASE WHEN author = 'bot' THEN created_at END), '') FROM message GROUP BY bot""",
+                )
+                db.execute("INSERT OR IGNORE INTO read_mark (bot, read_at) SELECT id, '' FROM bot")
+            }
             db.execute("PRAGMA user_version = $SCHEMA_VERSION")
         }
     }
@@ -374,7 +385,7 @@ class ConversationStore private constructor(
             )
         }
         val state = readState(botId)
-        Conversation(messages, hasOlder = state.watermark != null && !state.atStart)
+        Conversation(messages, hasOlder = state.watermark != null && !state.atStart, synced = state.watermark != null || state.atStart)
     }
 
     private fun loadAttachments(botId: String): Map<String, List<MessageAttachment>> =
@@ -960,7 +971,7 @@ class ConversationStore private constructor(
             )
         }
 
-        private const val SCHEMA_VERSION = 3
+        private const val SCHEMA_VERSION = 4
 
         /** How many heard voice replies are remembered for each bot; older ones are forgotten. */
         const val HEARD_PER_BOT = 500
@@ -974,7 +985,6 @@ class ConversationStore private constructor(
 /** Hermes Agent's streaming cursor never belongs in the stored text. */
 private fun cleaned(text: String) = Transcript.cleanStreamingText(text)
 
-/** A voice reply the live stream has just finished (T-224): [at] is the plugin's time for it, ISO-8601. */
 /**
  * One bot's line in the bot list (T-269): the newest thing said ([lastLine], plain text, one line), whether
  * Burooj said it, when ([lastAt], the stored time), how many of the bot's messages he hasn't read, and
@@ -988,6 +998,7 @@ data class BotSummary(
     val needsYou: Boolean = false,
 )
 
+/** A voice reply the live stream has just finished (T-224): [at] is the plugin's time for it, ISO-8601. */
 data class LiveVoiceReply(val botId: String, val messageId: String, val text: String, val at: String)
 
 /**

@@ -37,40 +37,48 @@ private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 private fun approach(value: Float, target: Float, rate: Float, dt: Float) = value + (target - value) * (1 - exp(-rate * dt))
 private fun wave(t: Float, speed: Float, phase: Float = 0f) = sin(t * speed * TAU + phase)
 
-/** A silhouette is a radius (1 is the ball) as a function of the angle, so any two can morph. */
-private typealias Silhouette = (Float) -> Float
+/**
+ * A silhouette is a radius (1 is the ball) as a function of the angle, so any two can morph. A fun
+ * interface rather than a function type, so the angle and radius stay unboxed on every frame.
+ */
+private fun interface Silhouette {
+    fun radius(angle: Float): Float
+}
 
-private fun superellipse(n: Float, ax: Float = 1f, ay: Float = 1f): Silhouette = { a ->
+private fun superellipse(n: Float, ax: Float = 1f, ay: Float = 1f) = Silhouette { a ->
     val c = abs(cos(a)) / ax
     val s = abs(sin(a)) / ay
     1f / (c.pow(n) + s.pow(n)).pow(1f / n)
 }
 
-private fun polygon(sides: Int, rotation: Float, softness: Float): Silhouette = { a ->
+private fun polygon(sides: Int, rotation: Float, softness: Float) = Silhouette { a ->
     val step = TAU / sides
     val local = (((a - rotation) % step) + step) % step - step / 2
     mix(cos(PI.toFloat() / sides) / cos(local), 1f, softness)
 }
 
-private fun lobes(count: Int, depth: Float, phase: Float = 0f, sharpness: Float = 1f): Silhouette = { a ->
+private fun lobes(count: Int, depth: Float, phase: Float = 0f, sharpness: Float = 1f) = Silhouette { a ->
     1 - depth + depth * ((1 + cos(count * a + phase)) / 2).pow(sharpness)
 }
 
+/** The dome's top half, built once rather than on every angle of every frame. */
+private val DOME_TOP = superellipse(5f, 0.98f, 0.84f)
+
 private val SILHOUETTES: Map<String, Silhouette> = mapOf(
-    "ball" to { _ -> 1f },
-    "blob" to { a -> 0.94f + 0.05f * sin(2 * a + 0.6f) + 0.03f * sin(3 * a + 1.4f) },
+    "ball" to Silhouette { 1f },
+    "blob" to Silhouette { a -> 0.94f + 0.05f * sin(2 * a + 0.6f) + 0.03f * sin(3 * a + 1.4f) },
     "pebble" to superellipse(2.4f, 1f, 0.82f),
     "squircle" to superellipse(4.4f, 0.9f, 0.9f),
     "tablet" to superellipse(4.2f, 0.72f, 1f),
     "capsule" to superellipse(2.9f, 0.62f, 1f),
     "hex" to polygon(6, 0f, 0.14f),
     "gem" to polygon(4, 0f, 0.12f),
-    "drop" to { a -> 0.72f + 0.26f * ((1 + sin(a)) / 2).pow(0.7f) + 0.46f * ((1 - sin(a)) / 2).pow(9f) },
+    "drop" to Silhouette { a -> 0.72f + 0.26f * ((1 + sin(a)) / 2).pow(0.7f) + 0.46f * ((1 - sin(a)) / 2).pow(9f) },
     "cloud" to lobes(6, 0.15f, PI.toFloat() / 6, 0.7f),
     "flower" to lobes(6, 0.26f, PI.toFloat(), 1f),
     "clover" to lobes(4, 0.3f, 0f, 0.8f),
     "spark" to lobes(4, 0.46f, 0f, 1.3f),
-    "dome" to { a -> if (sin(a) < 0) 0.98f else superellipse(5f, 0.98f, 0.84f)(a) },
+    "dome" to Silhouette { a -> if (sin(a) < 0) 0.98f else DOME_TOP.radius(a) },
 )
 
 /** The silhouettes a bot's face can take; a bot gets one by its id (see [faceShapeFor]). */
@@ -92,10 +100,6 @@ data class Pose(
     val blink: Boolean = true,
 ) {
     internal fun numbers() = floatArrayOf(gap, y, length, width, tilt, lean, bend, round, left, right, squash, bob, bobSpeed, rock, rockSpeed, breathe)
-
-    internal fun withNumbers(n: FloatArray, blink: Boolean) = Pose(
-        n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[12], n[13], n[14], n[15], blink,
-    )
 }
 
 private val POSES: Map<String, Pose> = mapOf(
@@ -109,10 +113,36 @@ private val POSES: Map<String, Pose> = mapOf(
     "notifying" to Pose(length = 54f, width = 50f, round = 2f, gap = 38f, y = 18f, bob = 5f, bobSpeed = 1.4f),
 )
 
+/** States whose only motion is breath and blinks. */
+private val CALM = setOf("idle", "drowsy", "sleeping")
+
 /** Folded states pull the body down to a small planet and hand the frame to an effect. */
 private val FOLDS = setOf("thinking", "writing", "alerting")
 
 private fun pose(state: String) = POSES[state] ?: POSES.getValue("idle")
+
+/** Each pose's numbers, made once, so a frame reads them without building an array. */
+private val POSE_NUMBERS: Map<String, FloatArray> = POSES.mapValues { it.value.numbers() }
+
+private fun poseNumbers(state: String) = POSE_NUMBERS[state] ?: POSE_NUMBERS.getValue("idle")
+
+// Where each number sits in Pose.numbers().
+private const val GAP = 0
+private const val Y = 1
+private const val LENGTH = 2
+private const val WIDTH = 3
+private const val TILT = 4
+private const val LEAN = 5
+private const val BEND = 6
+private const val ROUND = 7
+private const val LEFT = 8
+private const val RIGHT = 9
+private const val SQUASH = 10
+private const val BOB = 11
+private const val BOB_SPEED = 12
+private const val ROCK = 13
+private const val ROCK_SPEED = 14
+private const val BREATHE = 15
 
 /** One frame, in view coordinates: what the Compose side paints. */
 class FaceFrame {
@@ -151,11 +181,17 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
     private var to = shape
     private var morph = 1f
     private var fold = if (state in FOLDS) 1f else 0f
-    private var current = pose(state).numbers()
+    private var current = poseNumbers(state).copyOf()
     private var frozen = false
     val frame = FaceFrame()
 
     init { paint() }
+
+    /**
+     * Nothing quick is moving: a resting state (idle, drowsy, asleep) with no morph or fold under way. The
+     * face only breathes and blinks then, so it can be stepped at a lower rate.
+     */
+    val calm: Boolean get() = state in CALM && morph >= 1f && fold < 0.01f
 
     fun setShape(shape: String) {
         if (shape == to) return
@@ -171,7 +207,7 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
     fun holdFrame() {
         frozen = true
         morph = 1f
-        current = pose(state).numbers()
+        poseNumbers(state).copyInto(current)
         fold = if (state in FOLDS) 1f else 0f
         blink = 0f
         paint()
@@ -183,23 +219,23 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         time += dt
         stateTime += dt
         morph = min(1f, morph + dt * 3.2f)
-        val target = pose(state)
-        val numbers = target.numbers()
+        val numbers = poseNumbers(state)
         for (i in current.indices) current[i] = approach(current[i], numbers[i], 13f, dt)
         fold = approach(fold, if (state in FOLDS) 1f else 0f, 10f, dt)
         blinkIn -= dt
-        if (blinkIn <= 0 && target.blink) { blink = 0.14f; blinkIn = 2.2f + random.nextFloat() * 3.6f }
+        if (blinkIn <= 0 && pose(state).blink) { blink = 0.14f; blinkIn = 2.2f + random.nextFloat() * 3.6f }
         blink = max(0f, blink - dt)
         paint()
     }
 
     private fun paint() {
-        val p = pose(state).withNumbers(current, pose(state).blink)
+        // Read straight from the numbers: a Pose built here would be one more object on every frame.
+        val p = current
         val t = time
         val open = 1 - fold
-        val breath = if (frozen) 0f else wave(t, 0.28f) * 0.011f * p.breathe
-        val squash = p.squash + breath
-        val bob = if (frozen) 0f else wave(t, p.bobSpeed) * p.bob
+        val breath = if (frozen) 0f else wave(t, 0.28f) * 0.011f * p[BREATHE]
+        val squash = p[SQUASH] + breath
+        val bob = if (frozen) 0f else wave(t, p[BOB_SPEED]) * p[BOB]
         val drop = when (state) {
             "alerting" -> fold * 62
             "writing" -> fold * 44
@@ -207,13 +243,13 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         }
         val scale = mix(1f, FOLD_SCALE, fold)
         bodyPoints(scale, 1 - squash, 1 + squash, bob * open + drop)
-        val rock = if (frozen) 0f else wave(t, p.rockSpeed) * p.rock
+        val rock = if (frozen) 0f else wave(t, p[ROCK_SPEED]) * p[ROCK]
         frame.rotation = rock * open
         frame.fold = fold
         val b = if (blink > 0) abs(blink / 0.07f - 1) * 0.92f + 0.08f else 1f
         val y = bob
-        eyePoints(frame.leftEye, CENTER - p.gap, CENTER + p.y + y, p.length * p.left * b * open, p.width * p.left * open, p.tilt - p.lean, p.bend, max(p.round, 2f))
-        eyePoints(frame.rightEye, CENTER + p.gap, CENTER + p.y + y, p.length * p.right * b * open, p.width * p.right * open, p.tilt + p.lean, p.bend, max(p.round, 2f))
+        eyePoints(frame.leftEye, CENTER - p[GAP], CENTER + p[Y] + y, p[LENGTH] * p[LEFT] * b * open, p[WIDTH] * p[LEFT] * open, p[TILT] - p[LEAN], p[BEND], max(p[ROUND], 2f))
+        eyePoints(frame.rightEye, CENTER + p[GAP], CENTER + p[Y] + y, p[LENGTH] * p[RIGHT] * b * open, p[WIDTH] * p[RIGHT] * open, p[TILT] + p[LEAN], p[BEND], max(p[ROUND], 2f))
         effects(t, fold)
     }
 
@@ -223,7 +259,7 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         val m = morph * morph * (3 - 2 * morph)
         for (i in 0 until POINTS) {
             val angle = i.toFloat() / POINTS * TAU
-            val r = RADIUS * scale * mix(a(angle), b(angle), m)
+            val r = RADIUS * scale * mix(a.radius(angle), b.radius(angle), m)
             frame.body[i * 2] = CENTER + cos(angle) * r * sx
             frame.body[i * 2 + 1] = CENTER + dy + sin(angle) * r * sy
         }
@@ -259,7 +295,8 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
         when (state) {
             "thinking" -> {
                 // Two dots either side of the small planet, breathing in turn.
-                for ((i, side) in listOf(-1f, 1f).withIndex()) {
+                for (i in 0..1) {
+                    val side = if (i == 0) -1f else 1f
                     val w = max(0f, wave(t, 1.3f, i * PI.toFloat()))
                     frame.dots[i * 4] = CENTER + side * 62
                     frame.dots[i * 4 + 1] = CENTER
@@ -298,17 +335,40 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
 /** Shortest time any state stays on screen before the next one may replace it (Threebot's HOLD_MS). */
 const val HOLD_MS = 1_200L
 
-/** What is on screen, since when, and how long it must stay. */
-data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long)
+/** How long a failed turn's alert ("!") shows before the face settles; the notice in the conversation keeps saying it. */
+const val FAILED_SHOW_MS = 4_000L
 
 /**
- * Moves the shown presence toward the [wanted] one. Every presence stays at least [HOLD_MS], so a flicker
- * from working to idle and back never shows; waiting and failure skip the queue, because Burooj needs to
- * see them now.
+ * What is on screen, since when, and how long it must stay. [quieted] is a wanted presence that has had its
+ * turn and is no longer shown (a failure, after [FAILED_SHOW_MS]), so it doesn't come back until something else
+ * has been wanted in between.
+ */
+data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long, val quieted: BotPresence? = null)
+
+/**
+ * Moves the shown presence toward the [wanted] one. Every change stays at least [HOLD_MS], so a flicker from
+ * working to idle and back never shows; waiting and failure skip the queue, because Burooj needs to see them
+ * now. The first presence is not held: it may be a moment stale (the last conversation's), and the next one
+ * corrects it at once. [now] is a monotonic clock, so a wall-clock step can't lengthen or end a hold.
  */
 fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold {
-    if (previous == null) return Hold(wanted, now, now + HOLD_MS)
-    if (previous.shown == wanted) return previous
+    if (previous == null) return Hold(wanted, now, now)
+    if (previous.quieted == wanted) return previous
+    // Anything else wanted ends the quiet, even plain ready: the next failure is a new one and shows.
+    if (previous.quieted != null) return holdStep(previous.copy(quieted = null), wanted, now)
+    if (previous.shown == wanted) {
+        // A failure has had its beat: settle, and remember it so it doesn't bob again.
+        if (wanted == BotPresence.Failed && now >= previous.since + FAILED_SHOW_MS) return Hold(BotPresence.Idle, now, now, quieted = wanted)
+        return previous
+    }
     if (!wanted.urgent && now < previous.lockedUntil) return previous
     return Hold(wanted, now, now + HOLD_MS)
+}
+
+/** When [holdStep] next has something to do for [wanted]: the lock's end, the alert's settling, or never (null). */
+fun Hold.wakeAt(wanted: BotPresence): Long? = when {
+    quieted == wanted -> null
+    shown != wanted -> lockedUntil
+    wanted == BotPresence.Failed -> since + FAILED_SHOW_MS
+    else -> null
 }

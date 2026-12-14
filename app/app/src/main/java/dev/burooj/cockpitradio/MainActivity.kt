@@ -182,6 +182,8 @@ private fun Radio(
     LaunchedEffect(updater) { updater.check(manual = false) }
     // Burooj may have just allowed "Install unknown apps" in Settings; the waiting update carries on.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updater.permissionMayHaveChanged() }
+    // Back from elsewhere with the home showing offline: ask for the bots again (T-269).
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshBotsIfOffline() }
     val updateActions = remember(updater) {
         UpdateActions(
             installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?",
@@ -268,6 +270,9 @@ private fun Radio(
         botId == null -> "home"
         else -> "bot:$botId"
     }
+    // A call or share that has just ended still draws while its screen fades out (the #53 review's nit 10).
+    val fadingCall = rememberLast(running)
+    val fadingShare = rememberLast(pendingShare)
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     AnimatedContent(
@@ -275,17 +280,19 @@ private fun Radio(
         transitionSpec = { screenTransition(initialState, targetState, spatial, effects) },
         label = "screen",
     ) { shown ->
-    if (shown == "call" && running != null) {
+    val callShown = running ?: fadingCall
+    val shareShown = pendingShare ?: fadingShare
+    if (shown == "call" && callShown != null) {
         // Collected, not read once: the call may move to another bot (T-215).
-        val callState by running.state.collectAsStateWithLifecycle()
+        val callState by callShown.state.collectAsStateWithLifecycle()
         val bots by model.bots.collectAsStateWithLifecycle()
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
             ?: Bot(callState.botId, callState.botName, null, null, null, false)
-        CallScreen(running, bot)
-    } else if (shown == "share" && pendingShare != null) {
+        CallScreen(callShown, bot)
+    } else if (shown == "share" && shareShown != null) {
         // Something was shared to Radio: which bot is it for? (T-223)
-        val share = pendingShare!!
-        BackHandler { model.cancelShare() }
+        val share = shareShown
+        BackHandler(enabled = pendingShare != null) { model.cancelShare() }
         val bots by model.bots.collectAsStateWithLifecycle()
         SharePickerScreen(
             share, bots,
@@ -356,6 +363,15 @@ private fun Radio(
         )
     }
     }
+}
+
+/** [value], or the last non-null one it had: what an exiting screen draws while it fades. */
+@Composable
+private fun <T : Any> rememberLast(value: T?): T? {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return value ?: last[0] as T?
 }
 
 /** How one screen gives way to the next: forward slides in from the end, back slides out to it, a call fades and grows. */

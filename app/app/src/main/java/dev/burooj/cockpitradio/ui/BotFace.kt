@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -38,43 +38,36 @@ import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.ui.face.CENTER
 import dev.burooj.cockpitradio.ui.face.FaceCharacter
 import dev.burooj.cockpitradio.ui.face.FaceFrame
-import dev.burooj.cockpitradio.ui.face.Hold
 import dev.burooj.cockpitradio.ui.face.VIEW_HALF
-import dev.burooj.cockpitradio.ui.face.holdStep
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /**
  * A bot's face (T-269): Threebot's character, a body in the bot's colour with two cut-out eyes, acting out
  * [presence]. It blinks and breathes when idle, leans in while a tool runs, folds into a pen while it
- * replies, and bobs wide-eyed when it is waiting for Burooj. A presence stays at least a beat on screen
- * (Threebot's hold), so a quick flicker of work never shows. Offline, the colour drains toward grey.
+ * replies, and bobs wide-eyed when it is waiting for Burooj. Offline, the colour drains toward grey. It shows
+ * [presence] as given: a screen that changes it quickly holds it first (rememberHeldPresence, Threebot's hold).
  *
  * The shape is the bot's own (picked by its id) and the colour is the backend's `color`. When the backend
  * serves face images (contract v0's `face_url` is always null), draw `bot.faceUrl` here instead.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier) {
+fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier, decorative: Boolean = false) {
     val context = LocalContext.current
     val still = remember {
         // Reduced motion: Android's "remove animations" sets the animator scale to 0.
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    var hold by remember { mutableStateOf<Hold?>(null) }
-    LaunchedEffect(presence) {
-        val next = holdStep(hold, presence, System.currentTimeMillis())
-        hold = next
-        if (next.shown != presence) {
-            delay((next.lockedUntil - System.currentTimeMillis()).coerceAtLeast(0))
-            hold = holdStep(hold, presence, System.currentTimeMillis())
-        }
-    }
-    val shown = hold?.shown ?: presence
+    // What to show is the caller's: a conversation holds its presence once (rememberHeldPresence) for the face and
+    // its words alike; the list's presences change too rarely to need it.
+    val shown = presence
     val character = remember(bot.id) { FaceCharacter(faceShapeFor(bot), shown.faceState) }
     character.setState(shown.faceState)
     var tick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(character, still) {
+    // Held still, no frame comes to redraw the face: a new presence restarts this effect, which ticks the draw
+    // once. Animated, the loop's own frames show it, so the key stays the same and the loop runs on.
+    LaunchedEffect(character, still, if (still) shown.faceState else null) {
         if (still) {
             character.holdFrame()
             tick++
@@ -88,9 +81,13 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
                 last = now
                 tick = now
             }
+            // A resting face only breathes and blinks: park it between frames (about 25 a second, not the display's rate).
+            if (character.calm) delay(CALM_FRAME_MS)
         }
     }
-    val base = botColor(bot)
+    // Toned only if the bot's colour would vanish into the page or the list row (white on light, black on dark).
+    val scheme = MaterialTheme.colorScheme
+    val base = remember(scheme, bot.color, bot.id) { scheme.faceFill(botColor(bot)) }
     val fill by animateColorAsState(
         if (shown == BotPresence.Offline) lerp(base, OfflineGrey, 0.72f) else base,
         animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(),
@@ -102,7 +99,14 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
             .size(size.dp)
             // Its own layer, so the eyes can cut through the body to whatever is behind the face.
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .semantics { stateDescription = shown.label },
+            .then(
+                // In a row that says who and how, the face adds nothing for TalkBack; on its own it says both.
+                if (decorative) Modifier.semantics { set(FacePresenceKey, shown) } else Modifier.semantics {
+                    contentDescription = bot.name
+                    stateDescription = shown.label
+                    set(FacePresenceKey, shown)
+                },
+            ),
     ) {
         @Suppress("UNUSED_EXPRESSION") tick // redraw on every frame of the character
         val frame = character.frame
@@ -115,8 +119,7 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
         }) {
             rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
                 drawPath(paths.body, fill)
-                // shortcut: eyes are always cut out, so a pale fill (white, light grey) loses them against a light page;
-                // port Threebot's painted eyes and edge (character.ts fillInk) if a bot is ever given such a colour.
+                // The eyes are cut out, so they show the page; faceFill keeps the body apart from it, so they read.
                 drawPath(paths.eyes, Color.Black, blendMode = BlendMode.Clear)
             }
             for (i in 0 until frame.dotCount) {
@@ -159,6 +162,9 @@ private class FacePaths {
         path.close()
     }
 }
+
+/** How long a calm face rests between frames. */
+private const val CALM_FRAME_MS = 24L
 
 /** What an offline face drains toward: a mid grey that reads on both palettes. */
 private val OfflineGrey = Color(0xFF8E8A9E)
