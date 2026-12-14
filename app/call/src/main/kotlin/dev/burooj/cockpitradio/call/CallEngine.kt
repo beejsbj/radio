@@ -34,6 +34,13 @@ package dev.burooj.cockpitradio.call
  * Burooj finishes while the judge is deciding wait behind it, in order. The engine starts the move;
  * the live voice never does (ADR 0002).
  *
+ * Ending a call (T-220): Burooj taps End call, says "bye" ([Goodbye]: a turn that is only a farewell,
+ * which is never sent to the bot), or says nothing to a bot for [IDLE_END_MS] ([EndReason.Idle]).
+ * The quiet is counted from the call's start, each turn sent, and the end of each reply, and never
+ * while a turn is waiting for its bot or a reply plays. It is measured on [CallEvent.Tick]s, which the
+ * app sends every second. A wake phrase, the side key, the tile and the lock-screen button only start
+ * a call; none of them starts a hand-off (ADR 0002).
+ *
  * Feel feedback (T-214):
  *  - "Radio, that felt off", said where a stretch of speech or a sentence starts, in either kind
  *    of call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot,
@@ -122,6 +129,10 @@ class CallEngine(private val callId: String) {
     private var playing: String? = null
     private var unanswered: CallBot? = null
 
+    /** When something last passed between Burooj and a bot: the call's start, a turn sent, a reply
+     *  begun or ended, a turn given up on. The idle end counts from here (T-220). */
+    private var lastActiveAt = 0L
+
     /** Whether the microphone is on: Burooj's gate is open. A hands-free call's gate stays open
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
@@ -193,6 +204,7 @@ class CallEngine(private val callId: String) {
     private fun start(event: CallEvent.CallStarted): List<CallAction> {
         if (active) return emptyList()
         active = true
+        lastActiveAt = event.at
         bot = event.bot
         mode = event.mode
         settings = event.settings
@@ -354,6 +366,11 @@ class CallEngine(private val callId: String) {
     private fun sendTurn(at: Long, text: String, speechEndedAt: Long? = null): List<CallAction> {
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
+        // "Bye" ends the call; it is never sent to the bot (T-220).
+        if (Goodbye.isGoodbye(text, to, roster)) {
+            val line = TranscriptLine(at, Speaker.Burooj, text)
+            return listOf(append(line)) + end(at, EndReason.Bye)
+        }
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
         val turn = HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt)
@@ -426,6 +443,7 @@ class CallEngine(private val callId: String) {
     /** Send [turn] to [to] as one voice turn. */
     private fun dispatch(at: Long, to: CallBot, turn: HeldTurn): List<CallAction> {
         val clientTurnId = "$callId-turn-${++turnCount}"
+        lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing)
@@ -469,7 +487,7 @@ class CallEngine(private val callId: String) {
                 emptyList()
             }
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
-            is RunEvent.BackendRestarted -> sentTurns.keys.toList().flatMap { noAnswer(it) }
+            is RunEvent.BackendRestarted -> sentTurns.keys.toList().flatMap { noAnswer(event.at, it) }
             else -> emptyList()
         }
 
@@ -478,12 +496,13 @@ class CallEngine(private val callId: String) {
         val client = run.clientTurnId?.takeIf { it in sentTurns } ?: run.turnId?.let { backendTurns[it] }
             ?: return emptyList()
         val reply = replies[client]
-        if (run.outcome != "success" || reply.isNullOrBlank()) return noAnswer(client)
+        if (run.outcome != "success" || reply.isNullOrBlank()) return noAnswer(at, client)
         val timing = sentTurns[client]?.timing
         val to = forget(client) ?: return emptyList()
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
         unanswered = null
+        lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), reply)
         playingLine = line
         timing?.let { awaitingAudio[utteranceId] = it }
@@ -494,18 +513,23 @@ class CallEngine(private val callId: String) {
     }
 
     private fun tick(at: Long): List<CallAction> {
+        // Ten minutes with nothing said to a bot, and nothing under way: the call is forgotten.
+        if (at - lastActiveAt >= IDLE_END_MS && sentTurns.isEmpty() && held.isEmpty() && playing == null) {
+            return end(at, EndReason.Idle)
+        }
         val actions = mutableListOf<CallAction>()
         // The audio front never said the turn was over: send what was heard.
         val closed = windowClosedAt
         if (!gateOpen && closed != null && at - closed >= END_OF_TURN_TIMEOUT_MS) actions += endOfTurn(at)
         for ((client, turn) in sentTurns.entries.toList()) {
             val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
-            if (at - turn.lastHeardAt >= limit) actions += noAnswer(client)
+            if (at - turn.lastHeardAt >= limit) actions += noAnswer(at, client)
         }
         return actions
     }
 
-    private fun noAnswer(client: String): List<CallAction> {
+    private fun noAnswer(at: Long, client: String): List<CallAction> {
+        lastActiveAt = at
         val timing = sentTurns[client]?.timing
         val to = forget(client) ?: return emptyList()
         unanswered = to
@@ -523,6 +547,8 @@ class CallEngine(private val callId: String) {
     }
 
     private fun playback(event: CallEvent.Playback): List<CallAction> {
+        // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
+        lastActiveAt = event.at
         if (event.state != PlaybackState.Started && event.utteranceId == playing) playing = null
         // The reply's first audio, or its end without any: its turn's timings are complete.
         val timing = awaitingAudio.remove(event.utteranceId) ?: return emptyList()
@@ -573,6 +599,9 @@ class CallEngine(private val callId: String) {
         /** How long a turn that names another bot waits for the judge before the phone's rules
          *  decide where it goes (T-215). */
         const val JUDGE_TIMEOUT_MS = 4_000L
+
+        /** Ten minutes with nothing said to a bot ends the call (T-220; spec user story 10). */
+        const val IDLE_END_MS = 10 * 60 * 1_000L
 
         /** How many transcript lines the engine keeps for a mark's window (T-214). A window holds
          *  a few; this only bounds a very long call. */

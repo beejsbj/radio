@@ -89,4 +89,8 @@ sealed interface Speaker {
 
 enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect }
 
-enum class EndReason { Burooj, Idle }
+/**
+ * Why a call ended: [Burooj] tapped End call, [Idle] nothing was said to a bot for
+ * [CallEngine.IDLE_END_MS], [Bye] he said goodbye (T-220).
+ */
+enum class EndReason { Burooj, Idle, Bye }

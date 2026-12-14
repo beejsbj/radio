@@ -1,0 +1,182 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * T-220: ending a call, as timelines (seam 1): "bye", and ten minutes with nothing said to a bot.
+ * (The end button is T-211's `EndRequested`.) The runtime ticks the engine every second, as these
+ * timelines do.
+ */
+class StartEndCallsTimelineTest {
+    private val otto = CallBot("otto", "Otto", voice = "am_michael")
+    private val rose = CallBot("rose", "Rose", voice = "af_nicole")
+    private val roster = listOf(otto, rose)
+    private val tenMinutes = 600_000L
+
+    private fun call(handsFree: Boolean) = CallTimeline(CallEngine("call-1")).apply {
+        burooj.handsFree = handsFree
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = handsFree), roster = roster) }
+    }
+
+    private fun CallTimeline.endings() = actions.filter { it.value is CallAction.EndCall }
+
+    private fun CallTimeline.turn(text: String, from: Long, to: Long) {
+        burooj.says(text, fromMs = from, toMs = to)
+        at(from - 100) { CallEvent.TalkPressed(it) }
+        at(to + 200) { CallEvent.TalkReleased(it) }
+    }
+
+    // --- the idle end ---------------------------------------------------------------------------
+
+    @Test
+    fun `a call nobody says anything in ends after ten minutes`() {
+        val call = call(handsFree = true)
+        call.ticks(untilMs = 700_000)
+
+        call.run(untilMs = 700_000)
+
+        assertEquals(listOf(Timed(tenMinutes, CallAction.EndCall(EndReason.Idle))), call.endings())
+    }
+
+    @Test
+    fun `ten minutes after the last thing said to a bot the call ends, not before`() {
+        val call = call(handsFree = true)
+        call.backend.answers("otto", "Half past three.")
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        call.ticks(untilMs = 800_000)
+
+        call.run(untilMs = 800_000)
+
+        val replyEnded = call.speaker.spoken.single().let { it.at + it.text.length * 60L }
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("the first tick at or after ten minutes of quiet from the end of the reply, not sooner (ended at ${ended.at}, reply over at $replyEnded)",
+            ended.at in (replyEnded + tenMinutes)..(replyEnded + tenMinutes + 1_000))
+    }
+
+    @Test
+    fun `a turn every few minutes keeps the call open`() {
+        val call = call(handsFree = true)
+        // One short turn every 5 minutes for 25 minutes: never ten minutes of quiet in between.
+        for (i in 0 until 5) {
+            val from = 60_000L + i * 300_000L
+            call.backend.answers("otto", "Noted.")
+            call.burooj.says("note number ${i + 1}", fromMs = from, toMs = from + 1_500)
+        }
+        call.ticks(untilMs = 2_400_000)
+
+        call.run(untilMs = 2_400_000)
+
+        assertEquals(5, call.backend.received.size)
+        val lastReplyEnded = call.speaker.spoken.last().let { it.at + it.text.length * 60L }
+        val ended = call.endings().single().at
+        assertTrue("it ends ten minutes after the last exchange, and only then (ended at $ended, last reply over at $lastReplyEnded)",
+            ended in (lastReplyEnded + tenMinutes)..(lastReplyEnded + tenMinutes + 1_000))
+    }
+
+    @Test
+    fun `a bot still working keeps the call open past ten minutes, and the quiet counts from its reply`() {
+        val call = call(handsFree = true)
+        call.burooj.says("research this for me", fromMs = 1_000, toMs = 2_000)
+        // The bot works for 11 minutes, sending a message every 2 minutes (a started turn that goes
+        // quiet for 3 minutes counts as unanswered), and then answers.
+        call.at(5_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "call-1-turn-1")) }
+        for (minute in 2..10 step 2) {
+            call.at(minute * 60_000L) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Looking", complete = false)) }
+        }
+        call.at(660_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Found three options.", complete = true)) }
+        call.at(660_020) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+        call.ticks(untilMs = 1_500_000)
+
+        call.run(untilMs = 1_500_000)
+
+        val replyEnded = call.speaker.spoken.single().let { it.at + it.text.length * 60L }
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("it ended ${ended.at - replyEnded} ms after the reply, with ten minutes of quiet in between",
+            ended.at in (replyEnded + tenMinutes)..(replyEnded + tenMinutes + 1_000))
+    }
+
+    // --- "bye" --------------------------------------------------------------------------------
+
+    @Test
+    fun `bye ends a hands-free call, and is not sent to the bot`() {
+        val call = call(handsFree = true)
+        call.backend.answers("otto", "Done.")
+        call.burooj.says("add eggs to my list", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("bye", fromMs = 9_000, toMs = 9_500)
+
+        call.run()
+
+        assertEquals("the bot never got the goodbye", listOf("add eggs to my list"), call.backend.received.map { it.text })
+        assertEquals(listOf(CallAction.EndCall(EndReason.Bye)), call.endings().map { it.value })
+        assertTrue("the goodbye is in the transcript", call.transcript.any { it.text == "bye" })
+    }
+
+    @Test
+    fun `bye ends a push-to-talk call too`() {
+        val call = call(handsFree = false)
+        call.turn("Bye, Otto.", from = 1_000, to = 2_000)
+
+        call.run()
+
+        assertEquals(emptyList<ReceivedTurn>(), call.backend.received)
+        assertEquals(listOf(CallAction.EndCall(EndReason.Bye)), call.endings().map { it.value })
+    }
+
+    @Test
+    fun `thanks, goodbye and similar farewells end the call`() {
+        for (farewell in listOf("goodbye", "Thanks, bye", "ok bye bye", "Bye for now.", "good bye Otto", "bye Radio")) {
+            val call = call(handsFree = true)
+            call.burooj.says(farewell, fromMs = 1_000, toMs = 1_800)
+
+            call.run()
+
+            assertEquals(farewell, listOf(CallAction.EndCall(EndReason.Bye)), call.endings().map { it.value })
+        }
+    }
+
+    @Test
+    fun `bye said inside an ask does not end the call`() {
+        for (ask in listOf("tell Rose bye from me", "say bye to the kids on my calendar", "what does bye mean in Urdu", "buy eggs")) {
+            val call = call(handsFree = true)
+            // Naming Rose puts the question to the judge; it says Burooj isn't speaking to her.
+            call.judge = ScriptedJudge().apply { answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed(null)) }
+            call.backend.answers("otto", "Okay.")
+            call.burooj.says(ask, fromMs = 1_000, toMs = 2_000)
+
+            call.run(untilMs = 30_000)
+
+            assertEquals(ask, emptyList<Timed<CallAction>>(), call.endings())
+            assertEquals(ask, listOf(ask), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test
+    fun `a bye held behind a turn for another bot still ends the call and sends the turn first`() {
+        val call = call(handsFree = true)
+        call.judge = ScriptedJudge().apply { answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed("rose")) }
+        call.backend.answers("rose", "Soup.")
+        call.burooj.says("Rose, what's for dinner", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("bye", fromMs = 3_500, toMs = 4_000)
+
+        call.run()
+
+        assertEquals(listOf("rose" to "Rose, what's for dinner"), call.backend.received.map { it.botId to it.text })
+        assertEquals(listOf(CallAction.EndCall(EndReason.Bye)), call.endings().map { it.value })
+    }
+
+    // --- the end button -----------------------------------------------------------------------
+
+    @Test
+    fun `the end button ends the call whatever else is going on`() {
+        val call = call(handsFree = true)
+        call.at(5_000) { CallEvent.EndRequested(it) }
+
+        call.run()
+
+        assertEquals(listOf(Timed(5_000L, CallAction.EndCall(EndReason.Burooj))), call.endings())
+    }
+}
