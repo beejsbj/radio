@@ -475,4 +475,50 @@ class OwnVoiceGateTimelineTest {
         assertEquals(listOf("what time is it"), call.sent())
         assertTrue(call.actions.none { it.value is CallAction.AskJudge })
     }
+
+    // PR #8 round 3 (Opus 3, Haiku): "bye" is one more line that must pass the gate. A farewell to someone
+    // leaving the room must not end the call.
+    private fun CallTimeline.endings() = actions.filter { it.value is CallAction.EndCall }.map { it.value }
+
+    @Test
+    fun `a farewell the gate turns away does not end the call`() {
+        val judge = LineJudge(mapOf("okay bye" to JudgeAnswer.Addressed(null, toABot = false)))
+        val call = call(judge)
+        call.backend.answers("otto", "It's half past four.")
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        // The quiet closes the gate by about 16 s; the farewell is for someone in the room.
+        call.burooj.says("okay bye", fromMs = 25_000, toMs = 26_000)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals("the call goes on", emptyList<CallAction>(), call.endings())
+        assertEquals(listOf("what time is it"), call.sent())
+    }
+
+    @Test
+    fun `a farewell the gate lets through ends the call, and is not sent to the bot`() {
+        val judge = LineJudge()
+        val call = call(judge)
+        call.backend.answers("otto", "It's half past four.")
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, bye", fromMs = 12_000, toMs = 13_000)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+        assertEquals("the bot never got it", listOf("what time is it"), call.sent())
+        assertTrue("the judge was asked first", "Otto, bye" in judge.asked)
+    }
+
+    @Test
+    fun `with no voice enrolled a farewell ends the call at once, as before`() {
+        val judge = LineJudge()
+        val call = call(judge, enrolled = false)
+        call.burooj.says("goodbye", fromMs = 1_000, toMs = 1_800)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+        assertEquals("the judge was not asked", emptyList<String>(), judge.asked)
+    }
 }

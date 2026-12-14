@@ -225,6 +225,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.Run -> run(event)
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
+            is CallEvent.PhoneHold -> emptyList()
             is CallEvent.Connectivity -> connectivity(event)
             is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted -> {

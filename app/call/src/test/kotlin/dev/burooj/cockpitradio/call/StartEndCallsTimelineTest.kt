@@ -150,6 +150,38 @@ class StartEndCallsTimelineTest {
         assertEquals(listOf("add milk to my list"), call.backend.received.map { it.text })
     }
 
+    // PR #8 round 3 (Opus finding 1): a phone call that holds the call is not ten minutes of nobody talking
+    // to a bot. The idle end counts only the time the call is live.
+    @Test
+    fun `a fifteen-minute phone call that holds the call does not end it, and the quiet counts only live time`() {
+        val call = call(handsFree = true)
+        call.backend.answers("otto", "Half past three.")
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        call.at(60_000) { CallEvent.PhoneHold(it, held = true) }
+        call.at(60_000 + 900_000) { CallEvent.PhoneHold(it, held = false) }
+        call.ticks(untilMs = 2_000_000)
+
+        call.run(untilMs = 2_000_000)
+
+        val replyEnded = call.speaker.spoken.single().let { it.at + it.text.length * 60L }
+        val liveBefore = 60_000 - replyEnded
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("it ended at ${ended.at}: not during the phone call, and ten minutes of live quiet after the reply (${tenMinutes - liveBefore} ms after the call was back)",
+            ended.at in (960_000 + tenMinutes - liveBefore)..(960_000 + tenMinutes - liveBefore + 1_000))
+    }
+
+    @Test
+    fun `a call held at the ten-minute mark stays open`() {
+        val call = call(handsFree = true)
+        call.at(500_000) { CallEvent.PhoneHold(it, held = true) }
+        call.ticks(untilMs = 700_000)
+
+        call.run(untilMs = 700_000)
+
+        assertEquals(emptyList<Timed<CallAction>>(), call.endings())
+    }
+
     // --- "bye" --------------------------------------------------------------------------------
 
     @Test
