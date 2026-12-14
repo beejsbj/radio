@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
@@ -50,12 +51,13 @@ import kotlin.math.abs
  * replies, and bobs wide-eyed when it is waiting for Burooj. A presence stays at least a beat on screen
  * (Threebot's hold), so a quick flicker of work never shows. Offline, the colour drains toward grey.
  *
- * The shape is the bot's own (picked by its id) and the colour is the backend's `color`. When the backend
- * serves face images (contract v0's `face_url` is always null), draw `bot.faceUrl` here instead.
+ * The shape is the one Burooj picked for the bot ([LocalFaceChoices]), else the bot's default, and [shape]
+ * overrides both (the picker's previews). A new shape morphs in. The colour is the backend's `color`. When
+ * the backend serves face images (contract v0's `face_url` is always null), draw `bot.faceUrl` here instead.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier) {
+fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier, shape: String? = null) {
     val context = LocalContext.current
     val still = remember {
         // Reduced motion: Android's "remove animations" sets the animator scale to 0.
@@ -71,7 +73,9 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
         }
     }
     val shown = hold?.shown ?: presence
-    val character = remember(bot.id) { FaceCharacter(faceShapeFor(bot), shown.faceState) }
+    val wanted = shape ?: LocalFaceChoices.current.shapeFor(bot)
+    val character = remember(bot.id) { FaceCharacter(wanted, shown.faceState) }
+    character.setShape(wanted)
     character.setState(shown.faceState)
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(character, still) {
@@ -113,11 +117,44 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
             scale(scale, scale, pivot = Offset.Zero)
             translate(-origin, -origin)
         }) {
+            // A spirit's light, behind it: a soft glow and a thin ring.
+            val auraCenter = Offset(CENTER, frame.auraY)
+            if (frame.glowAlpha > 0.01f) {
+                val glowRadius = frame.auraRadius * 1.1f
+                drawCircle(
+                    Brush.radialGradient(
+                        0.45f to fill.copy(alpha = 0.42f * frame.glowAlpha),
+                        1f to fill.copy(alpha = 0f),
+                        center = auraCenter, radius = glowRadius,
+                    ),
+                    glowRadius, auraCenter,
+                )
+            }
+            if (frame.haloAlpha > 0.01f) {
+                drawCircle(
+                    fill.copy(alpha = 0.55f * frame.haloAlpha), frame.auraRadius * 0.95f, auraCenter,
+                    style = Stroke(width = frame.auraRadius * 0.055f),
+                )
+            }
             rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
                 drawPath(paths.body, fill)
                 // shortcut: eyes are always cut out, so a pale fill (white, light grey) loses them against a light page;
                 // port Threebot's painted eyes and edge (character.ts fillInk) if a bot is ever given such a colour.
                 drawPath(paths.eyes, Color.Black, blendMode = BlendMode.Clear)
+                // The shape's own lines (a hat's band, a rose's petals), cut out as the eyes are.
+                val d = frame.details
+                for (i in 0 until frame.detailCount) {
+                    val o = i * 8
+                    val ink = Color.Black.copy(alpha = d[o + 7].coerceIn(0f, 1f))
+                    if (d[o] == d[o + 4] && d[o + 1] == d[o + 5]) {
+                        drawCircle(ink, d[o + 6] / 2, Offset(d[o], d[o + 1]), blendMode = BlendMode.DstOut)
+                    } else {
+                        paths.detail.rewind()
+                        paths.detail.moveTo(d[o], d[o + 1])
+                        paths.detail.quadraticTo(d[o + 2], d[o + 3], d[o + 4], d[o + 5])
+                        drawPath(paths.detail, ink, style = Stroke(width = d[o + 6], cap = StrokeCap.Round), blendMode = BlendMode.DstOut)
+                    }
+                }
             }
             for (i in 0 until frame.dotCount) {
                 val alpha = frame.dots[i * 4 + 3].coerceIn(0f, 1f)
@@ -138,6 +175,7 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
 private class FacePaths {
     val body = Path()
     val eyes = Path()
+    val detail = Path()
 
     fun update(frame: FaceFrame) {
         body.rewind()
@@ -162,15 +200,6 @@ private class FacePaths {
 
 /** What an offline face drains toward: a mid grey that reads on both palettes. */
 private val OfflineGrey = Color(0xFF8E8A9E)
-
-/** The silhouettes bots are given, chosen to read as friendly at 24 to 56 dp. */
-private val BOT_SHAPES = listOf("ball", "cloud", "squircle", "clover", "flower", "drop", "blob", "pebble", "hex", "dome", "spark", "gem")
-
-/**
- * A bot's face shape, the same every time for the same bot. Provisional (T-269): contract v0 carries no
- * shape, so the bot's id picks one. When the backend names a shape, use it here.
- */
-fun faceShapeFor(bot: Bot): String = BOT_SHAPES[abs(bot.id.hashCode() % BOT_SHAPES.size)]
 
 /** Threebot's palette, by name, for a backend that names a colour instead of giving one. */
 private val NAMED_COLORS = mapOf(

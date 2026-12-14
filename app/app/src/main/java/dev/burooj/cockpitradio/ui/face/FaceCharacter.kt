@@ -28,14 +28,15 @@ const val RADIUS = 114.27f
 const val CENTER = RADIUS
 const val VIEW_HALF = RADIUS * 1.1f
 private const val TAU = (PI * 2).toFloat()
-private const val POINTS = 96
+private const val POINTS = 144
+private const val MAX_DETAILS = 8
 private const val EYE_POINTS = 28
 private const val FOLD_SCALE = 0.17f
 
 private fun clamp(n: Float, lo: Float, hi: Float) = max(lo, min(hi, n))
-private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+internal fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 private fun approach(value: Float, target: Float, rate: Float, dt: Float) = value + (target - value) * (1 - exp(-rate * dt))
-private fun wave(t: Float, speed: Float, phase: Float = 0f) = sin(t * speed * TAU + phase)
+internal fun wave(t: Float, speed: Float, phase: Float = 0f) = sin(t * speed * TAU + phase)
 
 /** A silhouette is a radius (1 is the ball) as a function of the angle, so any two can morph. */
 private typealias Silhouette = (Float) -> Float
@@ -73,10 +74,8 @@ private val SILHOUETTES: Map<String, Silhouette> = mapOf(
     "dome" to { a -> if (sin(a) < 0) 0.98f else superellipse(5f, 0.98f, 0.84f)(a) },
 )
 
-/** The silhouettes a bot's face can take; a bot gets one by its id (see [faceShapeFor]). */
-val FACE_SHAPES: List<String> = SILHOUETTES.keys.toList()
-
-private fun silhouette(name: String) = SILHOUETTES[name] ?: SILHOUETTES.getValue("ball")
+/** The basic silhouettes as outlines that hold still; the face library (FaceShapes.kt) builds on them. */
+internal val BASIC_OUTLINES: Map<String, Outline> = SILHOUETTES.mapValues { (_, s) -> Outline { a, _ -> s(a) } }
 
 /**
  * A face is two soft bars: [gap] and [y] place them, [length] and [width] size them, [tilt] leans them
@@ -137,6 +136,19 @@ class FaceFrame {
     var x0 = 0f; var y0 = 0f; var x1 = 0f; var y1 = 0f
     var strokeWidth = 0f
     var strokeAlpha = 0f
+
+    /**
+     * The shape's cut-out lines ([FaceShape.details]), eight numbers each: start x and y, control x and y,
+     * end x and y, width and opacity. A line whose start is its end is a dot.
+     */
+    val details = FloatArray(MAX_DETAILS * 8)
+    var detailCount = 0
+
+    /** A spirit's light: a soft glow and a ring, centred at ([CENTER], [auraY]) and [auraRadius] across. */
+    var glowAlpha = 0f
+    var haloAlpha = 0f
+    var auraRadius = 0f
+    var auraY = CENTER
 }
 
 /** A bot's face as it moves. [state] is one of Threebot's state names; Radio picks them in [BotPresence]. */
@@ -147,8 +159,8 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
     private var stateTime = 0f
     private var blinkIn = 1 + random.nextFloat() * 3
     private var blink = 0f
-    private var from = shape
-    private var to = shape
+    private var from = faceShape(shape)
+    private var to = from
     private var morph = 1f
     private var fold = if (state in FOLDS) 1f else 0f
     private var current = pose(state).numbers()
@@ -157,9 +169,19 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
 
     init { paint() }
 
+    /** The shape now shown, by name. */
+    val shape: String get() = to.name
+
+    /** Morphs to [shape]; a still face (reduced motion) takes it at once. */
     fun setShape(shape: String) {
-        if (shape == to) return
-        from = to; to = shape; morph = 0f
+        val next = faceShape(shape)
+        if (next === to) return
+        if (frozen) {
+            from = next; to = next; morph = 1f
+            paint()
+            return
+        }
+        from = to; to = next; morph = 0f
     }
 
     fun setState(next: String) {
@@ -206,26 +228,63 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
             else -> 0f
         }
         val scale = mix(1f, FOLD_SCALE, fold)
-        bodyPoints(scale, 1 - squash, 1 + squash, bob * open + drop)
+        val m = morph * morph * (3 - 2 * morph)
+        // A spirit drifts as a whole, body, face and light together.
+        val drift = if (frozen) 0f else wave(t, mix(from.driftSpeed, to.driftSpeed, m)) * mix(from.drift, to.drift, m) * RADIUS
+        val dy = bob * open + drop + drift
+        bodyPoints(scale, 1 - squash, 1 + squash, dy, m, t)
+        details(scale, 1 - squash, 1 + squash, dy, m, open)
+        val pulse = if (frozen) 1f else 0.86f + 0.14f * wave(t, 0.45f)
+        frame.glowAlpha = mix(if (from.glow) 1f else 0f, if (to.glow) 1f else 0f, m) * pulse
+        frame.haloAlpha = mix(if (from.halo) 1f else 0f, if (to.halo) 1f else 0f, m) * pulse
+        frame.auraRadius = RADIUS * scale
+        frame.auraY = CENTER + dy
         val rock = if (frozen) 0f else wave(t, p.rockSpeed) * p.rock
         frame.rotation = rock * open
         frame.fold = fold
         val b = if (blink > 0) abs(blink / 0.07f - 1) * 0.92f + 0.08f else 1f
-        val y = bob
-        eyePoints(frame.leftEye, CENTER - p.gap, CENTER + p.y + y, p.length * p.left * b * open, p.width * p.left * open, p.tilt - p.lean, p.bend, max(p.round, 2f))
-        eyePoints(frame.rightEye, CENTER + p.gap, CENTER + p.y + y, p.length * p.right * b * open, p.width * p.right * open, p.tilt + p.lean, p.bend, max(p.round, 2f))
+        // The eyes sit at the shape's own anchor (on a hat's band, on an octopus's head), sized to it.
+        val ax = CENTER + mix(from.eyes.x, to.eyes.x, m) * RADIUS
+        val ay = CENTER + mix(from.eyes.y, to.eyes.y, m) * RADIUS + bob + drift
+        val s = mix(from.eyes.scale, to.eyes.scale, m)
+        eyePoints(frame.leftEye, ax - p.gap * s, ay + p.y * s, p.length * p.left * b * open * s, p.width * p.left * open * s, p.tilt - p.lean, p.bend * s, max(p.round, 2f))
+        eyePoints(frame.rightEye, ax + p.gap * s, ay + p.y * s, p.length * p.right * b * open * s, p.width * p.right * open * s, p.tilt + p.lean, p.bend * s, max(p.round, 2f))
         effects(t, fold)
     }
 
-    private fun bodyPoints(scale: Float, sx: Float, sy: Float, dy: Float) {
-        val a = silhouette(from)
-        val b = silhouette(to)
-        val m = morph * morph * (3 - 2 * morph)
+    private fun bodyPoints(scale: Float, sx: Float, sy: Float, dy: Float, m: Float, t: Float) {
+        val a = from.outline
+        val b = to.outline
         for (i in 0 until POINTS) {
             val angle = i.toFloat() / POINTS * TAU
-            val r = RADIUS * scale * mix(a(angle), b(angle), m)
+            val r = RADIUS * scale * mix(a.radius(angle, t), b.radius(angle, t), m)
             frame.body[i * 2] = CENTER + cos(angle) * r * sx
             frame.body[i * 2 + 1] = CENTER + dy + sin(angle) * r * sy
+        }
+    }
+
+    /** The outgoing shape's lines fade as the incoming one's appear; all of them fold away with the face. */
+    private fun details(scale: Float, sx: Float, sy: Float, dy: Float, m: Float, open: Float) {
+        frame.detailCount = 0
+        if (from !== to) addDetails(from.details, (1 - m) * open, scale, sx, sy, dy)
+        addDetails(to.details, (if (from !== to) m else 1f) * open, scale, sx, sy, dy)
+    }
+
+    private fun addDetails(list: List<Detail>, alpha: Float, scale: Float, sx: Float, sy: Float, dy: Float) {
+        if (alpha < 0.02f) return
+        val r = RADIUS * scale
+        for (d in list) {
+            if (frame.detailCount == MAX_DETAILS) return
+            val o = frame.detailCount * 8
+            frame.details[o] = CENTER + d.x0 * r * sx
+            frame.details[o + 1] = CENTER + dy + d.y0 * r * sy
+            frame.details[o + 2] = CENTER + d.cx * r * sx
+            frame.details[o + 3] = CENTER + dy + d.cy * r * sy
+            frame.details[o + 4] = CENTER + d.x1 * r * sx
+            frame.details[o + 5] = CENTER + dy + d.y1 * r * sy
+            frame.details[o + 6] = d.width * r
+            frame.details[o + 7] = alpha
+            frame.detailCount++
         }
     }
 
