@@ -37,7 +37,7 @@ class ApprovalColoursTest {
 
     private val open = ChatMessage(
         "a", Author.Bot, "Why it was flagged: recursive delete", kind = MessageKind.Approval,
-        card = Card(ConversationFixture.approvalChoices, CardState.Open, null, command = "rm -rf /srv/app/cache"),
+        card = Card(ConversationFixture.approvalChoices, CardState.Open, null, command = "ls -la /srv/app/cache"),
     )
 
     private fun kickerColour(dark: Boolean) = run {
