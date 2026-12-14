@@ -108,7 +108,8 @@ class Subscription:
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=2 * hub._replay_limit if bounded else 0)
         self.dropped = False
         self._last = 0
-        if bounded and after is not None and after < hub._evicted.get(bot_id, 0):
+        # ``after=0`` (open from the start) asks for whatever the buffer holds, never for what it let go of.
+        if bounded and after and after < hub._evicted.get(bot_id, 0):
             self.dropped = True  # the buffer has let go of events it would have to replay: resync
             return
         hub._subscribers[bot_id].add(self)

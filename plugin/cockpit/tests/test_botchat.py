@@ -14,7 +14,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract
-from cockpit.botchat import BotChats, LinkFailed, Ref, Refused, Update, translate
+from cockpit.botchat import BotChats, LinkFailed, NoBotChat, Ref, Refused, Update, translate
 from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
 from cockpit.server import UnknownBot, create_app
@@ -748,6 +748,83 @@ def test_a_bot_chat_client_reconnecting_from_a_seq_the_buffer_no_longer_holds_is
 
     assert run(go()) == [5, 6, 7]
     assert hub.epoch == FIXED_EPOCH
+
+
+def test_opening_from_the_start_still_replays_what_the_buffer_holds_after_it_let_some_go():
+    """``after=0`` is the contract's own way to open a stream: it never asks for what the buffer let go of,
+    so it is never told to resync, however many events came before."""
+    hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
+    for n in range(7):  # seq 1-7; the buffer keeps 5-7
+        hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT, record=False)
+
+    async def go():
+        with hub.subscribe("otto/bot-chat", after=0, bounded=True) as reader:
+            return [(await reader.next(timeout=1))["seq"] for _ in range(3)]
+
+    assert run(go()) == [5, 6, 7]
+
+
+@pytest.mark.parametrize("failure", [NoBotChat("otto"), Refused("permission_denied"), LinkFailed("draining")],
+                         ids=["no Bot Chat any more", "refused", "unreachable"])
+def test_a_watcher_that_loses_the_session_makes_a_stream_joining_it_wait(tmp_path, monkeypatch, failure):
+    """Each way the watcher can lose the session clears ``ready``: a stream that joins while it is lost
+    waits for it, and is a 503 if it doesn't come back."""
+    from cockpit import botchat
+    monkeypatch.setattr(botchat, "RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(botchat, "BASELINE_SECONDS", 0.2)
+    app, key, _hub, bridge, link, _sessions = _setup(tmp_path)
+    real_watch = link.watch
+    lost = {"now": False}
+
+    async def watch(bot_id, ref):
+        async for update in real_watch(bot_id, ref):
+            if lost["now"]:
+                raise failure
+            yield update
+
+    link.watch = watch
+
+    async def body(client):
+        first = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        ready = bridge.bot_chats._follows["otto"].ready
+        was_ready = ready.is_set()
+        lost["now"] = True
+        link.poke("otto")
+        for _ in range(100):
+            if not ready.is_set():
+                break
+            await asyncio.sleep(0.01)
+        joining = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        first.close()
+        return first.status, was_ready, ready.is_set(), joining.status
+
+    assert _go(app, body) == (200, True, False, 503)
+
+
+def test_a_refusal_the_watcher_keeps_meeting_logs_its_traceback_once(tmp_path, monkeypatch, caplog):
+    from cockpit import botchat
+    monkeypatch.setattr(botchat, "RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(botchat, "RETRY_CAP_SECONDS", 0.01)
+    app, key, _hub, bridge, link, _sessions = _setup(tmp_path)
+    tries = {"n": 0}
+
+    async def refused(bot_id, ref):
+        tries["n"] += 1
+        raise Refused("permission_denied")
+        yield  # pragma: no cover
+
+    async def body(client):
+        bridge.bot_chats.link.watch = refused
+        task = asyncio.ensure_future(bridge.bot_chats._watch("otto"))
+        bridge.bot_chats._watchers["otto"] = task
+        while tries["n"] < 4:
+            await asyncio.sleep(0.01)
+        await bridge.bot_chats.close()
+
+    with caplog.at_level(logging.DEBUG):
+        _go(app, body)
+    with_traceback = [r for r in caplog.records if r.exc_info]
+    assert tries["n"] >= 4 and len(with_traceback) == 1
 
 
 def test_a_bot_chat_backlog_resyncs_only_that_stream_and_the_radio_epoch_stays(tmp_path):

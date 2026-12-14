@@ -76,7 +76,11 @@ def test_each_refusal_frame_radio_is_tested_against_is_still_one_the_gateway_wri
     root = Path(gateway.__file__).parent.parent
     sources = [REFUSALS["route"]] + [f["source"] for f in REFUSALS["frames"] if f["source"]]
     gone = [(s["file"], s["line"]) for s in sources if s["line"] not in (root / s["file"]).read_text("utf-8")]
-    assert gone == []
+    assert gone == [], (
+        f"Hermes Agent no longer has these lines: {gone}. Read the file at its new version and find where it now "
+        "writes that refusal (or that it no longer does). Update the frame's 'line' and 'error' in "
+        "gateway_refusals.json to match, and check the reason is still in or out of PERMANENT_REASONS "
+        "(botchat_link.py) as its meaning says: for good, or may pass.")
 
 
 def test_the_session_store_finds_a_bot_chat_by_its_exact_title_as_the_link_asks():
