@@ -407,9 +407,14 @@ class ConversationStore private constructor(
     private fun releaseDelivered(): List<String> {
         val paths = db.query(
             """SELECT a.path AS path FROM attachment a JOIN message m ON m.bot = a.bot AND m.id = a.message_id
-               WHERE a.path IS NOT NULL AND m.delivery = 'sent'""",
+               WHERE a.path IS NOT NULL AND m.delivery = 'sent'
+               UNION
+               SELECT a.path AS path FROM attachment a LEFT JOIN message m ON m.bot = a.bot AND m.id = a.message_id
+               WHERE a.path IS NOT NULL AND m.id IS NULL""",
         ).map { it["path"] as String }
         paths.forEach { db.execute("UPDATE attachment SET path = NULL WHERE path = ?", it) }
+        // A row whose message is gone (a discarded one) is forgotten whole: its name and size have nothing left to describe.
+        db.execute("DELETE FROM attachment WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.bot = attachment.bot AND m.id = attachment.message_id)")
         return paths
     }
 
@@ -484,6 +489,24 @@ class ConversationStore private constructor(
             "UPDATE message SET delivery = 'failed', error = ? WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'sending'",
             reason, botId, id,
         )
+    }
+
+    /**
+     * Burooj lets a message that was refused for good go (T-251): the message, its files (the same step that forgets a
+     * delivered message's files deletes them, and the rows that named them), and a line in the conversation saying so. Only a message marked not sent
+     * can be discarded; returns whether one was.
+     */
+    suspend fun discardFailed(botId: String, id: String): Boolean = write {
+        val failed = db.query(
+            "SELECT 1 AS one FROM message WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'failed'", botId, id,
+        ).isNotEmpty()
+        if (failed) {
+            val files = db.query("SELECT 1 AS one FROM attachment WHERE bot = ? AND message_id = ?", botId, id).size
+            db.execute("DELETE FROM message WHERE bot = ? AND id = ? AND author = 'burooj' AND delivery = 'failed'", botId, id)
+            val what = when (files) { 0 -> ""; 1 -> ", with its file"; else -> ", with its files" }
+            addNotice(botId, "discarded:$id", "A message that couldn't be sent was discarded$what.", clock())
+        }
+        failed
     }
 
     /** Puts a message marked not sent back in the queue (with its original id, so it still can't arrive twice). */
