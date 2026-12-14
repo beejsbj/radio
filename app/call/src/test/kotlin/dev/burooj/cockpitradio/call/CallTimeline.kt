@@ -25,6 +25,18 @@ class CallTimeline(val engine: CallEngine) {
     /** Every event the engine was given. */
     val events = mutableListOf<CallEvent>()
 
+    /** How long a cue sounds, from the cue player's first frame. */
+    var cueMs = 900L
+
+    /** Cues asked for before this time are not played (the player skipped them: held, or not rendered). */
+    var skipCuesBeforeMs = 0L
+
+    /** How late the runtime's report that a cue sounds is stamped (a busy queue). */
+    var cueReportDelayMs = 0L
+
+    /** What the recogniser hears of every cue that plays, if anything. */
+    var leak: String? = null
+
     val burooj = ScriptedBurooj()
     val backend = ScriptedBackend()
     val speaker = ScriptedSpeaker()
@@ -85,6 +97,17 @@ class CallTimeline(val engine: CallEngine) {
                 at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
+            // The cue player starts about 40 ms after the event and reports when it starts and stops.
+            is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
+                val phrase = action.cue.phrase(action.bot?.name)
+                // The runtime stamps the report when its queue gets to it: [cueReportDelayMs] late under load.
+                at(now + CUE_START_MS + cueReportDelayMs) { CallEvent.CueSounding(it, true, phrase) }
+                at(now + CUE_START_MS + cueMs + cueReportDelayMs) { CallEvent.CueSounding(it, false, phrase) }
+                // The echo canceller lets a bit of the cue through: the recogniser hears [leak] a moment into it.
+                leak?.let { text ->
+                    burooj.stretch(text, now + CUE_START_MS + 120, now + CUE_START_MS + 700).forEach { (time, make) -> at(time, make) }
+                }
+            }
             else -> Unit
         }
     }
@@ -103,6 +126,8 @@ class CallTimeline(val engine: CallEngine) {
         return checkNotNull(result) { "the judge suspended; a timeline judge must answer at once" }.getOrThrow()
     }
 }
+
+private const val CUE_START_MS = 40L
 
 data class Timed<T>(val at: Long, val value: T)
 
@@ -177,16 +202,25 @@ class ScriptedBurooj(
     internal fun gateOpened(now: Long): List<Pair<Long, (Long) -> CallEvent>> {
         openedAt = now
         if (!handsFree) return emptyList()
-        return utterances.filter { it.fromMs >= now && reported.add(it) }.flatMap { u ->
-            val confirmed = u.toMs + pauseConfirmMs
-            listOf(
-                u.fromMs to { t: Long -> CallEvent.SpeechStarted(t) },
-                confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, u.fromMs, u.toMs, u.text, voiceOf(u)) },
-                confirmed + turnModelMs to { t: Long ->
-                    CallEvent.TurnModelVerdict(t, pausedAt = u.toMs, complete = u.turnModel == TurnModelSays.Complete)
-                },
-            )
-        }
+        return utterances.filter { it.fromMs >= now && reported.add(it) }.flatMap { stretch(it.text, it.fromMs, it.toMs, it.turnModel, voiceOf(it)) }
+    }
+
+    /** The events one hands-free stretch of speech makes: its start, its transcript, the turn model's verdict. */
+    internal fun stretch(
+        text: String,
+        fromMs: Long,
+        toMs: Long,
+        turnModel: TurnModelSays = TurnModelSays.Complete,
+        voice: OwnVoice = OwnVoice.Unchecked,
+    ): List<Pair<Long, (Long) -> CallEvent>> {
+        val confirmed = toMs + pauseConfirmMs
+        return listOf(
+            fromMs to { t: Long -> CallEvent.SpeechStarted(t) },
+            confirmed + sttMs to { t: Long -> CallEvent.SpeechSegment(t, fromMs, toMs, text, voice) },
+            confirmed + turnModelMs to { t: Long ->
+                CallEvent.TurnModelVerdict(t, pausedAt = toMs, complete = turnModel == TurnModelSays.Complete)
+            },
+        )
     }
 
     internal fun gateClosed(now: Long): List<Pair<Long, (Long) -> CallEvent>> {

@@ -41,12 +41,15 @@ sealed interface CallAction {
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing
      * to say, could not be sent, was lost to a backend restart, or went unanswered too long. The
-     * call carries on; Burooj can ask again. T-219 gives this a cue in Hermes's voice.
+     * call carries on; Burooj can ask again. Burooj hears it as [Cue.NoSignal] (T-219).
      */
     data class NoAnswer(val bot: CallBot, val clientTurnId: String) : CallAction
 
-    /** Play a pre-recorded cue in Hermes's voice (T-219). */
-    data class PlayCue(val cue: Cue) : CallAction
+    /**
+     * Play a pre-rendered cue in Hermes's voice (T-219). [bot] is who a [Cue.Switching] cue names;
+     * every other cue leaves it null. The engine emits none while the cues switch is off.
+     */
+    data class PlayCue(val cue: Cue, val bot: CallBot? = null) : CallAction
 
     /** Lower, restore or cut what is playing (T-217). Push-to-talk stops it. */
     data object DuckPlayback : CallAction
@@ -87,6 +90,21 @@ sealed interface Speaker {
     data object Hermes : Speaker
 }
 
-enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect }
+/**
+ * What Burooj can hear without looking (T-219): "heard you", "working", "done", "switching to
+ * <bot>", "needs a yes or no", "switching to direct mode" and "no signal".
+ */
+enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal }
+
+/** The words Hermes says for this cue (T-219); [botName] is who "switching to" names. */
+fun Cue.phrase(botName: String? = null): String = when (this) {
+    Cue.HeardYou -> "Heard you."
+    Cue.Working -> "Working on it."
+    Cue.Done -> "Done."
+    Cue.Switching -> "Switching to ${botName ?: "another bot"}."
+    Cue.NeedsYesOrNo -> "Needs a yes or no."
+    Cue.SwitchedToDirect -> "Switching to direct mode."
+    Cue.NoSignal -> "No signal."
+}
 
 enum class EndReason { Burooj, Idle }

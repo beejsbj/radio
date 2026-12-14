@@ -1,0 +1,5 @@
+# :call:test with Opus's cases R1-R7 added (round 4). 101 tests, 2 failed (R1, R2, R4, R6 and its control pass with the round-4 'an echo changes no state' fix; Opus reproduced R1, R2 and R6 red at 6d67de7). Failure messages:
+CuesTimelineTest > R7 a real follow-up that starts during a cue is acknowledged
+    java.lang.AssertionError: both turns were acknowledged expected:<[HeardYou, HeardYou]> but was:<[HeardYou]>
+CuesTimelineTest > R3 a leak does not chain through the bot's working cue
+    java.lang.AssertionError: expected:<[add milk to the list, you]> but was:<[add milk to the list, you, you, you, you you, you you, you, you, you, you, you]>

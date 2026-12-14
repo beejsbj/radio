@@ -1,0 +1,8 @@
+> Task :app:testDebugUnitTest
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :speech:testDebugUnitTest UP-TO-DATE
+BUILD SUCCESSFUL in 31s
+> Task :app:assembleDebug
+BUILD SUCCESSFUL in 10s
+call 101/101, app 358/358 (JUnit XML); assembleDebug in its own run. A first run had one failure in UpdateSourceTest (a download timeout on the Mac, unrelated); the rerun passed.

@@ -478,4 +478,28 @@ class HandsFreeTurnsTimelineTest {
         call.run()
         assertEquals(listOf(Timed(0L, CallAction.OpenGate)), call.actions.filter { it.value == CallAction.OpenGate })
     }
+
+    // A late "hold on" (the transcript ending in it, or the spotter's hit, comes after Burooj has begun
+    // speaking again) holds only until he does: "until Burooj speaks again" (T-213). The hold is released
+    // when his next stretch is known to be speech, so the turn ends at the normal pause, not 30 s later.
+    // No cue is ever reported sounding here, so the cue rules are inert: this is a T-213 rule, not a cue's
+    // (T-219 changes it, openly). The test uses nothing of T-219's, so it also runs on main's code.
+    @Test
+    fun `a late hold on after Burooj has carried on ends at the normal pause, not after the hold's limit`() {
+        val call = handsFreeCall().apply {
+            backend.answers("otto", "It's twenty past three.", afterMs = 20_000)
+            at(2_999) { CallEvent.SpeechStarted(it) }
+            at(3_750) { CallEvent.KeywordHit(it, Keyword.HoldOn) }
+            at(5_049) { CallEvent.SpeechStarted(it) } // he carries on
+            at(5_216) { CallEvent.SpeechSegment(it, 2_999, 4_664, "yes") }
+            at(6_040) { CallEvent.SpeechSegment(it, 5_049, 5_861, "what time is it") }
+            ticks(everyMs = 500, untilMs = 40_000)
+            run(untilMs = 40_000)
+        }
+
+        val sent = call.backend.received.single()
+        assertEquals("yes what time is it", sent.text)
+        // The pause after his last stretch (5.861 s) runs out at the turn model's limit, 3 s.
+        assertEquals(8_861L, sent.at)
+    }
 }

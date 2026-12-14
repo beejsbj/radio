@@ -1,0 +1,9 @@
+> Task :call:test FAILED
+CuesTimelineTest > a command phrase heard while a cue sounds is ignored FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:335
+CuesTimelineTest > an interruption sends what was heard and asks for its cue like any turn FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:364
+CuesTimelineTest > speech that starts while a cue sounds is not taken as a turn FAILED
+    java.lang.AssertionError at CuesTimelineTest.kt:303
+64 tests completed, 3 failed
+BUILD FAILED in 16s

@@ -96,6 +96,15 @@ sealed interface CallEvent {
     /** Live mode became available or ran out of credit (T-225). */
     data class Credit(override val at: Long, val liveAvailable: Boolean) : CallEvent
 
+    /**
+     * A cue started to sound ([sounding]) or stopped (T-219): the runtime reports it from the cue
+     * player, once for each, including a cue that was cut short. The microphone is open while it
+     * plays, so it may hear the cue as speech. [phrase] is what the cue says (empty if unknown): speech
+     * that starts then and is only that phrase is the phone's own voice coming back, not Burooj's, and
+     * command phrases heard then are ignored, unless said in speech that began before the cue.
+     */
+    data class CueSounding(override val at: Long, val sounding: Boolean, val phrase: String = "") : CallEvent
+
     /** Burooj changed a Feel setting during the call (T-214). */
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent
 
@@ -161,6 +170,7 @@ sealed interface LiveVoiceEvent
 /**
  * The Feel settings a call runs with. T-213 adds how turns end; the Feel page (T-214) exposes them.
  *
+ * - [cues] (T-219): the cues switch. Off, the engine emits no [CallAction.PlayCue].
  * - [handsFree]: the gate opens when the call starts and the engine decides when each turn ends.
  *   Off, the call is push-to-talk (T-211).
  * - [endOfTurn]: how a hands-free turn ends. [EndOfTurnMethod.TurnModel] listens to how the
@@ -175,6 +185,7 @@ sealed interface LiveVoiceEvent
  *   must call a bot by name.
  */
 data class CallSettings(
+    val cues: Boolean = true,
     val handsFree: Boolean = false,
     val endOfTurn: EndOfTurnMethod = EndOfTurnMethod.TurnModel,
     val pauseMs: Long = 1_200,

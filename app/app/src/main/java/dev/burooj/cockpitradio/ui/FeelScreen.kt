@@ -27,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +45,8 @@ import dev.burooj.cockpitradio.feel.FeelSection
 import dev.burooj.cockpitradio.feel.FeelSettings
 import dev.burooj.cockpitradio.feel.FeelSlider
 import dev.burooj.cockpitradio.feel.FeelSwitch
+import dev.burooj.cockpitradio.settings.RadioSettings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 
 /**
@@ -59,6 +62,8 @@ fun FeelScreen(
     sections: List<FeelSection> = FeelPage.sections,
     /** The "Your voice" section (T-216), drawn first; tests leave it out. */
     voice: (@Composable () -> Unit)? = null,
+    /** The "Cues" switch (T-219), drawn after the voice section; tests leave it out. */
+    cues: (@Composable () -> Unit)? = null,
 ) {
     Scaffold(topBar = {
         // Matches the app shell (T-269 wave 2): Material 3 Expressive's flexible bar, the back arrow.
@@ -83,6 +88,12 @@ fun FeelScreen(
             }
             voice?.let {
                 Text("Your voice", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                it()
+                HorizontalDivider()
+            }
+            cues?.let {
+                Text("Cues", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
                 it()
                 HorizontalDivider()
@@ -175,4 +186,24 @@ fun FeltPrompt(botName: String, onFelt: (good: Boolean) -> Unit, onDismiss: () -
         confirmButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
         dismissButton = { TextButton(onClick = onOpenFeel) { Text("Feel settings") } },
     )
+}
+
+/**
+ * The switch for Hermes's cues (T-219): off until Burooj turns it on, kept in [RadioSettings] and applied
+ * to a call already running.
+ */
+@Composable
+fun CuesSwitch(settings: RadioSettings) {
+    val on by settings.cuesEnabled.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Spoken cues", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Short spoken cues during calls (experimental; may talk over you on speaker).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = on, onCheckedChange = settings::setCuesEnabled, modifier = Modifier.padding(start = 12.dp))
+    }
 }

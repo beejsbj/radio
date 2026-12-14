@@ -1,0 +1,2 @@
+--------- beginning of main
+12-13 08:08:25.946 29802 29802 I RadioCallService: debug_setting cues=true cue_voice='ff_siwis'

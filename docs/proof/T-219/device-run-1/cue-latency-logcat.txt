@@ -1,0 +1,201 @@
+--------- beginning of main
+12-13 08:04:55.019 29802 29868 I RadioCall: debug_cue event=heard_you received_ns=471392409483195 cues=[HeardYou]
+12-13 08:04:55.051 29802 29868 I RadioCue: cue_played label=heard-you event_ns=471392409483195 first_frame_written_ns=471392445180539 event_to_first_frame_ms=35.7 worker_wait_ms=4.6 focus_ms=2.3 track_build_ms=13.1 play_ms=15.5 write_ms=0.2 frames=39768 clip_ms=828 focus=true
+12-13 08:04:55.180 29802 29868 I RadioCue: cue_presented label=heard-you presented_ns=471392570429966 event_to_presented_ms=160.9
+12-13 08:04:57.754 29802 29860 I RadioCall: debug_cue event=working received_ns=471395146956007 cues=[Working]
+12-13 08:04:57.785 29802 29860 I RadioCue: cue_played label=working event_ns=471395146956007 first_frame_written_ns=471395179769705 event_to_first_frame_ms=32.8 worker_wait_ms=2.4 focus_ms=2.5 track_build_ms=15.7 play_ms=12.0 write_ms=0.1 frames=51664 clip_ms=1076 focus=true
+12-13 08:04:57.816 29802 29870 I RadioCue: cue_presented label=working presented_ns=471395206183194 event_to_presented_ms=59.2
+12-13 08:05:00.504 29802 29870 I RadioCall: debug_cue event=done received_ns=471397895783089 cues=[Done]
+12-13 08:05:00.540 29802 29860 I RadioCue: cue_played label=done event_ns=471397895783089 first_frame_written_ns=471397934125641 event_to_first_frame_ms=38.3 worker_wait_ms=3.3 focus_ms=2.6 track_build_ms=16.4 play_ms=15.9 write_ms=0.1 frames=30286 clip_ms=630 focus=true
+12-13 08:05:00.570 29802 29868 I RadioCue: cue_presented label=done presented_ns=471397958261318 event_to_presented_ms=62.5
+12-13 08:05:03.264 29802 29868 I RadioCall: debug_cue event=switching received_ns=471400657695223 cues=[Switching]
+12-13 08:05:03.265 29802 29868 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:05:06.027 29802 29868 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471403420671420 cues=[NeedsYesOrNo]
+12-13 08:05:06.070 29802 29868 I RadioCue: cue_played label=needs-yes-or-no event_ns=471403420671420 first_frame_written_ns=471403464065274 event_to_first_frame_ms=43.4 worker_wait_ms=2.1 focus_ms=3.6 track_build_ms=13.6 play_ms=23.2 write_ms=0.9 frames=88078 clip_ms=1834 focus=true
+12-13 08:05:06.198 29802 29865 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471403582354910 event_to_presented_ms=161.7
+12-13 08:05:08.694 29802 29860 I RadioCall: debug_cue event=switched_to_direct received_ns=471406087709232 cues=[SwitchedToDirect]
+12-13 08:05:08.725 29802 29860 I RadioCue: cue_played label=switched-to-direct event_ns=471406087709232 first_frame_written_ns=471406118940273 event_to_first_frame_ms=31.2 worker_wait_ms=2.0 focus_ms=2.5 track_build_ms=12.4 play_ms=14.0 write_ms=0.2 frames=86578 clip_ms=1803 focus=true
+12-13 08:05:08.753 29802 29860 I RadioCue: cue_presented label=switched-to-direct presented_ns=471406142371055 event_to_presented_ms=54.7
+12-13 08:05:11.455 29802 29860 I RadioCall: debug_cue event=no_signal received_ns=471408848436418 cues=[NoSignal]
+12-13 08:05:11.512 29802 29860 I RadioCue: cue_played label=no-signal event_ns=471408848436418 first_frame_written_ns=471408906567668 event_to_first_frame_ms=58.1 worker_wait_ms=2.7 focus_ms=3.6 track_build_ms=30.7 play_ms=21.0 write_ms=0.1 frames=50540 clip_ms=1052 focus=true
+12-13 08:05:11.543 29802 29860 I RadioCue: cue_presented label=no-signal presented_ns=471408930217824 event_to_presented_ms=81.8
+12-13 08:05:14.154 29802 29860 I RadioCall: debug_cue event=heard_you received_ns=471411547926521 cues=[HeardYou]
+12-13 08:05:14.207 29802 29860 I RadioCue: cue_played label=heard-you event_ns=471411547926521 first_frame_written_ns=471411601143188 event_to_first_frame_ms=53.2 worker_wait_ms=1.9 focus_ms=4.5 track_build_ms=27.7 play_ms=19.0 write_ms=0.1 frames=39768 clip_ms=828 focus=true
+12-13 08:05:14.233 29802 29860 I RadioCue: cue_presented label=heard-you presented_ns=471411622232771 event_to_presented_ms=74.3
+12-13 08:05:16.897 29802 29860 I RadioCall: debug_cue event=working received_ns=471414288210427 cues=[Working]
+12-13 08:05:16.933 29802 29870 I RadioCue: cue_played label=working event_ns=471414288210427 first_frame_written_ns=471414326808343 event_to_first_frame_ms=38.6 worker_wait_ms=6.8 focus_ms=2.3 track_build_ms=15.4 play_ms=13.9 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:05:16.960 29802 29870 I RadioCue: cue_presented label=working presented_ns=471414350266833 event_to_presented_ms=62.1
+12-13 08:05:19.661 29802 29865 I RadioCall: debug_cue event=done received_ns=471417053509696 cues=[Done]
+12-13 08:05:19.698 29802 29865 I RadioCue: cue_played label=done event_ns=471417053509696 first_frame_written_ns=471417091932405 event_to_first_frame_ms=38.4 worker_wait_ms=4.3 focus_ms=2.2 track_build_ms=16.5 play_ms=11.6 write_ms=3.8 frames=30286 clip_ms=630 focus=true
+12-13 08:05:19.723 29802 29870 I RadioCue: cue_presented label=done presented_ns=471417114245373 event_to_presented_ms=60.7
+12-13 08:05:22.411 29802 29870 I RadioCall: debug_cue event=switching received_ns=471419805055893 cues=[Switching]
+12-13 08:05:22.412 29802 29870 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:05:25.188 29802 29870 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471422581907663 cues=[NeedsYesOrNo]
+12-13 08:05:25.222 29802 29870 I RadioCue: cue_played label=needs-yes-or-no event_ns=471422581907663 first_frame_written_ns=471422616112975 event_to_first_frame_ms=34.2 worker_wait_ms=2.1 focus_ms=2.9 track_build_ms=13.7 play_ms=15.2 write_ms=0.3 frames=88078 clip_ms=1834 focus=true
+12-13 08:05:25.350 29802 29870 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471422734523184 event_to_presented_ms=152.6
+12-13 08:05:27.908 29802 29865 I RadioCall: debug_cue event=switched_to_direct received_ns=471425299748235 cues=[SwitchedToDirect]
+12-13 08:05:27.955 29802 29860 I RadioCue: cue_played label=switched-to-direct event_ns=471425299748235 first_frame_written_ns=471425349632766 event_to_first_frame_ms=49.9 worker_wait_ms=3.3 focus_ms=3.5 track_build_ms=17.2 play_ms=25.8 write_ms=0.1 frames=86578 clip_ms=1803 focus=true
+12-13 08:05:27.985 29802 29860 I RadioCue: cue_presented label=switched-to-direct presented_ns=471425374114849 event_to_presented_ms=74.4
+12-13 08:05:30.651 29802 29860 I RadioCall: debug_cue event=no_signal received_ns=471428043172557 cues=[NoSignal]
+12-13 08:05:30.691 29802 29870 I RadioCue: cue_played label=no-signal event_ns=471428043172557 first_frame_written_ns=471428084252609 event_to_first_frame_ms=41.1 worker_wait_ms=3.7 focus_ms=3.2 track_build_ms=14.4 play_ms=19.5 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:05:30.727 29802 29865 I RadioCue: cue_presented label=no-signal presented_ns=471428114077453 event_to_presented_ms=70.9
+12-13 08:05:33.397 29802 29865 I RadioCall: debug_cue event=heard_you received_ns=471430790324639 cues=[HeardYou]
+12-13 08:05:33.436 29802 29870 I RadioCue: cue_played label=heard-you event_ns=471430790324639 first_frame_written_ns=471430830526618 event_to_first_frame_ms=40.2 worker_wait_ms=2.4 focus_ms=2.7 track_build_ms=16.1 play_ms=18.8 write_ms=0.2 frames=39768 clip_ms=828 focus=true
+12-13 08:05:33.467 29802 29870 I RadioCue: cue_presented label=heard-you presented_ns=471430854029743 event_to_presented_ms=63.7
+12-13 08:05:36.242 29802 29870 I RadioCall: debug_cue event=working received_ns=471433630489430 cues=[Working]
+12-13 08:05:36.273 29802 29860 I RadioCue: cue_played label=working event_ns=471433630489430 first_frame_written_ns=471433667581357 event_to_first_frame_ms=37.1 worker_wait_ms=8.1 focus_ms=2.4 track_build_ms=12.5 play_ms=13.9 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:05:36.302 29802 29860 I RadioCue: cue_presented label=working presented_ns=471433690110732 event_to_presented_ms=59.6
+12-13 08:05:39.007 29802 29860 I RadioCall: debug_cue event=done received_ns=471436398640158 cues=[Done]
+12-13 08:05:39.044 29802 29870 I RadioCue: cue_played label=done event_ns=471436398640158 first_frame_written_ns=471436438130418 event_to_first_frame_ms=39.5 worker_wait_ms=3.9 focus_ms=2.8 track_build_ms=15.3 play_ms=17.3 write_ms=0.2 frames=30286 clip_ms=630 focus=true
+12-13 08:05:39.071 29802 29865 I RadioCue: cue_presented label=done presented_ns=471436462075522 event_to_presented_ms=63.4
+12-13 08:05:41.715 29802 29865 I RadioCall: debug_cue event=switching received_ns=471439107272657 cues=[Switching]
+12-13 08:05:41.715 29802 29865 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:05:44.523 29802 29870 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471441914716041 cues=[NeedsYesOrNo]
+12-13 08:05:44.557 29802 29870 I RadioCue: cue_played label=needs-yes-or-no event_ns=471441914716041 first_frame_written_ns=471441950347656 event_to_first_frame_ms=35.6 worker_wait_ms=4.4 focus_ms=2.6 track_build_ms=14.3 play_ms=14.2 write_ms=0.2 frames=88078 clip_ms=1834 focus=true
+12-13 08:05:44.689 29802 29870 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471442077752812 event_to_presented_ms=163.0
+12-13 08:05:47.287 29802 29860 I RadioCall: debug_cue event=switched_to_direct received_ns=471444680239582 cues=[SwitchedToDirect]
+12-13 08:05:47.320 29802 29870 I RadioCue: cue_played label=switched-to-direct event_ns=471444680239582 first_frame_written_ns=471444713768644 event_to_first_frame_ms=33.5 worker_wait_ms=2.1 focus_ms=2.7 track_build_ms=12.3 play_ms=16.2 write_ms=0.3 frames=86578 clip_ms=1803 focus=true
+12-13 08:05:47.350 29802 29865 I RadioCue: cue_presented label=switched-to-direct presented_ns=471444737348852 event_to_presented_ms=57.1
+12-13 08:05:50.004 29802 29870 I RadioCall: debug_cue event=no_signal received_ns=471447397597497 cues=[NoSignal]
+12-13 08:05:50.039 29802 29870 I RadioCue: cue_played label=no-signal event_ns=471447397597497 first_frame_written_ns=471447432945154 event_to_first_frame_ms=35.3 worker_wait_ms=2.0 focus_ms=3.8 track_build_ms=13.3 play_ms=16.1 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:05:50.070 29802 29870 I RadioCue: cue_presented label=no-signal presented_ns=471447457371143 event_to_presented_ms=59.8
+12-13 08:05:52.729 29802 29860 I RadioCall: debug_cue event=heard_you received_ns=471450121967913 cues=[HeardYou]
+12-13 08:05:52.766 29802 29865 I RadioCue: cue_played label=heard-you event_ns=471450121967913 first_frame_written_ns=471450160088902 event_to_first_frame_ms=38.1 worker_wait_ms=2.3 focus_ms=2.4 track_build_ms=13.5 play_ms=19.7 write_ms=0.2 frames=39768 clip_ms=828 focus=true
+12-13 08:05:52.790 29802 29860 I RadioCue: cue_presented label=heard-you presented_ns=471450181362600 event_to_presented_ms=59.4
+12-13 08:05:55.435 29802 29860 I RadioCall: debug_cue event=working received_ns=471452828503485 cues=[Working]
+12-13 08:05:55.471 29802 29860 I RadioCue: cue_played label=working event_ns=471452828503485 first_frame_written_ns=471452865045151 event_to_first_frame_ms=36.5 worker_wait_ms=2.3 focus_ms=3.1 track_build_ms=9.9 play_ms=21.2 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:05:55.499 29802 29870 I RadioCue: cue_presented label=working presented_ns=471452889424318 event_to_presented_ms=60.9
+12-13 08:05:58.163 29802 29870 I RadioCall: debug_cue event=done received_ns=471455554787442 cues=[Done]
+12-13 08:05:58.195 29802 29860 I RadioCue: cue_played label=done event_ns=471455554787442 first_frame_written_ns=471455589542182 event_to_first_frame_ms=34.8 worker_wait_ms=4.5 focus_ms=3.5 track_build_ms=13.7 play_ms=13.0 write_ms=0.2 frames=30286 clip_ms=630 focus=true
+12-13 08:05:58.228 29802 29865 I RadioCue: cue_presented label=done presented_ns=471455617339890 event_to_presented_ms=62.6
+12-13 08:06:00.906 29802 29865 I RadioCall: debug_cue event=switching received_ns=471458299825774 cues=[Switching]
+12-13 08:06:00.907 29802 29865 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:06:03.680 29802 29860 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471461073053169 cues=[NeedsYesOrNo]
+12-13 08:06:03.719 29802 29865 I RadioCue: cue_played label=needs-yes-or-no event_ns=471461073053169 first_frame_written_ns=471461113593169 event_to_first_frame_ms=40.5 worker_wait_ms=3.0 focus_ms=3.9 track_build_ms=12.3 play_ms=21.0 write_ms=0.3 frames=88078 clip_ms=1834 focus=true
+12-13 08:06:03.850 29802 29870 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471461233389002 event_to_presented_ms=160.3
+12-13 08:06:06.396 29802 29870 I RadioCall: debug_cue event=switched_to_direct received_ns=471463787891397 cues=[SwitchedToDirect]
+12-13 08:06:06.425 29802 29865 I RadioCue: cue_played label=switched-to-direct event_ns=471463787891397 first_frame_written_ns=471463819295304 event_to_first_frame_ms=31.4 worker_wait_ms=3.7 focus_ms=2.7 track_build_ms=13.9 play_ms=10.9 write_ms=0.2 frames=86578 clip_ms=1803 focus=true
+12-13 08:06:06.460 29802 29865 I RadioCue: cue_presented label=switched-to-direct presented_ns=471463849219158 event_to_presented_ms=61.3
+12-13 08:06:09.107 29802 29870 I RadioCall: debug_cue event=no_signal received_ns=471466500338688 cues=[NoSignal]
+12-13 08:06:09.143 29802 29865 I RadioCue: cue_played label=no-signal event_ns=471466500338688 first_frame_written_ns=471466537275927 event_to_first_frame_ms=36.9 worker_wait_ms=2.0 focus_ms=2.8 track_build_ms=13.7 play_ms=18.2 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:06:09.172 29802 29860 I RadioCue: cue_presented label=no-signal presented_ns=471466561194261 event_to_presented_ms=60.9
+12-13 08:06:11.863 29802 29860 I RadioCall: debug_cue event=heard_you received_ns=471469255836656 cues=[HeardYou]
+12-13 08:06:11.899 29802 29865 I RadioCue: cue_played label=heard-you event_ns=471469255836656 first_frame_written_ns=471469292743999 event_to_first_frame_ms=36.9 worker_wait_ms=2.8 focus_ms=2.6 track_build_ms=17.0 play_ms=14.3 write_ms=0.1 frames=39768 clip_ms=828 focus=true
+12-13 08:06:11.931 29802 29870 I RadioCue: cue_presented label=heard-you presented_ns=471469317183114 event_to_presented_ms=61.3
+12-13 08:06:14.647 29802 29870 I RadioCall: debug_cue event=working received_ns=471472038020613 cues=[Working]
+12-13 08:06:14.683 29802 29865 I RadioCue: cue_played label=working event_ns=471472038020613 first_frame_written_ns=471472076557175 event_to_first_frame_ms=38.5 worker_wait_ms=4.4 focus_ms=2.6 track_build_ms=16.2 play_ms=15.1 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:06:14.713 29802 29865 I RadioCue: cue_presented label=working presented_ns=471472101088582 event_to_presented_ms=63.1
+12-13 08:06:17.397 29802 29865 I RadioCall: debug_cue event=done received_ns=471474788478164 cues=[Done]
+12-13 08:06:17.436 29802 29860 I RadioCue: cue_played label=done event_ns=471474788478164 first_frame_written_ns=471474830148476 event_to_first_frame_ms=41.7 worker_wait_ms=6.3 focus_ms=2.6 track_build_ms=13.5 play_ms=19.1 write_ms=0.1 frames=30286 clip_ms=630 focus=true
+12-13 08:06:17.466 29802 29860 I RadioCue: cue_presented label=done presented_ns=471474853168633 event_to_presented_ms=64.7
+12-13 08:06:20.186 29802 29868 I RadioCall: debug_cue event=switching received_ns=471477578935923 cues=[Switching]
+12-13 08:06:20.187 29802 29868 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:06:22.927 29802 29860 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471480319945297 cues=[NeedsYesOrNo]
+12-13 08:06:22.966 29802 29860 I RadioCue: cue_played label=needs-yes-or-no event_ns=471480319945297 first_frame_written_ns=471480359526026 event_to_first_frame_ms=39.6 worker_wait_ms=2.8 focus_ms=2.5 track_build_ms=13.6 play_ms=20.4 write_ms=0.3 frames=88078 clip_ms=1834 focus=true
+12-13 08:06:23.090 29802 29868 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471480475403110 event_to_presented_ms=155.5
+12-13 08:06:25.705 29802 29868 I RadioCall: debug_cue event=switched_to_direct received_ns=471483097165713 cues=[SwitchedToDirect]
+12-13 08:06:25.740 29802 29868 I RadioCue: cue_played label=switched-to-direct event_ns=471483097165713 first_frame_written_ns=471483132163786 event_to_first_frame_ms=35.0 worker_wait_ms=3.3 focus_ms=2.3 track_build_ms=14.6 play_ms=14.5 write_ms=0.3 frames=86578 clip_ms=1803 focus=true
+12-13 08:06:25.768 29802 29865 I RadioCue: cue_presented label=switched-to-direct presented_ns=471483154996807 event_to_presented_ms=57.8
+12-13 08:06:28.459 29802 29860 I RadioCall: debug_cue event=no_signal received_ns=471485852561597 cues=[NoSignal]
+12-13 08:06:28.509 29802 29860 I RadioCue: cue_played label=no-signal event_ns=471485852561597 first_frame_written_ns=471485903396910 event_to_first_frame_ms=50.8 worker_wait_ms=2.2 focus_ms=3.2 track_build_ms=21.7 play_ms=23.5 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:06:28.539 29802 29860 I RadioCue: cue_presented label=no-signal presented_ns=471485927098733 event_to_presented_ms=74.5
+12-13 08:06:31.228 29802 29865 I RadioCall: debug_cue event=heard_you received_ns=471488620886284 cues=[HeardYou]
+12-13 08:06:31.263 29802 29865 I RadioCue: cue_played label=heard-you event_ns=471488620886284 first_frame_written_ns=471488656614617 event_to_first_frame_ms=35.7 worker_wait_ms=2.5 focus_ms=3.4 track_build_ms=12.9 play_ms=16.7 write_ms=0.2 frames=39768 clip_ms=828 focus=true
+12-13 08:06:31.293 29802 29865 I RadioCue: cue_presented label=heard-you presented_ns=471488678944304 event_to_presented_ms=58.1
+12-13 08:06:33.936 29802 29865 I RadioCall: debug_cue event=working received_ns=471491327994668 cues=[Working]
+12-13 08:06:33.985 29802 29860 I RadioCue: cue_played label=working event_ns=471491327994668 first_frame_written_ns=471491378616387 event_to_first_frame_ms=50.6 worker_wait_ms=5.3 focus_ms=3.8 track_build_ms=15.9 play_ms=25.5 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:06:34.015 29802 29860 I RadioCue: cue_presented label=working presented_ns=471491402996960 event_to_presented_ms=75.0
+12-13 08:06:36.647 29802 29860 I RadioCall: debug_cue event=done received_ns=471494039406594 cues=[Done]
+12-13 08:06:36.683 29802 29860 I RadioCue: cue_played label=done event_ns=471494039406594 first_frame_written_ns=471494077889302 event_to_first_frame_ms=38.5 worker_wait_ms=3.7 focus_ms=3.7 track_build_ms=15.3 play_ms=15.7 write_ms=0.1 frames=30286 clip_ms=630 focus=true
+12-13 08:06:36.717 29802 29860 I RadioCue: cue_presented label=done presented_ns=471494103011854 event_to_presented_ms=63.6
+12-13 08:06:39.362 29802 29868 I RadioCall: debug_cue event=switching received_ns=471496751906228 cues=[Switching]
+12-13 08:06:39.362 29802 29868 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:06:42.060 29802 29868 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471499452536071 cues=[NeedsYesOrNo]
+12-13 08:06:42.099 29802 29868 I RadioCue: cue_played label=needs-yes-or-no event_ns=471499452536071 first_frame_written_ns=471499493145342 event_to_first_frame_ms=40.6 worker_wait_ms=3.2 focus_ms=2.9 track_build_ms=12.7 play_ms=21.6 write_ms=0.2 frames=88078 clip_ms=1834 focus=true
+12-13 08:06:42.232 29802 29868 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471499617422738 event_to_presented_ms=164.9
+12-13 08:06:44.765 29802 29865 I RadioCall: debug_cue event=switched_to_direct received_ns=471502158810862 cues=[SwitchedToDirect]
+12-13 08:06:44.804 29802 29860 I RadioCue: cue_played label=switched-to-direct event_ns=471502158810862 first_frame_written_ns=471502197809976 event_to_first_frame_ms=39.0 worker_wait_ms=2.8 focus_ms=2.0 track_build_ms=16.2 play_ms=17.8 write_ms=0.3 frames=86578 clip_ms=1803 focus=true
+12-13 08:06:44.834 29802 29860 I RadioCue: cue_presented label=switched-to-direct presented_ns=471502221213049 event_to_presented_ms=62.4
+12-13 08:06:47.518 29802 29860 I RadioCall: debug_cue event=no_signal received_ns=471504910148361 cues=[NoSignal]
+12-13 08:06:47.566 29802 29870 I RadioCue: cue_played label=no-signal event_ns=471504910148361 first_frame_written_ns=471504959881330 event_to_first_frame_ms=49.7 worker_wait_ms=4.2 focus_ms=3.0 track_build_ms=14.1 play_ms=28.2 write_ms=0.3 frames=50540 clip_ms=1052 focus=true
+12-13 08:06:47.591 29802 29860 I RadioCue: cue_presented label=no-signal presented_ns=471504981117788 event_to_presented_ms=71.0
+12-13 08:06:50.201 29802 29870 I RadioCall: debug_cue event=heard_you received_ns=471507594339349 cues=[HeardYou]
+12-13 08:06:50.237 29802 29870 I RadioCue: cue_played label=heard-you event_ns=471507594339349 first_frame_written_ns=471507631730026 event_to_first_frame_ms=37.4 worker_wait_ms=1.4 focus_ms=1.4 track_build_ms=10.9 play_ms=23.6 write_ms=0.1 frames=39768 clip_ms=828 focus=true
+12-13 08:06:50.262 29802 29870 I RadioCue: cue_presented label=heard-you presented_ns=471507653082110 event_to_presented_ms=58.7
+12-13 08:06:52.942 29802 29865 I RadioCall: debug_cue event=working received_ns=471510334432942 cues=[Working]
+12-13 08:06:52.975 29802 29865 I RadioCue: cue_played label=working event_ns=471510334432942 first_frame_written_ns=471510369503671 event_to_first_frame_ms=35.1 worker_wait_ms=3.2 focus_ms=3.4 track_build_ms=13.4 play_ms=14.9 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:06:53.007 29802 29860 I RadioCue: cue_presented label=working presented_ns=471510393104973 event_to_presented_ms=58.7
+12-13 08:06:55.720 29802 29860 I RadioCall: debug_cue event=done received_ns=471513112300233 cues=[Done]
+12-13 08:06:55.760 29802 29865 I RadioCue: cue_played label=done event_ns=471513112300233 first_frame_written_ns=471513154329035 event_to_first_frame_ms=42.0 worker_wait_ms=3.9 focus_ms=3.5 track_build_ms=17.1 play_ms=17.4 write_ms=0.1 frames=30286 clip_ms=630 focus=true
+12-13 08:06:55.790 29802 29865 I RadioCue: cue_presented label=done presented_ns=471513177088045 event_to_presented_ms=64.8
+12-13 08:06:58.466 29802 29865 I RadioCall: debug_cue event=switching received_ns=471515858604398 cues=[Switching]
+12-13 08:06:58.467 29802 29865 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:07:01.234 29802 29870 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471518627092678 cues=[NeedsYesOrNo]
+12-13 08:07:01.282 29802 29865 I RadioCue: cue_played label=needs-yes-or-no event_ns=471518627092678 first_frame_written_ns=471518675961741 event_to_first_frame_ms=48.9 worker_wait_ms=5.6 focus_ms=3.4 track_build_ms=16.5 play_ms=22.8 write_ms=0.6 frames=88078 clip_ms=1834 focus=true
+12-13 08:07:01.408 29802 29865 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471518792738980 event_to_presented_ms=165.6
+12-13 08:07:03.935 29802 29860 I RadioCall: debug_cue event=switched_to_direct received_ns=471521327137105 cues=[SwitchedToDirect]
+12-13 08:07:03.975 29802 29860 I RadioCue: cue_played label=switched-to-direct event_ns=471521327137105 first_frame_written_ns=471521368220646 event_to_first_frame_ms=41.1 worker_wait_ms=3.6 focus_ms=3.8 track_build_ms=16.5 play_ms=16.9 write_ms=0.3 frames=86578 clip_ms=1803 focus=true
+12-13 08:07:04.006 29802 29865 I RadioCue: cue_presented label=switched-to-direct presented_ns=471521392609240 event_to_presented_ms=65.5
+12-13 08:07:06.654 29802 29865 I RadioCall: debug_cue event=no_signal received_ns=471524048103718 cues=[NoSignal]
+12-13 08:07:06.693 29802 29865 I RadioCue: cue_played label=no-signal event_ns=471524048103718 first_frame_written_ns=471524087406010 event_to_first_frame_ms=39.3 worker_wait_ms=1.6 focus_ms=3.1 track_build_ms=13.1 play_ms=21.2 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:07:06.724 29802 29865 I RadioCue: cue_presented label=no-signal presented_ns=471524112569499 event_to_presented_ms=64.5
+12-13 08:07:09.352 29802 29865 I RadioCall: debug_cue event=heard_you received_ns=471526744630905 cues=[HeardYou]
+12-13 08:07:09.393 29802 29860 I RadioCue: cue_played label=heard-you event_ns=471526744630905 first_frame_written_ns=471526786917207 event_to_first_frame_ms=42.3 worker_wait_ms=2.7 focus_ms=2.9 track_build_ms=15.2 play_ms=21.2 write_ms=0.3 frames=39768 clip_ms=828 focus=true
+12-13 08:07:09.430 29802 29870 I RadioCue: cue_presented label=heard-you presented_ns=471526816696686 event_to_presented_ms=72.1
+12-13 08:07:12.090 29802 29860 I RadioCall: debug_cue event=working received_ns=471529481666945 cues=[Working]
+12-13 08:07:12.134 29802 29870 I RadioCue: cue_played label=working event_ns=471529481666945 first_frame_written_ns=471529528891424 event_to_first_frame_ms=47.2 worker_wait_ms=3.8 focus_ms=2.9 track_build_ms=15.8 play_ms=24.7 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:07:12.164 29802 29865 I RadioCue: cue_presented label=working presented_ns=471529552592570 event_to_presented_ms=70.9
+12-13 08:07:14.857 29802 29870 I RadioCall: debug_cue event=done received_ns=471532249269027 cues=[Done]
+12-13 08:07:14.890 29802 29865 I RadioCue: cue_played label=done event_ns=471532249269027 first_frame_written_ns=471532284396527 event_to_first_frame_ms=35.1 worker_wait_ms=3.3 focus_ms=2.6 track_build_ms=13.4 play_ms=15.7 write_ms=0.2 frames=30286 clip_ms=630 focus=true
+12-13 08:07:14.922 29802 29860 I RadioCue: cue_presented label=done presented_ns=471532308557986 event_to_presented_ms=59.3
+12-13 08:07:17.551 29802 29865 I RadioCall: debug_cue event=switching received_ns=471534942117151 cues=[Switching]
+12-13 08:07:17.552 29802 29865 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:07:20.284 29802 29865 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471537675922932 cues=[NeedsYesOrNo]
+12-13 08:07:20.324 29802 29865 I RadioCue: cue_played label=needs-yes-or-no event_ns=471537675922932 first_frame_written_ns=471537718596213 event_to_first_frame_ms=42.7 worker_wait_ms=3.0 focus_ms=3.9 track_build_ms=12.7 play_ms=22.9 write_ms=0.2 frames=88078 clip_ms=1834 focus=true
+12-13 08:07:20.453 29802 29860 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471537841802723 event_to_presented_ms=165.9
+12-13 08:07:23.036 29802 29870 I RadioCall: debug_cue event=switched_to_direct received_ns=471540428996056 cues=[SwitchedToDirect]
+12-13 08:07:23.072 29802 29860 I RadioCue: cue_played label=switched-to-direct event_ns=471540428996056 first_frame_written_ns=471540466133868 event_to_first_frame_ms=37.1 worker_wait_ms=2.1 focus_ms=3.4 track_build_ms=15.2 play_ms=16.0 write_ms=0.5 frames=86578 clip_ms=1803 focus=true
+12-13 08:07:23.103 29802 29870 I RadioCue: cue_presented label=switched-to-direct presented_ns=471540493385639 event_to_presented_ms=64.4
+12-13 08:07:25.817 29802 29860 I RadioCall: debug_cue event=no_signal received_ns=471543210804440 cues=[NoSignal]
+12-13 08:07:25.857 29802 29870 I RadioCue: cue_played label=no-signal event_ns=471543210804440 first_frame_written_ns=471543250539804 event_to_first_frame_ms=39.7 worker_wait_ms=2.9 focus_ms=3.0 track_build_ms=14.2 play_ms=19.5 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:07:25.887 29802 29868 I RadioCue: cue_presented label=no-signal presented_ns=471543273617929 event_to_presented_ms=62.8
+12-13 08:07:28.553 29802 29870 I RadioCall: debug_cue event=heard_you received_ns=471545946187616 cues=[HeardYou]
+12-13 08:07:28.600 29802 29868 I RadioCue: cue_played label=heard-you event_ns=471545946187616 first_frame_written_ns=471545994661887 event_to_first_frame_ms=48.5 worker_wait_ms=5.0 focus_ms=3.5 track_build_ms=20.2 play_ms=19.6 write_ms=0.1 frames=39768 clip_ms=828 focus=true
+12-13 08:07:28.629 29802 29860 I RadioCue: cue_presented label=heard-you presented_ns=471546017438553 event_to_presented_ms=71.3
+12-13 08:07:31.272 29802 29860 I RadioCall: debug_cue event=working received_ns=471548665852823 cues=[Working]
+12-13 08:07:31.311 29802 29860 I RadioCue: cue_played label=working event_ns=471548665852823 first_frame_written_ns=471548705386000 event_to_first_frame_ms=39.5 worker_wait_ms=1.8 focus_ms=2.0 track_build_ms=15.2 play_ms=20.4 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:07:31.343 29802 29860 I RadioCue: cue_presented label=working presented_ns=471548733412875 event_to_presented_ms=67.6
+12-13 08:07:33.998 29802 29870 I RadioCall: debug_cue event=done received_ns=471551389125270 cues=[Done]
+12-13 08:07:34.034 29802 29870 I RadioCue: cue_played label=done event_ns=471551389125270 first_frame_written_ns=471551427453603 event_to_first_frame_ms=38.3 worker_wait_ms=4.5 focus_ms=2.6 track_build_ms=14.7 play_ms=16.4 write_ms=0.2 frames=30286 clip_ms=630 focus=true
+12-13 08:07:34.068 29802 29870 I RadioCue: cue_presented label=done presented_ns=471551453632978 event_to_presented_ms=64.5
+12-13 08:07:36.763 29802 29870 I RadioCall: debug_cue event=switching received_ns=471554154011884 cues=[Switching]
+12-13 08:07:36.764 29802 29870 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:07:39.531 29802 29870 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471556924090893 cues=[NeedsYesOrNo]
+12-13 08:07:39.572 29802 29870 I RadioCue: cue_played label=needs-yes-or-no event_ns=471556924090893 first_frame_written_ns=471556966196258 event_to_first_frame_ms=42.1 worker_wait_ms=2.8 focus_ms=3.5 track_build_ms=19.1 play_ms=16.2 write_ms=0.5 frames=88078 clip_ms=1834 focus=true
+12-13 08:07:39.696 29802 29870 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471557083061883 event_to_presented_ms=159.0
+12-13 08:07:42.260 29802 29870 I RadioCall: debug_cue event=switched_to_direct received_ns=471559653183027 cues=[SwitchedToDirect]
+12-13 08:07:42.289 29802 29870 I RadioCue: cue_played label=switched-to-direct event_ns=471559653183027 first_frame_written_ns=471559683339538 event_to_first_frame_ms=30.2 worker_wait_ms=2.2 focus_ms=2.6 track_build_ms=10.2 play_ms=14.9 write_ms=0.1 frames=86578 clip_ms=1803 focus=true
+12-13 08:07:42.324 29802 29860 I RadioCue: cue_presented label=switched-to-direct presented_ns=471559711005892 event_to_presented_ms=57.8
+12-13 08:07:44.970 29802 29870 I RadioCall: debug_cue event=no_signal received_ns=471562362783651 cues=[NoSignal]
+12-13 08:07:45.001 29802 29860 I RadioCue: cue_played label=no-signal event_ns=471562362783651 first_frame_written_ns=471562395062141 event_to_first_frame_ms=32.3 worker_wait_ms=2.5 focus_ms=2.6 track_build_ms=10.6 play_ms=16.5 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:07:45.034 29802 29860 I RadioCue: cue_presented label=no-signal presented_ns=471562423058964 event_to_presented_ms=60.3
+12-13 08:07:47.827 29802 29860 I RadioCall: debug_cue event=heard_you received_ns=471565218601567 cues=[HeardYou]
+12-13 08:07:47.865 29802 29868 I RadioCue: cue_played label=heard-you event_ns=471565218601567 first_frame_written_ns=471565258301307 event_to_first_frame_ms=39.7 worker_wait_ms=4.2 focus_ms=3.0 track_build_ms=13.9 play_ms=18.5 write_ms=0.2 frames=39768 clip_ms=828 focus=true
+12-13 08:07:47.898 29802 29868 I RadioCue: cue_presented label=heard-you presented_ns=471565287076723 event_to_presented_ms=68.5
+12-13 08:07:50.580 29802 29860 I RadioCall: debug_cue event=working received_ns=471567967941201 cues=[Working]
+12-13 08:07:50.608 29802 29868 I RadioCue: cue_played label=working event_ns=471567967941201 first_frame_written_ns=471568002171566 event_to_first_frame_ms=34.2 worker_wait_ms=7.8 focus_ms=1.7 track_build_ms=9.5 play_ms=15.1 write_ms=0.2 frames=51664 clip_ms=1076 focus=true
+12-13 08:07:50.645 29802 29868 I RadioCue: cue_presented label=working presented_ns=471568031228285 event_to_presented_ms=63.3
+12-13 08:07:53.272 29802 29868 I RadioCall: debug_cue event=done received_ns=471570665453857 cues=[Done]
+12-13 08:07:53.309 29802 29868 I RadioCue: cue_played label=done event_ns=471570665453857 first_frame_written_ns=471570703591721 event_to_first_frame_ms=38.1 worker_wait_ms=6.6 focus_ms=2.3 track_build_ms=13.4 play_ms=15.7 write_ms=0.1 frames=30286 clip_ms=630 focus=true
+12-13 08:07:53.345 29802 29870 I RadioCue: cue_presented label=done presented_ns=471570731245263 event_to_presented_ms=65.8
+12-13 08:07:56.012 29802 29870 I RadioCall: debug_cue event=switching received_ns=471573404893647 cues=[Switching]
+12-13 08:07:56.013 29802 29870 I RadioCue: cue_skipped label=switching-rose reason=not_rendered
+12-13 08:07:58.776 29802 29868 I RadioCall: debug_cue event=needs_yes_or_no received_ns=471576168674688 cues=[NeedsYesOrNo]
+12-13 08:07:58.810 29802 29868 I RadioCue: cue_played label=needs-yes-or-no event_ns=471576168674688 first_frame_written_ns=471576204742136 event_to_first_frame_ms=36.1 worker_wait_ms=2.7 focus_ms=2.1 track_build_ms=13.6 play_ms=17.5 write_ms=0.2 frames=88078 clip_ms=1834 focus=true
+12-13 08:07:58.941 29802 29868 I RadioCue: cue_presented label=needs-yes-or-no presented_ns=471576325201302 event_to_presented_ms=156.5
+12-13 08:08:01.536 29802 29860 I RadioCall: debug_cue event=switched_to_direct received_ns=471578929503697 cues=[SwitchedToDirect]
+12-13 08:08:01.581 29802 29868 I RadioCue: cue_played label=switched-to-direct event_ns=471578929503697 first_frame_written_ns=471578974812187 event_to_first_frame_ms=45.3 worker_wait_ms=1.9 focus_ms=2.5 track_build_ms=12.1 play_ms=28.5 write_ms=0.2 frames=86578 clip_ms=1803 focus=true
+12-13 08:08:01.607 29802 29870 I RadioCue: cue_presented label=switched-to-direct presented_ns=471578997227864 event_to_presented_ms=67.7
+12-13 08:08:04.428 29802 29870 I RadioCall: debug_cue event=no_signal received_ns=471581821773592 cues=[NoSignal]
+12-13 08:08:04.459 29802 29870 I RadioCue: cue_played label=no-signal event_ns=471581821773592 first_frame_written_ns=471581853109217 event_to_first_frame_ms=31.3 worker_wait_ms=1.9 focus_ms=3.4 track_build_ms=11.2 play_ms=14.6 write_ms=0.2 frames=50540 clip_ms=1052 focus=true
+12-13 08:08:04.487 29802 29870 I RadioCue: cue_presented label=no-signal presented_ns=471581877166977 event_to_presented_ms=55.4

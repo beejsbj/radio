@@ -53,11 +53,14 @@ import dev.burooj.cockpitradio.calling.EndedCall
 import dev.burooj.cockpitradio.calling.FeedbackSender
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
+import dev.burooj.cockpitradio.ui.CuesSwitch
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.ui.OwnVoiceSection
 import dev.burooj.cockpitradio.ui.face.prewarmFaces
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
+import dev.burooj.cockpitradio.cues.CueCatalog
+import dev.burooj.cockpitradio.cues.CueLibrary
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.push.PushFollowUpWork
 import dev.burooj.cockpitradio.push.PushSettings
@@ -70,6 +73,7 @@ import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.ui.FaceChoices
 import dev.burooj.cockpitradio.ui.LocalFaceChoices
 import dev.burooj.cockpitradio.ui.RadioTheme
@@ -193,6 +197,14 @@ private fun Radio(
         }
         connectivity.registerDefaultNetworkCallback(callback)
         onDispose { connectivity.unregisterNetworkCallback(callback) }
+    }
+    // Have Hermes's cues rendered ahead of any call, for the bots on the list and the current voice.
+    val radio = remember { RadioSettings.of(context) }
+    val listed by model.bots.collectAsStateWithLifecycle()
+    val cueVoice by radio.cueVoice.collectAsStateWithLifecycle()
+    LaunchedEffect(listed, cueVoice) {
+        (listed as? BotsState.Loaded)?.let { loaded -> radio.rememberBots(loaded.bots.map { CueCatalog.Named(it.id, it.name) }) }
+        CueLibrary.ensureRendered(context, cueVoice, radio.knownBots())
     }
     // The updater (T-235): asks the backend for a newer build when Radio opens, and from the menu.
     val activity = androidx.compose.ui.platform.LocalContext.current
@@ -327,7 +339,7 @@ private fun Radio(
         )
     } else if (shown == "feel") {
         BackHandler { showFeel = false }
-        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false }, voice = { OwnVoiceSection() })
+        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false }, voice = { OwnVoiceSection() }, cues = { CuesSwitch(radio) })
     } else if (shown == "setup") {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()

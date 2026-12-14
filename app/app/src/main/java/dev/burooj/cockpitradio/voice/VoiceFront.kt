@@ -18,6 +18,7 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechConfig
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.OwnVoice
@@ -65,6 +66,8 @@ import kotlin.concurrent.write
  *   ([OwnVoiceCheck]), and reports the answer with the segment. The check runs on the turn model's
  *   thread, before the turn model, so segments still arrive in order. If the voice model won't
  *   load, every stretch is reported unjudged, which the gate treats as someone else's: it fails closed.
+ * - Hermes's cues play through [cues], on the same audio path, ahead of anything the speech engine
+ *   could say: they start from memory, need no models, and a reply waits for the one playing.
  * - Audio lives only in memory on its way through. Nothing is written anywhere.
  *
  * Threading: the public methods are called from the call runtime's one serial queue. The native
@@ -131,6 +134,9 @@ class VoiceFront(
 
         /** Hands-free: a command phrase was heard. */
         fun onKeyword(at: Long, keyword: Keyword) = Unit
+
+        /** A cue (T-219) started to sound or stopped. The microphone may hear it, so the engine is told. */
+        fun onCueSounding(sounding: Boolean, label: String) = Unit
     }
 
     // The native pipeline and the lock that guards its lifetime (see the class comment).
@@ -180,6 +186,9 @@ class VoiceFront(
     private val modeLock = Any()
     private var modeListening = false // guarded by modeLock
 
+    /** Hermes's cues (T-219). A cue asks for audio focus itself only while no reply holds it. */
+    val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null }).also { it.onSounding = { on, label -> listener.onCueSounding(on, label) } }
+
     // The reply's primer (T-231), held here rather than in speakJob so that stopping the reply or
     // ending the call stops it at once, not when native synthesis gets round to returning.
     private val primerLock = Any()
@@ -193,11 +202,18 @@ class VoiceFront(
     /** Each reply's timing, once it has played or stopped. */
     val spoken: SharedFlow<SpokenTiming> = _spoken.asSharedFlow()
 
+    @Volatile private var phoneCall = false
+
     private val modeListener = AudioManager.OnModeChangedListener { mode ->
         // A phone call ringing or answered. Not MODE_IN_COMMUNICATION: that can follow Radio's own
         // voice-communication capture, and other apps' calls take audio focus anyway.
         if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
+            phoneCall = true
             interrupt("Paused for a phone call")
+        } else if (phoneCall && mode == AudioManager.MODE_NORMAL) {
+            // The call is over: the audio is the call's again, so cues may sound (the gate stays shut until Burooj taps).
+            phoneCall = false
+            cues.release()
         }
     }
 
@@ -527,6 +543,10 @@ class VoiceFront(
     fun openGate(): Boolean {
         if (closing) return false
         if (gateOpen && isListening) return true
+        // A cue still playing would be heard by the microphone. Opening the gate also ends an
+        // interruption: the call has the audio again.
+        cues.release()
+        cues.stop()
         // Hands-free, the microphone can stop under an open gate (a call took it): start afresh.
         if (gateOpen) releaseMic()
         if (closeJob?.isActive == true) return false.also { listener.onProblem("Still hearing your last turn") }
@@ -772,6 +792,11 @@ class VoiceFront(
                                 boost.chunk()
                                 val arrivedAt = clock()
                                 chunks++
+                                // A cue that is playing ("done") ends first; synthesis ran meanwhile.
+                                if (t == null) {
+                                    cues.awaitIdle(CUE_WAIT_MS)
+                                    if (playingId.get() != utteranceId) return@synthesizeStreaming
+                                }
                                 if (firstAudioAt == null) stopPrimer(utteranceId)
                                 val tr = t ?: (trackFactory ?: ::newTrack)(chunk.sampleRate).let { made ->
                                     // Starting and stopping are reported one after the other, and the front's
@@ -883,6 +908,8 @@ class VoiceFront(
     private fun interrupt(reason: String) {
         if (closing) return
         stopPlayback()
+        // Not over a phone call or another app's audio: no cues until Burooj opens the gate again.
+        cues.hold()
         if (gateOpen) listener.onInterrupted(reason)
     }
 
@@ -898,6 +925,7 @@ class VoiceFront(
             modeListening = false
         }
         gateOpen = false
+        cues.close()
         playingId.set(null)
         stretch.clear()
         stopPrimer()
@@ -1040,6 +1068,7 @@ class VoiceFront(
         const val MIC_STOP_TIMEOUT_MS = 1_000L
         const val DRAIN_MARGIN_MS = 2_000L
         const val CLOSE_TIMEOUT_MS = 5_000L
+        const val CUE_WAIT_MS = 1_500L
 
         /** Where audio is freed after a call ends; it outlives the call's own scope. */
         val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)

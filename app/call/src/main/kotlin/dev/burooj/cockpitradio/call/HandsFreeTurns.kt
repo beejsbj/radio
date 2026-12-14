@@ -43,8 +43,9 @@ package dev.burooj.cockpitradio.call
  */
 internal class HandsFreeTurns(var settings: CallSettings) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
-     *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214). */
-    data class Step(val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null)
+     *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214).
+     *  [quiet]: the turn was made only of what a cue's echo can be, so it is sent without cues (T-219). */
+    data class Step(val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null, val quiet: Boolean = false)
 
     private val heard = mutableListOf<String>()
 
@@ -54,7 +55,8 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var stretchStartedAt = 0L
     private var ignoringStretch = false
     private var pausedAt: Long? = null
-    private var completeAt: Long? = null
+    /** Pauses the turn model called complete. A set, so a verdict on a cue's echo can't overwrite his. */
+    private val completePauses = mutableSetOf<Long>()
     private var sendNow = false
     private var holding = false
 
@@ -70,6 +72,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var unconfirmed: Keyword? = null
     private var unconfirmedIndex = -1
     private var unconfirmedSince = 0L
+    private var unconfirmedStretchStartedAt = 0L
 
     /** A trailing phrase whose wait ran out unconfirmed, and where it is in [heard]: a hit that comes
      *  late, while the turn is still open and no later stretch has had speech, is still its hit. */
@@ -78,6 +81,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var lapsedSince = 0L
 
     private var tickAskedFor: Long? = null
+
+    /** Whether any stretch of this turn was Burooj's own, not made only while a cue sounded (see [segment]). */
+    private var ownSpeech = false
 
     fun speechStarted(at: Long, replyPlaying: Boolean): Step {
         if (replyPlaying) {
@@ -89,16 +95,31 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         if (!speaking) holdingBefore = holding
         speaking = true
         stretchStartedAt = at
-        holding = false
+        // Nothing else changes until the transcript is in and known to be his (see [segment]): the
+        // stretch may be a cue's echo, which changes no state at all.
         return Step()
     }
 
-    fun segment(event: CallEvent.SpeechSegment): Step {
+    /**
+     * A stretch's transcript is in. [echo]: it was only a cue's own words, taken out by the engine, so
+     * it was not Burooj speaking, and it changes nothing: not the hold, not the pause, not the turn
+     * model's verdicts (a verdict on its pause can't match his). [duringCue]: it began while a cue sounded, so a turn made only of such stretches is
+     * not answered with "heard you" (a leak that came back with every cue would chain them).
+     */
+    fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
         if (ignoringStretch) {
             ignoringStretch = false
             return Step()
         }
+        if (echo) {
+            speaking = false
+            spotted = null
+            return decide(event.at)
+        }
+        if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
+        // Burooj carries on after "hold on": the usual rules apply from the next pause.
+        holding = false
         pausedAt = event.endedAt
         val text = event.transcript.trim()
         val alone = phraseAlone(text)
@@ -128,6 +149,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
                 unconfirmedSince = event.at
+                unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
                 heard += text
@@ -161,13 +183,22 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun verdict(event: CallEvent.TurnModelVerdict): Step {
         if (settings.endOfTurn != EndOfTurnMethod.TurnModel) return Step()
-        if (event.complete) completeAt = event.pausedAt
+        if (event.complete) completePauses += event.pausedAt
         return decide(event.at)
     }
 
-    fun keyword(at: Long, keyword: Keyword, replyPlaying: Boolean): Step {
+    /**
+     * [cueSince]: when the cue sounding (or just over) began, if one is. A command phrase heard then
+     * is the cue's voice coming back unless it was said in speech that began before the cue (the
+     * spotter lags the speech by up to about a second, so such a hit can arrive as a cue starts).
+     */
+    fun keyword(at: Long, keyword: Keyword, replyPlaying: Boolean, cueSince: Long? = null): Step {
         // A command phrase inside a reply that is playing is the bot's voice coming back.
         if (replyPlaying) return Step()
+        if (cueSince != null) {
+            val saidBefore = (speaking && stretchStartedAt < cueSince) || (unconfirmed == keyword && unconfirmedStretchStartedAt < cueSince)
+            if (!saidBefore) return Step()
+        }
         if (keyword != Keyword.SendNow && keyword != Keyword.HoldOn) return Step()
         // A phrase that has waited out its time is expired first, as a tick at this very moment would:
         // the hit and the tick can arrive in either order, and the turn must come out the same.
@@ -252,7 +283,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         stretchStartedAt = 0L
         ignoringStretch = false
         pausedAt = null
-        completeAt = null
+        completePauses.clear()
         sendNow = false
         holding = false
         holdingBefore = false
@@ -262,6 +293,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         lapsed = null
         lapsedIndex = -1
         tickAskedFor = null
+        ownSpeech = false
     }
 
     private fun act(keyword: Keyword) {
@@ -296,7 +328,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         val limit = when {
             holding -> settings.holdOnMaxMs
             settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
-            completeAt == pause -> 0L
+            pause in completePauses -> 0L
             else -> settings.turnModelMaxPauseMs
         }
         if (now - pause >= limit) return finish()
@@ -311,9 +343,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     private fun finish(): Step {
         val text = heard.joinToString(" ")
+        val quiet = !ownSpeech
         val endedAt = heardEndedAt
         reset()
-        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt)
+        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
     }
 
     companion object {
