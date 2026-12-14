@@ -47,10 +47,12 @@ class ChatLookReviewTest {
 
     @Test fun `the copy button takes a tap anywhere in its 48 by 48 dp target, below the 32 dp header too`() {
         showCode()
-        // The header is 32 dp tall and the label is centred in it; the button sits right of the label.
+        // The header is 32 dp tall and the label is centred in it; the button sits right of the label. Compose
+        // already catches taps up to 8 dp outside a target under 48 dp, so a 48x32 button still answers at 40 dp
+        // below the header's top (measured on b990089); 44 dp is inside a 48 dp square and outside that margin.
         val label = compose.onNodeWithText("kotlin").getBoundsInRoot()
         val x = label.right + 24.dp
-        val y = (label.top + label.bottom) / 2 + 24.dp // 40 dp below the header's top: inside 48, outside 32
+        val y = (label.top + label.bottom) / 2 + 28.dp
         compose.onRoot().performTouchInput { click(Offset(x.toPx(), y.toPx())) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(code, clipboardText())
