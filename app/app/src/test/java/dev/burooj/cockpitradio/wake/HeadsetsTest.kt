@@ -8,13 +8,25 @@ import org.junit.Test
 /** T-220: what counts as "a headset or the car is connected" for wake listening. */
 class HeadsetsTest {
     @Test
-    fun `wired, USB and Bluetooth headsets and car kits count`() {
+    fun `a wired, USB, Bluetooth hands-free or LE Audio headset counts: each has a microphone`() {
         for (type in listOf(
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
         )) {
             assertTrue("type $type", Headsets.isHeadsetOrCar(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, type), carMode = false))
+        }
+    }
+
+    // PR #37 round 2: a Bluetooth speaker, a watch or earbuds that only play music (A2DP) are not a headset,
+    // and a speaker in the house must not turn the microphone on.
+    @Test
+    fun `a speaker, a watch, or anything that only plays sound does not count`() {
+        for (type in listOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST, AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE,
+        )) {
+            assertFalse("type $type", Headsets.isHeadsetOrCar(listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, type), carMode = false))
         }
     }
 

@@ -133,6 +133,16 @@
             </intent-filter>
         </activity>
 
+        <!-- The tile's own way in (T-220): not exported, so only Radio's tile, through a PendingIntent of its own,
+             can start it. Draws nothing; see TileStartActivity. -->
+        <activity
+            android:name=".calling.TileStartActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.CockpitRadio.Translucent" />
+
         <!-- The quick-settings tile (T-220). -->
         <service
             android:name=".calling.CallTileService"

@@ -441,6 +441,9 @@ object Calls {
      */
     val active: Flow<Boolean> = combine(_current, _starting) { call, starting -> call != null || starting }.distinctUntilChanged()
 
+    /** [active], read now. */
+    val isActive: Boolean get() = _current.value != null || _starting.value
+
     internal fun startAccepted() {
         _starting.value = true
     }

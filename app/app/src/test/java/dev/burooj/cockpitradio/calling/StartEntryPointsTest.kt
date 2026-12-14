@@ -7,10 +7,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import androidx.test.core.app.ApplicationProvider
+import dev.burooj.cockpitradio.MainActivity
 import dev.burooj.cockpitradio.wake.QuickStart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,13 +73,18 @@ class StartEntryPointsTest {
         assertFalse(info.exported)
     }
 
+    private fun holdAssistantRole() = shadowOf(context.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_ASSISTANT)
+
+    private val app get() = shadowOf(context as android.app.Application)
+
     @Test
-    fun `the assist activity starts a call with the default bot, from the assistant`() {
+    fun `the assist activity starts a call with the default bot, from the assistant, when Radio holds the role`() {
+        holdAssistantRole()
         val assist = Intent(Intent.ACTION_ASSIST).setClassName(context, StartCallActivity::class.java.name)
 
         val activity = Robolectric.buildActivity(StartCallActivity::class.java, assist).setup().get()
 
-        val started = shadowOf(context as android.app.Application).nextStartedService
+        val started = app.nextStartedService
         assertNotNull("a call was asked for", started)
         assertEquals(CallService.ACTION_START, started.action)
         assertEquals("otto", started.getStringExtra(CallService.EXTRA_BOT))
@@ -86,14 +93,88 @@ class StartEntryPointsTest {
     }
 
     @Test
-    fun `the tile's press starts the same call, as the tile`() {
-        val tile = Intent(context, StartCallActivity::class.java).setAction(StartCallActivity.ACTION_TILE)
+    fun `a headset's voice button starts the call too, when Radio holds the role`() {
+        holdAssistantRole()
+        val voice = Intent(Intent.ACTION_VOICE_COMMAND).setClassName(context, StartCallActivity::class.java.name)
 
-        Robolectric.buildActivity(StartCallActivity::class.java, tile).setup()
+        Robolectric.buildActivity(StartCallActivity::class.java, voice).setup()
 
-        val started = shadowOf(context as android.app.Application).nextStartedService
+        assertEquals(Source.Assistant.id, app.nextStartedService.getStringExtra(CallService.EXTRA_SOURCE))
+    }
+
+    // PR #37 round 2: the exported entry is for the assistant gestures, and only for Radio as the assistant.
+    @Test
+    fun `an assist action reaching Radio when it is not the assistant starts no call, and shows Radio instead`() {
+        val assist = Intent(Intent.ACTION_ASSIST).setClassName(context, StartCallActivity::class.java.name)
+
+        val activity = Robolectric.buildActivity(StartCallActivity::class.java, assist).setup().get()
+
+        assertNull("no call was asked for", app.nextStartedService)
+        assertEquals(MainActivity::class.java.name, app.nextStartedActivity.component?.className)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun `another app's own action sent to the exported entry starts no call, even when Radio holds the role`() {
+        holdAssistantRole()
+        for (action in listOf(StartCallActivity.ACTION_TILE, Intent.ACTION_VIEW, Intent.ACTION_MAIN, null)) {
+            val other = Intent().setClassName(context, StartCallActivity::class.java.name).apply { if (action != null) setAction(action) }
+
+            Robolectric.buildActivity(StartCallActivity::class.java, other).setup()
+
+            assertNull("action $action", app.nextStartedService)
+        }
+    }
+
+    @Test
+    fun `with a call already open the assistant key brings its screen forward and starts nothing`() {
+        holdAssistantRole()
+        Calls.startAccepted()
+        try {
+            val assist = Intent(Intent.ACTION_ASSIST).setClassName(context, StartCallActivity::class.java.name)
+
+            Robolectric.buildActivity(StartCallActivity::class.java, assist).setup()
+
+            assertNull(app.nextStartedService)
+            assertEquals(MainActivity::class.java.name, app.nextStartedActivity.component?.className)
+        } finally {
+            Calls.startAbandoned()
+        }
+    }
+
+    @Test
+    fun `the tile has an entry of its own that no other app can start`() {
+        val info = packages.getActivityInfo(android.content.ComponentName(context, TileStartActivity::class.java), 0)
+
+        assertFalse("not exported", info.exported)
+        assertTrue(info.flags and android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS != 0)
+        val filters = packages.queryIntentActivities(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName), 0).map { it.activityInfo.name }
+        assertFalse("it is not an assist target", TileStartActivity::class.java.name in filters)
+    }
+
+    @Test
+    fun `the tile's press starts the same call, as the tile, without the assistant role`() {
+        val tile = Intent(context, TileStartActivity::class.java)
+
+        val activity = Robolectric.buildActivity(TileStartActivity::class.java, tile).setup().get()
+
+        val started = app.nextStartedService
         assertEquals(CallService.ACTION_START, started.action)
+        assertEquals("otto", started.getStringExtra(CallService.EXTRA_BOT))
         assertEquals(Source.Tile.id, started.getStringExtra(CallService.EXTRA_SOURCE))
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun `the tile's entry with a start still looking up its voice starts nothing more`() {
+        Calls.startAccepted()
+        try {
+            Robolectric.buildActivity(TileStartActivity::class.java, Intent(context, TileStartActivity::class.java)).setup()
+
+            assertNull(app.nextStartedService)
+        } finally {
+            Calls.startAbandoned()
+        }
     }
 
     @Test
@@ -108,6 +189,15 @@ class StartEntryPointsTest {
         assertEquals("otto", sent.getStringExtra(CallService.EXTRA_BOT))
         assertEquals(Source.Notification.id, sent.getStringExtra(CallService.EXTRA_SOURCE))
         assertTrue("it starts a service, which Android allows from a notification", shadowOf(action.actionIntent).isForegroundService)
+    }
+
+    // PR #37 round 2: a stranger who picks up a locked phone must not be able to open the microphone by
+    // pressing a button on the lock screen. Android's own default is "the OS decides", which is no promise.
+    @Test
+    fun `the lock-screen button needs the phone unlocked`() {
+        val action = QuickStart.notification(context, "Ready").actions.single()
+
+        assertTrue("the action asks Android to require authentication", action.isAuthenticationRequired)
     }
 
     @Test

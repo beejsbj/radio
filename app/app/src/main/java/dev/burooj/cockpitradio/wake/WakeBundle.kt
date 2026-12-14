@@ -45,11 +45,11 @@ object WakeBundle {
  *
  * Feed it 16 kHz audio as it arrives; it answers with the bots whose wake phrases it heard.
  */
-class WakeSpotter private constructor(private val spotter: KeywordSpotter, private val table: List<WakePhrase>) : AutoCloseable {
-    fun push(samples: FloatArray, count: Int = samples.size): List<WakeTarget> =
+internal class WakeSpotter private constructor(private val spotter: KeywordSpotter, private val table: List<WakePhrase>) : AutoCloseable, MicCapture.Spotting {
+    override fun push(samples: FloatArray, count: Int): List<WakeTarget> =
         spotter.pushAudio(samples, count).mapNotNull { WakeRouting.target(it.phrase, table) }
 
-    fun reset() = spotter.reset()
+    override fun reset() = spotter.reset()
 
     override fun close() = spotter.close()
 

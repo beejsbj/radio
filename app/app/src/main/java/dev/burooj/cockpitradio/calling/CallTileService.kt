@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.onEach
 
 /**
  * The quick-settings tile (T-220; spec user story 6): tap it to start a call with the default bot; while a
- * call is open it is lit, and tapping it ends the call. Starting goes through [StartCallActivity], because
+ * call is open it is lit, and tapping it ends the call. Starting goes through [TileStartActivity], because
  * a microphone service may only start while Radio is in front, and a tile press is not that by itself.
  */
 class CallTileService : TileService() {
@@ -38,8 +38,7 @@ class CallTileService : TileService() {
             CallService.end(this)
             return
         }
-        val intent = Intent(this, StartCallActivity::class.java).setAction(StartCallActivity.ACTION_TILE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(this, TileStartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= 34) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 4, intent, PendingIntent.FLAG_IMMUTABLE))
         } else {

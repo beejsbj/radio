@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -75,5 +76,68 @@ class WakeBundleTest {
     fun `no phrase is listed twice, and each is hey and a name`() {
         assertEquals(table.size, table.map { it.phrase }.toSet().size)
         assertTrue(table.all { it.phrase.startsWith("hey ") })
+    }
+
+    // PR #37 round 2: a bundle that is damaged, half-copied or from another build must not crash Radio at
+    // every start. Wake phrases are off, and everything else carries on.
+    @Test
+    fun `a corrupt keyword bundle loads as no wake phrases instead of throwing`() {
+        val dir = java.nio.file.Files.createTempDirectory("files").toFile()
+        try {
+            val kws = File(dir, dev.burooj.cockpitradio.voice.CommandSpotter.DIR).apply { mkdirs() }
+            File(kws, "keywords.json").writeText("[{\"kind\": \"wake\", \"phrase\"")
+            File(kws, "config.json").writeText("{}")
+
+            assertEquals(null, WakeSpotter.load(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a wake entry missing its bot loads as no wake phrases instead of throwing`() {
+        val dir = java.nio.file.Files.createTempDirectory("files").toFile()
+        try {
+            val kws = File(dir, dev.burooj.cockpitradio.voice.CommandSpotter.DIR).apply { mkdirs() }
+            File(kws, "keywords.json").writeText("""[{"kind": "wake", "phrase": "hey otto", "tokens": [1, 2]}]""")
+            File(kws, "config.json").writeText("{}")
+
+            assertEquals(null, WakeSpotter.load(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a spotter that finishes loading after the service stopped is closed, not kept`() {
+        val slot = SpotterSlot<Closing>()
+        slot.close()
+        val late = Closing()
+
+        val kept = slot.offer(late)
+
+        assertFalse(kept)
+        assertTrue("the late spotter was closed", late.closed)
+        assertEquals(null, slot.current)
+    }
+
+    @Test
+    fun `a spotter that finishes loading while the service runs is kept, and closed with it`() {
+        val slot = SpotterSlot<Closing>()
+        val spotter = Closing()
+
+        assertTrue(slot.offer(spotter))
+        assertEquals(spotter, slot.current)
+        assertFalse(spotter.closed)
+
+        slot.close()
+
+        assertTrue(spotter.closed)
+        assertEquals(null, slot.current)
+    }
+
+    private class Closing : AutoCloseable {
+        var closed = false
+        override fun close() { closed = true }
     }
 }

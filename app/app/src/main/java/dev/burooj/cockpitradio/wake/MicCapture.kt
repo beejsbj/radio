@@ -18,19 +18,35 @@ import dev.burooj.cockpitradio.voice.AudioInput
  * [dev.burooj.cockpitradio.call.WakeListener], which opens it only when
  * [dev.burooj.cockpitradio.call.ListeningPolicy] says so.
  */
-internal class MicCapture private constructor(
-    private val record: AudioRecord,
-    private val spotter: WakeSpotter,
+internal class MicCapture(
+    private val record: Recorder,
+    private val spotter: Spotting,
     private val onHit: (WakeTarget) -> Unit,
 ) : WakeCapture {
+    /** What [MicCapture] needs of an [AudioRecord]; a test gives it a fake one. */
+    interface Recorder {
+        fun start()
+        fun read(frame: FloatArray): Int
+        fun stop()
+        fun release()
+    }
+
+    /** What it needs of [WakeSpotter]. */
+    interface Spotting {
+        fun push(samples: FloatArray, count: Int): List<WakeTarget>
+        fun reset()
+    }
+
     @Volatile private var running = true
     private val thread = Thread(::loop, "radio-wake").apply { isDaemon = true }
 
+    fun begin() = thread.start()
+
     private fun loop() {
         val frame = FloatArray(AudioInput.FRAME)
-        record.startRecording()
+        record.start()
         while (running) {
-            val n = record.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+            val n = record.read(frame)
             if (n <= 0) {
                 if (running) Log.w(TAG, "microphone read returned $n; wake listening stops")
                 break
@@ -87,7 +103,14 @@ internal class MicCapture private constructor(
                 Log.w(TAG, "microphone did not initialise")
                 return null
             }
-            return MicCapture(record, spotter, onHit).also { it.thread.start() }
+            return MicCapture(AudioRecorder(record), spotter, onHit).also { it.begin() }
         }
     }
+}
+
+private class AudioRecorder(private val record: AudioRecord) : MicCapture.Recorder {
+    override fun start() = record.startRecording()
+    override fun read(frame: FloatArray): Int = record.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+    override fun stop() = record.stop()
+    override fun release() = record.release()
 }

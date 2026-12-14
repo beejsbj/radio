@@ -175,6 +175,51 @@ class CallServiceTest {
         }
     }
 
+    // PR #37 round 2: a start counts as "a call" for the updater from the moment it is accepted, so every
+    // way a start can fail has to give that up, or the install is held for good.
+    @Test fun `a start whose voice lookup throws leaves no call active`() {
+        val lookup = CompletableDeferred<String>()
+        CallService.voiceLookup = { _, _, _ -> lookup.await() }
+        try {
+            val service = Robolectric.buildService(
+                CallService::class.java,
+                CallService.startIntent(context, "otto", "Otto", null),
+            ).create().startCommand(0, 1).get()
+            assertTrue("a start waiting for its voice counts as a call", Calls.isActive)
+
+            lookup.completeExceptionally(IllegalStateException("the lookup broke"))
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!shadowOf(service).isStoppedBySelf && System.currentTimeMillis() < deadline) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+
+            assertTrue("the service stopped itself", shadowOf(service).isStoppedBySelf)
+            assertFalse("and nothing is holding the updater", Calls.isActive)
+        } finally {
+            CallService.voiceLookup = ::lookupVoice
+            Calls.startAbandoned()
+        }
+    }
+
+    @Test fun `a start ended before its voice arrives leaves no call active`() {
+        CallService.voiceLookup = { _, _, _ -> CompletableDeferred<String>().await() }
+        try {
+            val controller = Robolectric.buildService(
+                CallService::class.java,
+                CallService.startIntent(context, "otto", "Otto", null),
+            ).create().startCommand(0, 1)
+            assertTrue(Calls.isActive)
+
+            controller.withIntent(Intent().setAction(CallService.ACTION_END)).startCommand(0, 2)
+
+            assertFalse(Calls.isActive)
+        } finally {
+            CallService.voiceLookup = ::lookupVoice
+            Calls.startAbandoned()
+        }
+    }
+
     // PR #32 round 3 (Hydrogen, Haiku): the start job stops the service for an Exception, but an Error
     // (running out of memory, a missing library, a failed assertion) is not its to hide: it goes on to
     // the uncaught-exception handler, as it did before.

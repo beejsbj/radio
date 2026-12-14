@@ -99,6 +99,57 @@ class StartEndCallsTimelineTest {
             ended.at in (replyEnded + tenMinutes)..(replyEnded + tenMinutes + 1_000))
     }
 
+    // PR #37 round 2 (Opus, Hydrogen): a turn that begins just before the ten minutes are up must not be
+    // dropped by the idle end, and the quiet counts again from its reply.
+    @Test
+    fun `a turn begun at 595 seconds reaches the bot, and the call stays open until its reply plus ten minutes`() {
+        val call = call(handsFree = true)
+        call.backend.answers("otto", "Done.")
+        call.burooj.says("add milk to my list", fromMs = 595_000, toMs = 603_000)
+        call.ticks(untilMs = 1_500_000)
+
+        call.run(untilMs = 1_500_000)
+
+        assertEquals("the bot got it", listOf("add milk to my list"), call.backend.received.map { it.text })
+        val replyEnded = call.speaker.spoken.single().let { it.at + it.text.length * 60L }
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("ended at ${ended.at}; the reply was over at $replyEnded",
+            ended.at in (replyEnded + tenMinutes)..(replyEnded + tenMinutes + 1_000))
+    }
+
+    @Test
+    fun `a push-to-talk turn held down across ten minutes is not cut off`() {
+        val call = call(handsFree = false)
+        call.backend.answers("otto", "Done.")
+        call.turn("add milk to my list", from = 595_000, to = 603_000)
+        call.ticks(untilMs = 1_500_000)
+
+        call.run(untilMs = 1_500_000)
+
+        assertEquals(listOf("add milk to my list"), call.backend.received.map { it.text })
+        val replyEnded = call.speaker.spoken.single().let { it.at + it.text.length * 60L }
+        val ended = call.endings().single()
+        assertTrue("ended at ${ended.at}; the reply was over at $replyEnded",
+            ended.at in (replyEnded + tenMinutes)..(replyEnded + tenMinutes + 1_000))
+    }
+
+    @Test
+    fun `a turn whose end is only found by a tick at ten minutes is sent first, not dropped`() {
+        // Push-to-talk, released at 599.9 s: the audio front never says the turn is over, so the tick that
+        // finds it (END_OF_TURN_TIMEOUT_MS after the release) lands after the ten minutes are up.
+        val call = call(handsFree = false)
+        call.backend.answers("otto", "Done.")
+        call.burooj.says("add milk to my list", fromMs = 598_000, toMs = 599_500)
+        call.at(597_900) { CallEvent.TalkPressed(it) }
+        call.at(599_900) { CallEvent.TalkReleased(it) }
+        call.ticks(untilMs = 1_500_000)
+
+        call.run(untilMs = 1_500_000)
+
+        assertEquals(listOf("add milk to my list"), call.backend.received.map { it.text })
+    }
+
     // --- "bye" --------------------------------------------------------------------------------
 
     @Test
