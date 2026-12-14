@@ -176,6 +176,8 @@ class RadioViewModel(
         syncJob?.cancel()
         syncJob = null
         syncBot = null
+        // Bot B mustn't open showing A's "Thinking…" or Offline before its own stream says anything (T-269).
+        sync.forget()
         if (VisibleConversation.botId == botId) VisibleConversation.botId = null
     }
 
