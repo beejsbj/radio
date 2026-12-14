@@ -29,7 +29,7 @@ const val CENTER = RADIUS
 const val VIEW_HALF = RADIUS * 1.1f
 private const val TAU = (PI * 2).toFloat()
 private const val POINTS = 240
-private const val MAX_DETAILS = 8
+private const val MAX_DETAILS = 24
 private const val MAX_SPARKS = 3
 private const val EYE_POINTS = 28
 private const val FOLD_SCALE = 0.17f
@@ -333,7 +333,9 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
     private fun addDetails(list: List<Detail>, alpha: Float, scale: Float, sx: Float, sy: Float, dy: Float) {
         if (alpha < 0.02f) return
         val r = RADIUS * scale
-        for (d in list) {
+        // By index: a for-in over the list would make an iterator on every frame.
+        for (k in 0 until list.size) {
+            val d = list[k]
             if (frame.detailCount == MAX_DETAILS) return
             val o = frame.detailCount * 8
             frame.details[o] = CENTER + d.x0 * r * sx
@@ -390,6 +392,7 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
 
     companion object {
         const val POINT_COUNT = POINTS
+        const val MAX_DETAIL_COUNT = MAX_DETAILS
         const val EYE_POINT_COUNT = EYE_POINTS
     }
 }

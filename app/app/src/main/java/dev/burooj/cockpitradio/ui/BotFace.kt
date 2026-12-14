@@ -28,9 +28,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,9 +43,11 @@ import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.ui.face.CENTER
 import dev.burooj.cockpitradio.ui.face.FaceCharacter
 import dev.burooj.cockpitradio.ui.face.FaceFrame
+import dev.burooj.cockpitradio.ui.face.RADIUS
 import dev.burooj.cockpitradio.ui.face.VIEW_HALF
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * A bot's face (T-269): Threebot's character, a body in the bot's colour with two cut-out eyes, acting out
@@ -102,6 +107,8 @@ fun BotFace(
         label = "face colour",
     )
     val paths = remember { FacePaths() }
+    // A spirit's light is the bot's colour, faint on a dark page; on a light one it needs more to show at all.
+    val glow = if (scheme.surface.luminance() > 0.5f) LIGHT_GLOW else DARK_GLOW
     Canvas(
         modifier
             .size(size.dp)
@@ -117,12 +124,12 @@ fun BotFace(
             ),
     ) {
         @Suppress("UNUSED_EXPRESSION") tick // redraw on every frame of the character
-        drawFace(character.frame, paths, fill)
+        drawFace(character.frame, paths, fill, glow)
     }
 }
 
 /** Draws one frame of a face: its light, its body with the eyes and lines cut out, and its effect. */
-internal fun DrawScope.drawFace(frame: FaceFrame, paths: FacePaths, fill: Color) {
+internal fun DrawScope.drawFace(frame: FaceFrame, paths: FacePaths, fill: Color, glow: Float = DARK_GLOW) {
     paths.update(frame)
     val scale = this.size.minDimension / (VIEW_HALF * 2)
     val origin = CENTER - VIEW_HALF
@@ -130,23 +137,20 @@ internal fun DrawScope.drawFace(frame: FaceFrame, paths: FacePaths, fill: Color)
         scale(scale, scale, pivot = Offset.Zero)
         translate(-origin, -origin)
     }) {
-        // A spirit's light, behind it: a soft glow and a thin ring.
+        // A spirit's light, behind it: a soft glow and a thin ring. The glow's brush is made once per colour, at
+        // the ball's size about the origin, and moved and scaled into place, so a frame makes no new shader.
         val auraCenter = Offset(CENTER, frame.auraY)
         if (frame.glowAlpha > 0.01f) {
-            val glowRadius = frame.auraRadius * 1.1f
-            drawCircle(
-                Brush.radialGradient(
-                    0.45f to fill.copy(alpha = 0.42f * frame.glowAlpha),
-                    1f to fill.copy(alpha = 0f),
-                    center = auraCenter, radius = glowRadius,
-                ),
-                glowRadius, auraCenter,
-            )
+            translate(CENTER, frame.auraY) {
+                scale(frame.auraRadius / RADIUS, pivot = Offset.Zero) {
+                    drawCircle(paths.glow(fill.copy(alpha = fill.alpha * glow)), GLOW_RADIUS, Offset.Zero, alpha = frame.glowAlpha.coerceIn(0f, 1f))
+                }
+            }
         }
         if (frame.haloAlpha > 0.01f) {
             drawCircle(
-                fill.copy(alpha = 0.55f * frame.haloAlpha), frame.auraRadius * 0.95f, auraCenter,
-                style = Stroke(width = frame.auraRadius * 0.055f),
+                fill.copy(alpha = min(1f, (0.55f + glow - DARK_GLOW) * frame.haloAlpha)), frame.auraRadius * 0.95f, auraCenter,
+                style = paths.halo(frame.auraRadius * 0.055f),
             )
         }
         rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
@@ -164,7 +168,7 @@ internal fun DrawScope.drawFace(frame: FaceFrame, paths: FacePaths, fill: Color)
                     paths.detail.rewind()
                     paths.detail.moveTo(d[o], d[o + 1])
                     paths.detail.quadraticTo(d[o + 2], d[o + 3], d[o + 4], d[o + 5])
-                    drawPath(paths.detail, ink, style = Stroke(width = d[o + 6], cap = StrokeCap.Round), blendMode = BlendMode.DstOut)
+                    drawPath(paths.detail, ink, style = paths.line(i, d[o + 6]), blendMode = BlendMode.DstOut)
                 }
             }
         }
@@ -193,6 +197,28 @@ internal class FacePaths {
     val eyes = Path()
     val detail = Path()
 
+    // The strokes and the glow's brush, kept while their inputs hold: a line's width changes only while the
+    // face folds, and the glow's colour only while it fades to offline.
+    private val lines = arrayOfNulls<Stroke>(FaceCharacter.MAX_DETAIL_COUNT)
+    private var ring: Stroke? = null
+    private var glowBrush: Brush? = null
+    private var glowColor = Color.Unspecified
+
+    /** The stroke for detail line [index], [width] across. */
+    fun line(index: Int, width: Float): Stroke =
+        lines[index]?.takeIf { it.width == width } ?: Stroke(width = width, cap = StrokeCap.Round).also { lines[index] = it }
+
+    /** The stroke for a spirit's ring, [width] across. */
+    fun halo(width: Float): Stroke = ring?.takeIf { it.width == width } ?: Stroke(width = width).also { ring = it }
+
+    /** A spirit's glow in [color], about the origin at the ball's size ([GLOW_RADIUS]). */
+    fun glow(color: Color): Brush {
+        glowBrush?.let { if (color == glowColor) return it }
+        glowColor = color
+        return Brush.radialGradient(0.45f to color, 1f to color.copy(alpha = 0f), center = Offset.Zero, radius = GLOW_RADIUS)
+            .also { glowBrush = it }
+    }
+
     fun update(frame: FaceFrame) {
         body.rewind()
         val p = frame.body
@@ -219,6 +245,13 @@ internal class FacePaths {
         path.close()
     }
 }
+
+/** How strong a spirit's glow is at its heart, on a dark page and on a light one. */
+internal const val DARK_GLOW = 0.42f
+private const val LIGHT_GLOW = 0.8f
+
+/** A spirit's glow reaches a little past its body. */
+private const val GLOW_RADIUS = RADIUS * 1.1f
 
 /** How long a calm face rests between frames. */
 private const val CALM_FRAME_MS = 24L
