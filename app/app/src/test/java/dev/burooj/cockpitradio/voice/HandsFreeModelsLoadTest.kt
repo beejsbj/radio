@@ -13,9 +13,9 @@ import org.junit.Test
  * loaded before it.
  */
 class HandsFreeModelsLoadTest {
-    private class Model : AutoCloseable {
+    private class Model(private val closeFails: Exception? = null) : AutoCloseable {
         var closes = 0
-        override fun close() { closes++ }
+        override fun close() { closes++; closeFails?.let { throw it } }
     }
 
     @Test fun `both load`() {
@@ -62,5 +62,20 @@ class HandsFreeModelsLoadTest {
         val (m, s) = loadHandsFreeModels<Model, Model>({ model }, { null }, { fail("turn model") }, { fail("spotter") })
         assertSame(model, m)
         assertNull(s)
+    }
+
+    // T-259 (Opus, PR #30): if freeing the turn model throws while the Error is on its way out, the
+    // Error is what the caller must see, with the failure to close attached to it.
+    @Test fun `an Error from the spotter is not hidden by a turn model that fails to close`() {
+        val model = Model(closeFails = IllegalStateException("close broke"))
+        val error = UnsatisfiedLinkError("no libsherpa")
+
+        val thrown = try {
+            loadHandsFreeModels<Model, Model>({ model }, { throw error }, { fail("turn model") }, { fail("exception path") })
+            null
+        } catch (e: Throwable) { e }
+
+        assertSame("the Error, not the close failure", error, thrown)
+        assertEquals(listOf("close broke"), error.suppressed.map { it.message })
     }
 }

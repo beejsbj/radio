@@ -217,6 +217,18 @@ def test_a_voice_turn_cannot_carry_attachments(tmp_path):
     assert status == 400 and body["error"]["code"] == "bad_request" and bridge.sent == []
 
 
+def test_a_voice_message_cannot_carry_attachments_and_a_recording_is_refused_whatever_the_kind(tmp_path):
+    """T-224: a voice message is its transcript and nothing else, and no audio type is accepted at all,
+    so a recording can never be stored by this route."""
+    status, body, bridge, _s, _h = _upload(tmp_path, lambda: form("hi", [("a.png", PNG, "image/png")], kind="voice_message"))
+    assert status == 400 and body["error"]["code"] == "bad_request" and bridge.sent == []
+    memo = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 40
+    for kind in (None, "voice_message", "voice_turn"):
+        status, body, bridge, _s, _h = _upload(tmp_path, lambda: form("hi", [("memo.m4a", memo, "audio/mp4")], kind=kind))
+        assert status in (400, 415) and bridge.sent == [], kind
+    assert _stored_files(tmp_path) == []
+
+
 def test_an_unknown_bot_keeps_nothing(tmp_path):
     status, body, bridge, _s, _h = _upload(tmp_path, lambda: form("x", [("a.png", PNG, "image/png")]), bot="nobody")
     assert status == 404 and body["error"]["code"] == "unknown_bot"

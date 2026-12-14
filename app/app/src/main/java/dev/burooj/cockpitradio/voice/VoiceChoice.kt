@@ -20,3 +20,9 @@ class VoiceChoice(private val available: Set<String>, private val warn: (String)
         return ""
     }
 }
+
+/**
+ * The voice id to synthesise [voice] with, before and after the engine's voices are known
+ * ([this] is null until the models are loaded): never one the engine might not have.
+ */
+internal fun VoiceChoice?.speakIn(voice: String): String = this?.resolve(voice) ?: ""

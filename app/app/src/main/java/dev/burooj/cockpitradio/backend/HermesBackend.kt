@@ -5,6 +5,8 @@ import dev.burooj.cockpitradio.update.UpdateSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -47,8 +49,30 @@ class HermesBackend(
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    // A read that can be given up on (the call's voice lookup does, after 3 s): the network call is
+    // cancelled with the coroutine, so the caller isn't held until the request's own timeout. All of it,
+    // reading the device key (SharedPreferences, the keystore) and closing the call included, is on IO:
+    // the caller may be the main thread.
     override suspend fun listBots(): List<Bot> = withContext(Dispatchers.IO) {
-        exchange(request("bots").get().build(), botId = null) { ContractCodec.decodeBots(it) }
+        val call = http.newCall(request("bots").get().build())
+        coroutineScope {
+            val read = async {
+                try {
+                    exchange(call, botId = null) { ContractCodec.decodeBots(it) }
+                } catch (e: BackendException) {
+                    // A call closed on purpose fails as "unreachable"; that is the caller's cancellation, not news.
+                    if (call.isCanceled()) throw CancellationException("bot list given up on").apply { initCause(e) }
+                    throw e
+                }
+            }
+            try {
+                read.await()
+            } catch (e: CancellationException) {
+                // The blocking read can't see the cancellation; closing its call is what ends it.
+                call.cancel()
+                throw e
+            }
+        }
     }
 
     override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt =
@@ -93,6 +117,9 @@ class HermesBackend(
 
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
+
+    override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_MESSAGE)
 
     private suspend fun sendMessage(botId: String, text: String, clientMessageId: String, kind: String): SendReceipt =
         withContext(Dispatchers.IO) {

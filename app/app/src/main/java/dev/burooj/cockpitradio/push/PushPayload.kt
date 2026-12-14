@@ -16,6 +16,8 @@ data class PushPayload(
     val at: String?,
     /** The reply was too long for a push: [text] is its start, and the rest is fetched from the backend's history. */
     val truncated: Boolean = false,
+    /** The reply answers a voice message (T-224): it is meant to be heard, not only read. */
+    val voice: Boolean = false,
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
@@ -30,7 +32,7 @@ data class PushPayload(
                 val text = string("text")?.takeIf { it.isNotBlank() }
                 val bot = string("bot")?.takeIf { it.isNotEmpty() }
                 val id = string("message_id")?.takeIf { it.isNotEmpty() }
-                if (text == null || bot == null || id == null) null else PushPayload(bot, id, text, string("at"), truncated = (root["truncated"] as? JsonPrimitive)?.contentOrNull == "true")
+                if (text == null || bot == null || id == null) null else PushPayload(bot, id, text, string("at"), truncated = (root["truncated"] as? JsonPrimitive)?.contentOrNull == "true", voice = (root["voice"] as? JsonPrimitive)?.contentOrNull == "true")
             }
         } catch (e: Exception) {
             null

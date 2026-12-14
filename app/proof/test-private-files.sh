@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Tests for app/proof/private-files.sh (T-241): the audio-files check must fail when it can't look,
-# and see audio when there is some. A stand-in `adb` does what the real one does with `shell`:
-# join the arguments with spaces and give the line to a shell. A stand-in `run-as` changes into a
-# folder standing for the app's data and refuses any other package.
+# and see audio when there is some, and (T-256) app/install-on-phone.sh's key drop must reach the app
+# whole. A stand-in `adb` does what the real one does with `shell` and with `exec-in`: join the
+# arguments with spaces and give the line to a shell (for `exec-in`, with the caller's stdin). Whether
+# the real `exec-in` re-parses its line is not known without the phone, so the stand-in assumes it does:
+# a command that survives that survives either way. A stand-in `run-as` changes into a folder standing
+# for the app's data and refuses any other package. Only a dummy key file is used, never a real key.
 #
 #   app/proof/test-private-files.sh
 #   LIB=/path/to/another/private-files.sh app/proof/test-private-files.sh   # the same tests on another copy
@@ -22,17 +25,26 @@ cat > "$work/bin/adb" <<'SH'
 #!/usr/bin/env bash
 # adb -s SERIAL shell ARGS...: what the phone's shell receives is the arguments joined by spaces.
 [ "$1" = "-s" ] && shift 2
-[ "$1" = "shell" ] || exit 2
-shift
-# FAKE_ADB_LOSE_STATUS=1: the remote command's exit status never comes back, as an adb that predates
-# propagating it (or a wrapper) would leave it.
-sh -c "$*"; status=$?
-[ -n "${FAKE_ADB_LOSE_STATUS:-}" ] && exit 0
-exit "$status"
+case "$1" in
+  shell)
+    shift
+    # FAKE_ADB_LOSE_STATUS=1: the remote command's exit status never comes back, as an adb that predates
+    # propagating it (or a wrapper) would leave it.
+    sh -c "$*"; status=$?
+    [ -n "${FAKE_ADB_LOSE_STATUS:-}" ] && exit 0
+    exit "$status"
+    ;;
+  exec-in)  # like shell, with the caller's stdin passed through to the line
+    shift
+    exec sh -c "$*"
+    ;;
+  install) exit 0 ;;
+  *) exit 2 ;;
+esac
 SH
 cat > "$work/bin/run-as" <<SH
 #!/usr/bin/env bash
-if [ "\$1" != "dev.test.radio" ]; then echo "run-as: package not debuggable: \$1" >&2; exit 1; fi
+if [ "\$1" != "dev.test.radio" ] && [ "\$1" != "dev.burooj.cockpitradio" ]; then echo "run-as: package not debuggable: \$1" >&2; exit 1; fi
 shift
 cd "$work/app" && exec "\$@"
 SH
@@ -103,6 +115,38 @@ rm "$work/app/files/notes.wavy" "$work/app/files/wav"
 # What the check sees under set -e: a no-match grep must not stop it.
 out=$(bash -ec 'adb=(adb -s fake); package=dev.test.radio; source "$1"; check_no_audio_files; echo reached' _ "$lib" 2>&1)
 case "$out" in *reached*) check "under set -e: a clean listing reaches the end" ok ok ;; *) check "under set -e: a clean listing reaches the end" reached "$out" ;; esac
+
+# T-256: the key drop in app/install-on-phone.sh, against a stand-in phone. The stand-in `am start` plays the
+# app: it takes provision.key into a "vault" (and deletes the drop file), recording the mode the file had.
+cat > "$work/bin/cmd" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *--get*) echo "Stream 3 volume is 0" ;; esac
+SH
+cat > "$work/bin/am" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "start" ] && [ -f "$work/app/files/provision.key" ]; then
+  stat -c %a "$work/app/files/provision.key" > "$work/app/mode-at-start" 2>/dev/null \
+    || stat -f %Lp "$work/app/files/provision.key" > "$work/app/mode-at-start"
+  mkdir -p "$work/app/shared_prefs"
+  mv "$work/app/files/provision.key" "$work/app/shared_prefs/vault"
+fi
+exit 0
+SH
+cat > "$work/bin/dumpsys" <<'SH'
+#!/usr/bin/env bash
+echo "    versionName=0.1.0+test"
+SH
+chmod +x "$work/bin/cmd" "$work/bin/am" "$work/bin/dumpsys"
+DUMMY_KEY="dummy-key-for-the-test-not-a-secret"
+printf '%s' "$DUMMY_KEY" > "$work/dummy.key"
+rm -rf "$work/app/shared_prefs"; rm -f "$work/app/files/provision.key" "$work/app/mode-at-start"
+touch "$work/dummy.apk"
+install_out=$(ANDROID_SERIAL=fake bash "$here/../install-on-phone.sh" "$work/dummy.apk" "$work/dummy.key" 2>&1); install_status=$?
+check "install-on-phone: the key drop script succeeds" 0 "$install_status"
+case "$install_out" in *"key imported"*) check "install-on-phone: reports the key imported" ok ok ;; *) check "install-on-phone: reports the key imported" "key imported" "$install_out" ;; esac
+check "install-on-phone: the app received the key whole" "$DUMMY_KEY" "$(cat "$work/app/shared_prefs/vault" 2>/dev/null)"
+check "install-on-phone: the drop file was made 600 (umask 077 ran inside run-as)" 600 "$(cat "$work/app/mode-at-start" 2>/dev/null)"
+case "$install_out" in *"$DUMMY_KEY"*) check "install-on-phone: never prints the key" "no key in output" "key printed" ;; *) check "install-on-phone: never prints the key" ok ok ;; esac
 
 summary=$(private_files_summary 2>&1)
 case "$summary" in

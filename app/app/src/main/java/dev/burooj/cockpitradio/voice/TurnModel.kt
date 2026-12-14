@@ -23,7 +23,7 @@ import java.nio.FloatBuffer
 class TurnModel(modelFile: File) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
-    // The options are the session's to free once it exists; until then (a bad model file) they are ours.
+    // The options are TurnModel's to free: close() does, and so does this, if the session can't be made (a bad model file).
     private val session = try {
         env.createSession(modelFile.absolutePath, options)
     } catch (t: Throwable) {

@@ -139,6 +139,8 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
         }
     }
 
+    val voice = rememberVoiceMessages(model, bot)
+    WithVoicePlayback(voice) {
     CompositionLocalProvider(LocalAttachmentImages provides { attachment -> model.images.load(botId, attachment) }) {
         ConversationContent(
             bot = bot,
@@ -164,7 +166,9 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onRemoveAttachment = { model.removeAttachment(botId, it) },
             onDismissNotice = { model.dismissNotice(botId) },
             onDraftTextTaken = { model.consumeDraftText(botId) },
+            voice = voice,
         )
+    }
     }
 }
 
@@ -193,6 +197,8 @@ fun ConversationContent(
     onRemoveAttachment: (path: String) -> Unit = {},
     onDismissNotice: () -> Unit = {},
     onDraftTextTaken: () -> Unit = {},
+    /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
+    voice: VoiceMessages = VoiceMessages.None,
 ) {
     Scaffold(
         modifier = modifier,
@@ -221,7 +227,10 @@ fun ConversationContent(
                             }
                         }
                     },
-                    actions = { CallButton(bot, onCall) },
+                    actions = {
+                        if (voice.available) VoiceMenu(bot, voice)
+                        CallButton(bot, onCall)
+                    },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
@@ -246,6 +255,7 @@ fun ConversationContent(
             Composer(
                 bot, draft, onSend = onSend, onPickPhoto = onPickPhoto, onTakePhoto = onTakePhoto, onPickFile = onPickFile,
                 onRemoveAttachment = onRemoveAttachment, onDismissNotice = onDismissNotice, onDraftTextTaken = onDraftTextTaken,
+                voice = voice,
             )
         }
     }
@@ -395,7 +405,14 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.widthIn(max = 320.dp).padding(start = 48.dp),
         ) {
-            Text(message.text, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                // A message he recorded (T-224) is its transcript: the words, marked as spoken. No audio is kept.
+                if (message.kind == MessageKind.VoiceMessage) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                    Icon(painterResource(R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text("Voice message", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+                Text(message.text, style = MaterialTheme.typography.bodyLarge)
+            }
         }
         // What Burooj attached (T-223) goes with the message; a message of only a file has no bubble of words.
         if (message.attachments.isNotEmpty()) AttachmentTiles(message.attachments, Modifier.padding(top = 6.dp))
@@ -419,6 +436,7 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
 /** A bot's reply, in Markdown, on a card. */
 @Composable
 private fun BotReply(message: ChatMessage) {
+    Column(Modifier.fillMaxWidth()) {
     Surface(
         shape = RoundedCornerShape(topStart = 8.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 26.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -430,6 +448,9 @@ private fun BotReply(message: ChatMessage) {
             Modifier.padding(horizontal = 18.dp, vertical = 14.dp).animateContentSize(),
             streaming = message.streaming,
         )
+    }
+    // A reply to a voice message (T-224) can be played; a typed message's reply never has this.
+    if (message.kind == MessageKind.VoiceReply) VoiceReplyPlay(message)
     }
 }
 
@@ -672,6 +693,7 @@ private fun Composer(
     onRemoveAttachment: (String) -> Unit,
     onDismissNotice: () -> Unit,
     onDraftTextTaken: () -> Unit,
+    voice: VoiceMessages,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     // Words a share put in the composer (T-223): taken once, in front of anything Burooj had started typing.
@@ -683,6 +705,7 @@ private fun Composer(
     }
     Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
         DraftPreviews(draft.attachments, draft.notice, onRemove = onRemoveAttachment, onDismissNotice = onDismissNotice)
+        if (voice.available) RecordingStrip(bot, voice)
         Surface(
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(32.dp),
@@ -691,6 +714,7 @@ private fun Composer(
         ) {
             Row(Modifier.padding(start = 2.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AttachButton(onPickPhoto, onTakePhoto, onPickFile)
+                if (voice.available) MicControl(voice)
                 TextField(
                     value = text,
                     onValueChange = { text = it },

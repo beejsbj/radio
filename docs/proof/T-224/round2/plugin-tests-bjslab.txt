@@ -1,0 +1,12 @@
+cockpit resources: queued as rj-20261214-005829-1774c7 (local-small); nothing has started
+cockpit resources: waiting (position 1, 2 s): local slot held by rj-20261214-005825-336db3 (repo, started 2026-12-14T00:58:30Z)
+cockpit resources: waiting (position 1, 5 s): local slot held by rj-20261214-005825-336db3 (repo, started 2026-12-14T00:58:32Z)
+cockpit resources: admitted locally as cockpit-job-rj-20261214-005829-1774c7.scope: 2.0 GiB, no swap, 3 CPUs, 1200-second deadline; temp=/mnt/server-ssd/t3-test-tmp/run.rj-20261214-005829-1774c7
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+.........                                                                [100%]
+369 passed in 57.13s
+cockpit resources: rj-20261214-005829-1774c7: completed (exit 0)

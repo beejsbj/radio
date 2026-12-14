@@ -161,11 +161,13 @@ class MessageLog:
             # A late partial must not reopen a completed message, but a later complete copy replaces an
             # earlier one (Hermes Agent can complete a message twice), the rule the phone follows too.
             self._db.execute(
-                "INSERT INTO messages (bot, message_id, role, text, complete, created_at) "
-                "VALUES (?, ?, 'assistant', ?, ?, ?) "
-                "ON CONFLICT (bot, message_id) DO UPDATE SET text = excluded.text, complete = excluded.complete "
+                "INSERT INTO messages (bot, message_id, role, text, complete, created_at, kind) "
+                "VALUES (?, ?, 'assistant', ?, ?, ?, ?) "
+                "ON CONFLICT (bot, message_id) DO UPDATE SET text = excluded.text, complete = excluded.complete, "
+                "kind = excluded.kind "
                 "WHERE messages.complete = 0 OR excluded.complete = 1",
-                (bot, message_id, text, complete, event["at"]))
+                (bot, message_id, text, complete, event["at"],
+                 str(data.get("kind") or contract.DEFAULT_MESSAGE_KIND)))
         elif kind == contract.MESSAGE_DELETED:
             self._db.execute("DELETE FROM messages WHERE bot = ? AND message_id = ?", (bot, message_id))
         else:
@@ -203,7 +205,8 @@ class MessageLog:
             "text": text,
             "complete": bool(complete),
             "created_at": created_at,
-            # As the stream sends it: a text or voice_turn. A bot's message is always text.
+            # As the stream sends it: Burooj's message is text, voice_turn or voice_message; a bot's is text, or
+            # voice_reply (T-224) when it answers a voice message.
             "kind": kind,
             # T-223: what Burooj attached (a bot's message has none). Names only; the bytes are fetched
             # from the attachments route while they are kept.

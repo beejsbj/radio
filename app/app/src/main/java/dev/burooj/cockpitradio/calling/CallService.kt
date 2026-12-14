@@ -13,6 +13,8 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.CancellationException
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.burooj.cockpitradio.BuildConfig
@@ -20,6 +22,8 @@ import dev.burooj.cockpitradio.MainActivity
 import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.voice.FileInput
 import dev.burooj.cockpitradio.security.DeviceKeyVault
@@ -57,6 +61,8 @@ class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var starting = false
     private var startJob: Job? = null
+    /** Who the call being started is with, for the notification while there is no call yet. */
+    private var startingName: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,16 +82,18 @@ class CallService : Service() {
                 proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
             )
             ACTION_TALK -> {
-                goForeground(call?.state?.value?.botName ?: "your bot")
-                call?.talk() ?: stopNow()
+                goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
+                // No call yet but a start still looking up the voice: Talk has nothing to do, and
+                // must not stop the start it arrived in the middle of. Only End does that.
+                if (call != null) call.talk() else if (!starting) stopNow()
             }
             ACTION_END -> {
-                goForeground(call?.state?.value?.botName ?: "your bot")
+                goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
                 call?.end() ?: stopNow()
             }
             else -> {
-                goForeground(call?.state?.value?.botName ?: "your bot")
-                if (call == null) stopNow()
+                goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
+                if (call == null && !starting) stopNow()
             }
         }
         return START_NOT_STICKY
@@ -103,6 +111,7 @@ class CallService : Service() {
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
         starting = false
+        startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -124,6 +133,7 @@ class CallService : Service() {
         goForeground(botName)
         if (starting) return
         starting = true
+        startingName = botName
         val vault = DeviceKeyVault(applicationContext)
         // Debug proofs only: files in the app's own private files, never anything else.
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
@@ -136,7 +146,16 @@ class CallService : Service() {
             return
         }
         startJob = scope.launch {
-            begin(backend, botId, botName, withContext(Dispatchers.IO) { lookupVoice(backend, botId, engine) }, engine, proof)
+            try {
+                begin(backend, botId, botName, withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }, engine, proof)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Nothing above this job would catch it, and no call exists to keep the service for.
+                // Not an Error (running out of memory, a missing library): those are not ours to hide.
+                Log.e(TAG, "the call didn't start", e)
+                stopNow()
+            }
         }
     }
 
@@ -170,6 +189,7 @@ class CallService : Service() {
         )
         Calls.started(runtime)
         starting = false
+        startingName = null
         runtime.start()
     }
 
@@ -244,6 +264,10 @@ class CallService : Service() {
          * engine's default). Absent: the service asks the backend for the bot list itself.
          */
         const val EXTRA_VOICE = "voice"
+
+        /** How an adb or proof start finds the bot's voice; a test swaps it for one it can hold still. */
+        @VisibleForTesting
+        internal var voiceLookup: suspend (Backend, String, VoiceEngine) -> String = ::lookupVoice
         private const val CHANNEL = "calls"
         private const val NOTIFICATION_ID = 21
         private const val TAG = "RadioCallService"
@@ -255,6 +279,13 @@ class CallService : Service() {
                 .apply { if (voice != null) putExtra(EXTRA_VOICE, voice) }
                 // The voice was looked up for this engine: the call must speak with the same one.
                 .apply { if (engine != null) putExtra(EXTRA_ENGINE, engine.id) }
+
+        /** The call button's intent: [bot]'s voice for [engine], the one the call speaks with, so no lookup is needed. */
+        internal fun startIntentFor(context: Context, bot: Bot, engine: VoiceEngine): Intent =
+            startIntent(context, bot.id, bot.name, engine.voiceFor(bot), engine)
+
+        /** Start a call with [bot] in [engine]'s voice for it, from the call button. */
+        fun start(context: Context, bot: Bot, engine: VoiceEngine) = send(context, startIntentFor(context, bot, engine))
 
         fun start(context: Context, botId: String, botName: String, voice: String? = null, engine: VoiceEngine? = null) =
             send(context, startIntent(context, botId, botName, voice, engine))

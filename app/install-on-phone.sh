@@ -29,7 +29,10 @@ adb=(adb -s "$serial")
 if [[ -n $keyfile ]]; then
   [[ -s $keyfile ]] || { echo "no key in $keyfile" >&2; exit 1; }
   "${adb[@]}" shell am force-stop "$package"
-  "${adb[@]}" exec-in run-as "$package" sh -c 'mkdir -p files && umask 077 && cat > files/provision.key' < "$keyfile"
+  # One argument holding the whole line, quotes and all: adb joins its arguments with spaces and the phone's
+  # shell may parse the line again, which would split the `&&` chain at `sh -c mkdir` (T-256, as in
+  # app/proof/private-files.sh). The key goes in on stdin, never on the command line.
+  "${adb[@]}" exec-in "run-as $package sh -c 'mkdir -p files && umask 077 && cat > files/provision.key'" < "$keyfile"
   "${adb[@]}" shell am start -W -n "$activity" >/dev/null
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     if ! "${adb[@]}" shell run-as "$package" ls files/provision.key >/dev/null 2>&1; then

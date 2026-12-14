@@ -57,8 +57,12 @@ A spoken conversation with a bot that stays open until Burooj ends it or it goes
 _Avoid_: session, voice chat
 
 **Voice message**:
-A recorded message to a bot, sent whole, whose reply comes back as a voice message. Unlike a call, it has no live voice and no gate, and it can be sent while the bot is busy.
+A message Burooj records to a bot, by tap, by hold, or by saying "Hey Rose, message:", and sends whole as the words the phone recognised (the audio is never kept). Unlike a call, it has no live voice and no gate, and it can be sent while the bot is busy: it is queued in the outbox and goes out in order, and whether it interrupts the running turn is the gateway's busy-input setting, as for a typed message. The bot's answer comes back as a voice reply.
 _Avoid_: voice note, dictation
+
+**Voice reply**:
+A bot's answer to a voice message, marked as such by the plugin. It is text on the screen, and it is spoken: by itself on a headset or with the speaker allowed, otherwise from a notification when tapped. A typed message's reply is never a voice reply and never plays by itself.
+_Avoid_: voice message (that is Burooj's side)
 
 **Gate**:
 The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.

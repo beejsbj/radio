@@ -916,3 +916,32 @@ def test_two_starts_racing_to_name_a_log_neither_crashes_and_both_agree(tmp_path
     assert rival and rival[0], "the simulated rival never ran: the test is not exercising the race"
     assert log.log_id == rival[0], "the two processes serve different log ids for one file"
     log.close()
+
+
+# T-224: a reply to a voice message is a voice reply --------------------------------------------
+
+def test_a_bots_reply_keeps_its_kind_in_history_so_a_phone_that_was_away_still_knows_it_was_spoken(tmp_path):
+    rig = Rig(tmp_path)
+    rig.hub.publish("otto", contract.MESSAGE_USER, {
+        "message_id": "vm1", "client_message_id": "vm1", "text": "remind me", "kind": "voice_message"})
+    for kind, message_id in ((contract.VOICE_REPLY, "m1"), (None, "m2")):
+        data = {"message_id": message_id, "turn_id": "t1", "role": "assistant", "text": "ok " + message_id}
+        if kind:
+            data["kind"] = kind
+        rig.hub.publish("otto", contract.MESSAGE_DELTA, {**data, "delta": data["text"]})
+        rig.hub.publish("otto", contract.MESSAGE_COMPLETED, data)
+
+    async def go():
+        client = await rig.client()
+        try:
+            return await _get(client, rig, "otto/history")
+        finally:
+            await client.close()
+
+    status, page = run(go())
+    assert status == 200
+    assert [(m["message_id"], m["role"], m["kind"]) for m in page["messages"]] == [
+        ("vm1", "user", "voice_message"), ("m1", "assistant", "voice_reply"), ("m2", "assistant", "text")]
+    rig.restart()  # the kind is in the file, not only in memory
+    status, page = run(go())
+    assert [m["kind"] for m in page["messages"]] == ["voice_message", "voice_reply", "text"]
