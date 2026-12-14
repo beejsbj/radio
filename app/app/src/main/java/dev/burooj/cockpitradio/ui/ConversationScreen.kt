@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -48,8 +47,6 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import android.net.Uri
@@ -759,66 +756,6 @@ private fun VoiceTurnBubble(message: ChatMessage) {
                     Text("Said in a call", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary)
                     Text("“${message.text}”", style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Composer(
-    bot: Bot,
-    draft: Draft,
-    onSend: (String) -> Unit,
-    onPickPhoto: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickFile: () -> Unit,
-    onRemoveAttachment: (String) -> Unit,
-    onDismissNotice: () -> Unit,
-    onDraftTextTaken: () -> Unit,
-    voice: VoiceMessages,
-) {
-    var text by rememberSaveable { mutableStateOf("") }
-    // Words a share put in the composer (T-223): taken once, in front of anything Burooj had started typing.
-    LaunchedEffect(draft.prefill) {
-        draft.prefill?.let {
-            text = if (text.isBlank()) it else "$it\n$text"
-            onDraftTextTaken()
-        }
-    }
-    Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        DraftPreviews(draft.attachments, draft.notice, onRemove = onRemoveAttachment, onDismissNotice = onDismissNotice)
-        if (voice.available) RecordingStrip(bot, voice)
-        Surface(
-            Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Row(Modifier.padding(start = 2.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                AttachButton(onPickPhoto, onTakePhoto, onPickFile)
-                if (voice.available) MicControl(voice)
-                TextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Message ${bot.name}…") },
-                    maxLines = 5,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                )
-                IconButton(
-                    onClick = {
-                        onSend(text)
-                        text = ""
-                    },
-                    enabled = text.isNotBlank() || draft.attachments.isNotEmpty(),
-                ) {
-                    Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
                 }
             }
         }
