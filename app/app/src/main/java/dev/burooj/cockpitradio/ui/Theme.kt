@@ -127,7 +127,7 @@ private val NightCockpit = darkColorScheme(
 
 /**
  * Colours Material 3 has no role for. One meaning per colour (PICK.md): green is "gate open", amber is
- * "direct mode". The code block follows the palette (T-269): a white panel in light, a dark one in dark,
+ * "direct mode". The code block follows the palette (T-269): a soft lavender-grey panel in light, a dark one in dark,
  * with T3 Code's syntax colours for each.
  */
 @Immutable
@@ -146,7 +146,8 @@ data class RadioColors(
 private val LavenderExtras = RadioColors(
     gateOpen = Color(0xFF148653), gateOpenContainer = Color(0xFFE3F7ED),
     directMode = Color(0xFFB45309), directModeContainer = Color(0xFFFEF3C7),
-    codeBackground = Color(0xFFFFFFFF), codeText = Color(0xFF1B1830),
+    // A tone of its own (review of #49): white was the approval card's surfaceContainerLowest, told apart only by a hairline.
+    codeBackground = Color(0xFFF1EFF7), codeText = Color(0xFF1B1830),
     codeKeyword = Color(0xFFCF222E), codeString = Color(0xFF0A3069), codeComment = Color(0xFF6E7781),
 )
 
@@ -184,8 +185,18 @@ private fun TextStyle.dmSans() = copy(fontFamily = DmSans)
  * emphasis (T-269 wave 2): display and headline sizes are bold and drawn a little tighter, titles are medium
  * or bold, so a screen's name and a bot's name carry weight while the body stays quiet.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal val RadioTypography = Typography().run {
     copy(
+        // The emphasized slots too: Material 3 Expressive's components draw with them (review of #49).
+        displayLargeEmphasized = displayLargeEmphasized.dmSans(), displayMediumEmphasized = displayMediumEmphasized.dmSans(),
+        displaySmallEmphasized = displaySmallEmphasized.dmSans(), headlineLargeEmphasized = headlineLargeEmphasized.dmSans(),
+        headlineMediumEmphasized = headlineMediumEmphasized.dmSans(), headlineSmallEmphasized = headlineSmallEmphasized.dmSans(),
+        titleLargeEmphasized = titleLargeEmphasized.dmSans(), titleMediumEmphasized = titleMediumEmphasized.dmSans(),
+        titleSmallEmphasized = titleSmallEmphasized.dmSans(), bodyLargeEmphasized = bodyLargeEmphasized.dmSans(),
+        bodyMediumEmphasized = bodyMediumEmphasized.dmSans(), bodySmallEmphasized = bodySmallEmphasized.dmSans(),
+        labelLargeEmphasized = labelLargeEmphasized.dmSans(), labelMediumEmphasized = labelMediumEmphasized.dmSans(),
+        labelSmallEmphasized = labelSmallEmphasized.dmSans(),
         displayLarge = displayLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
         displayMedium = displayMedium.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp),
         displaySmall = displaySmall.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
