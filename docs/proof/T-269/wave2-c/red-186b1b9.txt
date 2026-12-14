@@ -1,0 +1,8 @@
+Red run at 186b1b9: ShellScreenshotTest + BotPresenceTest on the Mac lane
+BotPresenceTest > on the bot list, a bot is ready, needs you, or drains to offline with the list FAILED
+    java.lang.AssertionError at BotPresenceTest.kt:62
+ShellScreenshotTest > the bot list offline says so FAILED
+    java.lang.AssertionError at ShellScreenshotTest.kt:139
+14 tests completed, 2 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 35s

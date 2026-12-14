@@ -37,7 +37,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -47,8 +46,6 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -165,6 +162,7 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
             hasOlder = conversation.hasOlder,
             loaded = stored != null,
+            synced = conversation.synced,
             loadingOlder = loadingOlder,
             onLoadOlder = { model.loadOlder(botId) },
             draft = draft,
@@ -221,44 +219,18 @@ fun ConversationContent(
     onResend: (text: String, voiceMessage: Boolean) -> Unit = { _, _ -> },
     /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
     loaded: Boolean = true,
-) {
+    /** False until a catch-up has answered for this bot once: before that, empty is not yet "nothing said". */
+    synced: Boolean = true,
+) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
+    // Held once for the whole screen: the face, the status line and the empty state say the same thing.
+    val presence = rememberHeldPresence(presenceOf(stream, messages))
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            Column {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            BotFace(bot, size = 40)
-                            Column {
-                                Text(bot.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text(
-                                    statusLine(bot, stream),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (voice.available) VoiceMenu(bot, voice)
-                        CallButton(bot, onCall)
-                    },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        },
+        topBar = { ConversationTopBar(bot, presence, stream, voice, onBack = onBack, onCall = onCall) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
             key(bot.id) {
                 MessageActionsHost(messages, working = stream.working, onRetry = onRetry, onEdit = onEdit, onDiscard = onDiscard, onResend = onResend, voice = voice) {
@@ -284,28 +256,15 @@ fun ConversationContent(
                 voice = voice,
             )
         }
-    }
-}
-
-/** Real states only (PICK.md #5): what the bot is doing, or why the phone isn't following it. */
-private fun statusLine(bot: Bot, stream: SyncStatus): String = when {
-    stream.working -> "Working…"
-    stream.problem != null -> stream.problem
-    !stream.connected -> "Offline: showing what's on this phone"
-    bot.isDefault -> "Default bot"
-    else -> bot.description ?: "Ready"
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun CallButton(bot: Bot, onCall: () -> Unit) {
-    Button(
-        onClick = onCall,
-        shapes = ButtonDefaults.shapes(),
-        modifier = Modifier.padding(end = 8.dp).semantics(mergeDescendants = true) { contentDescription = "Call ${bot.name}" },
-    ) {
-        Icon(painterResource(R.drawable.ic_call), contentDescription = null, Modifier.size(18.dp))
-        Text("Call", Modifier.padding(start = 8.dp))
+        // The empty and offline states (T-269 wave 2): designed, never a blank screen.
+        // Only once the stored copy is read and a catch-up has answered: an empty list before that is not yet an
+        // empty conversation (a bot this phone has never synced may have a long history on bjslab).
+        if (loaded && messages.isEmpty() && !hasOlder) {
+            if (synced) EmptyConversation(bot, Modifier.align(Alignment.Center), presence = presence)
+            else CatchingUp(bot, Modifier.align(Alignment.Center), presence = presence)
+        }
+        OfflinePill(stream, Modifier.align(Alignment.TopCenter))
+        }
     }
 }
 

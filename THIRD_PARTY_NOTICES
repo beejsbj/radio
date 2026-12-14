@@ -37,10 +37,54 @@ Files in Radio that take code or values from T3 Code:
 - app/app/src/main/java/dev/burooj/cockpitradio/ui/Theme.kt
     The type sizes and the choice of DM Sans, from apps/mobile/global.css; the code
     block's syntax colours, from apps/mobile/src/native/EnrichedMarkdownText.tsx.
+    (It also takes the contrast formula from Threebot; see below.)
 
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+Threebot
+https://github.com/beejsbj/threebot
+Ported from commit 5867dfd
+Licence: MIT
+================================================================================
+
+Files in Radio that take code or values from Threebot:
+
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/face/FaceCharacter.kt
+    The bot's face: its silhouettes, poses, eyes, blink, breath and folded effects,
+    from server/character.mts; the hold that keeps a state on screen, from
+    web/src/lib/avatarActivity.ts.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/BotFace.kt
+    A face that acts out what its bot is doing, from web/src/components/Avatar.tsx
+    and ActivityAvatar.tsx; the colour palette, from shared/avatar-config.json.
+- app/app/src/main/java/dev/burooj/cockpitradio/ui/Theme.kt
+    The contrast formula that tones a bot's colour for each palette, from
+    shared/avatar-color.mts.
+
+MIT License
+
+Copyright (c) 2026 Threebot contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
