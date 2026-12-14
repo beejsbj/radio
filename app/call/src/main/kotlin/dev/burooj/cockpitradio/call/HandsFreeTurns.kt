@@ -31,6 +31,8 @@ package dev.burooj.cockpitradio.call
  *    trailing phrase stops waiting for the spotter once a later stretch with speech has ended.
  *  - Speech that starts while a reply is playing is not taken as a turn, and command phrases heard
  *    then are ignored (barge-in is T-217's).
+ *  - A stretch the own-voice gate turns away (T-216, [otherVoice]) leaves the turn as it was before
+ *    the stretch began: no words, no new pause, and a "hold on" still holds.
  *
  * Time only moves when an event arrives, so the rules ask for a [CallEvent.Tick] at the moment a
  * pause would run out; a tick that arrives after the turn has moved on changes nothing.
@@ -52,6 +54,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var sendNow = false
     private var holding = false
 
+    /** [holding] as it was when the stretch being said began, for a stretch that proves to be
+     *  someone else's (T-216). */
+    private var holdingBefore = false
+
     /** A command the spotter heard in the stretch being said, before that stretch's transcript. */
     private var spotted: Keyword? = null
 
@@ -71,6 +77,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         speaking = true
         stretchStartedAt = at
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
+        holdingBefore = holding
         holding = false
         return Step()
     }
@@ -116,6 +123,22 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         // The spotter heard a command the transcript missed.
         if (spottedHere != null && alone == null && trailing != spottedHere) act(spottedHere)
         return decide(event.at)
+    }
+
+    /**
+     * The stretch that just ended was someone else's, or couldn't be judged (T-216): it adds nothing,
+     * its pause is not Burooj's, and a command the spotter heard in it is dropped.
+     */
+    fun otherVoice(at: Long): Step {
+        if (ignoringStretch) {
+            ignoringStretch = false
+            return Step()
+        }
+        if (!speaking) return decide(at)
+        speaking = false
+        spotted = null
+        holding = holdingBefore
+        return decide(at)
     }
 
     fun verdict(event: CallEvent.TurnModelVerdict): Step {
@@ -196,6 +219,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         completeAt = null
         sendNow = false
         holding = false
+        holdingBefore = false
         spotted = null
         unconfirmed = null
         unconfirmedIndex = -1

@@ -1,0 +1,77 @@
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :call:test --tests dev.burooj.cockpitradio.call.OwnVoiceGateTimelineTest
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :call:processResources NO-SOURCE
+> Task :call:processTestResources NO-SOURCE
+> Task :call:compileKotlin
+> Task :call:compileJava NO-SOURCE
+> Task :call:classes UP-TO-DATE
+> Task :call:jar
+
+> Task :call:compileTestKotlin
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/FeelTimelineTest.kt:36:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/FeelTimelineTest.kt:129:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/FeelTimelineTest.kt:159:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:234:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:249:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:297:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:42:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:65:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:195:9 Name contains character(s) that can cause problems on Windows: "
+
+> Task :call:compileTestJava NO-SOURCE
+> Task :call:testClasses UP-TO-DATE
+
+> Task :call:test FAILED
+
+OwnVoiceGateTimelineTest > "hold on" holds through someone else talking FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:244
+
+OwnVoiceGateTimelineTest > other voices never leave the phone FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:179
+
+OwnVoiceGateTimelineTest > the gate closes after a stretch of quiet FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:115
+
+OwnVoiceGateTimelineTest > a stretch the check couldn't judge never leaves the phone FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:216
+
+OwnVoiceGateTimelineTest > the gate stays open for follow-ups that name no bot, with the judge only watching FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:99
+
+OwnVoiceGateTimelineTest > the "no answer" chip clears only for Burooj's own voice FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:257
+
+OwnVoiceGateTimelineTest > another voice between Burooj's words doesn't end his turn or join it FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:230
+
+OwnVoiceGateTimelineTest > the gate opens when Burooj addresses a bot FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:70
+
+OwnVoiceGateTimelineTest > the gate closes when the judge hears Burooj turn to someone else FAILED
+    java.lang.AssertionError at OwnVoiceGateTimelineTest.kt:152
+
+14 tests completed, 9 failed
+
+[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':call:test'.
+> There were failing tests. See the report at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 16s
+4 actionable tasks: 4 executed
+[radio-mac-gradle] exit 1, elapsed 17s
