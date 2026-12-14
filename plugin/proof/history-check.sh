@@ -7,8 +7,8 @@
 # curl's header file descriptor: it is never printed, never in argv, never on disk.
 set -euo pipefail
 bot="${1:?bot}"; id="${2:?client_message_id}"
-base="${3:-http://<bjslab tailnet address>:8643/cockpit/v0}"
-secret_id="<bitwarden id>"  # not a secret: the id of COCKPIT_RADIO_DEVICE_KEY in BWS
+base="${3:-$("$(dirname "$0")/../../tools/local-config.sh" cockpit.backendUrl)}"
+secret_id="$("$(dirname "$0")/../../tools/local-config.sh" bws.deviceKeySecretId)"  # the id of COCKPIT_RADIO_DEVICE_KEY in BWS (T-274: machine-local)
 export PATH="$HOME/.local/bin:$PATH"
 header() { printf 'Authorization: Bearer %s\n' "$(bjs-bws secret get "$secret_id" -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"; }
 page="$(curl -s -m 20 -H @<(header) "$base/bots/$bot/history?limit=100")"

@@ -15,7 +15,7 @@ set -uo pipefail
 
 apk=${1:?usage: call-locked-proof.sh APK [HOLD_SECONDS]}
 hold=${2:-45}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 adb=(adb -s "$serial")
