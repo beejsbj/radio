@@ -27,6 +27,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,7 +54,6 @@ import dev.burooj.cockpitradio.backend.CardChoice
 import dev.burooj.cockpitradio.conversation.Card
 import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
-import dev.burooj.cockpitradio.ui.LocalRadioColors
 import dev.burooj.cockpitradio.ui.markdown.Markdown
 
 /** The approval choice that stops Hermes Agent asking about commands like this one. */
@@ -74,6 +74,17 @@ private fun CardHeader(kicker: String, title: String, accent: Color, icon: Int?)
 }
 
 /**
+ * The approval card's kicker and shield: the bot's own colour (the card sits in its conversation's theme, like the open
+ * card's border), not direct mode's amber, which the call screen uses as a state (T-288, PICK.md "one meaning per colour").
+ */
+internal fun approvalAccent(scheme: ColorScheme, open: Boolean): Color =
+    if (open) scheme.primary else scheme.onSurfaceVariant
+
+/** The receipt's tick, quiet like its words, not gate-open green (T-288); a refusal's dash is the outline colour. */
+internal fun receiptTickColor(scheme: ColorScheme, positive: Boolean): Color =
+    if (positive) scheme.onSurfaceVariant else scheme.outline
+
+/**
  * A resolved card's one line (Threebot's receipt): a tick or a dash, what happened, and what it was about.
  * A tap opens the card again.
  */
@@ -91,7 +102,7 @@ private fun Receipt(text: String, about: String?, positive: Boolean, onOpen: () 
         Icon(
             painterResource(if (positive) R.drawable.ic_check else R.drawable.ic_remove),
             contentDescription = null,
-            tint = if (positive) LocalRadioColors.current.gateOpen else scheme.outline,
+            tint = receiptTickColor(scheme, positive),
             modifier = Modifier.padding(end = 7.dp).size(14.dp),
         )
         Text(text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp), fontWeight = FontWeight.Medium,
@@ -133,7 +144,7 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
     }
     // "Always" changes what Hermes Agent asks from then on, so it takes a second, deliberate tap.
     var confirmingAlways by rememberSaveable(message.id) { mutableStateOf(false) }
-    val accent = if (open) LocalRadioColors.current.directMode else scheme.onSurfaceVariant
+    val accent = approvalAccent(scheme, open)
     Surface(
         shape = CardShape,
         color = scheme.surfaceContainerLow,
