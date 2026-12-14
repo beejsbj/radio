@@ -2,7 +2,9 @@ package dev.burooj.cockpitradio.ui
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
@@ -96,5 +98,85 @@ class ConversationScreenTest {
         compose.waitForIdle()
 
         compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one. · tap to try again").assertExists()
+    }
+
+    // T-251: a message refused for good can be let go from the screen, after Burooj confirms, and the conversation says so.
+    private fun failedMessage(dbName: String, files: Int = 0): RadioViewModel {
+        val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication(), dbName), Dispatchers.Main.immediate)
+        val staged = (1..files).map { n ->
+            val file = java.io.File(RuntimeEnvironment.getApplication().cacheDir, "$dbName-$n.pdf").apply { writeText("x") }
+            dev.burooj.cockpitradio.attachments.StagedAttachment("report$n.pdf", "application/pdf", 1, file.path)
+        }
+        runBlocking {
+            store.queueSend("otto", "the report", "c_1", staged)
+            store.markNotSent("otto", "c_1", "Each attachment can be up to 20 MB.")
+        }
+        return RadioViewModel(backend, store, Outbox(store, backend))
+    }
+
+    @Test fun `discarding asks first, and says what goes with the message`() {
+        val model = failedMessage("screen-discard-ask.db", files = 3)
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Discard").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Discard this message and its 3 files?").assertExists()
+        compose.onAllNodesWithText("the report").assertCountEquals(1)  // nothing is gone yet
+    }
+
+    @Test fun `the question names a single file as one file, and a message with none as just the message`() {
+        val one = failedMessage("screen-discard-one.db", files = 1)
+        compose.setContent { RadioTheme { ConversationScreen(one, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Discard").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Discard this message and its file?").assertExists()
+    }
+
+    @Test fun `a message with no files is asked about, and noted, without mentioning files`() {
+        val model = failedMessage("screen-discard-none.db")
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Discard").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Discard this message?").assertExists()
+        compose.onNodeWithTag("confirm-discard").performClick()
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText("the report").assertCountEquals(0)
+        compose.onNodeWithText("A message that couldn't be sent was discarded.").assertExists()
+    }
+
+    @Test fun `cancelling the question keeps the message and its files`() {
+        val model = failedMessage("screen-discard-cancel.db", files = 2)
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Discard").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText("Discard this message and its 2 files?").assertCountEquals(0)
+        compose.onAllNodesWithText("the report").assertCountEquals(1)
+        compose.onNodeWithText("Discard").assertExists()  // still offered
+    }
+
+    @Test fun `confirming discards a message with files, and the note says its files went too`() {
+        val model = failedMessage("screen-discard-yes.db", files = 2)
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Discard").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("confirm-discard").performClick()
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText("the report").assertCountEquals(0)
+        compose.onNodeWithText("A message that couldn't be sent was discarded, with its files.").assertExists()
     }
 }

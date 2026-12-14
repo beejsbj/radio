@@ -23,9 +23,10 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * T-222's rendering proof: the conversation screen drawn from a fixture, in the light (Studio
- * Lavender) and dark (Night Cockpit) palettes, saved as PNGs for Burooj to compare with the mockup.
- * The PNGs land in build/screenshots/T-222/ and are committed under docs/proof/T-222/.
+ * The conversation screen drawn from a fixture, in the light (Studio Lavender) and dark (Night Cockpit)
+ * palettes, saved as PNGs for Burooj to compare. T-222 made it; since T-269 slice 1 (the chat in T3 Code's
+ * look) the PNGs land in build/screenshots/T-269/slice-1/ and are committed under docs/proof/T-269/slice-1/.
+ * T-222's own pictures, in docs/proof/T-222/, are the "before".
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -59,7 +60,7 @@ class ConversationScreenshotTest {
     }
 
     private fun save(name: String) {
-        val dir = File("build/screenshots/T-222").apply { mkdirs() }
+        val dir = File("build/screenshots/T-269/slice-1").apply { mkdirs() }
         val file = File(dir, "$name.png")
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         check(file.length() > 10_000) { "$file looks empty (${file.length()} bytes)" }
@@ -85,13 +86,13 @@ class ConversationScreenshotTest {
     @Test fun `light palette`() {
         show(dark = false)
         assertRendered()
-        save("conversation-light")
+        save("light")
     }
 
     @Test fun `dark palette`() {
         show(dark = true)
         assertRendered()
-        save("conversation-dark")
+        save("dark")
     }
 
     @Test fun `a tap on an approval card answers that card with the choice tapped`() {

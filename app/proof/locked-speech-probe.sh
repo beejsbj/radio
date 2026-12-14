@@ -20,6 +20,9 @@
 #                               first in the plan, so they are read before anything can stop it)
 #   restart-call                end the call and start a new one (after a setting that only
 #                               applies when a call starts, such as its foreground-service types)
+# CALL_ENGINE=kokoro|supertonic in the environment starts the call with that speech engine (T-237;
+# unset: the app's default).
+#
 #   grant-mic                   grant RECORD_AUDIO if it isn't already, so a call started after it
 #                               (restart-call) gets its real microphone foreground-service type. A
 #                               grant made here is revoked at the end; one found is left alone.
@@ -28,7 +31,8 @@
 # following Otto's stream. Nothing is sent to a bot and the microphone is never opened: the probe
 # speaks fixed replies through the call's audio front, at media volume 0.
 #
-# It never wakes or unlocks the phone and stops, changing nothing, when the phone is not locked.
+# It never wakes or unlocks the phone and stops, changing nothing, when the phone is not locked or a
+# Radio call is already running (it would hang that call up).
 # Media volume is read, set to 0 and checked before the call and at every poll; if it is ever not 0
 # the call is ended at once. The volume found is put back at the end. The microphone's record
 # (RECORD_AUDIO app-op access times, active recordings) is logged before and after, so whether
@@ -43,6 +47,7 @@ package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 probe=$package/.calling.CallProbeService
 adb=(adb -s "$serial")
+settings_log=${PHONE_SETTINGS_LOG:-/home/admin/.cache/cockpit-radio/phone-settings.log}
 mkdir -p "$out"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -72,19 +77,35 @@ mic_record() {
 }
 
 {
-found_volume="" mic_granted_here=0
+found_volume="" mic_granted_here=0 call_started=0 call_ended=0
 restore() {
+  # Ctrl-C, or a closing SSH session, reaches the whole pipeline: tee dies first, and the next line this
+  # cleanup prints would kill it with SIGPIPE before it ended the call (PR #36 round 3). So it runs in a
+  # subshell that ignores SIGPIPE: set there, because the shell exiting on a signal doesn't keep (bash 3.2)
+  # or doesn't apply (it is a trap's own context) a disposition set before.
+  (
+  trap '' PIPE
+  # The call first (T-237, Sonnet's review of PR #8): a reply the probe is still speaking must not be
+  # spoken at the volume the phone was found at. The normal path has ended it already. Only a call this
+  # run started: an exit before that (phone not locked, no INSTALL_OK, ...) changes nothing, and must not
+  # hang up a call Burooj is in (PR #36 round 2).
+  if (( call_started && ! call_ended )); then
+    step "end the call, before anything is put back"
+    end_call
+    sleep 1
+  fi
   if (( mic_granted_here )); then
     step "RECORD_AUDIO back to not granted, as found"
     "${adb[@]}" shell pm revoke "$package" android.permission.RECORD_AUDIO
-    echo "$(date -u +%FT%TZ) T-231 pm revoke $package RECORD_AUDIO (undoes this run's grant)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+    echo "$(date -u +%FT%TZ) T-231 pm revoke $package RECORD_AUDIO (undoes this run's grant)" >> "$settings_log"
   fi
   if [[ -n $found_volume ]]; then
     step "media volume back to $found_volume, as found"
     "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
     volume
-    echo "$(date -u +%FT%TZ) T-231 media volume back to $found_volume" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+    echo "$(date -u +%FT%TZ) T-231 media volume back to $found_volume" >> "$settings_log"
   fi
+  )
 }
 trap restore EXIT
 
@@ -94,6 +115,32 @@ lock_state=$(locked)
 echo "$lock_state"
 "${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
+# A call of Burooj's own is running: START_CALL would do nothing, and the end of this run would hang up
+# his call; installing would end it too. Stop before anything is touched. CallService's record is in the
+# dump for as long as a call is, and goes when it ends; the probe's own service is another name.
+# This fails closed (PR #36 rounds 4 and 5): the whole dump is read first, and unless the command succeeded
+# and the output is the dump (it has its own header) the probe can't tell, so it stops. Matching inside a
+# pipe let a failed or cut-off dump read as "no call", and under pipefail a match that closed the pipe
+# early did too.
+# The match is the service's name, not the record's closing brace: since Android 15 the record line reads
+# `ServiceRecord{<hash> u0 <pkg>/.calling.CallService c:<caller>}` (a caller after the name), and older
+# ones end the name with the brace; a longer name (CallServiceX) doesn't count.
+# The header is printed whether or not a service matches (AOSP ActiveServices.ServiceDumper.dumpLocked prints
+# it first, then "(nothing)" when nothing does), so an idle phone passes.
+# shortcut: those formats are read from AOSP source, not seen on the phone (Android 17). If the header or
+# the name ever differs, a call goes unseen only by the name, and the probe stops by the header. Owed device
+# proof: run the probe with a call running and with none; see "already running", then the normal start.
+check_no_call_running() {
+  local dump dump_status
+  dump=$("${adb[@]}" shell dumpsys activity services "$package"); dump_status=$?
+  if (( dump_status != 0 )) || [[ $dump != *"ACTIVITY MANAGER SERVICES"* ]]; then
+    echo "could not tell whether a call is running (dumpsys exit $dump_status): stopping without touching anything"; exit 5
+  fi
+  if [[ $dump =~ cockpitradio/\.calling\.CallService([^A-Za-z0-9_]|$) ]]; then
+    echo "a Radio call is already running: stopping without touching it"; exit 4
+  fi
+}
+check_no_call_running
 if [[ $apk != - && ${INSTALL_OK:-} != yes ]]; then
   echo "installing replaces the build on the phone: set INSTALL_OK=yes once that is agreed; stopping"; exit 1
 fi
@@ -104,7 +151,7 @@ fi
 step "media volume to 0"
 found_volume=$(volume | grep -o '[0-9]*$')
 echo "found: ${found_volume:-unknown}"
-echo "$(date -u +%FT%TZ) T-231 media volume ${found_volume:-?} -> 0 (put back at the end)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+echo "$(date -u +%FT%TZ) T-231 media volume ${found_volume:-?} -> 0 (put back at the end)" >> "$settings_log"
 "${adb[@]}" shell cmd media_session volume --stream 3 --set 0 >/dev/null 2>&1
 [[ $(volume) == "volume is 0" ]] || { echo "media volume is not 0; stopping"; exit 1; }
 volume
@@ -126,9 +173,13 @@ step "Radio's standing with Android (before)"
 "${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
 
 start_call() {
+  # The install and the settings above took a while: look once more before the first start, so a call
+  # that began in between isn't hung up by the end of this run (a restart's own call is already ended).
+  (( call_started )) || check_no_call_running
   step "start a call with Otto by intent (phone stays locked)"
+  call_started=1
   "${adb[@]}" shell am start-foreground-service -n "$service" \
-    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto
+    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto ${CALL_ENGINE:+--es engine "$CALL_ENGINE"}
   sleep 5
   locked
   "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground|foregroundServiceType' | head -6
@@ -154,7 +205,7 @@ while read -r -u 3 kind rest; do
     step "adb shell $rest"
     # shellcheck disable=SC2086
     "${adb[@]}" shell $rest
-    echo "$(date -u +%FT%TZ) T-231 adb shell $rest" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+    echo "$(date -u +%FT%TZ) T-231 adb shell $rest" >> "$settings_log"
     continue
   fi
   if [[ $kind == grant-mic ]]; then
@@ -163,7 +214,7 @@ while read -r -u 3 kind rest; do
       echo "already granted: left as it is"
     else
       "${adb[@]}" shell pm grant "$package" android.permission.RECORD_AUDIO && mic_granted_here=1
-      echo "$(date -u +%FT%TZ) T-231 pm grant $package RECORD_AUDIO (revoked at the end)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+      echo "$(date -u +%FT%TZ) T-231 pm grant $package RECORD_AUDIO (revoked at the end)" >> "$settings_log"
     fi
     continue
   fi
@@ -201,7 +252,7 @@ for u in "${undo[@]}"; do
   step "undo: adb shell $u"
   # shellcheck disable=SC2086
   "${adb[@]}" shell $u
-  echo "$(date -u +%FT%TZ) T-231 adb shell $u (undo)" >> /home/admin/.cache/cockpit-radio/phone-settings.log
+  echo "$(date -u +%FT%TZ) T-231 adb shell $u (undo)" >> "$settings_log"
 done
 
 step "bring the results back"
@@ -210,6 +261,7 @@ ls -l "$out"
 
 step "end the call"
 end_call
+call_ended=1
 sleep 3
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services: call ended)"
 

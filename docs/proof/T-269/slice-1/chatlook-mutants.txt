@@ -1,0 +1,18 @@
+# ChatLookTest against two mutants of 44ae62b (frozen copy, Mac lane)
+# Mutant 1: Markdown.kt's copy button no longer writes the clipboard.
+# Mutant 2: ArrivalState counts every unseen id as an arrival, history included.
+
+-        ids.forEachIndexed { i, id -> if (id !in first && floor >= 0 && i > floor) arrivals += id }
++        ids.forEachIndexed { i, id -> if (id !in first) arrivals += id /* MUTANT: history counts as arrival */ }
+-                scope.launch { clipboard.setClipEntry(ClipData.newPlainText("code", code).toClipEntry()) }
++                // MUTANT: no clipboard write
+
+rc=1
+ChatLookTest > only messages that arrive while the list is open fade in, never history FAILED
+    java.lang.AssertionError at ChatLookTest.kt:50
+ChatLookTest > copy puts the code on the clipboard and shows a check for a moment FAILED
+    java.lang.AssertionError at ChatLookTest.kt:34
+2 tests completed, 2 failed
+BUILD FAILED in 47s
+message="java.lang.AssertionError: expected:<[r1]> but was:<[r1, o1, o2]>"
+message="java.lang.AssertionError: expected:<fun ship() = deploy()> but was:<null>"

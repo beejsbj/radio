@@ -619,6 +619,7 @@ class VoiceFront(
             var renderedAt = handedAt
             var chunks = 0
             var underruns: Int? = null
+            val gapCounter = GapCounter()
             var myFocus: AudioFocusRequest? = null
             try {
                 beforeFocus(utteranceId)
@@ -639,6 +640,7 @@ class VoiceFront(
                             p.synthesizeStreaming(piece, "en", speakIn) { chunk, _ ->
                                 if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
                                 boost.chunk()
+                                val arrivedAt = clock()
                                 chunks++
                                 if (firstAudioAt == null) stopPrimer(utteranceId)
                                 val tr = t ?: (trackFactory ?: ::newTrack)(chunk.sampleRate).let { made ->
@@ -663,10 +665,21 @@ class VoiceFront(
                                     sampleRate = chunk.sampleRate
                                     made
                                 }
+                                // Read before the write: the track's buffer is smaller than a chunk, so a write
+                                // blocks while the chunk plays; playback began when it was handed over.
+                                val handedToTrackAt = clock()
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
-                                // First audio is when the speaker has it: after the primer stopped,
-                                // the reply's track started and took its first chunk.
-                                if (firstAudioAt == null) firstAudioAt = clock()
+                                // First audio is when the track was handed its first chunk, at the moment its write
+                                // began (a write that failed took none). It leaves out the device's output latency.
+                                // Tables before T-237 stamped it when the chunk arrived from the engine.
+                                if (written >= 0) {
+                                    // Playback starts when the track has its first chunk, not when the
+                                    // renderer made it: making the track is not a gap in the reply (PR #36).
+                                    val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
+                                    val first = firstAudioAt == null
+                                    gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
+                                    if (first) firstAudioAt = handedToTrackAt
+                                }
                                 if (written < 0) {
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.
@@ -680,6 +693,9 @@ class VoiceFront(
                     }
                     renderedAt = clock()
                 }
+                // Read now, with everything written: what comes after is the queue playing out, and
+                // the end of the stream would count as one more underrun.
+                underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 if (ran == null) return@launch
                 // Let the buffered tail play out, but never wait longer than it could take.
                 val tr = t ?: return@launch
@@ -695,7 +711,8 @@ class VoiceFront(
                 failed = e.message ?: e.javaClass.simpleName
             } finally {
                 stopPrimer(utteranceId)
-                underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
+                // A reply cut short never got to the read above.
+                if (underruns == null) underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 t?.let { runCatching { it.pause(); it.flush() }; it.release() }
                 // Under the lock the next reply's track is stored under: checked and cleared in one step,
                 // so this reply can't clear a track a newer reply has stored since it looked (T-259).
@@ -705,6 +722,7 @@ class VoiceFront(
                 val timing = SpokenTiming(
                     utteranceId, firstAudioAt?.minus(handedAt), renderedAt - handedAt,
                     frames * 1_000 / maxOf(sampleRate, 1), chunks, failed, underruns,
+                    gapCounter.gaps, gapCounter.gapMs,
                 )
                 Log.i(TAG, "spoke $timing")
                 _spoken.tryEmit(timing)
@@ -789,14 +807,25 @@ class VoiceFront(
 
     /**
      * Start priming for [utteranceId], unless it was stopped or the call ended meanwhile. Checked
-     * under the lock: [stopPlayback] and [close] clear [playingId] before they take it to stop the
-     * primer, so a primer is either never started or stopped by them.
+     * again under the lock once the primer is built: [stopPlayback] and [close] clear [playingId]
+     * before they take it to stop the primer, so a primer is either never started or stopped by them.
      */
-    private fun startPrimer(utteranceId: String) = synchronized(primerLock) {
-        if (closing || playingId.get() != utteranceId) return@synchronized
-        primer?.close()
-        primer = openPrimer()
-        primerFor = utteranceId
+    private fun startPrimer(utteranceId: String) {
+        if (closing || playingId.get() != utteranceId) return
+        // Built outside the lock: building a track is a call to the audio server, and a stop (or the
+        // focus listener, on the main thread) must not wait for it.
+        val made = openPrimer()
+        synchronized(primerLock) {
+            // Stopped meanwhile: stopPlayback and close clear playingId before they look for a primer,
+            // so this one is either installed in time for them to stop it, or seen to be too late here.
+            if (closing || playingId.get() != utteranceId) {
+                made.close()
+                return
+            }
+            primer?.close()
+            primer = made
+            primerFor = utteranceId
+        }
     }
 
     /** Stop the primer: [utteranceId]'s only, or whichever is playing when null. */
