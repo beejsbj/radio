@@ -23,3 +23,23 @@ testsuite name="dev.burooj.cockpitradio.ui.ConversationReviewTest" tests="10" sk
 testsuite name="dev.burooj.cockpitradio.ui.ConversationScrollBackTest" tests="6" skipped="0" failures="0" errors="0"
 testsuite name="dev.burooj.cockpitradio.ui.AttachmentsScreenTest" tests="8" skipped="0" failures="0" errors="0"
 testsuite name="dev.burooj.cockpitradio.ui.VoiceMessageScreenTest" tests="9" skipped="0" failures="0" errors="0"
+
+# Final run at cc13509 (after merging origin/main: T-247, T-261), Mac lane
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-619482b1-4bd77ee37429c8f8: :app:testDebugUnitTest :call:test :speech:testDebugUnitTest --continue
+> Task :speech:testDebugUnitTest UP-TO-DATE
+> Task :call:testClasses UP-TO-DATE
+> Task :call:test
+> Task :app:testDebugUnitTest
+BUILD SUCCESSFUL in 57s
+[radio-mac-gradle] exit 0, elapsed 58s
+app : tests 575 failures 0 errors 0
+call: tests 150 failures 0 errors 0
+speech: up to date (no input changed since the run above): 15 tests, 0 failures
+testsuite name="dev.burooj.cockpitradio.NoticesTest" tests="4" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ChatLookTest" tests="2" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScreenshotTest" tests="3" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationReviewTest" tests="10" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.ConversationScrollBackTest" tests="6" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.AttachmentsScreenTest" tests="8" skipped="0" failures="0" errors="0"
+testsuite name="dev.burooj.cockpitradio.ui.VoiceMessageScreenTest" tests="9" skipped="0" failures="0" errors="0"

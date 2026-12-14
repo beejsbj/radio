@@ -14,7 +14,7 @@ Radio's conversation now takes T3 Code's mobile chat look (MIT, ported at `pingd
 ## Evidence
 
 - `notices-red.txt`: `NoticesTest` at `4a27c4e`, the test alone. 4 tests ran, 2 failed with "THIRD_PARTY_NOTICES is missing". The other two had nothing to check yet: no file had a header and no string said "T3".
-- `tests-green.txt`: the full run on the Mac lane, `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`. 568 + 142 + 15 tests, no failures, including every suite the brief names.
+- `tests-green.txt`: the full run on the Mac lane, `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`: 568 + 142 + 15 tests at `54e1c19`, and 575 + 150 + 15 at `cc13509` after merging main, no failures either time, including every suite the brief names.
 - `assemble.txt`: `assembleDebug`, run on its own.
 - `chatlook-mutants.txt`: `ChatLookTest` fails against a copy button that never writes the clipboard, and against an entrance rule that counts history as new.
 
