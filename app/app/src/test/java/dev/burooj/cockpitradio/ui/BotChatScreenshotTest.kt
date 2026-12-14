@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import dev.burooj.cockpitradio.backend.Sender
@@ -48,7 +50,7 @@ class BotChatScreenshotTest {
         }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        compose.onNodeWithText("Librarian", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("Librarian", useUnmergedTree = true).assertCountEquals(2) // two replies, each with its face and name
         // What the picture must show: the refused message's Retry, visible beside nothing that squeezes it.
         compose.onNodeWithText("Retry").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
         val dir = File("build/screenshots/T-290").apply { mkdirs() }

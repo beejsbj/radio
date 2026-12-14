@@ -102,12 +102,12 @@ class BotChatRebuildTest {
 
     @Test fun `criterion 1 - typing and sending through the composer hands the text to the Bot Chat`() {
         show()
-        compose.onNodeWithTag("composer-field").performTextInput("Ask Librarian about the map.")
+        compose.onNodeWithTag("composer-field").performTextInput("Check the globe.")
         compose.onNodeWithContentDescription("Send").performClick()
-        assertEquals(listOf("Ask Librarian about the map."), sent)
+        assertEquals(listOf("Check the globe."), sent)
         // And the field empties, as in a conversation.
         compose.onNodeWithTag("composer-field").assertExists()
-        compose.onAllNodesWithText("Ask Librarian about the map.").assertCountEquals(0)
+        compose.onAllNodesWithText("Check the globe.").assertCountEquals(0)
     }
 
     @Test fun `criterion 1 - bot lines and Burooj's are held for actions, notices are not`() {
