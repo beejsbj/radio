@@ -54,6 +54,7 @@ The first targeted run of the fixes (e4f210e: 36 tests, 3 failed) found three te
 
 ## Green
 
+- After merging #1 (wave 2C's shell and theme) at b7071f9: the Bot Chat tests, the home's (`BotListSemanticsTest`, `ShellScreenshotTest`, the new `BotListBotChatTest`), `OutboxLeaseTest`, `RadioGraphOpenTest` and the notification tests: 73 tests, 0 failed. Screenshots retaken there; the only change is #1's bolder title.
 - After the T-274 cut, ported and merged with the new main, full lane on the Mac Gradle lane at b8083de: app 692, call 161, speech 17 tests, 0 failed, 0 skipped; `assembleDebug` BUILD SUCCESSFUL. The Bot Chat tests and `OutboxLeaseTest` ran first on their own, green.
 - Round 2, full lane on the Mac Gradle lane at c598d9c (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 670, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Screenshots retaken there: the forwarded line, and the other bot's label in its new light-mode colour.
 - Full lane on the Mac Gradle lane at e70357e (`:app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug`): app 655, call 161, speech 17 tests, 0 failed, 0 skipped; BUILD SUCCESSFUL. Daytona was blocked by stale jobs.
