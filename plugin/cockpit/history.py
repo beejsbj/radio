@@ -38,7 +38,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional, Union
 
-from . import contract
+from . import contract, private
 
 logger = logging.getLogger(__name__)
 
@@ -107,14 +107,19 @@ class MessageLog:
 
     def __init__(self, path: Union[str, Path] = ":memory:", *, log_id: Optional[str] = None):
         """``log_id`` is for tests that need a recorded value: a file that already has an id keeps it."""
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        on_disk = str(path) != ":memory:"
+        if on_disk:
+            # Message text: private to the gateway's user. SQLite gives its side files the database's mode.
+            private.make_dir(Path(path).parent)
+            private.make_file(path)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(_SCHEMA)
         _migrate(self._db)
         self.log_id = _log_id(self._db, log_id)
+        if on_disk:
+            private.tighten_sqlite(path)  # a file that began 644, and any side file made before it was 600
         # Nothing finishes a reply the gateway was writing when it stopped: close it where it got to,
         # or history would show it as still streaming for ever.
         self._db.execute("UPDATE messages SET complete = 1 WHERE complete = 0")

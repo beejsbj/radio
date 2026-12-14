@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qsl, urlsplit
 
+from . import private
+
 # ntfy's own UnifiedPush topics are ``up`` plus 12 random characters; anything much shorter
 # was not made by it.
 _TOPIC = re.compile(r"^/up[A-Za-z0-9_-]{8,64}$")
@@ -102,7 +104,7 @@ class PushRegistry:
         return self._data
 
     def _save(self, data: dict[str, Registration]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        private.make_dir(self.path.parent)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".push-")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
