@@ -1,0 +1,48 @@
+Mutations on the round-2 fix (80e4b43 code), each in its own scratch worktree, Mac lane, CallServiceCallAudioTest + CallAudioTest (19 tests). Each mutation removes one line of the fix (scratchpad mutate55.py):
+- M5: callOver() in onDestroy; M6: callOver() in stopNow; M7: callOver() in callEnded (Sonnet's M5-M7)
+- Mo-resumeAfterHold: the afterPhoneCall() call in the hold handler; Mo-onEnded-post: the main-thread post in whenEnded (Opus's mutations)
+- Ms2: start()'s undo on failure; Ms3: withdraw only if the global mode is IN_COMMUNICATION (the old rule); Ms4: modeChanged's stopped guard
+
+applied M5-onDestroy-callOver
+== M5-onDestroy-callOver rc=1 (RED)
+CallServiceCallAudioTest > the service destroyed gives the audio back FAILED
+19 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+applied M6-stopNow-callOver
+== M6-stopNow-callOver rc=1 (RED)
+CallServiceCallAudioTest > End gives the audio back FAILED
+CallServiceCallAudioTest > a start that fails gives the audio back FAILED
+19 tests completed, 2 failed
+> Task :app:testDebugUnitTest FAILED
+applied M7-callEnded-callOver
+== M7-callEnded-callOver rc=1 (RED)
+CallServiceCallAudioTest > the call's own end gives the audio back, and a phone call reported after it posts nothing FAILED
+CallServiceCallAudioTest > the runtime's end reaches the service on the main thread FAILED
+19 tests completed, 2 failed
+> Task :app:testDebugUnitTest FAILED
+applied Mo-resumeAfterHold
+== Mo-resumeAfterHold rc=1 (RED)
+CallServiceCallAudioTest > a phone call holds the call in its notification, and its end picks the call up again FAILED
+19 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+applied Mo-onEnded-post
+== Mo-onEnded-post rc=1 (RED)
+CallServiceCallAudioTest > the runtime's end reaches the service on the main thread FAILED
+19 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+applied Ms2-setup-failure-undo
+== Ms2-setup-failure-undo rc=1 (RED)
+CallAudioTest > a setup that fails half-way gives communication mode back FAILED
+19 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+applied Ms3-withdraw-only-if-global
+== Ms3-withdraw-only-if-global rc=1 (RED)
+CallAudioTest > a call ending during a phone call withdraws Radio's own request and leaves the phone call's mode alone FAILED
+19 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+applied Ms4-late-mode-guard
+== Ms4-late-mode-guard rc=1 (RED)
+CallAudioTest > a phone call reported after the call stopped holds nothing FAILED
+CallServiceCallAudioTest > the call's own end gives the audio back, and a phone call reported after it posts nothing FAILED
+19 tests completed, 2 failed
+> Task :app:testDebugUnitTest FAILED
