@@ -18,9 +18,13 @@ object Headsets {
     /**
      * Device types that mean Burooj is wearing a headset or sitting in the car, and that have a microphone to
      * speak into: wired and USB headsets, Bluetooth hands-free (SCO) headsets and car kits, and LE Audio
-     * headsets. A speaker or a watch, earbuds that only play music (A2DP), wired headphones with no
-     * microphone, hearing aids, the phone's own speaker and earpiece, a display and a dock do not count, so
-     * a speaker in the house cannot turn the microphone on (PR #37 round 2).
+     * headsets. Earbuds that only play music (A2DP), wired headphones with no microphone, hearing aids, the
+     * phone's own speaker and earpiece, a display and a dock do not count, so a music speaker in the house
+     * cannot turn the microphone on (PR #37 round 2). A watch or a speakerphone that takes calls does count:
+     * Android reports it as Bluetooth hands-free (SCO), the same type as a headset.
+     *
+     * shortcut: by output type, not by what the device is; upgrade with BluetoothClass (needs BLUETOOTH_CONNECT)
+     * if the headset recipe shows a watch or speakerphone waking Radio when it should not.
      */
     private val TYPES = setOf(
         AudioDeviceInfo.TYPE_WIRED_HEADSET,

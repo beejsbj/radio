@@ -57,6 +57,7 @@ import dev.burooj.cockpitradio.calling.FeedbackSender
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.wake.QuickStart
 import dev.burooj.cockpitradio.wake.WakeStarter
 import dev.burooj.cockpitradio.ui.CuesSwitch
 import dev.burooj.cockpitradio.ui.FeelScreen
@@ -353,7 +354,14 @@ private fun Radio(
         }
         // Radio as the default assistant (T-220) is Burooj's choice, made in Android's settings: read it back on return.
         var assistantHeld by remember { mutableStateOf(AssistantRole.isHeld(context)) }
-        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { assistantHeld = AssistantRole.isHeld(context) }
+        // Wake listening held back by a blocked notification: read again on return from Android's settings.
+        var wakeBlocked by remember { mutableStateOf<String?>(null) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            assistantHeld = AssistantRole.isHeld(context)
+            wakeBlocked = QuickStart.blockedReason(context)
+            // Stops the wake service when blocked, starts it when allowed again.
+            WakeStarter.sync(context, inFront = true)
+        }
         FeelScreen(
             settings = feel,
             onChange = { change ->
@@ -364,6 +372,7 @@ private fun Radio(
             },
             onBack = { showFeel = false },
             assistantHeld = assistantHeld,
+            wakeBlocked = wakeBlocked.takeIf { feel.wakeListening != WakeListening.Off },
             onChooseAssistant = { AssistantRole.openChooser(context) },
             voice = { OwnVoiceSection() },
             cues = { CuesSwitch(radio) },

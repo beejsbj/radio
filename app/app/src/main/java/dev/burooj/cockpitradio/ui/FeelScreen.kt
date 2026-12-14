@@ -63,6 +63,7 @@ fun FeelScreen(
     /** Whether Radio is Android's default assistant; null leaves the assistant block off (T-220). */
     assistantHeld: Boolean? = null,
     onChooseAssistant: () -> Unit = {},
+    /** Why wake listening is held back (its notification is blocked), shown under the switch; null when nothing is (T-220). */
     wakeBlocked: String? = null,
     /** The "Your voice" section (T-216), drawn first; tests leave it out. */
     voice: (@Composable () -> Unit)? = null,
@@ -108,6 +109,14 @@ fun FeelScreen(
                 for (switch in section.switches.filter { it.shown(settings) }) {
                     FeelSwitchRow(switch, settings, onChange)
                     HorizontalDivider()
+                }
+                if (section.title == "Starting calls" && wakeBlocked != null) {
+                    Text(
+                        wakeBlocked,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                 }
                 if (section.title == "Starting calls" && assistantHeld != null) AssistantRow(assistantHeld, onChooseAssistant)
             }

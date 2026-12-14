@@ -57,6 +57,7 @@ class WakeService : Service() {
     private var spotterLoaded = false
     private var callActive = false
     private var observing = false
+    private var destroyed = false
     private var statusShown = ""
     private var listeningSince = 0L
     private val wakes = AtomicInteger()
@@ -101,6 +102,7 @@ class WakeService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         if (observing) headsets.stop()
         handler.removeCallbacks(retry)
         handler.removeCallbacks(settle)
@@ -114,7 +116,8 @@ class WakeService : Service() {
     private fun refresh() {
         val setting = FeelStore.get(this).current.wakeListening
         val micAllowed = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (setting == WakeListening.Off || !micAllowed) {
+        // Wake listening never holds the microphone without its notification; the Feel page says why (PR #8, round 3).
+        if (setting == WakeListening.Off || !micAllowed || QuickStart.blockedReason(this) != null) {
             stop()
             return
         }
@@ -155,6 +158,7 @@ class WakeService : Service() {
      */
     private fun stopped(capture: MicCapture) {
         handler.post {
+            if (destroyed) return@post
             listener.captureStopped(capture)
             if (android.os.SystemClock.elapsedRealtime() - listeningSince > STABLE_MS) failures = 0
             val wait = RETRY_MS[minOf(failures, RETRY_MS.lastIndex)]
@@ -223,6 +227,7 @@ class WakeService : Service() {
 
     companion object {
         private const val TAG = "RadioWake"
+        // shortcut: fixed back-off steps; upgrade when a phone log shows they are wrong.
         private val RETRY_MS = longArrayOf(2_000, 10_000, 30_000, 120_000)
 
         /** A capture that lasted this long was healthy: the next failure starts the back-off over. */
@@ -243,7 +248,8 @@ object WakeStarter {
     fun sync(context: Context, inFront: Boolean) {
         val app = context.applicationContext
         val wanted = FeelStore.get(app).current.wakeListening != WakeListening.Off &&
-            ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            QuickStart.blockedReason(app) == null
         val intent = Intent(app, WakeService::class.java)
         if (!wanted) {
             app.stopService(intent)

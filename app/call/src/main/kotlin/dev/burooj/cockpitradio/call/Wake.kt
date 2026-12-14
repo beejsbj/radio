@@ -46,6 +46,8 @@ object ListeningPolicy {
      */
     fun shouldListen(inputs: ListeningInputs): Boolean = when {
         !inputs.micAllowed || inputs.callRunning -> false
+        // The notification is what says the microphone is open: never listen without it (PR #8, round 3).
+        !inputs.notificationShown -> false
         else -> when (inputs.setting) {
             WakeListening.Off -> false
             WakeListening.Always -> true

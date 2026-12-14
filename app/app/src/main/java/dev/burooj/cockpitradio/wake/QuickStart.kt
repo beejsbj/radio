@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.burooj.cockpitradio.MainActivity
 import dev.burooj.cockpitradio.R
@@ -74,8 +75,21 @@ object QuickStart {
         if (allowed) context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context, "Ready"))
     }
 
-    /** STUB (red run). */
-    fun blockedReason(context: Context): String? = null
+    /**
+     * Why wake listening may not run: its notification can't be seen, because the app's notifications are off or the
+     * "Quick start" channel is blocked in Android's settings. Null when it can. A channel not made yet isn't blocked:
+     * it is made at the first notification, quietly.
+     */
+    fun blockedReason(context: Context): String? {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return "Radio's notifications are turned off in Android's settings, so wake phrases are off. Turn them on to listen."
+        }
+        val channel = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)
+        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+            return "The \"Quick start\" notification is blocked in Android's settings, so wake phrases are off. Allow it to listen."
+        }
+        return null
+    }
 
     fun remove(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
 }
@@ -83,6 +97,8 @@ object QuickStart {
 /** After a restart or an update, put the quick-start button back (a service can't be started from here). */
 class QuickStartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Only the two broadcasts it asked for (the manifest filter is not a guarantee against an explicit intent).
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         QuickStart.post(context)
     }
 }

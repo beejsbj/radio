@@ -174,8 +174,9 @@ object FeelPage {
                     key = "wake_listening",
                     title = "Wake phrases",
                     help = "\"Hey Otto\", \"Hey Radio\" and the other names start a call. Heard on the phone only: no audio leaves it or is kept. " +
-                        "By default Radio listens only while a headset or the car is connected, and does not touch the microphone otherwise. " +
-                        "Always on listens all day, with Android's microphone indicator on and a cost in battery, and it listens while the phone is locked: anyone near it can say \"Hey Otto\" and start a call. Applies at once.",
+                        "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". Approvals still need the phone. " +
+                        "Without one, and by default, it does not touch the microphone. " +
+                        "Always on does the same all day, with Android's microphone indicator on and a cost in battery. Applies at once.",
                     options = listOf(
                         WakeListening.WithHeadset to "With a headset or the car",
                         WakeListening.Always to "Always on",

@@ -17,10 +17,11 @@ class HeadsetsTest {
         }
     }
 
-    // PR #37 round 2: a Bluetooth speaker, a watch or earbuds that only play music (A2DP) are not a headset,
-    // and a speaker in the house must not turn the microphone on.
+    // PR #37 round 2: a Bluetooth speaker or earbuds that only play music (A2DP) are not a headset, and a speaker in
+    // the house must not turn the microphone on. (A watch or speakerphone that takes calls reports Bluetooth hands-free
+    // (SCO) and does count today; the shortcut is noted in Headsets.kt.)
     @Test
-    fun `a speaker or a watch, or anything that only plays sound, does not count`() {
+    fun `a speaker, or anything that only plays sound, does not count`() {
         for (type in listOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_HEARING_AID,
             AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST, AudioDeviceInfo.TYPE_USB_DEVICE,
