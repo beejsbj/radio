@@ -6,6 +6,7 @@ import dev.burooj.cockpitradio.conversation.Card
 import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.MessageKind
+import dev.burooj.cockpitradio.ui.BotPresence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -82,14 +83,14 @@ class FeedTest {
 
     @Test fun `the activity row says what the bot is doing, and waiting on Burooj wins`() {
         assertNull(activityOf(listOf(you), working = false, botName = "Otto"))
-        assertEquals(Activity(Mood.Thinking, "Otto is thinking…"), activityOf(listOf(you), working = true, botName = "Otto"))
+        assertEquals(Activity(BotPresence.Thinking, "Otto is thinking…"), activityOf(listOf(you), working = true, botName = "Otto"))
         val running = tool("k1", "is running ls…", "", running = true)
-        assertEquals(Activity(Mood.Thinking, "Otto is running ls…"), activityOf(listOf(you, running), working = true, botName = "Otto"))
+        assertEquals(Activity(BotPresence.Working, "Otto is running ls…"), activityOf(listOf(you, running), working = true, botName = "Otto"))
         val reply = ChatMessage("r", Author.Bot, "Hi", streaming = true)
-        assertEquals(Mood.Replying, activityOf(listOf(you, reply), working = false, botName = "Otto")!!.mood)
+        assertEquals(BotPresence.Replying, activityOf(listOf(you, reply), working = false, botName = "Otto")!!.mood)
         val ask = ChatMessage("a", Author.Bot, "ok?", kind = MessageKind.Approval, card = Card(listOf(CardChoice("once", "Allow Once"))))
-        assertEquals(Activity(Mood.Waiting, "Waiting for your approval"), activityOf(listOf(you, running, ask), working = true, botName = "Otto"))
+        assertEquals(Activity(BotPresence.Waiting, "Waiting for your approval"), activityOf(listOf(you, running, ask), working = true, botName = "Otto"))
         val answered = ask.copy(card = ask.card!!.copy(state = CardState.Answered, answer = "once"))
-        assertEquals(Mood.Thinking, activityOf(listOf(you, answered), working = true, botName = "Otto")!!.mood)
+        assertEquals(BotPresence.Thinking, activityOf(listOf(you, answered), working = true, botName = "Otto")!!.mood)
     }
 }

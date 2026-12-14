@@ -38,7 +38,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -48,8 +47,6 @@ import androidx.compose.material3.OutlinedToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -232,44 +229,14 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
-) {
+) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            Column {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            BotFace(bot, size = 40)
-                            Column {
-                                Text(bot.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text(
-                                    statusLine(bot, stream),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (voice.available) VoiceMenu(bot, voice)
-                        CallButton(bot, onCall)
-                    },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        },
+        topBar = { ConversationTopBar(bot, presenceOf(stream, messages), stream, voice, onBack = onBack, onCall = onCall) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
             key(bot.id) {
                 Messages(
@@ -292,28 +259,10 @@ fun ConversationContent(
                 voice = voice,
             )
         }
-    }
-}
-
-/** Real states only (PICK.md #5): what the bot is doing, or why the phone isn't following it. */
-private fun statusLine(bot: Bot, stream: SyncStatus): String = when {
-    stream.working -> "Working…"
-    stream.problem != null -> stream.problem
-    !stream.connected -> "Offline: showing what's on this phone"
-    bot.isDefault -> "Default bot"
-    else -> bot.description ?: "Ready"
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun CallButton(bot: Bot, onCall: () -> Unit) {
-    Button(
-        onClick = onCall,
-        shapes = ButtonDefaults.shapes(),
-        modifier = Modifier.padding(end = 8.dp).semantics(mergeDescendants = true) { contentDescription = "Call ${bot.name}" },
-    ) {
-        Icon(painterResource(R.drawable.ic_call), contentDescription = null, Modifier.size(18.dp))
-        Text("Call", Modifier.padding(start = 8.dp))
+        // The empty and offline states (T-269 wave 2): designed, never a blank screen.
+        if (messages.isEmpty() && !hasOlder) EmptyConversation(bot, Modifier.align(Alignment.Center))
+        OfflinePill(stream, Modifier.align(Alignment.TopCenter))
+        }
     }
 }
 

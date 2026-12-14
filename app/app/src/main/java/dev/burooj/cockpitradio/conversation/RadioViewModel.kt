@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.push.VisibleConversation
+import dev.burooj.cockpitradio.store.BotSummary
 import dev.burooj.cockpitradio.store.Conversation
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.ConversationSync
@@ -29,11 +30,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import java.io.File
 import kotlinx.coroutines.launch
@@ -41,7 +44,8 @@ import java.util.UUID
 
 sealed interface BotsState {
     data object Loading : BotsState
-    data class Loaded(val bots: List<Bot>) : BotsState
+    /** [offline]: the backend couldn't be asked, so these are the bots the phone stored last time (T-269). */
+    data class Loaded(val bots: List<Bot>, val offline: Boolean = false) : BotsState
     data class Failed(val reason: String) : BotsState
 }
 
@@ -84,6 +88,10 @@ class RadioViewModel(
     private val _bots = MutableStateFlow<BotsState>(BotsState.Loading)
     val bots: StateFlow<BotsState> = _bots.asStateFlow()
 
+    /** Each bot's line in the bot list: its newest message, unread count and waiting card (T-269). */
+    val summaries: StateFlow<Map<String, BotSummary>> =
+        store.summaries().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     /** Whether the open conversation is following the backend, and what's wrong if it isn't. */
     val status: StateFlow<SyncStatus> = sync.status
 
@@ -115,7 +123,7 @@ class RadioViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't refresh the bot list", e)
-                if (stored.isEmpty()) _bots.value = BotsState.Failed(e.message ?: e.toString())
+                _bots.value = if (stored.isEmpty()) BotsState.Failed(e.message ?: e.toString()) else BotsState.Loaded(stored, offline = true)
             }
         }
     }
@@ -131,6 +139,7 @@ class RadioViewModel(
         // Burooj is looking at this conversation, so a reply to it needs no notification (T-221).
         VisibleConversation.botId = botId
         syncJob = viewModelScope.launch { sync.follow(botId) }
+        viewModelScope.launch { store.markRead(botId) }
     }
 
     /**
@@ -139,6 +148,8 @@ class RadioViewModel(
      */
     fun close(botId: String) {
         if (syncBot != botId) return
+        // What arrived while it was open has been seen (T-269).
+        viewModelScope.launch { store.markRead(botId) }
         syncJob?.cancel()
         syncJob = null
         syncBot = null

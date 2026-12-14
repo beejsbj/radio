@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.ui.BotFace
+import dev.burooj.cockpitradio.ui.BotPresence
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -248,7 +249,8 @@ private const val ACTIVITY_SWEEP_REST_MS = 1_150
 
 /**
  * The living activity row (OpenBot idea 1, built from the clean-room description alone, ADR 0003): while the
- * bot works, its face shows its mood and one live line says what it is doing, under a soft sweep of light.
+ * bot works, its face (builder C's animated [BotFace]) acts out its presence and one live line says what it is
+ * doing, under a soft sweep of light.
  * [leaving] fades it out while the feed holds its place.
  */
 @Composable
@@ -274,52 +276,18 @@ fun ActivityRow(bot: Bot, activity: Activity, leaving: Boolean, modifier: Modifi
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MoodFace(bot, activity.mood)
+        BotFace(bot, size = 36, presence = activity.mood)
         Spacer(Modifier.width(10.dp))
-        val sweeping = activity.mood != Mood.Waiting && !leaving
+        val sweeping = activity.mood != BotPresence.Waiting && !leaving
         Text(
             activity.line,
             style = rowText.copy(
                 brush = if (sweeping) sweepBrush(scheme.onSurfaceVariant, scheme.primary, ACTIVITY_SWEEP_MS, ACTIVITY_SWEEP_REST_MS) else null,
             ),
-            color = if (activity.mood == Mood.Waiting) scheme.tertiary else scheme.onSurfaceVariant,
-            fontWeight = if (activity.mood == Mood.Waiting) FontWeight.Medium else null,
+            color = if (activity.mood == BotPresence.Waiting) scheme.tertiary else scheme.onSurfaceVariant,
+            fontWeight = if (activity.mood == BotPresence.Waiting) FontWeight.Medium else null,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-/**
- * The bot's face with its mood behind it, in Material 3 Expressive shapes: a slowly turning cookie while it
- * thinks, a breathing sun while it replies, a still circle while it waits on Burooj.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun MoodFace(bot: Bot, mood: Mood, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val transition = rememberInfiniteTransition(label = "mood")
-    val turn by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(6_000, easing = LinearEasing)), label = "turn")
-    val breath by transition.animateFloat(0.9f, 1.04f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "breath")
-    val (shape, color) = when (mood) {
-        Mood.Thinking -> MaterialShapes.Cookie12Sided.toShape() to scheme.primaryContainer
-        Mood.Replying -> MaterialShapes.Sunny.toShape() to scheme.secondaryContainer
-        Mood.Waiting -> MaterialShapes.Circle.toShape() to scheme.tertiaryContainer
-    }
-    Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .size(40.dp)
-                .then(
-                    when (mood) {
-                        Mood.Thinking -> Modifier.rotate(turn)
-                        Mood.Replying -> Modifier.scale(breath)
-                        Mood.Waiting -> Modifier
-                    },
-                )
-                .clip(shape)
-                .background(color),
-        )
-        BotFace(bot, size = 28)
     }
 }

@@ -60,6 +60,17 @@ class NoticesTest {
         assertTrue("DM Sans's licence", "SIL OPEN FONT LICENSE Version 1.1" in text && "DM Sans" in text)
     }
 
+    @Test fun `a file that names Threebot is matched by Threebot's own MIT text in the notices`() {
+        val text = noticesText()
+        val namesThreebot = mainSources().any { file ->
+            file.useLines { lines -> lines.takeWhile { it.startsWith("//") }.any { HEADER.containsMatchIn(it) && "Threebot" in it } }
+        }
+        if (namesThreebot) {
+            assertTrue("Threebot's copyright line", "Copyright (c) 2026 Threebot contributors" in text)
+            assertEquals("one MIT permission paragraph per MIT source", 2, Regex(Regex.escape(MIT_PERMISSION)).findAll(text.replace(Regex("\\s+"), " ")).count())
+        }
+    }
+
     @Test fun `the app never shows the name T3`() {
         // A string the app could draw: any literal outside a comment. Headers and comments may name the source.
         val offenders = mainSources().flatMap { file ->

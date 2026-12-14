@@ -8,6 +8,7 @@ import dev.burooj.cockpitradio.conversation.Author
 import dev.burooj.cockpitradio.conversation.CardState
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.MessageKind
+import dev.burooj.cockpitradio.ui.BotPresence
 import java.time.Instant
 import java.time.OffsetDateTime
 import kotlin.math.roundToLong
@@ -137,11 +138,11 @@ fun stepTitle(step: WorkStep): String {
     return text.replaceFirstChar { it.uppercaseChar() }
 }
 
-/** The bot's mood in the activity row (OpenBot idea 1, from the clean-room description). */
-enum class Mood { Thinking, Replying, Waiting }
-
-/** What the activity row says while the bot works: its mood and one live line. */
-data class Activity(val mood: Mood, val line: String)
+/**
+ * What the activity row says while the bot works (OpenBot idea 1, from the clean-room description): the face's
+ * presence (builder C's [BotPresence]: Thinking, Working, Replying or Waiting here) and one live line.
+ */
+data class Activity(val mood: BotPresence, val line: String)
 
 /**
  * The living activity row's state, or null when the bot isn't working. Waiting on Burooj wins (an open
@@ -154,11 +155,11 @@ fun activityOf(messages: List<ChatMessage>, working: Boolean, botName: String): 
     if (!working && runningTool == null && !replying) return null
     val open = messages.lastOrNull { (it.kind == MessageKind.Approval || it.kind == MessageKind.Question) && it.card?.state == CardState.Open }
     return when {
-        open?.kind == MessageKind.Approval -> Activity(Mood.Waiting, "Waiting for your approval")
-        open?.kind == MessageKind.Question -> Activity(Mood.Waiting, "Waiting for your answer")
-        replying -> Activity(Mood.Replying, "$botName is replying…")
-        runningTool != null -> Activity(Mood.Thinking, "$botName ${runningTool.text.trim().take(MAX_LINE)}")
-        else -> Activity(Mood.Thinking, "$botName is thinking…")
+        open?.kind == MessageKind.Approval -> Activity(BotPresence.Waiting, "Waiting for your approval")
+        open?.kind == MessageKind.Question -> Activity(BotPresence.Waiting, "Waiting for your answer")
+        replying -> Activity(BotPresence.Replying, "$botName is replying…")
+        runningTool != null -> Activity(BotPresence.Working, "$botName ${runningTool.text.trim().take(MAX_LINE)}")
+        else -> Activity(BotPresence.Thinking, "$botName is thinking…")
     }
 }
 
