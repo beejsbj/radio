@@ -3,19 +3,23 @@
 # install over the Radio on the phone (that needs bjslab's key, docs/dev.md "One debug key").
 #
 # Actions are pinned to full commit SHAs (tag in the comment); bump them together.
+#
+# Minutes: runs on pull requests and on pushes to main only, one run per ref at a time (a new push cancels
+# the older run), no APKs uploaded, test reports kept 3 days and only when something failed. The runner image
+# already has the Android SDK the build needs (platform 37.1, build-tools 36), so only Gradle's caches and
+# Robolectric's jars are cached.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,7 +51,7 @@ jobs:
       - name: plugin/test.sh
         env:
           HERMES_AGENT_DIR: /nonexistent
-        run: plugin/test.sh -rs
+        run: plugin/test.sh -rfEs
       - name: Say what was skipped
         if: always()
         run: |
@@ -95,15 +99,35 @@ jobs:
             -alias androiddebugkey -storepass android -keypass android \
             -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Cockpit Radio CI throwaway"
           echo "RADIO_DEBUG_KEYSTORE=$key" >> "$GITHUB_ENV"
+      # No ~/.cockpit-radio/local.properties here: the build uses the placeholder backend (T-274) and warns.
+      # That is right for tests and for an APK nobody installs; plugin/publish-app.sh would refuse it.
       # app/build.sh keeps the project's own JVM settings (sized for bjslab's 2 GiB job slot), so CI
       # builds the way bjslab does. shortcut: one Gradle worker is slow on a 4-core runner; pass a
       # bigger heap and more workers here if CI time starts to matter.
       - name: Unit tests and assembleDebug
-        run: app/build.sh :app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug
+        run: app/build.sh --continue :app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug
+      # Each failing test's name and assertion, in the log and the run summary, so nobody has to download anything.
+      - name: Say which tests failed
+        if: failure()
+        run: |
+          python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          failed = 0
+          for path in sorted(glob.glob("app/*/build/test-results/*/*.xml")):
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  for problem in list(case.findall("failure")) + list(case.findall("error")):
+                      failed += 1
+                      text = (problem.text or problem.get("message") or "").strip().splitlines()
+                      print(f"### FAILED {case.get('classname')}.{case.get('name')}")
+                      print("```")
+                      print("\n".join(text[:25]))
+                      print("```")
+          print(f"{failed} failing test(s)" if failed else "No failing test in the JUnit reports: the failure is in compilation or another task; see the step above.")
+          PY
       - name: Keep test reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-reports
           path: app/*/build/reports/tests/
-          retention-days: 7
+          retention-days: 3
