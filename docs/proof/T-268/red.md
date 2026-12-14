@@ -172,3 +172,17 @@ Mutations after the fix:
 
 - The epoch changed again on a drop (`hub._drop`): `test_a_bot_chat_reader_a_whole_buffer_behind_is_dropped_alone_and_the_epoch_stays` and `test_a_bot_chat_backlog_resyncs_only_that_stream_and_the_radio_epoch_stays` fail.
 - `ready` not cleared when a stream starts a watcher: `test_every_stream_a_new_watcher_serves_waits_for_its_first_snapshot` fails.
+
+## Round 4
+
+Written first and run on 1aa72e0, `plugin/test.sh -k "after_it_let_some_go or loses_the_session or traceback_once"` on the Mac: 2 failed.
+
+```
+test_botchat.py::test_opening_from_the_start_still_replays_what_the_buffer_holds_after_it_let_some_go  (StreamDropped: after=0 was told to resync)
+test_botchat.py::test_a_refusal_the_watcher_keeps_meeting_logs_its_traceback_once  (4 tracebacks, not 1)
+```
+
+`test_a_watcher_that_loses_the_session_makes_a_stream_joining_it_wait[no Bot Chat any more / refused / unreachable]` pins round 3's code, so it passed on 1aa72e0. Mutations after the fix:
+
+- Each of the watcher's three `ready.clear()` calls removed: all three cases fail.
+- The resync check back to `after is not None` (so `after=0` counts): the `after=0` test fails.

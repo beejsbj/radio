@@ -337,10 +337,12 @@ class BotChats:
 
     async def _watch(self, bot_id: str) -> None:
         delay = RETRY_SECONDS
+        told: Optional[str] = None  # the refusal whose traceback was logged: not again on every retry
         while True:
             try:
                 await self._follow(bot_id)
                 delay = RETRY_SECONDS
+                told = None
             except asyncio.CancelledError:
                 raise
             except NoBotChat:
@@ -348,11 +350,16 @@ class BotChats:
                 # none yet: look again later, without a warning every time
             except Refused as exc:
                 self._follow_of(bot_id).ready.clear()
-                # Safe with its traceback: a refusal carries only the gateway's bounded reason code.
-                logger.warning("cockpit: Hermes Agent refused %s's Bot Chat (%s); trying again", bot_id, exc.reason,
-                               exc_info=exc)
+                if exc.reason != told:
+                    # Safe with its traceback: a refusal carries only the gateway's bounded reason code.
+                    logger.warning("cockpit: Hermes Agent refused %s's Bot Chat (%s); trying again", bot_id,
+                                   exc.reason, exc_info=exc)
+                    told = exc.reason
+                else:
+                    logger.debug("cockpit: Hermes Agent still refuses %s's Bot Chat (%s)", bot_id, exc.reason)
             except Exception as exc:
                 self._follow_of(bot_id).ready.clear()
+                told = None
                 # No content: the type of failure only (the gateway's own errors carry no message text).
                 logger.warning("cockpit: lost %s's Bot Chat (%s); trying again", bot_id, type(exc).__name__)
             await asyncio.sleep(delay)
