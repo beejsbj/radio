@@ -7,6 +7,7 @@ The bridge is whatever hosts the bots. In production it is the Hermes Agent adap
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import warnings
@@ -22,8 +23,9 @@ from pathlib import Path
 from . import appbuild, contract, judge as judging
 from . import feedback as feedback_intake
 from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
+from .botchat import LinkFailed, NoBotChat, Refused  # T-268: Bot Chat outcomes
 from .history import DEFAULT_PAGE, MAX_POSITION
-from .hub import EventHub
+from .hub import EventHub, StreamDropped
 from .keys import DeviceKeyStore
 from . import webpush
 from .push import InvalidEndpoint, PushRegistry, validate_endpoint
@@ -96,6 +98,9 @@ class Bridge(Protocol):
         list of its choices."""
         ...
 
+    # Optional (T-268): ``bot_chats``, a ``botchat.BotChats``. A bridge without it serves no Bot Chat routes
+    # and lists no ``bot_chat`` field.
+
 
 def _json(body: dict[str, Any], status: int = 200) -> web.Response:
     return web.json_response(body, status=status)
@@ -152,6 +157,11 @@ silence_header_warnings()
 # phone that has left the network otherwise holds its request open until TCP gives up, hours later. 60 s tolerates a
 # link of a few hundred bytes a second.
 READ_IDLE_SECONDS = 60.0
+# And the whole body (T-251): one read at a time is bounded, but a client sending a few dozen bytes a minute passes every
+# one of them. The body gets this long, or Content-Length at this rate if that is more (a 20 MB file at 2 KB/s is
+# nearly three hours, which the rate allows and nobody on a phone will ever need).
+READ_DEADLINE_SECONDS = 120.0
+MIN_BODY_RATE = 2048
 
 
 class RequestTimeout(UploadError):
@@ -174,15 +184,41 @@ def _part_identity(part) -> tuple[Optional[str], Optional[str]]:
     return name, filename
 
 
-async def _within(awaitable, idle: float):
-    """``awaitable``, unless the client says nothing for ``idle`` seconds."""
+async def _within(awaitable, idle: float, until: Optional[float] = None):
+    """``awaitable``, unless the client says nothing for ``idle`` seconds or the body's deadline (``until``, on the
+    loop's clock) has passed."""
+    remaining = idle if until is None else min(idle, until - asyncio.get_running_loop().time())
+    if remaining <= 0:
+        if asyncio.iscoroutine(awaitable):
+            awaitable.close()
+        raise RequestTimeout("The upload took too long and was dropped; send it again.")
     try:
-        return await asyncio.wait_for(awaitable, idle)
+        return await asyncio.wait_for(awaitable, remaining)
     except asyncio.TimeoutError:
         raise RequestTimeout("The upload stalled and was dropped; send it again.") from None
 
 
-async def _read_form(request: web.Request, store: AttachmentStore, idle: float = READ_IDLE_SECONDS) -> tuple[dict[str, Any], list[Upload]]:
+@contextlib.contextmanager
+def _form_errors():
+    """What aiohttp's multipart parser may raise, answered 400 with nothing of the header in the answer or the log. Used
+    around the parser's own calls only (T-251): a bug in our code between them must surface as one, not as a quiet 400."""
+    try:
+        yield
+    except (HttpProcessingError, ValueError, LookupError):
+        # A part header it can't parse (an invalid or over-long one, too many headers) is an HttpProcessingError or a
+        # ValueError; an extended file name in an encoding Python doesn't know is a LookupError, and an empty one an
+        # IndexError (a LookupError too). Their text can hold the header, file name included, so it is dropped here.
+        raise BadUpload("The attachment form is malformed.") from None
+    except RuntimeError as exc:
+        # Only the one aiohttp raises for a first part named ``_charset_`` with a value too long to be an encoding name.
+        # Any other RuntimeError is not a bad form but a bug, and surfaces as one.
+        if "Invalid default charset" not in str(exc):
+            raise
+        raise BadUpload("The attachment form is malformed.") from None
+
+
+async def _read_form(request: web.Request, store: AttachmentStore, idle: float = READ_IDLE_SECONDS,
+                     deadline: Optional[float] = None) -> tuple[dict[str, Any], list[Upload]]:
     """A message sent as ``multipart/form-data``: its text fields, and each ``attachment`` part. The
     limits are enforced as the bytes arrive, so an oversized file is refused without being buffered.
     Every byte of the body counts against the total, including the parts that are ignored, and so does
@@ -190,7 +226,10 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
     a file) may take more than ``idle`` seconds: a client that stalls is dropped (408), one that is merely slow is not.
 
     A form aiohttp can't parse (a malformed part header, such as a NUL in a file name) is answered 400
-    here, with nothing of the header in the answer or the log: the error handler would log its text."""
+    here, with nothing of the header in the answer or the log: the error handler would log its text.
+
+    The whole body has a deadline too (``deadline`` seconds, or Content-Length at ``MIN_BODY_RATE`` if that is longer): a
+    client that sends just enough to pass each read is dropped (408) when it runs out."""
     if request.content_length is not None and request.content_length > store.max_total_bytes + 1024 * 1024:
         raise store.too_large()
     try:
@@ -203,8 +242,12 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
     parts = 0
     # Room for the files, the form's own fields, and a few the client may add; no more.
     max_parts = store.max_count + len(_FORM_FIELDS) + _SPARE_PARTS
+    loop = asyncio.get_running_loop()
+    floor = READ_DEADLINE_SECONDS if deadline is None else deadline
+    until = loop.time() + max(floor, (request.content_length or 0) / MIN_BODY_RATE)
     try:
-        part = await _within(reader.next(), idle)
+        with _form_errors():
+            part = await _within(reader.next(), idle, until)
         while part is not None:
             parts += 1
             if parts > max_parts:
@@ -212,12 +255,13 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
             if not isinstance(part, BodyPartReader):
                 # A part that is itself multipart (nested forms): aiohttp hands back a reader for it, not a part.
                 raise BadUpload("The attachment form is malformed.")
-            name, filename = _part_identity(part)
+            with _form_errors():
+                name, filename = _part_identity(part)
             if name == "attachment" and filename is not None:
                 if len(uploads) >= store.max_count:
                     raise store.too_many()
                 data = bytearray()
-                while chunk := await _within(part.read_chunk(16384), idle):
+                while chunk := await _within(part.read_chunk(16384), idle, until):
                     data += chunk
                     total += len(chunk)
                     if len(data) > store.max_bytes or total > store.max_total_bytes:
@@ -225,7 +269,7 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
                 uploads.append(Upload(clean_name(filename), part.headers.get("Content-Type", ""), bytes(data)))
             elif name in _FORM_FIELDS:
                 raw = bytearray()
-                while chunk := await _within(part.read_chunk(8192), idle):
+                while chunk := await _within(part.read_chunk(8192), idle, until):
                     raw += chunk
                     total += len(chunk)
                     if total > store.max_total_bytes:
@@ -235,30 +279,20 @@ async def _read_form(request: web.Request, store: AttachmentStore, idle: float =
                 fields[name] = raw.decode("utf-8")
             else:
                 # Not one of ours: read it only to count it, and throw it away.
-                while chunk := await _within(part.read_chunk(16384), idle):
+                while chunk := await _within(part.read_chunk(16384), idle, until):
                     total += len(chunk)
                     if total > store.max_total_bytes:
                         raise store.too_large()
-            part = await _within(reader.next(), idle)
+            with _form_errors():
+                part = await _within(reader.next(), idle, until)
     except UnicodeDecodeError as exc:
         raise BadUpload("Text must be UTF-8.") from exc
-    except (HttpProcessingError, ValueError, LookupError):
-        # aiohttp's own parse errors. A part header it can't parse (an invalid or over-long one, too many headers) is an
-        # HttpProcessingError or a ValueError; an extended file name in an encoding Python doesn't know is a LookupError,
-        # and an empty one an IndexError (a LookupError too). Their text can hold the header, file name included, so it is
-        # dropped here rather than reaching a log.
-        raise BadUpload("The attachment form is malformed.") from None
-    except RuntimeError as exc:
-        # Only the one aiohttp raises for a first part named ``_charset_`` with a value too long to be an encoding name.
-        # Any other RuntimeError is not a bad form but a bug, and surfaces as one.
-        if "Invalid default charset" not in str(exc):
-            raise
-        raise BadUpload("The attachment form is malformed.") from None
     return fields, uploads
 
 
 def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_name: str = "hermes-agent",
                heartbeat_seconds: float = HEARTBEAT_SECONDS, read_idle_seconds: float = READ_IDLE_SECONDS,
+               read_deadline_seconds: Optional[float] = None,
                push: Optional[PushRegistry] = None,
                ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None,
                attachments=None, judge: Optional[judging.JudgeChain] = None,
@@ -309,6 +343,24 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         return _json(contract.error_body(
             "idempotency_key_conflict", "client_message_id was already used for a different message."), 409)
 
+    async def _claim(key: tuple[str, str], signature: Any) -> Optional["asyncio.Future[None]"]:
+        """Claims the idempotency key for this copy, after waiting out any copy already holding it; None when
+        the holder is a different message (409). The slot is claimed in the same step that finds it free:
+        nothing awaits between the loop ending and ``in_flight[key] = ...``, so no second copy slips in, and of
+        several waiters woken by a failed first attempt exactly one claims it. ``_release`` frees it."""
+        while (entry := in_flight.get(key)) is not None:
+            first_signature, finished = entry
+            if first_signature != signature:
+                return None
+            await asyncio.wait({finished})
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        in_flight[key] = (signature, done)
+        return done
+
+    def _release(key: tuple[str, str], done: "asyncio.Future[None]") -> None:
+        in_flight.pop(key, None)
+        done.set_result(None)
+
     async def info(_request: web.Request) -> web.Response:
         body = {"contract": contract.CONTRACT_VERSION, "backend": backend_name, "epoch": hub.epoch,
                 "log_id": hub.log.log_id}
@@ -317,8 +369,15 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             body["tools_mirror_failing"] = failing()  # T-245
         return _json(body)
 
+    bot_chats = getattr(bridge, "bot_chats", None)
+
     async def list_bots(_request: web.Request) -> web.Response:
         bots = await bridge.list_bots()
+        if bot_chats is not None:
+            # T-268: whether each bot has a Bot Chat now. Hermes Agent makes one on the bot's first delivery
+            # or when Burooj opens it in the Desktop or Webapp; Radio never makes one.
+            have = await bot_chats.which([b["id"] for b in bots])
+            bots = [{**b, "bot_chat": b["id"] in have} for b in bots]
         return _json({"contract": contract.CONTRACT_VERSION, "bots": bots})
 
     async def face(request: web.Request) -> web.Response:
@@ -340,7 +399,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             if attachments is None:
                 return _json(contract.error_body("not_found", "This backend does not take attachments."), 404)
             try:
-                body, uploads = await _read_form(request, attachments, read_idle_seconds)
+                body, uploads = await _read_form(request, attachments, read_idle_seconds, read_deadline_seconds)
                 types = await asyncio.to_thread(attachments.check, uploads)
             except UploadError as exc:
                 return _json(contract.error_body(exc.code, exc.message), exc.status)
@@ -378,17 +437,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         # answered like the original and not sent again (Hermes Agent's runs API does the same with
         # Idempotency-Key). The same key with other text is a mistake worth saying.
         #
-        # The slot is claimed in the same step that finds it free: nothing awaits between the loop
-        # below ending and ``in_flight[key] = ...``, so no second copy can slip in while the log is
-        # read or the bridge is working. A copy that finds the slot taken waits for its holder, then
-        # looks again, so of several waiters woken by a failed first attempt exactly one claims the slot.
-        while (entry := in_flight.get(key)) is not None:
-            first_signature, finished = entry
-            if first_signature != signature:
-                return _conflict()
-            await asyncio.wait({finished})
-        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        in_flight[key] = (signature, done)
+        # The claim (``_claim``) holds while the log is read and the bridge is working.
+        done = await _claim(key, signature)
+        if done is None:
+            return _conflict()
         stored: list[Stored] = []
         accepted: Optional[dict[str, Any]] = None
         try:
@@ -421,8 +473,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             if stored and accepted is None:
                 # Never delivered, so nothing may be kept of it.
                 await asyncio.shield(asyncio.to_thread(attachments.discard, stored))
-            in_flight.pop(key, None)
-            done.set_result(None)
+            _release(key, done)
         return _json({"accepted": True, "bot": bot_id, "kind": kind, **accepted}, 202)
 
     async def history(request: web.Request) -> web.Response:
@@ -486,6 +537,13 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             except ValueError:
                 return _json(contract.error_body("bad_request", "after must be an integer."), 400)
 
+        with hub.subscribe(bot_id, after) as subscription:
+            return await _stream(request, subscription, bot_id)
+
+    async def _stream(request: web.Request, subscription, label: str,
+                      bot_chat_of: Optional[str] = None) -> web.StreamResponse:
+        """``bot_chat_of`` names the bot whose Bot Chat this stream is: a bounded stream, which ends with
+        ``stream.resync`` when it can't serve its reader in order."""
         response = web.StreamResponse(headers={
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
@@ -495,31 +553,158 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         presented = _bearer(request)
         await response.prepare(request)
         await response.write(b": cockpit contract v0\n\n")
-        with hub.subscribe(bot_id, after) as subscription:
-            try:
-                while True:
-                    event = await subscription.next(timeout=heartbeat_seconds)
-                    # The key is checked again before every event and heartbeat, so revoking it
-                    # (a lost phone) ends a stream it already opened, within one heartbeat.
-                    if keys.verify(presented) is None:
-                        logger.warning("cockpit: closed a %s stream whose device key was revoked", bot_id)
-                        break
-                    if event is None:
-                        await response.write(b": ping\n\n")
-                        continue
-                    frame = (
-                        f"id: {event['seq']}\n"
-                        f"event: {event['type']}\n"
-                        f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
-                    )
-                    await response.write(frame.encode("utf-8"))
-            except (ConnectionResetError, BrokenPipeError):
-                pass  # the client went away; the subscription closes on the way out
-            except Exception:
-                # The stream has started, so there is no error body to send: end it, and the
-                # client reconnects from its last seq.
-                logger.exception("cockpit: the %s stream failed", bot_id)
+        try:
+            while True:
+                event = await subscription.next(timeout=heartbeat_seconds)
+                # The key is checked again before every event and heartbeat, so revoking it
+                # (a lost phone) ends a stream it already opened, within one heartbeat.
+                if keys.verify(presented) is None:
+                    logger.warning("cockpit: closed a %s stream whose device key was revoked", label)
+                    break
+                if event is None:
+                    await response.write(b": ping\n\n")
+                    continue
+                frame = (
+                    f"id: {event['seq']}\n"
+                    f"event: {event['type']}\n"
+                    f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+                )
+                await response.write(frame.encode("utf-8"))
+        except (ConnectionResetError, BrokenPipeError):
+            pass  # the client went away; the subscription closes on the way out
+        except StreamDropped:
+            # Too far behind for the buffer: tell this client alone to resync from history. No ``id:``, so a
+            # reconnect can't resume from it.
+            if bot_chat_of is not None:
+                resync = contract.envelope(subscription.last, contract.STREAM_RESYNC, bot_chat_of, {},
+                                           conversation=contract.BOT_CHAT)
+                try:
+                    await response.write(f"event: {resync['type']}\ndata: {json.dumps(resync, separators=(',', ':'))}\n\n"
+                                         .encode("utf-8"))
+                except (ConnectionResetError, BrokenPipeError):
+                    pass
+        except Exception:
+            # The stream has started, so there is no error body to send: end it, and the
+            # client reconnects from its last seq.
+            logger.exception("cockpit: the %s stream failed", label)
         return response
+
+    # Bot Chat (T-268, ADR 0006) ------------------------------------------------------------------
+
+    def _no_bot_chat(bot_id: str) -> web.Response:
+        return _json(contract.error_body(
+            "no_bot_chat", f"{bot_id!r} has no Bot Chat here. Hermes Agent makes one; Radio never does."), 404)
+
+    def _unknown_bot(bot_id: str) -> web.Response:
+        return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
+
+    async def bot_chat_history(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        try:
+            before_raw = request.query.get("before")
+            before = int(before_raw) if before_raw else None
+            limit = int(request.query.get("limit", DEFAULT_PAGE))
+            if limit < 1 or (before is not None and not 1 <= before <= MAX_POSITION):
+                raise ValueError("before or limit")
+        except ValueError:
+            return _json(contract.error_body("bad_request", "before and limit must be positive integers."), 400)
+        try:
+            page = await bot_chats.history(bot_id, before=before, limit=limit)
+        except UnknownBot:
+            return _unknown_bot(bot_id)
+        except NoBotChat:
+            return _no_bot_chat(bot_id)
+        except LinkFailed:
+            return _json(contract.error_body(
+                "bot_chat_unreachable", "Hermes Agent's gateway didn't answer for this Bot Chat; try again."), 503)
+        return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, "conversation": contract.BOT_CHAT,
+                      "epoch": hub.epoch, **page})
+
+    async def post_bot_chat_message(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return _json(contract.error_body("bad_request", "Body must be JSON; a Bot Chat takes text only."), 400)
+        if not isinstance(body, dict):
+            return _json(contract.error_body("bad_request", "Body must be a JSON object."), 400)
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return _json(contract.error_body("bad_request", "text must be a non-empty string."), 400)
+        if len(text) > MAX_TEXT_LENGTH:
+            return _json(contract.error_body("too_long", f"text is over {MAX_TEXT_LENGTH} characters."), 413)
+        if body.get("kind", contract.DEFAULT_MESSAGE_KIND) != contract.DEFAULT_MESSAGE_KIND:
+            return _json(contract.error_body("bad_request", "A Bot Chat takes text messages only."), 400)
+        client_message_id = body.get("client_message_id")
+        if client_message_id is not None and not _valid_key(client_message_id):
+            return _json(contract.error_body(
+                "bad_request", f"client_message_id must be 1-{MAX_KEY_LENGTH} visible ASCII characters."), 400)
+        supplied_key = bool(client_message_id)
+        if not supplied_key:
+            import uuid
+            client_message_id = uuid.uuid4().hex
+        # The same claim and the same durable check as a Radio message (T-267), under the Bot Chat's own key, so
+        # an id used in both conversations is two messages.
+        stream = contract.stream_key(bot_id, contract.BOT_CHAT)
+        key = (stream, client_message_id)
+        done = await _claim(key, (text, ()))
+        if done is None:
+            return _conflict()
+        try:
+            if supplied_key:
+                earlier = await hub.log.user_message(stream, client_message_id)
+                if earlier is not None:
+                    if earlier["text"] != text:
+                        return _conflict()
+                    return _json({"accepted": True, "bot": bot_id, "conversation": contract.BOT_CHAT,
+                                  "kind": contract.DEFAULT_MESSAGE_KIND, "duplicate": True,
+                                  "client_message_id": client_message_id, "message_id": client_message_id}, 202)
+            accepted = await bot_chats.send(bot_id, text, client_message_id)
+        except UnknownBot:
+            return _unknown_bot(bot_id)
+        except NoBotChat:
+            return _no_bot_chat(bot_id)
+        except Refused as exc:
+            # For good: the same message gets the same answer, so a client must not send it again. The
+            # traceback is safe to log: a refusal carries only the gateway's bounded reason code.
+            logger.warning("cockpit: Hermes Agent refused a message into %s's Bot Chat (%s)", bot_id, exc.reason,
+                           exc_info=exc)
+            if exc.reason == "admission_conflict":
+                return _conflict()
+            return _json(contract.error_body(
+                "bot_chat_refused", f"Hermes Agent refused this message ({exc.reason}); sending it again won't help."),
+                422)
+        except LinkFailed:
+            # Not now (unreachable, draining, busy). The gateway's own key (``submission_id``) makes a retry with
+            # the same id the same admission.
+            return _json(contract.error_body(
+                "not_accepted", "The gateway did not take the message; send it again."), 503)
+        finally:
+            _release(key, done)
+        return _json({"accepted": True, "bot": bot_id, "conversation": contract.BOT_CHAT,
+                      "kind": contract.DEFAULT_MESSAGE_KIND, **accepted}, 202)
+
+    async def bot_chat_events(request: web.Request) -> web.StreamResponse:
+        bot_id = request.match_info["bot"]
+        known = {b["id"] for b in await bridge.list_bots()}
+        if bot_id not in known:
+            return _unknown_bot(bot_id)
+        if bot_id not in await bot_chats.which([bot_id]):
+            return _no_bot_chat(bot_id)
+        after_raw = request.query.get("after") or request.headers.get("Last-Event-ID")
+        after: Optional[int] = None
+        if after_raw:
+            try:
+                after = max(0, int(after_raw))
+            except ValueError:
+                return _json(contract.error_body("bad_request", "after must be an integer."), 400)
+        try:
+            async with bot_chats.subscribe(bot_id, after) as subscription:
+                return await _stream(request, subscription, f"{bot_id} Bot Chat", bot_chat_of=bot_id)
+        except LinkFailed:
+            # Raised only before the stream starts: the watcher couldn't read the session in time.
+            return _json(contract.error_body(
+                "bot_chat_unreachable", "Hermes Agent's gateway didn't answer for this Bot Chat; try again."), 503)
 
     async def answer_card(request: web.Request, kind: str) -> web.Response:
         bot_id = request.match_info["bot"]
@@ -635,6 +820,10 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
     app.router.add_get(f"{base}/bots/{{bot}}/face", face)
     app.router.add_get(f"{base}/bots/{{bot}}/attachments/{{attachment}}", attachment)
+    if bot_chats is not None:
+        app.router.add_get(f"{base}/bots/{{bot}}/bot-chat/history", bot_chat_history)
+        app.router.add_get(f"{base}/bots/{{bot}}/bot-chat/events", bot_chat_events)
+        app.router.add_post(f"{base}/bots/{{bot}}/bot-chat/messages", post_bot_chat_message)
     app.router.add_get(f"{base}/app/latest", app_latest)
     app.router.add_get(f"{base}/app/apk", app_apk)
     # T-214's feedback intake lives in its own module (feedback.py).

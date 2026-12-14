@@ -12,7 +12,9 @@
 # The signer's SHA-256 digest is public (it is in every APK); COCKPIT_SIGNER_SHA256 overrides it, for a
 # key Burooj has rotated. It copies the APK and its metadata to ~/.hermes/plugin-data/cockpit/app/ (override with
 # COCKPIT_APP_DIR); the running plugin serves from there, so no restart is needed.
-# Then check: curl -H "Authorization: Bearer $(cat KEYFILE)" http://<bjslab tailnet address>:8643/cockpit/v0/app/latest
+# It also refuses an APK whose baked-in backend URL (assets/cockpit-backend-url.txt) is the placeholder, or
+# isn't this machine's cockpit.backendUrl (tools/local-config.sh, T-274): that Radio could never reach its backend.
+# Then check: curl -H "Authorization: Bearer $(cat KEYFILE)" "$(tools/local-config.sh cockpit.backendUrl)/app/latest"
 set -euo pipefail
 apk="${1:?path to the APK}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -38,6 +40,20 @@ name="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$badging")"
 
 package="$(sed -n "s/^name='\([^']*\)'.*/\1/p" <<<"$badging")"
 [ "$package" = "dev.burooj.cockpitradio" ] || { echo "$apk is the package '$package', not dev.burooj.cockpitradio. Not published." >&2; exit 1; }
+
+# T-274: the backend URL is a machine-local setting. A build on a host without it carries a placeholder that reaches nothing.
+configured="${COCKPIT_BACKEND_URL:-$("$repo/tools/local-config.sh" cockpit.backendUrl)}" \
+  || { echo "This machine names no backend (cockpit.backendUrl), so there is nothing to check $apk against. Not published." >&2; exit 1; }
+baked="$(python3 -I -c 'import sys, zipfile
+try:
+    print(zipfile.ZipFile(sys.argv[1]).read("assets/cockpit-backend-url.txt").decode().strip())
+except (KeyError, zipfile.BadZipFile, OSError):
+    pass' "$apk")"
+[ -n "$baked" ] || { echo "$apk doesn't say which backend it was built for (no assets/cockpit-backend-url.txt): built before T-274? Not published." >&2; exit 1; }
+case "$baked" in
+  *.invalid|*.invalid:*|*.invalid/*) echo "$apk was built with the placeholder backend ($baked): its host had no cockpit.backendUrl. Set it (docs/dev.md, \"Machine-local settings\") and rebuild. Not published." >&2; exit 1 ;;
+esac
+[ "$baked" = "$configured" ] || { echo "$apk talks to $baked, but this machine's cockpit.backendUrl is $configured. Not published." >&2; exit 1; }
 
 expected="${COCKPIT_SIGNER_SHA256:-8063da543d9e65ccf8ec4267e0710439f67af51d4990720f0ae36bef236a98ca}"
 # apksigner prints the signer even for an APK it then calls invalid, so its exit status is checked on its own,

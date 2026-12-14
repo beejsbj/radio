@@ -9,7 +9,7 @@ set -euo pipefail
 src=${1:?usage: push-private-files.sh SRC_DIR DEST}
 dest=${2:?usage: push-private-files.sh SRC_DIR DEST}
 [[ $dest =~ ^[A-Za-z0-9_-]+$ ]] || { echo "DEST must be a plain directory name" >&2; exit 2; }
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 adb=(adb -s "$serial")
 # adb joins a command's words with spaces and hands the line to the phone's shell, so each command

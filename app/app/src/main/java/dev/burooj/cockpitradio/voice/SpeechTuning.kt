@@ -34,7 +34,7 @@ data class SpeechTuning(
 /** One spoken reply, timed from the moment it was handed to [VoiceFront.speak]. */
 data class SpokenTiming(
     val utteranceId: String,
-    /** Until the first audio was handed to the speaker; null when none was. */
+    /** Until the first audio was handed to the track (before the device's output latency); null when none was. */
     val firstAudioMs: Long?,
     /** Until the last audio was rendered. */
     val renderMs: Long,
@@ -47,7 +47,41 @@ data class SpokenTiming(
      * listener heard, when rendering fell behind playback. Null when there was no track.
      */
     val underruns: Int? = null,
+    /**
+     * How many times, while rendering, the next audio arrived after what was queued had already
+     * played out (a gap the listener heard), and how long those gaps added up to (T-237). Counted
+     * from the arrival times of the chunks, so they don't depend on the platform's own count
+     * ([underruns]); a smooth reply reads 0 and 0.
+     */
+    val gaps: Int = 0,
+    val gapMs: Long = 0,
 )
+
+/**
+ * Counts the gaps in a reply that renders as it plays (T-237): feed it each chunk as it arrives from
+ * the renderer, in order, with the time it arrived and how long it plays. Playback is taken to start
+ * when the first chunk is handed to the track (the caller times that one just before its write, which
+ * blocks while the chunk plays) and to run on without a break while the queue is ahead of the clock; a
+ * chunk that arrives after the queue played out is a gap, as long as the time between.
+ */
+class GapCounter {
+    var gaps = 0
+        private set
+    var gapMs = 0L
+        private set
+    private var playsUntil: Long? = null
+
+    fun chunk(arrivedAtMs: Long, playsForMs: Long) {
+        val until = playsUntil
+        if (until != null && arrivedAtMs > until) {
+            gaps++
+            gapMs += arrivedAtMs - until
+            playsUntil = arrivedAtMs + playsForMs
+        } else {
+            playsUntil = (until ?: arrivedAtMs) + playsForMs
+        }
+    }
+}
 
 object Sentences {
     // A sentence ends at . ! or ? (and any closing quotes or brackets), followed by a space.

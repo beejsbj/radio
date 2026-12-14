@@ -1,0 +1,244 @@
+package dev.burooj.cockpitradio.voice
+
+import android.app.Application
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import audio.soniqo.speech.PipelineState
+import audio.soniqo.speech.SpeechEvent
+import audio.soniqo.speech.SpeechPipeline
+import audio.soniqo.speech.SpeechSynthesisResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * T-237 and the review of PR #8 (T-231): what a spoken reply's timing reports about gaps.
+ *
+ * The reply is rendered by a scripted pipeline that says what time each chunk arrives at (the
+ * front's clock is the test's), and played on a track whose platform counters the test controls.
+ */
+@RunWith(RobolectricTestRunner::class)
+// Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
+@Config(sdk = [34])
+class VoiceFrontGapTest {
+    private val app = RuntimeEnvironment.getApplication() as Application
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val now = AtomicLong(1_000)
+    private val pipeline = ScriptedPipeline(now)
+    private val track = ControlledTrack()
+    @Volatile private var openPrimer: () -> AutoCloseable = { AutoCloseable { } }
+    /** How long making the reply's track takes, on the test's clock. */
+    @Volatile private var trackTakes = 0L
+
+    private val voice = VoiceFront(
+        app, scope, { now.get() },
+        object : VoiceFront.Listener {
+            override fun onModelsProgress(percent: Int) {}
+            override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean) = false
+            override fun onReady() {}
+            override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
+            override fun onEndOfTurn() {}
+            override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {}
+            override fun onInterrupted(reason: String) {}
+            override fun onProblem(message: String) {}
+        },
+        trackFactory = { now.addAndGet(trackTakes); track },
+        openPrimer = { openPrimer() },
+    )
+
+    @After fun tearDown() {
+        track.tailMayRun.countDown()
+        scope.cancel()
+    }
+
+    private fun speak(id: String = "u1"): SpokenTiming = runBlocking {
+        assertTrue(voice.adopt(pipeline))
+        withTimeout(10_000) {
+            voice.spoken.onSubscription { voice.speak(id, "A reply.", "") }.first { it.utteranceId == id }
+        }
+    }
+
+    @Test fun `a reply that renders slower than it plays reports its gaps and how long they lasted`() {
+        // 500 ms of audio per chunk (24 kHz, 16-bit mono): at 0 ms, 300 ms (queued ahead), then 1400 ms
+        // (the queue ended at 1000: a 400 ms gap).
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000, 1_400L to 24_000)
+
+        val timing = speak()
+
+        assertEquals(1, timing.gaps)
+        assertEquals(400L, timing.gapMs)
+    }
+
+    // PR #36 round 2 (Opus, Haiku): playback starts when the track has its first chunk, not when the
+    // chunk arrives from the renderer; a track that takes time to make is not a gap in the reply.
+    @Test fun `a track that takes time to make is not counted as a gap`() {
+        trackTakes = 600
+        // 500 ms of audio per chunk; the first arrives at 0 and is written at 600, so it plays until 1100;
+        // the second arrives at 700, well ahead of that.
+        pipeline.chunks = listOf(0L to 24_000, 700L to 24_000)
+
+        val timing = speak()
+
+        assertEquals(0, timing.gaps)
+        assertEquals(0L, timing.gapMs)
+    }
+
+    // PR #36 round 3 (Opus, Haiku): the track's buffer is smaller than a chunk, so the first write blocks
+    // while the chunk plays. Playback began when that write began, not when it returned.
+    @Test fun `a first write that blocks while its chunk plays does not hide a stall after it`() {
+        // 2 s of audio in the first chunk; its write blocks 1,700 ms (until 300 ms are left in the buffer).
+        // The queue ends at 2,000 ms after the write began; the next chunk arrives at 2,500: a 500 ms gap.
+        var first = true
+        track.inWrite = { if (first) { first = false; now.addAndGet(1_700) } }
+        pipeline.chunks = listOf(0L to 96_000, 2_500L to 24_000)
+
+        val timing = speak()
+
+        assertEquals(1, timing.gaps)
+        assertEquals(500L, timing.gapMs)
+    }
+
+    @Test fun `first audio is when the speaker got the first chunk, not when the blocked write returned`() {
+        var first = true
+        track.inWrite = { if (first) { first = false; now.addAndGet(1_700) } }
+        pipeline.chunks = listOf(0L to 96_000)
+
+        val timing = speak()
+
+        // The reply was handed over at the clock's start (1,000): its first chunk reaches the track at once.
+        assertEquals(0L, timing.firstAudioMs)
+    }
+
+    @Test fun `a smooth reply reports no gaps`() {
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000, 600L to 24_000)
+
+        val timing = speak()
+
+        assertEquals(0, timing.gaps)
+        assertEquals(0L, timing.gapMs)
+    }
+
+    // Sonnet's review of PR #8, finding 2: the track's own count was read after the drain, where the
+    // end of the stream (the queue running dry after the last write) counts as an underrun too.
+    @Test fun `the platform's underrun count is read when rendering ends, not after the tail has played out`() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.endOfStreamIsAnUnderrun = true
+
+        val timing = speak()
+
+        assertTrue("the drain ran, and the tail ran dry", track.tailRan)
+        assertEquals("the tail's underrun is not the reply's", 0, timing.underruns)
+    }
+
+    // Hydrogen's and Sonnet's review of PR #8: a first write that fails is not first audio.
+    @Test fun `a reply whose first write fails reports no first audio`() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.writeResult = AudioTrack.ERROR_DEAD_OBJECT
+
+        val timing = speak()
+
+        assertNull("no audio reached the speaker", timing.firstAudioMs)
+        assertNotNull(timing.failed)
+    }
+
+    // Sonnet's review of PR #8, finding 6: the primer's track is built outside the lock that a stop
+    // takes, so a slow audio server can't hold a stop (or the focus listener, on the main thread).
+    @Test fun `a stop doesn't wait for a primer that is still being built`() {
+        val building = CountDownLatch(1)
+        val mayFinish = CountDownLatch(1)
+        openPrimer = {
+            building.countDown()
+            mayFinish.await(10, TimeUnit.SECONDS)
+            AutoCloseable { }
+        }
+        pipeline.chunks = listOf(0L to 24_000)
+        assertTrue(voice.adopt(pipeline))
+        voice.speak("u1", "A reply.", "")
+        assertTrue("the primer is being built", building.await(5, TimeUnit.SECONDS))
+
+        val stopped = CountDownLatch(1)
+        Thread { voice.stopPlayback(); stopped.countDown() }.start()
+        val returned = stopped.await(1, TimeUnit.SECONDS)
+        mayFinish.countDown()
+
+        assertTrue("stopPlayback waited for the primer's track to be built", returned)
+    }
+
+    private class ScriptedPipeline(private val now: AtomicLong) : SpeechPipeline {
+        /** (the time the chunk arrives, its size in bytes), in order. */
+        @Volatile var chunks: List<Pair<Long, Int>> = emptyList()
+
+        override val events: SharedFlow<SpeechEvent> = MutableSharedFlow()
+        override val state = PipelineState.Idle
+        override val nnapiFallbackReason: String? = null
+        override fun start() {}
+        override fun stop() {}
+        override fun pushAudio(samples: FloatArray) {}
+        override fun resumeListening() {}
+        override fun close() {}
+
+        override fun synthesizeStreaming(
+            text: String, language: String, voice: String,
+            onChunk: (result: SpeechSynthesisResult, isFinal: Boolean) -> Unit,
+        ) {
+            val start = now.get()
+            chunks.forEachIndexed { i, (at, bytes) ->
+                now.set(start + at)
+                onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = ByteArray(bytes)), i == chunks.lastIndex)
+            }
+        }
+    }
+
+    /** A track whose write result and platform counters the test decides. */
+    private class ControlledTrack : AudioTrack(
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(),
+        AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(24_000)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+        4096, MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE,
+    ) {
+        val tailMayRun = CountDownLatch(1)
+        @Volatile var writeResult: Int? = null
+        @Volatile var endOfStreamIsAnUnderrun = false
+        @Volatile var tailRan = false
+
+        /** Runs inside a write, as the time it blocks (the buffer is smaller than a chunk, so a write waits for it to play). */
+        @Volatile var inWrite: (() -> Unit)? = null
+
+        override fun write(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
+            inWrite?.invoke()
+            return writeResult ?: sizeInBytes
+        }
+        override fun getPlayState(): Int = PLAYSTATE_PLAYING
+
+        // Asked for by the drain loop, which only runs once everything has been written: the
+        // moment the queue played out. After it, the platform counts one more underrun.
+        override fun getPlaybackHeadPosition(): Int {
+            tailRan = true
+            return Int.MAX_VALUE
+        }
+
+        override fun getUnderrunCount(): Int = if (endOfStreamIsAnUnderrun && tailRan) 1 else 0
+    }
+}

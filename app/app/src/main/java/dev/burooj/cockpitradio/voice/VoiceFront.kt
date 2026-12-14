@@ -92,12 +92,14 @@ class VoiceFront(
     private val trackFactory: ((sampleRate: Int) -> AudioTrack)? = null,
     /** Called on a reply's own thread just before it asks for audio focus; tests hold a reply here. */
     private val beforeFocus: (utteranceId: String) -> Unit = {},
+    /** How replies play: media by default; a call's play as voice communication, to follow its route (T-273). */
+    private val playback: AudioAttributes = PLAYBACK,
     /** Burooj's voice print, when he has enrolled (T-216): a hands-free front checks every stretch against it. */
     private val ownVoice: OwnVoiceProfile? = null,
     /** Loads the voice printer; tests pass a stand-in. */
     private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
-    private val openPrimer: () -> AutoCloseable = { OutputPrimer(PLAYBACK) },
+    private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
 ) {
     interface Listener {
         fun onModelsProgress(percent: Int)
@@ -636,8 +638,12 @@ class VoiceFront(
         return true
     }
 
-    /** Stop the microphone and free it, without flushing the recogniser (hands-free). */
-    private fun releaseMic() {
+    /**
+     * Stop the microphone and free it, without flushing the recogniser (hands-free). With [dropTurn] (the screen paused,
+     * the recogniser stays loaded) the turn it had half-heard is dropped too, once the microphone has stopped feeding
+     * it, so half a word can't join the next recording.
+     */
+    private fun releaseMic(dropTurn: Boolean = false) {
         val r = record
         val fx = effects
         val mic = micJob
@@ -650,25 +656,34 @@ class VoiceFront(
         stretch.shut()
         cleanup.launch {
             runCatching { r?.stop() }
-            if (withTimeoutOrNull(MIC_STOP_TIMEOUT_MS) { mic?.join() } != null) {
+            val stopped = withTimeoutOrNull(MIC_STOP_TIMEOUT_MS) { mic?.join(); input?.awaitStopped(); true } == true
+            if (stopped) {
                 fx.forEach { runCatching { it.release() } }
                 r?.release()
             } else {
                 Log.w(TAG, "microphone loop didn't stop; leaving its recorder unreleased")
             }
+            // Not if the gate has opened again meanwhile: a new microphone is feeding the recogniser by now.
+            if (dropTurn && stopped && !gateOpen) dropTurnInFlight()
         }
+    }
+
+    /** Throw away the turn the recogniser has half-heard, without freeing the models. */
+    private fun dropTurnInFlight() {
+        withPipeline { runCatching { it.cancelCurrentTurn() } }
     }
 
     /**
      * Shut the gate: stop the microphone, flush the recogniser with silence so it closes the open
      * utterance, wait for the last transcript, then report the turn. Reports the end of the turn
-     * even when the gate wasn't open or something fails.
+     * even when the gate wasn't open or something fails. Hands-free, [dropTurn] also drops the turn the recogniser has
+     * half-heard (for a pause that keeps the models loaded; a call's gate leaves its turns to the engine).
      * Approach adapted from soniqo speech-android's OverlayBubbleService (Apache-2.0).
      */
-    fun closeGate() {
+    fun closeGate(dropTurn: Boolean = false) {
         if (handsFree) {
             // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
-            if (gateOpen) releaseMic()
+            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { if (!gateOpen) dropTurnInFlight() }
             return
         }
         if (!gateOpen) {
@@ -734,6 +749,7 @@ class VoiceFront(
             var renderedAt = handedAt
             var chunks = 0
             var underruns: Int? = null
+            val gapCounter = GapCounter()
             var myFocus: AudioFocusRequest? = null
             try {
                 beforeFocus(utteranceId)
@@ -754,6 +770,7 @@ class VoiceFront(
                             p.synthesizeStreaming(piece, "en", speakIn) { chunk, _ ->
                                 if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
                                 boost.chunk()
+                                val arrivedAt = clock()
                                 chunks++
                                 if (firstAudioAt == null) stopPrimer(utteranceId)
                                 val tr = t ?: (trackFactory ?: ::newTrack)(chunk.sampleRate).let { made ->
@@ -778,10 +795,21 @@ class VoiceFront(
                                     sampleRate = chunk.sampleRate
                                     made
                                 }
+                                // Read before the write: the track's buffer is smaller than a chunk, so a write
+                                // blocks while the chunk plays; playback began when it was handed over.
+                                val handedToTrackAt = clock()
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
-                                // First audio is when the speaker has it: after the primer stopped,
-                                // the reply's track started and took its first chunk.
-                                if (firstAudioAt == null) firstAudioAt = clock()
+                                // First audio is when the track was handed its first chunk, at the moment its write
+                                // began (a write that failed took none). It leaves out the device's output latency.
+                                // Tables before T-237 stamped it when the chunk arrived from the engine.
+                                if (written >= 0) {
+                                    // Playback starts when the track has its first chunk, not when the
+                                    // renderer made it: making the track is not a gap in the reply (PR #36).
+                                    val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
+                                    val first = firstAudioAt == null
+                                    gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
+                                    if (first) firstAudioAt = handedToTrackAt
+                                }
                                 if (written < 0) {
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.
@@ -795,6 +823,9 @@ class VoiceFront(
                     }
                     renderedAt = clock()
                 }
+                // Read now, with everything written: what comes after is the queue playing out, and
+                // the end of the stream would count as one more underrun.
+                underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 if (ran == null) return@launch
                 // Let the buffered tail play out, but never wait longer than it could take.
                 val tr = t ?: return@launch
@@ -810,7 +841,8 @@ class VoiceFront(
                 failed = e.message ?: e.javaClass.simpleName
             } finally {
                 stopPrimer(utteranceId)
-                underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
+                // A reply cut short never got to the read above.
+                if (underruns == null) underruns = t?.let { runCatching { it.underrunCount }.getOrNull() }
                 t?.let { runCatching { it.pause(); it.flush() }; it.release() }
                 // Under the lock the next reply's track is stored under: checked and cleared in one step,
                 // so this reply can't clear a track a newer reply has stored since it looked (T-259).
@@ -820,6 +852,7 @@ class VoiceFront(
                 val timing = SpokenTiming(
                     utteranceId, firstAudioAt?.minus(handedAt), renderedAt - handedAt,
                     frames * 1_000 / maxOf(sampleRate, 1), chunks, failed, underruns,
+                    gapCounter.gaps, gapCounter.gapMs,
                 )
                 Log.i(TAG, "spoke $timing")
                 _spoken.tryEmit(timing)
@@ -908,14 +941,25 @@ class VoiceFront(
 
     /**
      * Start priming for [utteranceId], unless it was stopped or the call ended meanwhile. Checked
-     * under the lock: [stopPlayback] and [close] clear [playingId] before they take it to stop the
-     * primer, so a primer is either never started or stopped by them.
+     * again under the lock once the primer is built: [stopPlayback] and [close] clear [playingId]
+     * before they take it to stop the primer, so a primer is either never started or stopped by them.
      */
-    private fun startPrimer(utteranceId: String) = synchronized(primerLock) {
-        if (closing || playingId.get() != utteranceId) return@synchronized
-        primer?.close()
-        primer = openPrimer()
-        primerFor = utteranceId
+    private fun startPrimer(utteranceId: String) {
+        if (closing || playingId.get() != utteranceId) return
+        // Built outside the lock: building a track is a call to the audio server, and a stop (or the
+        // focus listener, on the main thread) must not wait for it.
+        val made = openPrimer()
+        synchronized(primerLock) {
+            // Stopped meanwhile: stopPlayback and close clear playingId before they look for a primer,
+            // so this one is either installed in time for them to stop it, or seen to be too late here.
+            if (closing || playingId.get() != utteranceId) {
+                made.close()
+                return
+            }
+            primer?.close()
+            primer = made
+            primerFor = utteranceId
+        }
     }
 
     /** Stop the primer: [utteranceId]'s only, or whichever is playing when null. */
@@ -929,7 +973,7 @@ class VoiceFront(
     private fun newTrack(sampleRate: Int): AudioTrack {
         val min = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         return AudioTrack.Builder()
-            .setAudioAttributes(PLAYBACK)
+            .setAudioAttributes(playback)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -954,7 +998,7 @@ class VoiceFront(
         if (playingId.get() != utteranceId) return@synchronized null
         focus?.let { audio.abandonAudioFocusRequest(it) }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(PLAYBACK)
+            .setAudioAttributes(playback)
             .setOnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     interrupt("Another app took the audio")

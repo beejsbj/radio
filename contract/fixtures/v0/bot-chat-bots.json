@@ -1,0 +1,35 @@
+{
+  "bots": [
+    {
+      "bot_chat": true,
+      "color": null,
+      "description": null,
+      "face_url": null,
+      "id": "librarian",
+      "is_default": false,
+      "name": "Librarian",
+      "voice": null
+    },
+    {
+      "bot_chat": true,
+      "color": null,
+      "description": null,
+      "face_url": null,
+      "id": "otto",
+      "is_default": true,
+      "name": "Otto",
+      "voice": null
+    },
+    {
+      "bot_chat": false,
+      "color": null,
+      "description": null,
+      "face_url": null,
+      "id": "rose",
+      "is_default": false,
+      "name": "Rose",
+      "voice": null
+    }
+  ],
+  "contract": "v0"
+}

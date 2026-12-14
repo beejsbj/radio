@@ -68,6 +68,21 @@ VOICE_REPLY = "voice_reply"
 # The id the default profile is listed under. Hermes Agent's own api_server uses the same handle.
 DEFAULT_PROFILE_BOT_ID = "hermes"
 
+# T-268 (ADR 0006): a bot's Bot Chat, its Hermes Agent session titled exactly "Bot Chat", is one more
+# conversation with that bot. Its routes are under ``/bots/{bot}/bot-chat``, and its stream's envelopes
+# carry ``conversation``. Additive: a v0 client that knows nothing of it never asks for it.
+BOT_CHAT = "bot-chat"
+# T-268: the last event a Bot Chat stream sends when it can no longer serve its reader in order (a whole buffer
+# behind, or resuming from a seq the buffer let go of). It carries no ``id:``: the client throws its ``after``
+# away, reconnects without one, and reads history again. Only that stream resyncs; the epoch stays.
+STREAM_RESYNC = "stream.resync"
+
+
+def stream_key(bot_id: str, conversation: Optional[str] = None) -> str:
+    """The key one conversation's stream and log rows are kept under: the bot's id for its Radio
+    conversation, ``<bot>/<conversation>`` for another (a bot id never holds a slash)."""
+    return f"{bot_id}/{conversation}" if conversation else bot_id
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -97,9 +112,11 @@ def bot(
     }
 
 
-def envelope(seq: int, event_type: str, bot_id: str, data: dict[str, Any], at: Optional[str] = None) -> dict[str, Any]:
-    """The JSON object carried in each server-sent event's ``data:`` line."""
-    return {
+def envelope(seq: int, event_type: str, bot_id: str, data: dict[str, Any], at: Optional[str] = None,
+             conversation: Optional[str] = None) -> dict[str, Any]:
+    """The JSON object carried in each server-sent event's ``data:`` line. ``conversation`` is set only
+    for a conversation other than the bot's Radio one (T-268: ``bot-chat``)."""
+    body = {
         "v": 0,
         "seq": seq,
         "type": event_type,
@@ -107,6 +124,9 @@ def envelope(seq: int, event_type: str, bot_id: str, data: dict[str, Any], at: O
         "at": at or now_iso(),
         "data": data,
     }
+    if conversation:
+        body["conversation"] = conversation
+    return body
 
 
 def error_body(code: str, message: str) -> dict[str, Any]:

@@ -12,7 +12,8 @@ as contract events on the bot's stream.
 
 No Hermes Agent core file is changed. Imports from Hermes Agent are limited to the platform
 adapter surface (``gateway.platforms.base``, ``gateway.platforms.event``, ``gateway.config``)
-plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcut note there).
+plus ``hermes_cli.profiles.profiles_to_serve`` for the bot list (see the shortcut note there), and,
+for Bot Chat (T-268), the gateway client internals ``botchat_link.py`` names and pins.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 from . import contract, feedback, judge, voices
 from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
+from .botchat import BotChats
+from .botchat_link import HermesBotChatLink
 from .history import MessageLog
 from .hub import EventHub
 from .keys import DeviceKeyStore
@@ -281,6 +284,20 @@ class CockpitAdapter(BasePlatformAdapter):
         # scroll-back), and before a push notification may announce a card (T-221): a phone woken by
         # one must be able to fetch the card it names, even after the buffer has moved on.
         self._cards: dict[str, _Card] = {}
+        # Each bot's Bot Chat, as one more conversation (T-268, ADR 0006). Hidden when this Hermes Agent lacks
+        # what the link uses.
+        self._bot_chat_link = HermesBotChatLink(self._homes_by_bot)
+        self._bot_chats: Optional[BotChats] = None
+
+    @property
+    def bot_chats(self) -> BotChats:
+        """The Bot Chat conversations, published on this adapter's hub."""
+        if self._bot_chats is None or self._bot_chats.hub is not self.hub:
+            self._bot_chats = BotChats(self._bot_chat_link, self.hub, self.list_bots)
+        return self._bot_chats
+
+    async def _homes_by_bot(self) -> dict[str, Path]:
+        return {_bot_id_for_profile(profile): Path(home) for profile, home in await self._served()}
 
     # Lifecycle -------------------------------------------------------------------------------
 
@@ -325,6 +342,8 @@ class CockpitAdapter(BasePlatformAdapter):
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        if self._bot_chats is not None:
+            await self._bot_chats.close()  # the watchers, cancelled and waited for before the loop goes
         if self.notifier is not None:
             await self.notifier.close()
         await asyncio.to_thread(self.hub.log.close)

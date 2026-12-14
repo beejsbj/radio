@@ -14,6 +14,9 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 hermes_python="${HERMES_PYTHON:-$HOME/.hermes/hermes-agent/venv/bin/python}"
 [ -x "$hermes_python" ] || hermes_python=python3
 export PATH="$HOME/.local/bin:$PATH"
+# The id (not the value) of NTFY_COCKPIT_RADIO_TOKEN in Bitwarden, from this machine's private settings (T-274).
+NTFY_SECRET_ID="$("$here/../tools/local-config.sh" bws.ntfyTokenSecretId)"
+export NTFY_SECRET_ID
 PYTHONPATH="$here" exec "$hermes_python" -I -c '
 import asyncio, os, secrets, sys
 sys.path.insert(0, os.environ["PYTHONPATH"])
@@ -25,7 +28,7 @@ from cockpit.ntfy import NtfyPublisher, NtfyToken, OK, encode_payload
 from cockpit.push import validate_endpoint
 
 BASE = "https://ntfy.burooj.dev"
-SECRET_ID = "<bitwarden id>"  # Bitwarden NTFY_COCKPIT_RADIO_TOKEN (an id, not the token)
+SECRET_ID = os.environ["NTFY_SECRET_ID"]  # Bitwarden NTFY_COCKPIT_RADIO_TOKEN (an id, not the token)
 endpoint = validate_endpoint(f"{BASE}/upT221check{secrets.token_urlsafe(9)}?up=1", BASE)
 # A throwaway phone: a fresh key pair and auth secret, as the connector library would make.
 b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
