@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# T-231: tests for ab-run.sh / ab-plan.sh's guards, on a fake phone (a folder) and a fake probe. No phone, no adb, no network.
+#
+#   docs/proof/T-231/adapter-ab/test-ab-guards.sh            # prints PASS or FAIL per case, exits 1 on any failure
+#   AB_DIR=/some/copy docs/proof/T-231/adapter-ab/test-ab-guards.sh    # the same tests against another copy of the scripts
+#
+# The fake adb answers `push` and `shell` by running the command in a folder standing for the phone, `run-as` inside its app
+# folder, with /data/local/tmp mapped to a folder beside it. The fake probe reads the plan the way locked-speech-probe.sh does
+# (`adb` lines run as `adb shell $rest`, word-split and unquoted; `finally` lines run only after the loop; `restart-call` can be
+# made to exit early, as the real probe does with exit 4) and records the live graph's hash at each `run`.
+# Needs bash, sha256sum (or shasum), and awk.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+ab=${AB_DIR:-$here}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fails=0
+
+# a sha256sum for machines without one (macOS)
+mkdir -p "$work/bin"
+if ! command -v sha256sum >/dev/null; then printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$work/bin/sha256sum"; chmod +x "$work/bin/sha256sum"; fi
+export PATH="$work/bin:$PATH"
+sha() { sha256sum "$1" | cut -c1-64; }
+
+cat > "$work/fake-adb" <<'ADB'
+#!/usr/bin/env bash
+root=$FAKE_ROOT; tmpd=$root/tmp
+case $1 in
+  push) shift; dst=${2/\/data\/local\/tmp/$tmpd}; mkdir -p "$(dirname "$dst")"; cp "$1" "$dst" ;;
+  shell) shift; cmd="$*"; cmd=${cmd//\/data\/local\/tmp/$tmpd}
+         if [[ $cmd == run-as\ * ]]; then rest=${cmd#run-as }; rest=${rest#* }; (cd "$root/app" && eval "$rest")
+         else (cd "$root" && eval "$cmd"); fi ;;
+esac
+ADB
+cat > "$work/fake-probe" <<'PROBE'
+#!/usr/bin/env bash
+# fake locked-speech-probe.sh: PROBE - PLAN OUT_DIR
+plan=$2; out=$3; undo=(); restarts=0
+live=$FAKE_ROOT/app/files/models/kokoro-e2e-realtime.onnx
+sha() { sha256sum "$1" | cut -c1-64; }
+while read -r -u 3 kind rest; do
+  [[ -z $kind || $kind == \#* ]] && continue
+  case $kind in
+    finally) undo+=("${rest#adb }") ;;
+    adb) "$ADB" shell $rest ;;
+    restart-call) restarts=$((restarts + 1)); [[ ${FAKE_EXIT_AT_RESTART:-} == "$restarts" ]] && { echo "probe: a call is already running: stopping"; exit 4; } ;;
+    run) tag=${rest%% *}; echo "run $tag: live graph $(sha "$live")" >> "$FAKE_ROOT/live-at-run.txt"
+         [[ ${FAKE_CORRUPT_ORIG_AT_RUN:-} == "$tag" ]] && echo junk >> "$FAKE_ROOT/app/files/ab-orig/kokoro-e2e-realtime.onnx" ;;
+  esac
+done 3< "$plan"
+for u in "${undo[@]}"; do "$ADB" shell $u; done
+PROBE
+chmod +x "$work/fake-adb" "$work/fake-probe"
+
+# a fresh fake phone and adapter folder; sets $root, $adir, $pin, $adapter_sha
+new_world() {
+  root=$(mktemp -d "$work/phone.XXXXXX"); adir=$root/adapter
+  mkdir -p "$root/app/files/models" "$adir" "$root/tmp"
+  echo "THE-PHONES-OWN-GRAPH" > "$root/app/files/models/kokoro-e2e-realtime.onnx"
+  echo "THE-ADAPTER-GRAPH" > "$adir/adapter_ref.onnx"; echo "THE-ADAPTER-WEIGHTS" > "$adir/adapter_ref.onnx.data"
+  (cd "$adir" && sha256sum adapter_ref.onnx adapter_ref.onnx.data > SHA256SUMS)
+  pin=$(sha "$root/app/files/models/kokoro-e2e-realtime.onnx"); adapter_sha=$(sha "$adir/adapter_ref.onnx")
+  ln -sfn "$root" "$work/current"
+}
+# run ab-run.sh against the current fake phone; extra args and FAKE_* variables pass through; output in $root/out.txt
+run_ab() {
+  FAKE_ROOT=$root ADB=$work/fake-adb PROBE=$work/fake-probe ORIG_SHA256=${PIN_OVERRIDE:-$pin} ADAPTER_DIR=$adir PKG=fake.pkg \
+    "$ab/ab-run.sh" "$@" > "$root/out.txt" 2>&1
+  rc=$?
+}
+live_file=app/files/models/kokoro-e2e-realtime.onnx
+check() { # check NAME CONDITION...
+  local name=$1; shift
+  if "$@"; then echo "PASS  $name"; else echo "FAIL  $name"; sed 's/^/        | /' "$root/out.txt" | tail -12; fails=$((fails + 1)); fi
+}
+live_is_original() { [[ $(sha "$root/$live_file") == "$pin" ]]; }
+no_adapter_left() { [[ ! -e $root/app/files/models/adapter_ref.onnx.data && ! -e $root/app/files/ab-orig ]]; }
+said() { grep -q -- "$1" "$root/out.txt"; }
+
+# 1. a full run: A, B, A, B; the adapter is live during B and the original is live during A and afterwards
+new_world; PIN_OVERRIDE=""; run_ab "$root/out"
+check "full run exits 0" test $rc -eq 0
+check "full run: the original is back, nothing left behind" bash -c "$(declare -f sha live_is_original no_adapter_left); root=$root; live_file=$live_file; pin=$pin; PATH=$PATH; live_is_original && no_adapter_left"
+check "full run: original live at A1 and A2, adapter live at B1 and B2" \
+  bash -c "grep -c 'live graph $pin' $root/live-at-run.txt | grep -qx 2 && grep -c 'live graph $adapter_sha' $root/live-at-run.txt | grep -qx 2"
+
+# 2. the phone's graph is not the pinned original: refuse, touch nothing
+new_world; PIN_OVERRIDE=0000000000000000000000000000000000000000000000000000000000000000 run_ab "$root/out"; PIN_OVERRIDE=""
+check "a phone graph that is not the pin is refused (exit 4)" test $rc -eq 4
+check "refused: the graph untouched, no ab-orig, the probe never ran" bash -c "[[ \$(cat $root/$live_file) == THE-PHONES-OWN-GRAPH ]] && [[ ! -e $root/app/files/ab-orig ]] && [[ ! -e $root/live-at-run.txt ]]"
+
+# 3. the probe exits early (as locked-speech-probe.sh does with exit 4): its `finally` never runs, the wrapper restores anyway
+new_world; FAKE_EXIT_AT_RESTART=1 run_ab "$root/out"
+check "an early probe exit: the run is called invalid (exit 8)" test $rc -eq 8
+check "an early probe exit: the original is back and nothing is left behind" bash -c "$(declare -f sha live_is_original no_adapter_left); root=$root; live_file=$live_file; pin=$pin; PATH=$PATH; live_is_original && no_adapter_left"
+
+# 4. the saved original is damaged mid-run: no swap into B2, and a restore that cannot be verified says so (exit 9)
+new_world; FAKE_CORRUPT_ORIG_AT_RUN=B1 run_ab "$root/out"
+check "a damaged saved original: RESTORE FAILED, exit 9" bash -c "[[ $rc -eq 9 ]] && grep -q 'RESTORE FAILED' $root/out.txt"
+check "a damaged saved original: the second swap refused itself (one AB_SWAPPED_OK, not two)" bash -c "[[ \$(grep -c AB_SWAPPED_OK $root/out.txt) -eq 1 ]]"
+check "a damaged saved original is kept, not deleted" test -e "$root/app/files/ab-orig/kokoro-e2e-realtime.onnx"
+
+# 5. a killed run left the adapter live and ab-orig behind; running again must not copy the adapter over the original
+new_world
+mkdir -p "$root/app/files/ab-orig"; cp "$root/$live_file" "$root/app/files/ab-orig/"          # the real original, saved by the killed run
+cp "$adir/adapter_ref.onnx" "$root/$live_file"; cp "$adir/adapter_ref.onnx.data" "$root/app/files/models/"
+run_ab "$root/out"
+check "a re-run after a killed run is refused (exit 3)" test $rc -eq 3
+check "the saved original is still the original" bash -c "[[ \$(cat $root/app/files/ab-orig/kokoro-e2e-realtime.onnx) == THE-PHONES-OWN-GRAPH ]]"
+run_ab --restore
+check "--restore puts the original back and cleans up" bash -c "$(declare -f sha live_is_original no_adapter_left); root=$root; live_file=$live_file; pin=$pin; PATH=$PATH; [[ $rc -eq 0 ]] && live_is_original && no_adapter_left"
+
+# 6. --restore with a damaged saved copy does not claim success
+new_world; mkdir -p "$root/app/files/ab-orig"; echo junk > "$root/app/files/ab-orig/kokoro-e2e-realtime.onnx"
+cp "$adir/adapter_ref.onnx" "$root/$live_file"
+run_ab --restore
+check "--restore with a damaged copy fails (exit 9) and leaves the graph as it was" bash -c "[[ $rc -eq 9 ]] && [[ \$(cat $root/$live_file) == THE-ADAPTER-GRAPH ]]"
+
+# 7. the adapter files do not match their hashes: stop before the phone is touched
+new_world; echo tampered >> "$adir/adapter_ref.onnx.data"; run_ab "$root/out"
+check "tampered adapter files are refused (exit 2) before the phone is touched" bash -c "[[ $rc -eq 2 ]] && [[ ! -e $root/app/files/ab-orig ]]"
+
+(( fails == 0 )) && echo "all guards hold" || { echo "$fails failed"; exit 1; }

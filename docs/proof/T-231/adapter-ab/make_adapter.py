@@ -120,7 +120,6 @@ def main():
     # new nodes first: the graph must stay topologically sorted for the runtimes that do not re-sort
     old = list(g.node)
     del g.node[:]
-    g.node.extend(nodes[:0])
     pre = [n for n in nodes if n.name in {"ad_n", "ad_slice", "ad_speed", "ad_style", "ad_row", "ad_row_lo", "ad_row_hi", "ad_gather"}]
     post = [n for n in nodes if n not in pre]
     g.node.extend(pre)

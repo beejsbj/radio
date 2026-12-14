@@ -55,8 +55,9 @@ class SwappedGraphTest {
         server.close()
     }
 
-    /** Radio's call (VoiceFront.prepare): soniqo's defaults without the enhancer. */
-    private fun ensure() = runBlocking { ModelManager.ensureModels(context, enableEnhancer = false) }
+    /** Radio's call (SpeechModels): soniqo's defaults with Smart Turn and without the enhancer. Returns the folder the call loads from. */
+    private fun ensure(): String =
+        runBlocking { ModelManager.ensureModels(context, enableSmartTurn = true, enableEnhancer = false) }
 
     private fun fetchedGraph() = synchronized(requested) { requested.any { it.endsWith("/kokoro-e2e-realtime.onnx") } }
 
@@ -72,7 +73,8 @@ class SwappedGraphTest {
     }
 
     @Test fun `a graph swapped in at the cached path is kept, not fetched again`() {
-        ensure()
+        // The folder the call loads its Kokoro graph from is files/models, not files/models_tts (the speech-only path).
+        assertEquals(modelDir.absolutePath, ensure())
         val graph = swapGraph(ADAPTER_GRAPH_BYTES)
         synchronized(requested) { requested.clear() }
 
@@ -111,7 +113,7 @@ class SwappedGraphTest {
 
         const val SIZE = 1_000
 
-        /** `make_adapter.py --style table`, padded: its graph file is 1,100,081 bytes. */
+        /** Either `make_adapter.py` build (`--style ref` or `table`), padded: its graph file is 1,100,081 bytes. */
         const val ADAPTER_GRAPH_BYTES = 1_100_081L
 
         /** The same graph before the padding. */

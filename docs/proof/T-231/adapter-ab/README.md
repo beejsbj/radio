@@ -14,7 +14,9 @@ fixed graph's contract. Dropped over the cached `kokoro-e2e-realtime.onnx` in a 
 |---|---|
 | `make_adapter.py` | wraps `onnx-community/Kokoro-82M-v1.0-ONNX` `onnx/model.onnx` in the fixed graph's inputs and outputs; writes the graph and its weights file |
 | `adapter_check.py` | `parity` (does it give the dynamic graph's audio?) and `time` (per-chunk render time, against the phone's graph) |
-| `ab-plan.sh` | prints the plan file for `app/proof/locked-speech-probe.sh` (ABAB, with the restore line first) |
+| `ab-run.sh` | runs the A/B on the phone with every swap guarded and the original always put back (the only supported way) |
+| `ab-plan.sh` | prints the plan file for `app/proof/locked-speech-probe.sh` (ABAB, hash-guarded swaps) |
+| `test-ab-guards.sh` | tests of those guards on a fake phone and a fake probe |
 | `results.txt` | the raw bjslab output (job ids and host paths removed) |
 | `../../../../app/speech/src/test/kotlin/audio/soniqo/speech/SwappedGraphTest.kt` | proof that the model manager keeps a swapped graph (see below) |
 
@@ -40,7 +42,7 @@ padded build that the timings and the phone would use; the numbers are the same.
 
 **2. Length against the phone's graph.** The same chunks through the phone's own `kokoro-e2e-realtime.onnx` (voice row 0): `ref` gives **exactly** its
 `audio_length_samples` on all 33 chunks (ratio 1.000). `table` is **1.02 to 1.38 times longer, median 1.18**: with the style meant for each length the
-voice speaks about 18% slower and sounds different. So `ref` isolates the graph (same voice, same pacing); `table` changes the voice and is a quality
+voice speaks about 18% slower and sounds different. So `ref` keeps the voice and the pacing (it does not isolate precision: the phone's pack is FP16, the adapter's weights FP32, see the recipe); `table` changes the voice and is a quality
 decision for ears, not a speed comparison. The A/B uses `ref`.
 
 **3. Render time per chunk** (3 threads, two rounds of fixed / adapter, 2 repeats a chunk, first call discarded; 33 chunks, 5 replies; "stalls" are simulated
@@ -62,8 +64,8 @@ turns "5 stalls a reply" into "0 or 1". The phone will differ: other cores, ARM,
 numbers say the adapter is worth a phone run; they do not predict the phone's.
 
 **4. Does the model manager leave a swapped file alone?** Yes, if the file clears two checks, and the adapter's first build did not. Read from
-`ModelManager.isValidModel` and the cache markers, then pinned by `SwappedGraphTest` (it runs `ensureModels` twice against a local server, with a stand-in
-file swapped in between):
+`ModelManager.isValidModel` and the cache markers, then pinned by `SwappedGraphTest` (it runs `ensureModels` with the app's settings twice against a local server, with a stand-in
+file swapped in between, and checks the folder is `files/models`):
 
 - Rules a cached model file meets: it exists; it is at least `MIN_SIZES[name]` bytes (**1,000,000** for `kokoro-e2e-realtime.onnx`); an `.onnx` file's first
   byte is `0x08`. The pinned-revision marker (`kokoro-revision.txt`) and `version.txt` / `model-set.txt` must match; a swap changes none of them. Nothing hashes a file or compares it with the size the server announces.
@@ -93,48 +95,73 @@ a virtualenv with `onnx`, `onnxruntime` and `numpy`, then
 
 ## Recipe for the device runner (after 2 am; the phone is the runner's, not mine)
 
-FP32 throughout: INT8 gained nothing on bjslab and its speech quality is unjudged. Arm A is the phone's own graph, arm B is `adapter_ref`. Optional arm C is
+FP32 throughout: INT8 gained nothing on bjslab and its speech quality is unjudged. Arm A is the phone's own graph, arm B is `adapter_ref`. An optional arm C is
 `adapter_table` for the voice the call speaks (the pack default is `af_heart`; confirm the call's voice first, and build with that voice's table).
 
-Before anything: the phone locked, **charging**, battery over 50%, no Radio call running (the probe stops by itself if not), no mic grant. Run on **bjslab**
+**Where the call loads its graph:** `files/models/kokoro-e2e-realtime.onnx` (`SpeechModels` calls `ModelManager.ensureModels` with the app's settings, and that returns
+`files/models`; `SwappedGraphTest` asserts it). `files/models_tts` is the speech-only download path, which the call does not use. Everything below uses `files/models`.
+
+Before anything: the phone locked, **charging**, battery over 50%, no Radio call running (the probe stops by itself if one is), no mic grant. Run on **bjslab**
 (the Mac's bash 3.2 breaks the probe's trap), under the phone lock. The installed build must be a **debug** build (the probe needs `run-as`); if it is not,
-installing replaces the build on the phone and needs the agreed `INSTALL_OK=yes`. The phone's models must already be downloaded (`files/models_tts` holds
-`kokoro-e2e-realtime.onnx`); run one probe first if not. Stay offline (airplane mode with Wi-Fi off is fine) so nothing downloads mid-run.
+installing replaces the build on the phone and needs the agreed `INSTALL_OK=yes`. The phone's models must already be downloaded (`files/models` holds
+`kokoro-e2e-realtime.onnx`); run one probe first if not. **Leave the network and ADB as they are.** ADB reaches the phone over Wireless debugging, so Wi-Fi must stay
+on, and the swap needs no offline mode: the padded adapter passes `isValidModel`, so `ensureModels` does not fetch with the network up (`SwappedGraphTest`).
 
-1. **Check the files.** `cd /home/admin/.cache/cockpit-radio/t231-adapter && sha256sum -c SHA256SUMS`. Check free space on the phone: `adb shell df /data` needs 1 GB.
-2. **Stage them** (outside the app's storage): `adb shell mkdir -p /data/local/tmp/t231-ab`, `adb push adapter_ref.onnx adapter_ref.onnx.data /data/local/tmp/t231-ab/`,
-   `adb shell chmod 644 /data/local/tmp/t231-ab/*`.
-3. **Save the original and prove it is the original.**
-   `adb shell run-as dev.burooj.cockpitradio sh -c 'mkdir -p files/ab-orig && cp files/models_tts/kokoro-e2e-realtime.onnx files/ab-orig/ && sha256sum files/models_tts/kokoro-e2e-realtime.onnx files/ab-orig/kokoro-e2e-realtime.onnx'`.
-   Both lines must equal `313a2539…933da`. If they do not, stop: the phone has a different graph, and the A arm would not be what this note calls A.
-4. **Plan and run.**
-   `docs/proof/T-231/adapter-ab/ab-plan.sh adapter_ref > /tmp/t231-ab-plan.txt` then
-   `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/locked-speech-probe.sh - /tmp/t231-ab-plan.txt OUT_DIR`.
-   The plan is ABAB (A1, B1, A2, B2), ten replies a run plus the probe's warm-up. Its first line (`finally ...`) puts the saved graph back and removes the
-   adapter's weights file when the plan ends, however it ends. Between arms it force-stops the app and restarts the call, so the next call loads whichever graph is
-   there. Each swap prints a `sha256sum` and, after B, a count of the adapter's weights file among the app's memory maps (more than 0 means B really ran the adapter).
-5. **If the script is killed** (Ctrl-C, a dropped SSH session), the `finally` line does not run. By hand:
-   `adb shell run-as dev.burooj.cockpitradio sh -c 'cp files/ab-orig/kokoro-e2e-realtime.onnx files/models_tts/kokoro-e2e-realtime.onnx; rm -f files/models_tts/adapter_ref.onnx.data; sha256sum files/models_tts/kokoro-e2e-realtime.onnx'`
-   (the hash must be `313a2539…933da`).
-6. **Read it.** `python3 app/proof/probe-table.py OUT_DIR`: per run tag, first audio (median, worst), render over audio (`renderMs / audioMs`), gaps and gap
-   milliseconds per reply (`GapCounter`, T-237), underruns, thermal status, memory. A1 and A2 should agree with each other, B1 and B2 with each other; if A1 and A2
-   differ by more than B differs from A, the run is noise and says nothing.
-7. **Clean up.** Confirm the restore's `sha256sum` printed `313a2539…933da`; `adb shell rm -r /data/local/tmp/t231-ab`; remove `files/ab-orig` (`run-as ... rm -r files/ab-orig`).
-   Confirm nothing in `files/models_tts` is named `adapter_*`. The probe puts the media volume and the mic grant back itself.
+One command runs it, and puts the phone back:
 
-**What would count as a yes:** B's median gaps per reply at 1 or fewer (A had 3 to 8 underruns a reply on the locked phone), render over audio under 1.0 (A was about 2.0), first audio no worse
-than A's (about 2.8 s locked and primed). Those phone figures are from the T-231 tracker notes, not committed; the A arm of this run replaces them. Anything less, and the library change (new speech-core mode, first native build from source) is not worth starting.
+```
+flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock docs/proof/T-231/adapter-ab/ab-run.sh OUT_DIR
+```
 
-**What the A/B cannot settle:** the effect of bigger chunks (the chunks stay at 28 tokens); the memory of a real library mode (this one maps a 310 MB file as external data;
-bjslab saw a lower peak than the phone's graph, ARM may differ); and how the speech sounds. Nobody has listened to the adapter's output. `ref` should sound as the phone's does, because it has the
-same voice vector and the same durations (lengths equal), but its weights are FP32 and the phone's pack is FP16, and that was not compared by ear or by sample.
+`ab-run.sh` (read its header; every check stops it with a message and an exit code):
+
+1. checks the adapter files against `SHA256SUMS`, that `files/models/kokoro-e2e-realtime.onnx` hashes to the pinned original `313a2539…933da`, and that no earlier run left
+   `files/ab-orig` behind (exit 2, 4 or 3);
+2. saves the original to `files/ab-orig` **and hashes the saved copy against the pin**, then pushes the adapter to `/data/local/tmp/t231-ab` and hashes it there;
+3. runs the plan (`ab-plan.sh`) through `app/proof/locked-speech-probe.sh`. The plan is ABAB (A1, B1, A2, B2), ten replies a run plus the probe's warm-up. Every swap is
+   `sha256sum`-guarded on both sides (the saved original must match the pin before anything is copied; the live file must match the adapter's hash after) and prints
+   `AB_SWAPPED_OK`; every restore is guarded the same way and prints `AB_RESTORED_OK`. Between arms the plan only ends and restarts the call (`restart-call`: ending the call
+   closes the voice and frees the speech pipeline, so the next call loads the graph that is there; no force-stop);
+4. **whatever the probe's exit code, and on Ctrl-C, SIGTERM and a closing SSH session**, copies the original back, removes the adapter's weights file, and compares the live
+   graph's hash with the pin. A mismatch prints `RESTORE FAILED` and exits 9, leaving `files/ab-orig` in place;
+5. counts the markers in the probe's log: two `AB_SWAPPED_OK` and at least one `AB_RESTORED_OK`, else exit 8 ("an arm did not run as planned; this is not an A/B").
+
+The probe's own `finally` line is kept as a second restore, but the probe skips it when it exits early (for instance `exit 4` from `restart-call` if a call record is still
+there), which is why the wrapper restores too. The probe ignores adb exit codes, so the markers and the wrapper's hash checks are what fail closed.
+
+**After a killed run** (`kill -9`, a power cut at bjslab), nothing can have restored the phone. Run `ab-run.sh --restore`: it checks the saved copy against the pin, copies it back,
+checks the live graph against the pin, and removes `files/ab-orig` and the staged files. Re-running `ab-run.sh` without that is refused (exit 3), so a second run can never save the
+adapter as "the original". Last resort, if the saved copy is lost: delete `files/models/kokoro-e2e-realtime.onnx` with `run-as`, and the next call fetches the pinned original (it
+needs the network).
+
+**Read it.** `python3 app/proof/probe-table.py OUT_DIR`: per run tag, first audio (median, worst), render over audio (`renderMs / audioMs`), gaps and gap milliseconds per
+reply (`GapCounter`, T-237), underruns, thermal status, memory. A1 and A2 should agree with each other, B1 and B2 with each other; if A1 and A2 differ by more than B differs from
+A, the run is noise and says nothing. `ab-run.log` in OUT_DIR holds the markers and, after each B, a count of the adapter's weights file in the app's memory maps: **above 0 says
+the adapter was loaded; 0 does not prove it was not** (ONNX Runtime may read external data into a buffer instead of mapping it), so B's timing against A's is the other signal.
+
+**What would count as a yes:** B's median gaps per reply at 1 or fewer (A had 3 to 8 underruns a reply on the locked phone), render over audio under 1.0 (A was about 2.0), first audio no
+worse than A's (about 2.8 s locked and primed). Those phone figures are from the T-231 tracker notes, not committed; the A arm of this run replaces them. Anything less, and the
+library change (new speech-core mode, first native build from source) is not worth starting.
+
+**What the A/B cannot settle:**
+- **Precision is mixed in with the graph.** The phone's pack stores FP16 weights (`kokoro-e2e.onnx.data` is 162,013,184 bytes at the pin) and the adapter's are FP32, so the bjslab speed-up
+  (about 40% less time a chunk) is not all the removed window: on x86, FP16 weights cost casts. "`ref` isolates the graph" holds for voice and pacing, not for precision. The phone A/B
+  settles it. B also holds about twice the weight bytes in memory on a phone that was already short of it, so read B's memory figures with that in mind.
+- The effect of bigger chunks (the chunks stay at 28 tokens), the memory of a real library mode, and how the speech sounds. Nobody has listened to the adapter's output. `ref` should
+  sound as the phone's does (same voice vector, same durations), but that was not compared by ear or by sample.
+
+The guards are tested without a phone: `test-ab-guards.sh` runs `ab-run.sh` against a fake phone (a folder) and a fake probe. It covers a full run (the adapter live during B,
+the original during A and afterwards), a graph that is not the pin, an early probe exit, a damaged saved original (the second swap refuses itself; the restore reports failure),
+a re-run after a killed run, `--restore`, and tampered adapter files. As a check that it can fail, each guard was removed in turn from a copy: dropping the restore's check, the
+unconditional restore, the refusal of an existing `ab-orig` and the plan's swap guard each turned a case red; dropping only the pin check at the start did not, because the
+saved-copy check catches the same phone a step later.
 
 ## Unverified, and owed to the phone
 
-- Whether ONNX Runtime on Android opens `adapter_ref.onnx` and maps its external-data file beside it when speech-core loads it by path (the phone's own graph does the same with `kokoro-e2e.onnx.data`, so I expect so).
-- Whether `adb shell am force-stop` then `restart-call` makes the call load the swapped graph fresh. The plan's maps check is there to say so.
-- That `run-as ... cp /data/local/tmp/...` can read the staged files on this phone (it normally can, with the files at mode 644).
-- The plan's quoting: a plan line becomes `adb shell <the rest>`, and the device's shell reads the single quotes. The plan was only printed, not run.
+- Whether ONNX Runtime on Android opens `adapter_ref.onnx` and its external-data file beside it when speech-core loads it by path (the phone's own graph does the same with `kokoro-e2e.onnx.data`, so I expect so).
+- Whether `restart-call` alone gives a fresh model load: it follows from `CallRuntime` closing the voice, which I read and did not run. The markers and the B-against-A timing are the evidence.
+- That `run-as ... cp` can read the staged files in `/data/local/tmp` on this phone (it normally can, at mode 644).
+- That the plan's lines survive the probe's word-splitting and adb's re-joining on a real phone and its shell (the fake adb joins and re-parses them the same way, with no double spaces and no glob characters; a real `toybox` `sha256sum` and `cut -c` are assumed).
 
 Licence: `make_adapter.py` and `adapter_check.py` are mine. The graph and weights they wrap are hexgrad's Kokoro-82M (Apache-2.0) as exported by onnx-community (Apache-2.0);
 the phone's graph is soniqo's (Apache-2.0). speech-core's source was read for its input and output names; nothing is copied.
