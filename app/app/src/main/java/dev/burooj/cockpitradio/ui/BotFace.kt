@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -55,7 +56,7 @@ import kotlin.math.abs
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier) {
+fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier, decorative: Boolean = false) {
     val context = LocalContext.current
     val still = remember {
         // Reduced motion: Android's "remove animations" sets the animator scale to 0.
@@ -88,9 +89,13 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
                 last = now
                 tick = now
             }
+            // A resting face only breathes and blinks: park it between frames (about 25 a second, not the display's rate).
+            if (character.calm) delay(CALM_FRAME_MS)
         }
     }
-    val base = botColor(bot)
+    // Toned only if the bot's colour would vanish into the page or the list row (white on light, black on dark).
+    val scheme = MaterialTheme.colorScheme
+    val base = remember(scheme, bot.color, bot.id) { scheme.faceFill(botColor(bot)) }
     val fill by animateColorAsState(
         if (shown == BotPresence.Offline) lerp(base, OfflineGrey, 0.72f) else base,
         animationSpec = MaterialTheme.motionScheme.slowEffectsSpec(),
@@ -102,7 +107,13 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
             .size(size.dp)
             // Its own layer, so the eyes can cut through the body to whatever is behind the face.
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .semantics { stateDescription = shown.label },
+            .then(
+                // In a row that says who and how, the face adds nothing for TalkBack; on its own it says both.
+                if (decorative) Modifier else Modifier.semantics {
+                    contentDescription = bot.name
+                    stateDescription = shown.label
+                },
+            ),
     ) {
         @Suppress("UNUSED_EXPRESSION") tick // redraw on every frame of the character
         val frame = character.frame
@@ -115,8 +126,7 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
         }) {
             rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
                 drawPath(paths.body, fill)
-                // shortcut: eyes are always cut out, so a pale fill (white, light grey) loses them against a light page;
-                // port Threebot's painted eyes and edge (character.ts fillInk) if a bot is ever given such a colour.
+                // The eyes are cut out, so they show the page; faceFill keeps the body apart from it, so they read.
                 drawPath(paths.eyes, Color.Black, blendMode = BlendMode.Clear)
             }
             for (i in 0 until frame.dotCount) {
@@ -159,6 +169,9 @@ private class FacePaths {
         path.close()
     }
 }
+
+/** How long a calm face rests between frames. */
+private const val CALM_FRAME_MS = 24L
 
 /** What an offline face drains toward: a mid grey that reads on both palettes. */
 private val OfflineGrey = Color(0xFF8E8A9E)

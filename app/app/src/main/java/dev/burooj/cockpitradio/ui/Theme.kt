@@ -246,8 +246,8 @@ fun RadioTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable 
 /**
  * The theme around one bot's conversation (T-269 wave 2): the palette's accent roles take the bot's own
  * colour, so its replies' links, bullets and quote bars, its buttons and its cards are in its colour, and
- * each conversation has its own identity at a glance. The colour is toned until it reads on the page
- * (contrast 4.5 against the surface), so a pale or a dark bot colour stays legible in both palettes.
+ * each conversation has its own identity at a glance. The colour is toned until it reads (contrast 4.5 on
+ * every surface, and for text on it), so a pale or a dark bot colour stays legible in both palettes.
  *
  * Provisional: to go back to one accent for every bot, call `content()` instead of wrapping it.
  */
@@ -265,19 +265,23 @@ fun BotTheme(bot: Bot, content: @Composable () -> Unit) {
     )
 }
 
-/** [this] palette with [accent] in the primary roles, toned to read on its surface. */
+/**
+ * [this] palette with [accent] in the primary roles, toned until it reads at 4.5 on every surface the
+ * palette has (the page, and the containers a list row or card sits on), and until white or near-black
+ * text reads at 4.5 on it.
+ */
 fun ColorScheme.withAccent(accent: Color): ColorScheme {
     val dark = surface.luminance() < 0.5f
     val toward = if (dark) Color.White else Color.Black
+    val behind = listOf(surface, surfaceContainerLowest, surfaceContainerLow, surfaceContainer, surfaceContainerHigh, surfaceContainerHighest)
+    fun onColour(c: Color) = if (contrast(Color.White, c) >= contrast(OnAccentDark, c)) Color.White else OnAccentDark
+    fun reads(c: Color) = behind.all { contrast(c, it) >= 4.5f } && contrast(onColour(c), c) >= 4.5f
     var primary = accent
     var step = 0
-    while (contrast(primary, surface) < 4.5f && step < 20) {
-        primary = lerp(accent, toward, ++step * 0.05f)
-    }
-    val onPrimary = if (contrast(Color.White, primary) >= contrast(Color(0xFF141414), primary)) Color.White else Color(0xFF141414)
+    while (!reads(primary) && step < 50) primary = lerp(accent, toward, ++step * 0.02f)
     return copy(
         primary = primary,
-        onPrimary = onPrimary,
+        onPrimary = onColour(primary),
         primaryContainer = lerp(surface, accent, if (dark) 0.26f else 0.16f),
         onPrimaryContainer = onSurface,
         surfaceTint = primary,
@@ -285,8 +289,23 @@ fun ColorScheme.withAccent(accent: Color): ColorScheme {
     )
 }
 
-/** Red-first stub (review of #53): replaced by the real toning in the next commit. */
-fun ColorScheme.faceFill(color: Color): Color = color
+/** Text on a light accent: near-black rather than black, as the palette's own text is. */
+private val OnAccentDark = Color(0xFF141414)
+
+/**
+ * A face's body in [color], toned only as far as it takes to stand apart from the page and the list row
+ * ([FACE_CONTRAST]): a white or near-page bot on the light palette greys, a black one on the dark lifts.
+ * Threebot's own colours already stand apart and are left as they are.
+ */
+fun ColorScheme.faceFill(color: Color): Color {
+    val dark = surface.luminance() < 0.5f
+    val toward = if (dark) Color.White else Color.Black
+    val behind = listOf(surface, surfaceContainer)
+    var fill = color
+    var step = 0
+    while (behind.any { contrast(fill, it) < FACE_CONTRAST } && step < 50) fill = lerp(color, toward, ++step * 0.02f)
+    return fill
+}
 
 /** How far a face's body stands from the page and the list row: enough to see, low enough to leave Threebot's colours alone. */
 const val FACE_CONTRAST = 1.5f
