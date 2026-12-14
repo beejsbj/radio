@@ -1391,6 +1391,13 @@ object ModelManager {
                 if (!response.isSuccessful && response.code != 206) {
                     val code = response.code
                     response.close()
+                    if (code == 416 && existingBytes > 0) {
+                        // Cockpit Radio change (UPSTREAM.md, T-258): the partial file is as long as the file, or longer
+                        // (a download stopped just after its last byte arrived, before the check and rename), so the
+                        // server can't give "the rest". Discard it; the retry fetches the file from the start.
+                        discardPartial(tmp)
+                        throw IOException("Range not satisfiable for bytes=$existingBytes-; fetching the file again")
+                    }
                     if (code in 500..599) {
                         // Server error — longer backoff, likely temporary
                         throw IOException("Server temporarily unavailable (HTTP $code). " +

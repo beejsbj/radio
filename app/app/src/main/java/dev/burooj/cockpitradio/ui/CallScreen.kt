@@ -187,10 +187,13 @@ private fun TalkButton(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean, 
 internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = false): String = when (phase) {
     is CallPhase.Preparing ->
         (if (phase.percent > 0) "Getting voice ready… ${phase.percent}%" else "Getting voice ready…") +
-            "\nThe download carries on if you end the call."
+            "\nThe download carries on if you end the call, unless Wi-Fi drops."
     CallPhase.VoiceFailed -> "The voice didn't load.\nEnd the call and try again."
-    is CallPhase.NeedsDownloadConsent ->
-        "Download about ${phase.megabytes} MB ${if (phase.mobile) "on mobile data" else "on this metered network"}?"
+    is CallPhase.NeedsDownloadConsent -> {
+        val network = if (phase.mobile) "on mobile data" else "on this metered network"
+        if (phase.paused) "Wi-Fi dropped, so the download paused.\nAbout ${phase.megabytes} MB left, $network. Carry on?"
+        else "Download about ${phase.megabytes} MB $network?"
+    }
     CallPhase.Connecting -> "Connecting to $name…"
     CallPhase.Ready -> if (handsFree) "Tap Send now to start the microphone" else "Tap Talk to speak"
     CallPhase.Listening -> if (handsFree) "Listening… say \"hold on\" to think, \"send now\" to send" else "Listening… tap Send when done"

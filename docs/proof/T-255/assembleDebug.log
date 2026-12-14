@@ -1,0 +1,4 @@
+BUILD SUCCESSFUL in 27s
+74 actionable tasks: 36 executed, 38 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
+[radio-mac-gradle] exit 0, elapsed 28s

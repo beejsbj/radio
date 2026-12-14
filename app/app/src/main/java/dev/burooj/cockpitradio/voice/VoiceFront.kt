@@ -103,6 +103,8 @@ class VoiceFront(
         fun onModelsProgress(percent: Int)
         /** The models must be fetched on a metered network: [bytes] is roughly how much. True to go ahead. */
         suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean
+        /** A download under way stopped because the network turned metered (T-258): [bytes] is roughly what is left. True to resume it. */
+        suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean = onDownloadNeedsConsent(bytes, mobile)
         fun onReady()
         fun onSegment(startedAt: Long, endedAt: Long, transcript: String)
 
@@ -205,15 +207,33 @@ class VoiceFront(
      */
     suspend fun prepare() {
         try {
-            val consent = withContext(Dispatchers.IO) { models.consentNeeded(context, engine) }
-            if (consent != null) {
-                if (!listener.onDownloadNeedsConsent(consent.bytes, consent.mobile)) return
-                models.consentGiven(engine)
+            var consent = withContext(Dispatchers.IO) { models.consentNeeded(context, engine) }
+            var paused = false
+            while (true) {
+                if (consent != null) {
+                    val yes = if (paused) listener.onDownloadPaused(consent.bytes, consent.mobile)
+                    else listener.onDownloadNeedsConsent(consent.bytes, consent.mobile)
+                    if (!yes) return
+                    models.consentGiven(engine)
+                }
+                val download = models.fetch(context, engine)
+                val progress = scope.launch { models.percent(engine).collect { listener.onModelsProgress(it) } }
+                val dir = try {
+                    download.await()
+                } catch (stopped: DownloadNeedsConsent) {
+                    // The phone left Wi-Fi mid-download (T-258): what was fetched is kept, and a yes
+                    // resumes it by Range.
+                    consent = stopped.consent
+                    paused = true
+                    null
+                } finally {
+                    progress.cancel()
+                }
+                if (dir != null) {
+                    load(dir)
+                    return
+                }
             }
-            val download = models.fetch(context, engine)
-            val progress = scope.launch { models.percent(engine).collect { listener.onModelsProgress(it) } }
-            val dir = try { download.await() } finally { progress.cancel() }
-            load(dir)
         } catch (e: CancellationException) {
             throw e
         } catch (e: VirtualMachineError) {
