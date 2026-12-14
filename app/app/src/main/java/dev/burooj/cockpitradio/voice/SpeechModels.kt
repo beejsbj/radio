@@ -195,8 +195,10 @@ object SpeechModels {
     internal const val ENHANCER = false
     internal const val SMART_TURN = true
 
+    private val platform = DeviceModelPlatform()
+
     /** Every call's shared store. */
-    val store = SpeechModelStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), DeviceModelPlatform())
+    val store = SpeechModelStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), platform)
 
     /** How the phone is online now, for a download's metered-network ask (T-216's voice model too). */
     fun network(context: Context): ModelNetwork = platform.network(context)
