@@ -8,7 +8,7 @@ Two races in the test class, not a leak in the product, and not T-270. The first
 
 - Every CI failure (runs 49358291550, 49359421239, 49359621061) is `a starting call is already in communication mode expected:<3> but was:<0>` at `CallServiceCallAudioTest.kt:64`, inside the `starting()` helper. It is not the end-of-test assertions, and the class has no `runTest`, so T-270's `UncaughtExceptionsBeforeTest` cannot reach it. #13 does not touch this class.
 - This test made the voice lookup throw at once. The start job hops to `Dispatchers.IO` twice (the own-voice print, then the lookup) and then catches the exception and calls `stopNow()`, which gives the audio back. When both hops finish before `startCommand` returns (a slow, loaded runner), the audio is already back in normal mode when `starting()` checks that a starting call is in communication mode. The service did exactly what the test asserts a line later; the test asked too early.
-- Why only this test: every other test in the class keeps the lookup waiting on `lookup`, so nothing finishes before the check.
+- Why this test and not the others: every other test in the class keeps the lookup waiting on `lookup`, so nothing finishes before the check. (Cause 2 can hit any test in the class.)
 - Product: audio focus did **not** leak. The service gave it back; only the check was racing.
 
 ### 2. A service an earlier test left running (shown by the diagnostic, CI run 49365290958)
@@ -19,8 +19,6 @@ The failing check read `stoppedBySelf=false callsCurrent=true radioRequest=0`: a
 
 1. (cause 1) The test no longer throws from the lookup at once. The call starts with the lookup waiting on `lookup`, `starting()` checks the mode, and then the test calls `lookup.completeExceptionally(...)`.
 2. (cause 2) `swapBack()` destroys every service the class built, before it puts the real lookup back.
-
-The test no longer throws from the lookup at once. It starts the call with the lookup waiting on `lookup` (as the other tests do), lets `starting()` check the mode, and then fails the lookup with `lookup.completeExceptionally(...)`. The rest of the test is unchanged.
 
 ## Proof
 
@@ -33,7 +31,7 @@ Cause 1 (the lookup throws at once). Red before, green after, counted when `star
 
 Cause 2 (a leaked service), `LeakProbe.kt.txt`, 300 runs per row on the Mac (8 cores): A left running, 8 busy threads: B did not claim the audio 4 / 300; A destroyed at the end of its test: 0 / 300; idle: 0 / 300 in both.
 
-- The CI numbers come from a throwaway diagnostic PR (closed), run 49363124946. It also counted a third outcome, "never started" (a leftover `Calls` state making `start()` return early): 0 in both rows, so leftover state is ruled out.
+- The CI numbers come from a throwaway diagnostic PR (closed), run 49363124946. It also counted a third outcome, "never started": 0 in both rows. That probe ran in isolation, with nothing left over from another test, so it could not show cause 2; the CI failure's message did.
 - On an idle Mac the race does not show (0 / 300), which is why the test passed there 6 of 6.
 - The rate in the probe (about 3 to 4 percent) is lower than the 3 failures in about 7 full CI runs. The test runs early in a fresh JVM, where the IO threads are cold and CI runs overlap; the probe runs warm. This difference is unmeasured, so treat it as a likely reason, not a finding.
 - After the fix, the CI result of this PR and its re-runs is in the PR description.
@@ -41,4 +39,4 @@ Cause 2 (a leaked service), `LeakProbe.kt.txt`, 300 runs per row on the Mac (8 c
 
 ## Seam
 
-No separate regression test is needed or possible: the race is in how this test starts the call, and the gated start is the regression guard. If another test ever makes the lookup throw before the first check, the probe shows how to see it.
+No separate regression test is needed or possible: both races are in how the tests start and end their calls. The gated start and the destroy in `swapBack()` are the guards, and the failure message of `starting()` now names the cause (`stoppedBySelf`, `callsCurrent`, `radioRequest`, the service's warnings), so a third cause would say so in the CI report.
