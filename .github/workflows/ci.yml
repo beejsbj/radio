@@ -4,8 +4,8 @@
 #
 # Actions are pinned to full commit SHAs (tag in the comment); bump them together.
 #
-# Minutes: runs on pull requests and on pushes to main only, one run per ref at a time (a new push cancels
-# the older run), no APKs uploaded, test reports kept 3 days and only when something failed. The runner image
+# Minutes: runs on pull requests and on pushes to main only, one run per ref at a time (a new push to a pull
+# request cancels its older run; runs on main always finish, because only main saves the Gradle cache), no APKs uploaded, test reports kept 3 days and only when something failed. The runner image
 # already has the Android SDK the build needs (platform 37.1, build-tools 36), so only Gradle's caches and
 # Robolectric's jars are cached.
 name: CI
@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plugin:
@@ -56,6 +56,45 @@ jobs:
         if: always()
         run: |
           echo "Hermes Agent-backed plugin tests are skipped in CI; they run on bjslab only." >> "$GITHUB_STEP_SUMMARY"
+
+  repo:
+    name: Secret scan and repo guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full history: the scan reads the pushed commits, and app/test-git-version.sh makes its own repositories.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # gitleaks (MIT) as the bare release binary, checked against its published SHA-256; the gitleaks-action
+      # wrapper is not used, since it wants a licence key for organisations. Only the commits this pull request
+      # or push adds are scanned: the whole history was scanned once at the T-274 cut-over. Values are redacted.
+      - name: Secret scan (gitleaks) of the new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          version=8.30.1
+          sha256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          tarball="gitleaks_${version}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${tarball}"
+          echo "$sha256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          if [ "$EVENT" = pull_request ]; then range="$PR_BASE..$PR_HEAD"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then range="$PUSH_BEFORE..$PUSH_AFTER"
+          else echo "A new branch: no earlier commit to scan from; the cut-over scanned the history." >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "Scanning $(git rev-list --count "$range") commit(s): $range"
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact=100 --verbose --log-opts="$range" .
+      # The tests of the guard that keeps a signing key out of git (T-233), and of the versionCode count (T-235).
+      - name: app/test-check-tracked-keys.sh
+        run: app/test-check-tracked-keys.sh
+      - name: app/test-git-version.sh
+        run: app/test-git-version.sh
 
   app:
     name: App unit tests and debug build
@@ -99,29 +138,53 @@ jobs:
             -alias androiddebugkey -storepass android -keypass android \
             -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Cockpit Radio CI throwaway"
           echo "RADIO_DEBUG_KEYSTORE=$key" >> "$GITHUB_ENV"
-      # No ~/.cockpit-radio/local.properties here: the build uses the placeholder backend (T-274) and warns.
-      # That is right for tests and for an APK nobody installs; plugin/publish-app.sh would refuse it.
+      # No ~/.cockpit-radio/local.properties here, so the app is built with app/app/build.gradle.kts's fallback
+      # backend URL. Once T-274's prep (#56) is on main, that fallback is the placeholder cockpit-backend.invalid
+      # and the build warns: right for tests and for an APK nobody installs, and plugin/publish-app.sh refuses it.
       # app/build.sh keeps the project's own JVM settings (sized for bjslab's 2 GiB job slot), so CI
       # builds the way bjslab does. shortcut: one Gradle worker is slow on a 4-core runner; pass a
       # bigger heap and more workers here if CI time starts to matter.
       - name: Unit tests and assembleDebug
         run: app/build.sh --continue :app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug
+      # How many tests each module ran, in the log and the run summary, so a green run shows it tested something.
+      - name: Count the tests
+        if: success() || failure()
+        run: |
+          python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, glob, xml.etree.ElementTree as ET
+          counts = collections.defaultdict(lambda: [0, 0, 0])
+          for path in glob.glob("app/*/build/test-results/*/*.xml"):
+              suite = ET.parse(path).getroot()
+              row = counts[":" + path.split("/")[1]]
+              row[0] += int(suite.get("tests", 0))
+              row[1] += int(suite.get("skipped", 0))
+              row[2] += int(suite.get("failures", 0)) + int(suite.get("errors", 0))
+          print("| module | tests | skipped | failed |")
+          print("|---|---|---|---|")
+          for module in sorted(counts):
+              print("| %s | %d | %d | %d |" % (module, *counts[module]))
+          if not counts:
+              print("| (no test reports) | 0 | 0 | 0 |")
+          PY
       # Each failing test's name and assertion, in the log and the run summary, so nobody has to download anything.
       - name: Say which tests failed
         if: failure()
         run: |
           python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import glob, xml.etree.ElementTree as ET
+          import glob, re, xml.etree.ElementTree as ET
           failed = 0
           for path in sorted(glob.glob("app/*/build/test-results/*/*.xml")):
               for case in ET.parse(path).getroot().iter("testcase"):
                   for problem in list(case.findall("failure")) + list(case.findall("error")):
                       failed += 1
                       text = (problem.text or problem.get("message") or "").strip().splitlines()
+                      body = "\n".join(text[:25])
+                      # A fence longer than any run of backticks in the message, so a message can't close it early.
+                      fence = "`" * max(3, 1 + max((len(run) for run in re.findall("`+", body)), default=0))
                       print(f"### FAILED {case.get('classname')}.{case.get('name')}")
-                      print("```")
-                      print("\n".join(text[:25]))
-                      print("```")
+                      print(fence)
+                      print(body)
+                      print(fence)
           print(f"{failed} failing test(s)" if failed else "No failing test in the JUnit reports: the failure is in compilation or another task; see the step above.")
           PY
       - name: Keep test reports on failure
