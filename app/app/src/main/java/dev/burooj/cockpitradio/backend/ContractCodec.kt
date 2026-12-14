@@ -36,6 +36,7 @@ object ContractCodec {
                     ?.mapNotNull { (engine, voice) -> (voice as? JsonPrimitive)?.contentOrNull?.let { engine to it } }
                     ?.toMap()
                     .orEmpty(),
+                botChat = bot.bool("bot_chat") ?: false,
             )
         }
     }

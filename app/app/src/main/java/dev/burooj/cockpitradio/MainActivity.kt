@@ -51,6 +51,7 @@ import dev.burooj.cockpitradio.push.PushSetup
 import dev.burooj.cockpitradio.push.SetupController
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.store.scheduleIfPending
+import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
 import dev.burooj.cockpitradio.ui.ConversationScreen
@@ -192,6 +193,7 @@ private fun Radio(
         if (confirming) lifecycleOwner.lifecycle.withStateAtLeast(Lifecycle.State.RESUMED) { InstallConfirmations.show(activity) }
     }
     var openBot by rememberSaveable { mutableStateOf<String?>(null) }
+    var openBotChat by rememberSaveable { mutableStateOf<String?>(null) }
     // Warm the pictures once the bot list is known, so a push with Radio closed already has faces.
     val knownBots by model.bots.collectAsStateWithLifecycle()
     LaunchedEffect(knownBots) {
@@ -300,6 +302,10 @@ private fun Radio(
             )
         }
         SetupScreen(setupState, controller)
+    } else if (openBotChat != null) {
+        // A bot's Bot Chat (T-268); leaving it closes its stream.
+        BackHandler { openBotChat = null }
+        BotChatRoute(model, openBotChat!!, onBack = { openBotChat = null })
     } else if (botId == null) {
         val pushSettings = remember { PushSettings(context) }
         BotListScreen(
@@ -311,6 +317,7 @@ private fun Radio(
             showSetupHint = !pushSettings.setupDone,
             onSetup = { showSetup = true },
             onFeel = { showFeel = true },
+            onOpenBotChat = { openBotChat = it },
         )
     } else {
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).

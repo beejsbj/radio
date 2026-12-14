@@ -1,0 +1,73 @@
+package dev.burooj.cockpitradio.ui
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import dev.burooj.cockpitradio.botchat.BotChatState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * T-268, criterion 4: a bot's Bot Chat is its own conversation, and every message says who wrote it: the other
+ * bot's name on its messages, this bot's on its own, Burooj's on the right, a Hermes Agent notice as a notice.
+ */
+@RunWith(RobolectricTestRunner::class)
+// Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
+@Config(sdk = [34], qualifiers = "w400dp-h1900dp")
+class BotChatScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val sent = mutableListOf<String>()
+    private val retried = mutableListOf<String>()
+
+    private fun show(state: BotChatState = BotChatFixture.state()) {
+        compose.setContent {
+            RadioTheme {
+                BotChatContent(BotChatFixture.otto, state, onSend = { sent += it }, onRetry = { retried += it }, onBack = {})
+            }
+        }
+    }
+
+    @Test fun `each message is labelled with who wrote it, the other bot by name`() {
+        show()
+        compose.onNodeWithText("Bot Chat").assertExists()
+        compose.onNodeWithText("Otto is working…").assertExists()
+        // The Librarian's message, delivered into Otto's Bot Chat by message_agent, carries its name.
+        compose.onNodeWithText("🤖 Librarian").assertExists()
+        compose.onNodeWithText("The atlas is due Friday.").assertExists()
+        // Otto's own messages are labelled Otto, twice; Burooj's carry no label.
+        compose.onAllNodesWithText("Otto", useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithText("Ask Librarian when the atlas is due.").assertExists()
+        compose.onAllNodesWithText("Burooj").assertCountEquals(0)
+        compose.onNodeWithText("Hermes Agent: Background job finished.").assertExists()
+    }
+
+    @Test fun `Burooj's sends show on their way, and one refused for good says why and can be tried again`() {
+        show()
+        compose.onNodeWithText("Sending…").assertExists()
+        compose.onNodeWithText("Not sent: Hermes Agent refused this message (invalid_params).").assertExists()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(listOf("c_bad"), retried)
+    }
+
+    @Test fun `typing and sending hands the text to the Bot Chat`() {
+        show()
+        compose.onNodeWithTag("bot-chat-input").performTextInput("Ask Librarian about the map.")
+        compose.onNodeWithText("Send").performClick()
+        assertEquals(listOf("Ask Librarian about the map."), sent)
+    }
+
+    @Test fun `a bot without a Bot Chat says so, with nowhere to type`() {
+        show(BotChatState(loading = false, problem = "\"rose\" has no Bot Chat."))
+        compose.onNodeWithText("\"rose\" has no Bot Chat.").assertExists()
+        compose.onAllNodesWithText("Send").assertCountEquals(0)
+    }
+}

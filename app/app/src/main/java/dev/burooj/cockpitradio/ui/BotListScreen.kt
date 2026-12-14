@@ -52,6 +52,8 @@ fun BotListScreen(
     showSetupHint: Boolean = false,
     onSetup: () -> Unit = {},
     onFeel: () -> Unit = {},
+    /** Opens a bot's Bot Chat (T-268); shown on the bots that have one. */
+    onOpenBotChat: (String) -> Unit = {},
 ) {
     val state by model.bots.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
@@ -104,7 +106,7 @@ fun BotListScreen(
                         }
                     }
                     items(s.bots, key = { it.id }) { bot ->
-                        BotRow(bot, onClick = { onOpen(bot.id) })
+                        BotRow(bot, onClick = { onOpen(bot.id) }, onBotChat = { onOpenBotChat(bot.id) })
                         HorizontalDivider()
                     }
                 }
@@ -115,15 +117,20 @@ fun BotListScreen(
 }
 
 @Composable
-private fun BotRow(bot: Bot, onClick: () -> Unit) {
+private fun BotRow(bot: Bot, onClick: () -> Unit, onBotChat: () -> Unit) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         leadingContent = { BotFace(bot) },
         supportingContent = bot.description?.let { description ->
             { Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         },
-        trailingContent = if (bot.isDefault) {
-            { Text("default", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+        trailingContent = if (bot.isDefault || bot.botChat) {
+            {
+                Column(horizontalAlignment = Alignment.End) {
+                    if (bot.isDefault) Text("default", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    if (bot.botChat) TextButton(onClick = onBotChat) { Text("Bot Chat") }
+                }
+            }
         } else {
             null
         },
