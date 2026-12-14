@@ -416,8 +416,8 @@ private fun characters(): List<FaceShape> = listOf(
             stroke(0.07f, 0f, 0.3f, 0f, 1f),
             radialLeaf(50f, 0.42f, 0.98f, 0.13f),
         ),
-        EyeAnchor(0f, 0.04f, 0.46f),
-        spiral(0f, -0.42f, 0.04f, 0.34f, -PI.toFloat() / 2, 1.35f, 0.08f),
+        EyeAnchor(0f, 0.12f, 0.44f),
+        spiral(0f, -0.46f, 0.04f, 0.29f, -PI.toFloat() / 2, 1.35f, 0.075f),
     ),
     // A dog: a round head, floppy ears hanging at its sides, and a nose.
     traced(
