@@ -12,7 +12,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.FixMethodOrder
 import org.junit.Test
+import org.junit.runners.MethodSorters
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +25,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 // Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
 @Config(sdk = [34])
+// T-270: in name order, so that the test after the fatal-error one is always the one that checks it left nothing behind.
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class CallServiceTest {
     // Calls is process-wide: a test that leaves a start or a call behind (an Error from a lookup skips every
     // clear, as the process would die in production) must not decide another test's first assertion.
@@ -176,6 +180,9 @@ class CallServiceTest {
     // the uncaught-exception handler, as it did before.
     @Test fun `an Error from a start's voice lookup is not swallowed`() {
         class Fatal : Error("not for the start job to hide")
+        // The collector only keeps what it hears once some test in the JVM has used a TestScope (in a full run
+        // one always has): do that here, so this test is the same alone as in the suite.
+        kotlinx.coroutines.test.runTest { }
         val reached = java.util.concurrent.atomic.AtomicReference<Throwable>()
         val main = Thread.currentThread()
         val previous = main.uncaughtExceptionHandler
@@ -198,5 +205,17 @@ class CallServiceTest {
             CallService.voiceLookup = ::lookupVoice
             main.uncaughtExceptionHandler = previous
         }
+        // The same Error was also reported to kotlinx-coroutines-test's collector, which keeps it for the next
+        // `runTest` in the JVM and fails that test with UncaughtExceptionsBeforeTest (T-270). Take it out here,
+        // where it is expected: a TestScope run reports it once, and it is gone.
+        val collected = runCatching { kotlinx.coroutines.test.runTest { } }.exceptionOrNull()
+        assertTrue("the collector held the Error for the next test: $collected", collected?.suppressed.orEmpty().any { it is Fatal })
+    }
+
+    // T-270: the Error the test above throws on purpose is reported to kotlinx-coroutines-test's collector as well
+    // as to the thread's handler, and the next `runTest` in the JVM (any test using a TestScope, or a Compose rule)
+    // used to fail with UncaughtExceptionsBeforeTest for it. "then" sorts after "an Error", so this runs right after it.
+    @Test fun `then a test that runs right after it starts clean`() {
+        kotlinx.coroutines.test.runTest { }
     }
 }
