@@ -49,6 +49,22 @@ class FaceShapesTest {
         assertTrue(faceShape(defaultFaceShape(zed)).kind == FaceKind.Basic)
     }
 
+    @Test fun `the accountant wears the coins`() {
+        assertEquals("coin", defaultFaceShape(bot("Accountant")))
+        assertEquals("coin", defaultFaceShape(bot("Bookkeeper")))
+    }
+
+    @Test fun `the library is cheap to list: building it costs less than a frame`() {
+        buildFaceLibrary() // warm: classes loaded, as on the phone after the first screen
+        val runs = (0 until 3).map {
+            val start = System.nanoTime()
+            buildFaceLibrary()
+            (System.nanoTime() - start) / 1_000_000.0
+        }
+        println("buildFaceLibrary: ${runs.joinToString { "%.1f ms".format(it) }}")
+        assertTrue("building the library took ${runs.min()} ms at best, on this computer", runs.min() < 8.0)
+    }
+
     @Test fun `every outline fits the face's square, at every moment`() {
         val limit = VIEW_HALF / RADIUS - 0.06f // room for the breath, the bob and a spirit's drift
         for (shape in FACE_LIBRARY) {
