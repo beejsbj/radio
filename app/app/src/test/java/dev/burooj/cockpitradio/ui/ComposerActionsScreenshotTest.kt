@@ -2,15 +2,23 @@ package dev.burooj.cockpitradio.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.call.RecorderPhase
 import dev.burooj.cockpitradio.call.RecorderStatus
@@ -81,7 +89,6 @@ class ComposerActionsScreenshotTest {
     /** Every window on screen, bottom first (the screen, then a sheet over it), drawn into one picture. */
     private fun save(state: String, dark: Boolean) {
         val count = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
-        println("screenshot $state: $count window(s)")
         val roots = (0 until count).map {
             compose.onAllNodes(isRoot())[it].captureToImage().asAndroidBitmap()
         }
@@ -108,9 +115,39 @@ class ComposerActionsScreenshotTest {
         save("dictating", dark)
     }
 
+    /**
+     * Robolectric finds the sheet's own window but draws it blank, so the picture draws the sheet's list in place,
+     * over a scrim, in the sheet's container: the same [ActionList] the real sheet shows. The behaviour tests open
+     * the real sheet ([ComposerActionsTest]).
+     */
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun holding(dark: Boolean) {
-        show(dark, conversation.take(2), voice())
-        compose.onNodeWithTag("hold-r1").performTouchInput { longClick() }
+        val messages = conversation.take(2)
+        val voice = voice()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            RadioTheme(darkTheme = dark) {
+                WithVoicePlayback(voice) {
+                    Box(Modifier.fillMaxSize()) {
+                        ConversationContent(
+                            bot = otto, messages = messages, stream = SyncStatus(connected = true),
+                            onSend = {}, onAnswer = { _, _ -> }, onRetry = {}, onCall = {}, onBack = {}, voice = voice,
+                        )
+                        Box(Modifier.fillMaxSize().background(BottomSheetDefaults.ScrimColor))
+                        Surface(
+                            shape = BottomSheetDefaults.ExpandedShape,
+                            color = BottomSheetDefaults.ContainerColor,
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                BottomSheetDefaults.DragHandle()
+                                ActionList(messages[1], voice, onCopy = {}, onReadAloud = {}, onSelect = {}, onShare = {})
+                            }
+                        }
+                    }
+                }
+            }
+        }
         settle()
         compose.onNodeWithText("Read aloud").assertExists()
         save("actions-sheet", dark)

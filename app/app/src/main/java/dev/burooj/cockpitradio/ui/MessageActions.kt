@@ -201,6 +201,37 @@ private fun ActionSheet(message: ChatMessage, voice: VoiceMessages, onShare: (St
                 }
             }
         } else {
+            ActionList(
+                message, voice,
+                onCopy = {
+                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    scope.launch { clipboard.setClipEntry(ClipData.newPlainText("message", message.text).toClipEntry()) }
+                    close()
+                },
+                onReadAloud = {
+                    voice.play(message)
+                    close()
+                },
+                onSelect = { selecting = true },
+                onShare = {
+                    onShare(message.text)
+                    close()
+                },
+            )
+        }
+    }
+}
+
+/** The sheet's list: a preview of the message, then its actions. Read aloud is only for a bot's words. */
+@Composable
+internal fun ActionList(
+    message: ChatMessage,
+    voice: VoiceMessages,
+    onCopy: () -> Unit,
+    onReadAloud: () -> Unit,
+    onSelect: () -> Unit,
+    onShare: () -> Unit,
+) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                 Text(
                     message.text,
@@ -210,25 +241,13 @@ private fun ActionSheet(message: ChatMessage, voice: VoiceMessages, onShare: (St
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
                 )
-                SheetAction("Copy", R.drawable.ic_copy) {
-                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    scope.launch { clipboard.setClipEntry(ClipData.newPlainText("message", message.text).toClipEntry()) }
-                    close()
-                }
+                SheetAction("Copy", R.drawable.ic_copy, onCopy)
                 // shortcut: no speed choice. Radio's voices have no speed setting yet (VoiceFront, which held PR #13
                 // also changes, plays them at one rate); add 1×, 1.5×, 2× here once the player takes a speed.
-                if (voice.available && message.author == Author.Bot) SheetAction("Read aloud", R.drawable.ic_read_aloud) {
-                    voice.play(message)
-                    close()
-                }
-                SheetAction("Select text", R.drawable.ic_select_text) { selecting = true }
-                SheetAction("Share", R.drawable.ic_share) {
-                    onShare(message.text)
-                    close()
-                }
+                if (voice.available && message.author == Author.Bot) SheetAction("Read aloud", R.drawable.ic_read_aloud, onReadAloud)
+                SheetAction("Select text", R.drawable.ic_select_text, onSelect)
+                SheetAction("Share", R.drawable.ic_share, onShare)
             }
-        }
-    }
 }
 
 @Composable
@@ -264,7 +283,6 @@ fun UnsentNote(message: ChatMessage) {
             horizontalArrangement = Arrangement.End,
             modifier = Modifier.fillMaxWidth().padding(start = 48.dp, end = 6.dp),
         ) {
-            Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = error, modifier = Modifier.size(14.dp))
             Text(
                 message.problem?.let { "Not sent: $it" } ?: "Not sent",
                 style = MaterialTheme.typography.labelMedium,
@@ -273,8 +291,9 @@ fun UnsentNote(message: ChatMessage) {
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End,
                 // Only as wide as its words, so the mark stays beside them.
-                modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false),
+                modifier = Modifier.padding(end = 4.dp).weight(1f, fill = false),
             )
+            Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = error, modifier = Modifier.size(14.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (message.text.isNotBlank()) TextButton(onClick = { actions.edit(message) }, shapes = ButtonDefaults.shapes()) {
