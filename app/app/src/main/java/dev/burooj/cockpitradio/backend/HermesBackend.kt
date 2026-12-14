@@ -201,6 +201,11 @@ class HermesBackend(
             exchange(call, currentBotId) { ContractCodec.decodeJudgeAddressed(it) }
         }
 
+    override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
+        val body = FeedbackCodec.encode(record).toRequestBody(JSON)
+        checked(http.newCall(request("feedback").post(body).build()), null).close()
+    }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)

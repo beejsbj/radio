@@ -29,7 +29,13 @@ class CommandSpotter private constructor(private val spotter: KeywordSpotter) : 
     companion object {
         const val DIR = "models_kws"
 
-        private val PHRASES = mapOf("send now" to Keyword.SendNow, "hold on" to Keyword.HoldOn)
+        // "radio that felt off" is T-214's marker. A bundle built before it holds only the first two;
+        // then the marker counts from the transcript alone (CallEngine).
+        private val PHRASES = mapOf(
+            "send now" to Keyword.SendNow,
+            "hold on" to Keyword.HoldOn,
+            "radio that felt off" to Keyword.ThatFeltOff,
+        )
 
         // Not tuned: these values fired on every synthetic command file on the S23+
         // (docs/proof/T-213). Burooj's own voice may need them changed.

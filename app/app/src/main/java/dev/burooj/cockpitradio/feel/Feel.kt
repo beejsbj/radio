@@ -1,0 +1,178 @@
+package dev.burooj.cockpitradio.feel
+
+import android.content.Context
+import android.content.SharedPreferences
+import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.EndOfTurnMethod
+import dev.burooj.cockpitradio.voice.VoiceEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * The Feel settings (spec user story 64; T-214): the arrangements Burooj tries calls with. Each
+ * call starts with the ones stored when it starts; changing one applies from the next call.
+ *
+ * Today: whether a call is [handsFree] or push-to-talk, how a hands-free turn ends ([endOfTurn],
+ * with [pauseMs] for the pause slider), and the [voiceEngine] replies are spoken with. Later
+ * tickets add theirs (the gate, the mode, barge-in, cues): a field here, its key in [FeelStore], its
+ * contract name in [feelSettingsForFeedback], and a switch in [FeelPage].
+ */
+data class FeelSettings(
+    val handsFree: Boolean = true,
+    val endOfTurn: EndOfTurnMethod = EndOfTurnMethod.TurnModel,
+    val pauseMs: Long = CallSettings().pauseMs,
+    val voiceEngine: VoiceEngine = VoiceEngine.Default,
+) {
+    /** What the call engine runs with. */
+    fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs)
+}
+
+/** A call's Feel settings by their contract names, as feedback records carry them (docs/contract/v0.md). */
+fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String, Any?> = linkedMapOf(
+    "hands_free" to call.handsFree,
+    "end_of_turn" to when (call.endOfTurn) {
+        EndOfTurnMethod.TurnModel -> "turn_model"
+        EndOfTurnMethod.Pause -> "pause"
+    },
+    "pause_ms" to call.pauseMs,
+    "turn_model_max_pause_ms" to call.turnModelMaxPauseMs,
+    "hold_on_max_ms" to call.holdOnMaxMs,
+    "voice_engine" to engine.id,
+)
+
+/**
+ * Where the Feel settings are kept: the app's private preferences, `feel`. One per process
+ * ([get]), so the Feel page and a call starting in the service read the same values.
+ */
+class FeelStore(private val prefs: SharedPreferences) {
+    private val _settings = MutableStateFlow(read())
+    val settings: StateFlow<FeelSettings> = _settings.asStateFlow()
+
+    val current: FeelSettings get() = _settings.value
+
+    fun update(change: (FeelSettings) -> FeelSettings) = synchronized(this) {
+        val next = change(_settings.value)
+        prefs.edit()
+            .putBoolean(HANDS_FREE, next.handsFree)
+            .putString(END_OF_TURN, next.endOfTurn.name)
+            .putLong(PAUSE_MS, next.pauseMs)
+            .putString(VOICE_ENGINE, next.voiceEngine.id)
+            .apply()
+        _settings.value = next
+    }
+
+    private fun read(): FeelSettings {
+        val defaults = FeelSettings()
+        return FeelSettings(
+            handsFree = prefs.getBoolean(HANDS_FREE, defaults.handsFree),
+            endOfTurn = EndOfTurnMethod.entries.firstOrNull { it.name == prefs.getString(END_OF_TURN, null) } ?: defaults.endOfTurn,
+            pauseMs = prefs.getLong(PAUSE_MS, defaults.pauseMs).coerceIn(FeelPage.PAUSE_RANGE_MS),
+            voiceEngine = VoiceEngine.fromId(prefs.getString(VOICE_ENGINE, null)) ?: defaults.voiceEngine,
+        )
+    }
+
+    companion object {
+        private const val NAME = "feel"
+        private const val HANDS_FREE = "hands_free"
+        private const val END_OF_TURN = "end_of_turn"
+        private const val PAUSE_MS = "pause_ms"
+        private const val VOICE_ENGINE = "voice_engine"
+
+        @Volatile private var instance: FeelStore? = null
+
+        fun get(context: Context): FeelStore = instance ?: synchronized(this) {
+            instance ?: FeelStore(context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE))
+                .also { instance = it }
+        }
+    }
+}
+
+/** One switch on the Feel page: its [title], a line of [help], and when it is [shown]. */
+sealed interface FeelSwitch {
+    val key: String
+    val title: String
+    val help: String
+    val shown: (FeelSettings) -> Boolean
+}
+
+/** A choice among [options], read from and written to the settings. */
+class FeelChoice<T>(
+    override val key: String,
+    override val title: String,
+    override val help: String,
+    val options: List<Pair<T, String>>,
+    val read: (FeelSettings) -> T,
+    val write: (FeelSettings, T) -> FeelSettings,
+    override val shown: (FeelSettings) -> Boolean = { true },
+) : FeelSwitch
+
+/** A length of time in [rangeMs], in steps of [stepMs]. */
+class FeelSlider(
+    override val key: String,
+    override val title: String,
+    override val help: String,
+    val rangeMs: LongRange,
+    val stepMs: Long,
+    val read: (FeelSettings) -> Long,
+    val write: (FeelSettings, Long) -> FeelSettings,
+    override val shown: (FeelSettings) -> Boolean = { true },
+) : FeelSwitch
+
+data class FeelSection(val title: String, val switches: List<FeelSwitch>)
+
+/**
+ * What the Feel page shows, section by section. A later ticket adds its switch to a section here
+ * (or a new section), and the page draws it: the screen has no switch of its own.
+ */
+object FeelPage {
+    val PAUSE_RANGE_MS = 600L..3_000L
+
+    val sections: List<FeelSection> = listOf(
+        FeelSection(
+            "Turns",
+            listOf(
+                FeelChoice(
+                    key = "hands_free",
+                    title = "Talking",
+                    help = "Hands-free listens for the whole call and sends each turn when you finish. Push-to-talk listens only while Talk is on.",
+                    options = listOf(true to "Hands-free", false to "Push-to-talk"),
+                    read = { it.handsFree },
+                    write = { s, v -> s.copy(handsFree = v) },
+                ),
+                FeelChoice(
+                    key = "end_of_turn",
+                    title = "End of turn",
+                    help = "The turn model hears from how you sound whether you've finished. The pause ends a turn after a fixed silence.",
+                    options = listOf(EndOfTurnMethod.TurnModel to "Turn model", EndOfTurnMethod.Pause to "Pause"),
+                    read = { it.endOfTurn },
+                    write = { s, v -> s.copy(endOfTurn = v) },
+                    shown = { it.handsFree },
+                ),
+                FeelSlider(
+                    key = "pause_ms",
+                    title = "Pause",
+                    help = "How long a silence ends the turn.",
+                    rangeMs = PAUSE_RANGE_MS,
+                    stepMs = 100,
+                    read = { it.pauseMs },
+                    write = { s, v -> s.copy(pauseMs = v) },
+                    shown = { it.handsFree && it.endOfTurn == EndOfTurnMethod.Pause },
+                ),
+            ),
+        ),
+        FeelSection(
+            "Voice",
+            listOf(
+                FeelChoice(
+                    key = "voice_engine",
+                    title = "Voice engine",
+                    help = "What speaks the bots' replies on the phone. The first call with an engine downloads its models.",
+                    options = VoiceEngine.entries.map { it to it.label },
+                    read = { it.voiceEngine },
+                    write = { s, v -> s.copy(voiceEngine = v) },
+                ),
+            ),
+        ),
+    )
+}

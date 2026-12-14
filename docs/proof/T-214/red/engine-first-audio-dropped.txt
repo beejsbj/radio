@@ -1,0 +1,14 @@
+pass "Radio, that felt off" marks the moment with the call's settings and the last 30 seconds of transcript
+pass a turn the bot never answers records its timing with no first audio
+pass "that felt off" without Radio is Burooj's words, for the bot
+pass the marker works in a push-to-talk call too
+pass ending the call records the timings of turns still waiting for their reply
+pass a marker said while the reply plays still marks the moment, and the reply being heard is in it
+pass the keyword spotter's hit marks the moment, and its transcript does not mark it twice
+FAIL each turn records its end-of-turn latency and time to first audio
+    java.util.NoSuchElementException: List is empty.
+pass the marker inside a turn is taken off the turn, and the rest of the turn still goes to the bot
+FAIL switching bots by name keeps every turn's timings, and the judge's wait counts in the turn's latency
+    java.lang.AssertionError: both turns' timings are kept across the switch expected:<[otto, rose]> but was:<[]>
+FAIL push-to-talk timings count from the end of speech to the turn being sent
+    java.util.NoSuchElementException: List is empty.

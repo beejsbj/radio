@@ -34,7 +34,7 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
-from . import contract, judge, voices
+from . import contract, feedback, judge, voices
 from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
 from .history import MessageLog
 from .hub import EventHub
@@ -228,6 +228,13 @@ class CockpitAdapter(BasePlatformAdapter):
         self._purge_task: Optional[asyncio.Task] = None
         # Radio builds the updater offers (plugin/publish-app.sh fills it), beside the device keys.
         self.app_dir = Path(extra["app_dir"]) if extra.get("app_dir") else self.keys.path.parent / "app"
+        # The feedback intake (T-214), beside the device keys: Burooj's words, so mode 600 and a retention limit.
+        retention, retention_problems = feedback.retention_from_config(extra.get("feedback_retention_days"))
+        for problem in retention_problems:
+            logger.warning("cockpit: ignoring part of the feedback configuration: %s", problem)
+        self.feedback = feedback.FeedbackStore(
+            Path(extra["feedback_store"]) if extra.get("feedback_store") else self.keys.path.parent / "feedback",
+            retention_days=retention)
         # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
         self._ntfy_base_url = str(extra["ntfy_base_url"]).rstrip("/") if extra.get("ntfy_base_url") else None
         self.push = PushRegistry(_default_device_store().with_name("push.json") if not extra.get("device_store")
@@ -264,7 +271,7 @@ class CockpitAdapter(BasePlatformAdapter):
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
                          ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, attachments=self.attachments,
-                         judge=self.judge)
+                         judge=self.judge, feedback=self.feedback)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:

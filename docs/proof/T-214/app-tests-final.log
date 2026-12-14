@@ -1,0 +1,41 @@
+commit 839fb3a, Mac, 2026-12-13T23:48:01Z: radio-mac-gradle :call:test :speech:test :app:testDebugUnitTest
+BUILD SUCCESSFUL in 1m 2s
+[radio-mac-gradle] exit 0, elapsed 63s
+tests exit 0
+  FeedbackCodecTest: 5 tests, 0 failed
+    pass a call's timings are the contract's record
+    pass a record is posted to the intake as JSON, with the device key
+    pass a refusal of audio is final, not retried
+    pass the spoken marker is the contract's record
+    pass the after-call tap is the contract's record
+  CallFeedbackTest: 6 tests, 0 failed
+    pass a record sent while bjslab can't be reached is tried again, and kept once
+    pass a call's timings become one record, each turn under the bot it went to
+    pass the spoken marker reaches the intake with the call's settings, its voice engine and the words before it
+    pass a marker is cut to what the intake takes, and a long unbroken run is shortened, not refused
+    pass the tap after a call carries that call's settings
+    pass a failure feedback can't recover from is dropped without taking the call down
+  FeelScreenTest: 7 tests, 0 failed
+    pass the settings a record carries name the engine and how turns end
+    pass the page draws the switches that exist today, and tapping one keeps it
+    pass a call starts hands-free, with the turn model and the default voice engine
+    pass a change is kept for the next call, across a restart of the app
+    pass the pause slider shows only when a hands-free turn ends on a pause
+    pass every switch on the page writes what it shows
+    pass tapping felt off after a call says so
+  FeelTimelineTest: 11 tests, 0 failed
+    pass "Radio, that felt off" marks the moment with the call's settings and the last 30 seconds of transcript
+    pass a turn the bot never answers records its timing with no first audio
+    pass "that felt off" without Radio is Burooj's words, for the bot
+    pass the marker works in a push-to-talk call too
+    pass ending the call records the timings of turns still waiting for their reply
+    pass a marker said while the reply plays still marks the moment, and the reply being heard is in it
+    pass the keyword spotter's hit marks the moment, and its transcript does not mark it twice
+    pass each turn records its end-of-turn latency and time to first audio
+    pass the marker inside a turn is taken off the turn, and the rest of the turn still goes to the bot
+    pass switching bots by name keeps every turn's timings, and the judge's wait counts in the turn's latency
+    pass push-to-talk timings count from the end of speech to the turn being sent
+  HandsFreeTurnsTimelineTest: 30 tests, 0 failed
+  PushToTalkTimelineTest: 14 tests, 0 failed
+  SwitchingBotsTimelineTest: 15 tests, 0 failed
+total 534 tests, 0 failed

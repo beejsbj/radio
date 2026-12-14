@@ -20,7 +20,7 @@ import dev.burooj.cockpitradio.MainActivity
 import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
-import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.voice.FileInput
 import dev.burooj.cockpitradio.security.DeviceKeyVault
 import dev.burooj.cockpitradio.voice.VoiceEngine
@@ -47,9 +47,11 @@ import java.io.File
  * `adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService
  *  -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto`
  *
- * Calls are hands-free (T-213) unless `--ez hands_free false` asks for push-to-talk. Debug builds
+ * A call runs with the Feel settings (T-214): hands-free or push-to-talk, how turns end, and the
+ * voice engine. From a shell, `--ez hands_free` and `--es engine` override them for one call. Debug builds
  * also take `--es proof_audio DIR`: play the WAV files in the app's `files/DIR` into the call in
- * place of the microphone, never sending a turn to the bot (T-213's latency proof).
+ * place of the microphone, never sending a turn to the bot (T-213's latency proof); with
+ * `--ez proof_feedback true` such a call still sends its Feel feedback (T-214's marker proof).
  */
 class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -60,16 +62,18 @@ class CallService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val call = Calls.current.value
+        val feel = FeelStore.get(this).current
         // Started with startForegroundService, so it goes foreground first in every case, then
         // stops at once when there is no call for the intent to act on.
         when (intent?.action) {
             ACTION_START -> start(
                 intent.getStringExtra(EXTRA_BOT) ?: "otto",
                 intent.getStringExtra(EXTRA_NAME),
-                VoiceEngine.fromId(intent.getStringExtra(EXTRA_ENGINE)) ?: VoiceEngine.Default,
+                VoiceEngine.fromId(intent.getStringExtra(EXTRA_ENGINE)) ?: feel.voiceEngine,
                 intent.getStringExtra(EXTRA_VOICE),
-                handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, true),
+                handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, feel.handsFree),
                 proofAudio = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_AUDIO) else null,
+                proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
             )
             ACTION_TALK -> {
                 goForeground(call?.state?.value?.botName ?: "your bot")
@@ -108,7 +112,8 @@ class CallService : Service() {
      * button does), so the call starts at once. Without it (an adb or proof start) the bot list is
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
-    private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?) {
+    private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
+                      proofFeedback: Boolean = false) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
@@ -124,7 +129,7 @@ class CallService : Service() {
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
             File(filesDir, dir).listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
         }
-        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles)
+        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback)
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
         if (voice != null) {
             begin(backend, botId, botName, voice, engine, proof)
@@ -136,7 +141,7 @@ class CallService : Service() {
     }
 
     /** How a call starts: hands-free or not, and, for T-213's debug proof, the audio to play. */
-    private class Proof(val handsFree: Boolean, val files: List<File>?)
+    private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false)
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof) {
         val proofFiles = proof.files
@@ -146,20 +151,22 @@ class CallService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cockpitradio:turn-proof")
                 .apply { acquire(30 * 60 * 1000L) }
         }
-        val runtime = CallRuntime(
+        lateinit var runtime: CallRuntime
+        runtime = CallRuntime(
             applicationContext,
             backend,
             CallBot(botId, botName, voice),
             onEnded = {
                 proofWake?.takeIf { it.isHeld }?.release()
-                Calls.ended()
+                Calls.ended(runtime.endedCall)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             },
             engine,
-            settings = CallSettings(handsFree = proof.handsFree),
+            settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
             dryRun = proofFiles != null,
+            feedbackInDryRun = proof.feedback,
         )
         Calls.started(runtime)
         starting = false
@@ -226,6 +233,9 @@ class CallService : Service() {
         const val EXTRA_HANDS_FREE = "hands_free"
         const val EXTRA_PROOF_AUDIO = "proof_audio"
 
+        /** Debug proofs: `--ez proof_feedback true` sends a proof call's Feel feedback to the intake (T-214). */
+        const val EXTRA_PROOF_FEEDBACK = "proof_feedback"
+
         /** Debug and proofs: `--es engine kokoro|supertonic` speaks this call with that engine. */
         const val EXTRA_ENGINE = "engine"
 
@@ -239,13 +249,15 @@ class CallService : Service() {
         private const val TAG = "RadioCallService"
 
         /** The intent that starts a call; [voice] null leaves the voice for the service to look up. */
-        internal fun startIntent(context: Context, botId: String, botName: String, voice: String?): Intent =
+        internal fun startIntent(context: Context, botId: String, botName: String, voice: String?, engine: VoiceEngine? = null): Intent =
             Intent(context, CallService::class.java).setAction(ACTION_START)
                 .putExtra(EXTRA_BOT, botId).putExtra(EXTRA_NAME, botName)
                 .apply { if (voice != null) putExtra(EXTRA_VOICE, voice) }
+                // The voice was looked up for this engine: the call must speak with the same one.
+                .apply { if (engine != null) putExtra(EXTRA_ENGINE, engine.id) }
 
-        fun start(context: Context, botId: String, botName: String, voice: String? = null) =
-            send(context, startIntent(context, botId, botName, voice))
+        fun start(context: Context, botId: String, botName: String, voice: String? = null, engine: VoiceEngine? = null) =
+            send(context, startIntent(context, botId, botName, voice, engine))
 
         fun talk(context: Context) = send(context, Intent(context, CallService::class.java).setAction(ACTION_TALK))
 
@@ -255,16 +267,26 @@ class CallService : Service() {
     }
 }
 
-/** The call that is running, if any. */
+/** The call that is running, if any, and the last one to end, until Burooj says how it felt (T-214). */
 object Calls {
     private val _current = MutableStateFlow<CallRuntime?>(null)
     val current: StateFlow<CallRuntime?> = _current.asStateFlow()
 
+    private val _lastEnded = MutableStateFlow<EndedCall?>(null)
+    val lastEnded: StateFlow<EndedCall?> = _lastEnded.asStateFlow()
+
     internal fun started(runtime: CallRuntime) {
+        _lastEnded.value = null
         _current.value = runtime
     }
 
-    internal fun ended() {
+    internal fun ended(call: EndedCall? = null) {
+        _lastEnded.value = call
         _current.value = null
+    }
+
+    /** Burooj tapped how [call] felt, or passed: don't ask about it again. */
+    fun feltAnswered(call: EndedCall) {
+        _lastEnded.compareAndSet(call, null)
     }
 }

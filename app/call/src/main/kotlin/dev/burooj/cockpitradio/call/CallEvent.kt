@@ -71,7 +71,7 @@ sealed interface CallEvent {
         val probability: Float = if (complete) 1f else 0f,
     ) : CallEvent
 
-    /** A wake phrase or command phrase was heard (T-213, T-220). */
+    /** A wake phrase or command phrase was heard (T-213, T-220; "Radio, that felt off" is T-214's). */
     data class KeywordHit(override val at: Long, val keyword: Keyword) : CallEvent
 
     /** Playback of a [CallAction.Speak] or a cue changed state. */

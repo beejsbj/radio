@@ -36,10 +36,14 @@ package dev.burooj.cockpitradio.call
  * pause would run out; a tick that arrives after the turn has moved on changes nothing.
  */
 internal class HandsFreeTurns(var settings: CallSettings) {
-    /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended. */
-    data class Step(val tickAt: Long? = null, val turn: String? = null)
+    /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
+     *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214). */
+    data class Step(val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null)
 
     private val heard = mutableListOf<String>()
+
+    /** When the last stretch that added words to [heard] ended (T-214's timings). */
+    private var heardEndedAt: Long? = null
     private var speaking = false
     private var stretchStartedAt = 0L
     private var ignoringStretch = false
@@ -91,16 +95,23 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             alone != null -> act(alone)
             // The spotter heard this stretch's phrase before its transcript came in.
             trailing != null && trailing == spottedHere -> {
-                strip(text, trailing).takeIf { it.isNotEmpty() }?.let { heard += it }
+                strip(text, trailing).takeIf { it.isNotEmpty() }?.let {
+                    heard += it
+                    heardEndedAt = event.endedAt
+                }
                 act(trailing)
             }
             trailing != null -> {
                 heard += text
+                heardEndedAt = event.endedAt
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
                 unconfirmedSince = event.at
             }
-            text.isNotEmpty() -> heard += text
+            text.isNotEmpty() -> {
+                heard += text
+                heardEndedAt = event.endedAt
+            }
         }
         // The spotter heard a command the transcript missed.
         if (spottedHere != null && alone == null && trailing != spottedHere) act(spottedHere)
@@ -150,11 +161,34 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun tick(at: Long): Step = decide(at)
 
+    /** The words of the turn so far, not yet sent (T-214: a mark keeps them). */
+    fun pending(): String = heard.joinToString(" ")
+
+    /** Rewrite the last stretch of the turn not yet sent (T-214: the start of a marker split by a
+     *  pause comes off it). A stretch left empty is dropped. */
+    fun editLast(edit: (String) -> String) {
+        val i = heard.lastIndex
+        if (i < 0) return
+        val edited = edit(heard[i])
+        if (edited == heard[i]) return
+        if (edited.isNotBlank()) {
+            heard[i] = edited
+            return
+        }
+        heard.removeAt(i)
+        if (unconfirmedIndex == i) {
+            unconfirmed = null
+            unconfirmedIndex = -1
+        }
+        if (heard.isEmpty()) heardEndedAt = null
+    }
+
     /** The call stopped listening: what was heard so far is the turn. */
     fun flush(): Step = if (heard.isEmpty()) Step().also { reset() } else finish()
 
     fun reset() {
         heard.clear()
+        heardEndedAt = null
         speaking = false
         stretchStartedAt = 0L
         ignoringStretch = false
@@ -212,8 +246,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     private fun finish(): Step {
         val text = heard.joinToString(" ")
+        val endedAt = heardEndedAt
         reset()
-        return Step(turn = text.ifEmpty { null })
+        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt)
     }
 
     companion object {

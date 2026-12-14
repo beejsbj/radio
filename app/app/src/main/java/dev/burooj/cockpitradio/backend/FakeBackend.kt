@@ -89,6 +89,14 @@ class FakeBackend(
         duringRegisterPush?.invoke()
     }
 
+    /** Feedback records the intake kept (T-214), each once by its record id, in arrival order. */
+    val feedback = mutableListOf<FeedbackRecord>()
+
+    override suspend fun sendFeedback(record: FeedbackRecord) {
+        online()
+        synchronized(feedback) { if (feedback.none { it.recordId == record.recordId }) feedback += record }
+    }
+
     override suspend fun unregisterPush() {
         online()
         failNextPush?.let { failNextPush = null; throw it }

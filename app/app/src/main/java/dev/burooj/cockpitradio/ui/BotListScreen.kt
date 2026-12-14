@@ -51,6 +51,7 @@ fun BotListScreen(
     updates: UpdateActions? = null,
     showSetupHint: Boolean = false,
     onSetup: () -> Unit = {},
+    onFeel: () -> Unit = {},
 ) {
     val state by model.bots.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
@@ -58,6 +59,7 @@ fun BotListScreen(
         TopAppBar(
             title = { Text("Radio") },
             actions = {
+                TextButton(onClick = onFeel) { Text("Feel") }
                 TextButton(onClick = onSetup) { Text("Notifications") }
                 if (updates != null) {
                     Box {

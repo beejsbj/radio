@@ -1,0 +1,14 @@
+FAILED cockpit/tests/test_feedback.py::test_an_audio_body_is_refused_and_nothing_is_stored[audio/wav]
+FAILED cockpit/tests/test_feedback.py::test_an_audio_body_is_refused_and_nothing_is_stored[audio/ogg; codecs=opus]
+FAILED cockpit/tests/test_feedback.py::test_an_audio_body_is_refused_and_nothing_is_stored[audio/webm]
+FAILED cockpit/tests/test_feedback.py::test_an_audio_body_is_refused_and_nothing_is_stored[video/mp4]
+FAILED cockpit/tests/test_feedback.py::test_an_audio_body_is_refused_and_nothing_is_stored[application/octet-stream]
+FAILED cockpit/tests/test_feedback.py::test_an_audio_body_is_refused_and_nothing_is_stored[application/ogg]
+FAILED cockpit/tests/test_feedback.py::test_a_multipart_upload_is_refused_as_audio
+FAILED cockpit/tests/test_feedback.py::test_json_that_carries_audio_is_refused_and_nothing_is_stored[smuggled0]
+FAILED cockpit/tests/test_feedback.py::test_json_that_carries_audio_is_refused_and_nothing_is_stored[smuggled1]
+FAILED cockpit/tests/test_feedback.py::test_json_that_carries_audio_is_refused_and_nothing_is_stored[smuggled2]
+FAILED cockpit/tests/test_feedback.py::test_json_that_carries_audio_is_refused_and_nothing_is_stored[smuggled3]
+FAILED cockpit/tests/test_feedback.py::test_json_that_carries_audio_is_refused_and_nothing_is_stored[smuggled4]
+FAILED cockpit/tests/test_feedback.py::test_the_refusal_is_the_contracts - as...
+FAILED cockpit/tests/test_feedback.py::test_a_find_for_audio_in_the_intakes_store_finds_none

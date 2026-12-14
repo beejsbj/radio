@@ -1,0 +1,1 @@
+FAILED cockpit/tests/test_feedback.py::test_the_spoken_marker_is_stored_with_its_settings_and_transcript_and_never_logged

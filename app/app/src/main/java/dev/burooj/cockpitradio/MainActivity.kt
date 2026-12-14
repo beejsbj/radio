@@ -35,8 +35,13 @@ import dev.burooj.cockpitradio.attachments.ShareIntents
 import dev.burooj.cockpitradio.attachments.SharedContent
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.calling.CallService
-import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.calling.Calls
+import dev.burooj.cockpitradio.calling.EndedCall
+import dev.burooj.cockpitradio.calling.FeedbackSender
+import dev.burooj.cockpitradio.calling.tapRecord
+import dev.burooj.cockpitradio.feel.FeelStore
+import dev.burooj.cockpitradio.ui.FeelScreen
+import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
 import dev.burooj.cockpitradio.push.PushFollowUpWork
@@ -58,6 +63,7 @@ import dev.burooj.cockpitradio.ui.SetupScreen
 import dev.burooj.cockpitradio.ui.SharePickerScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -196,11 +202,16 @@ private fun Radio(
         openBot?.let { ReplyNotifier(context).cancel(it) }
     }
     var showSetup by rememberSaveable { mutableStateOf(false) }
+    // The Feel page (T-214), from the bot list or from the tap after a call.
+    var showFeel by rememberSaveable { mutableStateOf(false) }
+    val feelStore = remember { FeelStore.get(context) }
+    val feel by feelStore.settings.collectAsStateWithLifecycle()
     // A tap on a reply's notification opens that bot's conversation.
     LaunchedEffect(requestedBot) {
         if (requestedBot != null) {
             openBot = requestedBot
             showSetup = false
+            showFeel = false
             onRequestedBotHandled()
         }
     }
@@ -208,6 +219,31 @@ private fun Radio(
     // A running call takes the whole screen until it ends.
     val call by Calls.current.collectAsStateWithLifecycle()
     val running = call
+    // The tap after a call (T-214): how did it feel? Asked once per call, over whatever is on screen,
+    // for EndedCall.ASK_FOR_MS after it ended; then it is dropped unasked.
+    val endedCall by Calls.lastEnded.collectAsStateWithLifecycle()
+    endedCall?.let { ended ->
+        LaunchedEffect(ended) {
+            delay((ended.endedAtWallMs + EndedCall.ASK_FOR_MS - System.currentTimeMillis()).coerceAtLeast(0))
+            Calls.feltAnswered(ended)
+        }
+    }
+    endedCall?.takeIf { running == null && it.asksAt(System.currentTimeMillis()) }?.let { ended ->
+        val graph = remember { RadioGraph.get(context) }
+        val sender = remember(graph) { FeedbackSender(graph.backend, graph.scope, log = { android.util.Log.i("RadioFeel", it) }) }
+        FeltPrompt(
+            botName = ended.botName,
+            onFelt = { good ->
+                sender.send(tapRecord(ended, good, System.currentTimeMillis()))
+                Calls.feltAnswered(ended)
+            },
+            onDismiss = { Calls.feltAnswered(ended) },
+            onOpenFeel = {
+                Calls.feltAnswered(ended)
+                showFeel = true
+            },
+        )
+    }
     if (running != null) {
         // Collected, not read once: the call may move to another bot (T-215).
         val callState by running.state.collectAsStateWithLifecycle()
@@ -225,10 +261,14 @@ private fun Radio(
             onPick = { bot ->
                 model.shareTo(bot.id)
                 showSetup = false
+                showFeel = false
                 openBot = bot.id
             },
             onCancel = model::cancelShare,
         )
+    } else if (showFeel) {
+        BackHandler { showFeel = false }
+        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false })
     } else if (showSetup) {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()
@@ -270,6 +310,7 @@ private fun Radio(
             updates = updateActions,
             showSetupHint = !pushSettings.setupDone,
             onSetup = { showSetup = true },
+            onFeel = { showFeel = true },
         )
     } else {
         // Leaving the conversation closes its stream (ConversationScreen's lifecycle effect).
@@ -277,7 +318,11 @@ private fun Radio(
         ConversationScreen(
             model = model,
             botId = botId,
-            onCall = { bot -> CallService.start(context, bot.id, bot.name, VoiceEngine.Default.voiceFor(bot)) },
+            // The call speaks with the Feel page's voice engine, in this bot's voice for it (T-214).
+            onCall = { bot ->
+                val engine = feelStore.current.voiceEngine
+                CallService.start(context, bot.id, bot.name, engine.voiceFor(bot), engine)
+            },
             onBack = { openBot = null },
         )
     }

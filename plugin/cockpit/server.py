@@ -20,6 +20,7 @@ from aiohttp.multipart import BadContentDispositionHeader, BadContentDisposition
 from pathlib import Path
 
 from . import appbuild, contract, judge as judging
+from . import feedback as feedback_intake
 from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
 from .history import DEFAULT_PAGE, MAX_POSITION
 from .hub import EventHub
@@ -260,10 +261,12 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                heartbeat_seconds: float = HEARTBEAT_SECONDS, read_idle_seconds: float = READ_IDLE_SECONDS,
                push: Optional[PushRegistry] = None,
                ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None,
-               attachments=None, judge: Optional[judging.JudgeChain] = None) -> web.Application:
+               attachments=None, judge: Optional[judging.JudgeChain] = None,
+               feedback: Optional[feedback_intake.FeedbackStore] = None) -> web.Application:
     """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none.
     ``attachments`` keeps what Burooj attaches to a message (attachments.py); None takes none.
-    ``judge`` is the judge chain (T-215); None, or a chain that is off, answers ``no_judge``."""
+    ``judge`` is the judge chain (T-215); None, or a chain that is off, answers ``no_judge``.
+    ``feedback`` is the feedback intake's store (T-214); None keeps none."""
     @web.middleware
     async def errors(request: web.Request, handler):
         """Every error answers with the contract's JSON body, including the ones aiohttp raises
@@ -634,4 +637,6 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_get(f"{base}/bots/{{bot}}/attachments/{{attachment}}", attachment)
     app.router.add_get(f"{base}/app/latest", app_latest)
     app.router.add_get(f"{base}/app/apk", app_apk)
+    # T-214's feedback intake lives in its own module (feedback.py).
+    feedback_intake.add_routes(app, feedback, DEVICE_KEY)
     return app

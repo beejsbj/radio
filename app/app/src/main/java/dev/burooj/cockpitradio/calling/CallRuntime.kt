@@ -88,6 +88,10 @@ sealed interface CallPhase {
  * [voiceEngine], and the engine may move the call to one of them. [judge] answers the engine's
  * questions: the plugin's chain, or the phone's rules when that fails. Once the call has moved to a
  * bot, it follows that bot's stream too, so the bot's replies reach the engine.
+ *
+ * Feel feedback (T-214): "Radio, that felt off" goes to the backend's feedback intake as it is said,
+ * and the call's turn timings when it ends ([CallFeedback]); not in a dry run unless a proof asks. [endedCall] says
+ * what the after-call tap is about.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallRuntime(
@@ -100,6 +104,8 @@ class CallRuntime(
     input: ((clock: () -> Long, endCall: () -> Unit) -> AudioInput)? = null,
     private val dryRun: Boolean = false,
     private val judge: Judge = callJudge(backend) { Log.i(TAG, it) },
+    /** Debug proofs only: send the call's feedback even in a [dryRun] (T-214's marker proof). */
+    feedbackInDryRun: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     /** Sends Burooj's turns. Ending the call does not cancel it, so a turn sent as the call ends
@@ -110,7 +116,11 @@ class CallRuntime(
     private val startedAt = SystemClock.elapsedRealtime()
     private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
 
-    private val engine = CallEngine("c_" + UUID.randomUUID().toString().replace("-", "").take(12))
+    private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
+    private val engine = CallEngine(callId)
+    private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
+    private val feedback = FeedbackSender(backend, sends, log = { Log.i(TAG, it) })
+    private val sendsFeedback = !dryRun || feedbackInDryRun
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
     val state: StateFlow<CallUiState> = _state.asStateFlow()
@@ -275,6 +285,15 @@ class CallRuntime(
             CallAction.StopPlayback -> voice.stopPlayback()
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            is CallAction.MarkFeltOff -> {
+                Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
+                if (sendsFeedback) feedback.send(feel.marker(action.mark))
+            }
+            is CallAction.RecordTiming -> action.timing.let {
+                // Numbers only: what was said is never logged.
+                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
+                feel.timing(it)
+            }
             is CallAction.EndCall -> finish()
             // Not emitted by any rule yet (see CallAction).
             else -> Log.w(TAG, unhandled(action))
@@ -353,9 +372,17 @@ class CallRuntime(
         log = { Log.w(TAG, it) },
     ).run()
 
+    /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
+     *  or its bot's stream never opened and no turn was sent. */
+    @Volatile var endedCall: EndedCall? = null
+        private set
+
     private fun finish() {
         if (ended) return
         ended = true
+        val last = _state.value
+        if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback.send(it) }
+        if (voiceReady && sendsFeedback) endedCall = feel.ended(last.botId, last.botName, settings, now(), streamOpen)
         refresh()
         voice.close()
         scope.cancel()

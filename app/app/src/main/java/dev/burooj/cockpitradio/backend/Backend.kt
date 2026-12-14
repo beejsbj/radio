@@ -14,8 +14,9 @@ import kotlinx.coroutines.flow.Flow
  * this order:
  *  - voice messages (transcript only);
  *  - memory summaries; appending a call transcript without running a turn;
- *  - the live-voice credential, read tools, and feedback intake.
- * The judge's addressing question arrived with T-215 ([judgeAddressed]).
+ *  - the live-voice credential and read tools.
+ * The judge's addressing question arrived with T-215 ([judgeAddressed]), the feedback intake with
+ * T-214 ([sendFeedback]).
  */
 interface Backend {
     /** Every bot the backend serves, in display order. */
@@ -108,6 +109,13 @@ interface Backend {
      */
     suspend fun judgeAddressed(transcript: String, currentBotId: String): Addressing =
         throw BackendException.NoJudge("This backend has no judge.")
+
+    /**
+     * Keep [record] in the backend's feedback intake (T-214): a tap after a call, the spoken marker,
+     * or a call's timings. Never audio. Sending the same record again is harmless (its record id). A
+     * backend that keeps no feedback drops it.
+     */
+    suspend fun sendFeedback(record: FeedbackRecord) {}
 }
 
 /**
