@@ -1,6 +1,9 @@
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -54,6 +57,8 @@ class BotChatScreenTest {
         show()
         compose.onNodeWithText("Sending…").assertExists()
         compose.onNodeWithText("Not sent: Hermes Agent refused this message (invalid_params).").assertExists()
+        // Visible, not squeezed to nothing beside a long reason (the first screenshots showed it so).
+        compose.onNodeWithText("Try again").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
         compose.onNodeWithText("Try again").performClick()
         assertEquals(listOf("c_bad"), retried)
     }
