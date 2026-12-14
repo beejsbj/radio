@@ -115,6 +115,8 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
         }) {
             rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
                 drawPath(paths.body, fill)
+                // shortcut: eyes are always cut out, so a pale fill (white, light grey) loses them against a light page;
+                // port Threebot's painted eyes and edge (character.ts fillInk) if a bot is ever given such a colour.
                 drawPath(paths.eyes, Color.Black, blendMode = BlendMode.Clear)
             }
             for (i in 0 until frame.dotCount) {
