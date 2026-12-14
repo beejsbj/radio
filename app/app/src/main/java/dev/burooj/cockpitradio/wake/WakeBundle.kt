@@ -70,3 +70,34 @@ internal class WakeSpotter private constructor(private val spotter: KeywordSpott
         }
     }
 }
+
+/**
+ * Holds the wake spotter once it has loaded, however late. The bundle loads off the main thread; if the
+ * service has stopped by the time it finishes, the spotter is closed at once rather than kept (nothing
+ * would ever close it, and it holds the model's memory).
+ */
+internal class SpotterSlot<T : AutoCloseable> {
+    private var value: T? = null
+    private var closed = false
+
+    @get:Synchronized
+    val current: T? get() = value
+
+    /** Keep [spotter]; false (and closed) when this slot has been closed already. A null offer is "nothing loaded". */
+    @Synchronized
+    fun offer(spotter: T?): Boolean {
+        if (closed) {
+            runCatching { spotter?.close() }
+            return false
+        }
+        value = spotter
+        return true
+    }
+
+    @Synchronized
+    fun close() {
+        closed = true
+        value?.let { runCatching { it.close() } }
+        value = null
+    }
+}

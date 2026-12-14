@@ -22,6 +22,7 @@ internal class MicCapture(
     private val record: Recorder,
     private val spotter: Spotting,
     private val onHit: (WakeTarget) -> Unit,
+    private val onStopped: (MicCapture) -> Unit = {},
 ) : WakeCapture {
     /** What [MicCapture] needs of an [AudioRecord]; a test gives it a fake one. */
     interface Recorder {

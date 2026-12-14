@@ -220,7 +220,10 @@ class CallEngine(private val callId: String) {
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
             is CallEvent.Tick -> {
                 gateQuiet(event.at)
-                tick(event.at) + judgeTimedOut(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
+                // Turns that are due to end or be sent go first, so they count as activity; only then is the call
+                // asked whether ten minutes have passed with nothing happening (T-220).
+                val due = tick(event.at) + judgeTimedOut(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
+                due + if (due.any { it is CallAction.EndCall }) emptyList() else idleEnd(event.at)
             }
             is CallEvent.SettingsChanged -> settingsChanged(event)
             is CallEvent.Roster -> {
@@ -605,11 +608,23 @@ class CallEngine(private val callId: String) {
         gate?.quiet(at, busy)
     }
 
-    private fun tick(at: Long): List<CallAction> {
-        // Ten minutes with nothing said to a bot, and nothing under way: the call is forgotten.
-        if (at - lastActiveAt >= IDLE_END_MS && sentTurns.isEmpty() && held.isEmpty() && playing == null) {
-            return end(at, EndReason.Idle)
+    /**
+     * Ten minutes with nothing said to a bot and nothing under way: the call is forgotten. "Under way" is a turn
+     * being said or waiting to end (either way of talking), a turn sent or held for the judge, and a reply playing.
+     */
+    private fun idleEnd(at: Long): List<CallAction> {
+        val underWay = sentTurns.isNotEmpty() || held.isNotEmpty() || playing != null ||
+            gateOpen && !settings.handsFree || windowOpenedAt != null || heard.isNotEmpty() ||
+            settings.handsFree && handsFree.inProgress
+        if (underWay) {
+            // Whatever is going on counts as the call being used: the quiet starts again when it is over.
+            lastActiveAt = at
+            return emptyList()
         }
+        return if (at - lastActiveAt >= IDLE_END_MS) end(at, EndReason.Idle) else emptyList()
+    }
+
+    private fun tick(at: Long): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         // The audio front never said the turn was over: send what was heard.
         val closed = windowClosedAt

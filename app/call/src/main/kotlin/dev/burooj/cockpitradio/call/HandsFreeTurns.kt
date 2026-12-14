@@ -219,6 +219,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun tick(at: Long): Step = decide(at)
 
+    /** Burooj is saying something, or has said part of a turn that is still waiting to be sent (T-220: the idle end waits for it). */
+    val inProgress: Boolean get() = speaking || heard.isNotEmpty() || unconfirmed != null
+
     /** The words of the turn so far, not yet sent (T-214: a mark keeps them). */
     fun pending(): String = heard.joinToString(" ")
 
