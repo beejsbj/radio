@@ -174,6 +174,8 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onDismissNotice = { model.dismissNotice(botId) },
             onDraftTextTaken = { model.consumeDraftText(botId) },
             voice = voice,
+            onEdit = { model.keepAsDraft(botId, it) },
+            onResend = { text, voiceMessage -> model.resend(botId, text, voiceMessage) },
         )
     }
     }
@@ -206,6 +208,10 @@ fun ConversationContent(
     onDraftTextTaken: () -> Unit = {},
     /** Voice messages (T-224): the microphone, the settings and playing a voice reply. */
     voice: VoiceMessages = VoiceMessages.None,
+    /** An unsent message's words, taken back to the composer to edit (T-269). */
+    onEdit: (String) -> Unit = {},
+    /** A failed turn's question, asked again as a new message (T-269). */
+    onResend: (text: String, voiceMessage: Boolean) -> Unit = { _, _ -> },
 ) {
     Scaffold(
         modifier = modifier,
@@ -246,6 +252,7 @@ fun ConversationContent(
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             // Keyed on the bot: the scroll position, the following flag and the placed guard belong to one conversation.
             key(bot.id) {
+                MessageActionsHost(messages, working = stream.working, onRetry = onRetry, onEdit = onEdit, onResend = onResend, voice = voice) {
                 Messages(
                     bot,
                     messages,
@@ -258,6 +265,7 @@ fun ConversationContent(
                     onLoadOlder = onLoadOlder,
                     modifier = Modifier.weight(1f),
                 )
+                }
             }
             Composer(
                 bot, draft, onSend = onSend, onPickPhoto = onPickPhoto, onTakePhoto = onTakePhoto, onPickFile = onPickFile,
@@ -451,19 +459,13 @@ private fun Item(
     onRetry: (String) -> Unit,
 ) {
     when {
-        message.author == Author.Notice -> Text(
-            message.text,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-        )
+        message.author == Author.Notice -> ConversationNotice(message)
         message.kind == MessageKind.Tool -> ToolLine(bot, message)
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
-        message.kind == MessageKind.VoiceTurn -> VoiceTurnBubble(message)
-        message.author == Author.Burooj -> MyBubble(message, waitingForSignal, onRetry)
-        else -> BotReply(message)
+        message.kind == MessageKind.VoiceTurn -> HoldForActions(message) { VoiceTurnBubble(message) }
+        message.author == Author.Burooj -> HoldForActions(message) { MyBubble(message, waitingForSignal, onRetry) }
+        else -> HoldForActions(message) { BotReply(message) }
     }
 }
 
@@ -495,18 +497,14 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
         }
         // What Burooj attached (T-223) goes with the message; a message of only a file has no bubble of words.
         if (message.attachments.isNotEmpty()) AttachmentTiles(message.attachments, Modifier.padding(top = 6.dp))
-        val note = when (message.delivery) {
-            Delivery.Sending -> if (waitingForSignal) "Waiting for signal" else "Sending"
-            Delivery.Failed -> message.problem?.let { "Not sent: $it · tap to try again" } ?: "Not sent · tap to try again"
-            Delivery.Sent -> null
-        }
-        if (note != null) {
+        // Refused for good: why, with Retry and Edit (T-269). Still on its way: a quiet line.
+        UnsentNote(message)
+        if (message.delivery == Delivery.Sending) {
             Text(
-                note,
+                if (waitingForSignal) "Waiting for signal" else "Sending",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (message.delivery == Delivery.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, end = 6.dp)
-                    .then(if (message.delivery == Delivery.Failed) Modifier.clickable { onRetry(message.id) } else Modifier),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, end = 6.dp),
             )
         }
     }

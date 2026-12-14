@@ -4,6 +4,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.performClick
+import dev.burooj.cockpitradio.conversation.Author
+import dev.burooj.cockpitradio.conversation.Delivery
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.ConversationEvent
@@ -95,6 +100,31 @@ class ConversationScreenTest {
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
         compose.waitForIdle()
 
-        compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one. · tap to try again").assertExists()
+        // T-269 wave 2: the reason in words, then Retry as its own button (it was "· tap to try again" on the line).
+        compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.").assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(5_000) { runBlocking { store.conversation("otto").first() }.messages.single().delivery == Delivery.Sending }
+    }
+
+    @Test fun `a turn the store records as failed offers Retry, which asks the same question again as a new message`() {
+        val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication(), "screen-turn-failed.db"), Dispatchers.Main.immediate)
+        runBlocking {
+            store.queueSend("otto", "what's the weather?", "c_1")
+            store.markSent("otto", "c_1")
+            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", "2026-12-14T09:00:00.000Z"))
+        }
+        val model = RadioViewModel(backend, store, Outbox(store, backend))
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(TURN_FAILED).assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(5_000) {
+            runBlocking { store.conversation("otto").first() }.messages.count { it.author == Author.Burooj && it.text == "what's the weather?" } == 2
+        }
+        val mine = runBlocking { store.conversation("otto").first() }.messages.filter { it.author == Author.Burooj }
+        assertEquals("a new message, not the old one again", 2, mine.map { it.id }.toSet().size)
+        compose.onAllNodesWithText("Retry").assertCountEquals(0)
     }
 }
