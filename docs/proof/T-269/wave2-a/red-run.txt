@@ -1,0 +1,98 @@
+Red-first run, Mac lane, with the mutants in red-mutants.diff applied to 5f… (see README). One line per failing test: its first failure line.
+
+ConversationScreenshotTest > a tap on an approval card answers that card with the choice tapped
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+ConversationScreenshotTest > working, dark
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+ConversationScreenshotTest > light palette
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+ConversationScreenshotTest > dark palette
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+ConversationScreenshotTest > working, light
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+FeedScreenTest > a link still being written shows as its words, never its Markdown
+    java.lang.AssertionError: Failed to assert count of nodes.
+    Reason: Did not expect any node but found '1' node that satisfies: (Text + InputText + EditableText contains '](' (ignoreCase: false) as substring)
+
+FeedScreenTest > scrolled up, the jump button shows and takes Burooj back to the latest
+    java.lang.AssertionError: Failed to inject touch input.
+    Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Jump to latest' (ignoreCase: false))
+
+FeedScreenTest > a message Burooj sends is pinned under the top bar, with room for the reply below
+    java.lang.AssertionError: sent message at 320.0.dp, list from 73.0.dp
+    
+
+FeedScreenTest > the activity row stays a moment after the work ends, then goes
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+CardTextTest > the approval body drops what the card already shows
+    org.junit.ComparisonFailure: expected:<[]Why it was flagged: ...> but was:<[⚠️ Hermes wants to run a command that needs your OK
+    org.junit.ComparisonFailure: expected:<[]Why it was flagged: ...> but was:<[⚠️ Hermes wants to run a command that needs your OK
+
+CardTextTest > a settled question shrinks to its answer
+    java.lang.AssertionError: expected:<Answered “eu-west”> but was:<null>
+    java.lang.AssertionError: expected:<Answered “eu-west”> but was:<null>
+
+CardTextTest > a settled approval shrinks to its receipt
+    java.lang.AssertionError: expected:<Allowed once> but was:<null>
+    java.lang.AssertionError: expected:<Allowed once> but was:<null>
+
+CardTextTest > a command loses its shell wrapper and shows the home folder as a tilde
+    org.junit.ComparisonFailure: expected:<[ls -la ~/projects]> but was:<[bash -lc 'ls -la /home/admin/projects']>
+    org.junit.ComparisonFailure: expected:<[ls -la ~/projects]> but was:<[bash -lc 'ls -la /home/admin/projects']>
+
+FeedTest > consecutive tools of a turn fold into one row, keyed by the first
+    java.lang.AssertionError: expected:<[u1, work:k1, r1]> but was:<[u1, k1, k2, r1]>
+    java.lang.AssertionError: expected:<[u1, work:k1, r1]> but was:<[u1, k1, k2, r1]>
+
+FeedTest > Burooj's next message doesn't end the work
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+FeedTest > when the turn failed, its last step is the failed one
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+FeedTest > a running step makes the fold tick from its first step
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+FeedTest > without times, or under a second, the fold says no number
+    java.lang.ClassCastException: class dev.burooj.cockpitradio.ui.feed.MessageRow cannot be cast to class dev.burooj.cockpitradio.ui.feed.WorkLog (dev.burooj.cockpitradio.ui.feed.MessageRow and dev.burooj.cockpitradio.ui.fe
+    
+
+FeedTest > tools of different turns don't fold together
+    java.lang.AssertionError: expected:<[work:a, work:b]> but was:<[a, b]>
+    java.lang.AssertionError: expected:<[work:a, work:b]> but was:<[a, b]>
+
+StreamingMarkdownTest > a link whose address hasn't finished shows as its words
+    org.junit.ComparisonFailure: expected:<see [the docs]([radio-incomplete-link)]> but was:<see [the docs]([https://exa]>
+    org.junit.ComparisonFailure: expected:<see [the docs]([radio-incomplete-link)]> but was:<see [the docs]([https://exa]>
+
+StreamingMarkdownTest > the parser shows no stray marker for a steadied partial
+    org.junit.ComparisonFailure: expected:<an []itali> but was:<an [*]itali>
+    org.junit.ComparisonFailure: expected:<an []itali> but was:<an [*]itali>
+
+StreamingMarkdownTest > open italic and strike are closed, so they're styled from their first letter
+    org.junit.ComparisonFailure: expected:<an *itali[*]> but was:<an *itali[]>
+    org.junit.ComparisonFailure: expected:<an *itali[*]> but was:<an *itali[]>
+
+StreamingMarkdownTest > inside an open fence nothing changes, and earlier paragraphs are left alone
+    org.junit.ComparisonFailure: expected:<a *b
+    org.junit.ComparisonFailure: expected:<a *b
+
+StreamingMarkdownTest > a marker with nothing after it yet is left out
+    org.junit.ComparisonFailure: expected:<Hello []> but was:<Hello [**]>
+    org.junit.ComparisonFailure: expected:<Hello []> but was:<Hello [**]>
+

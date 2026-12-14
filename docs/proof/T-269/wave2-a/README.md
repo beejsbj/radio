@@ -1,0 +1,39 @@
+# T-269 wave 2, builder A: the conversation feed
+
+Branch `t-269-wave2-a`, from `t-269-chat-slice-1` (PR #49) with `origin/main` and builder B's composer move (5209a3c) merged in.
+
+## What changed, and where it came from
+
+| What | Files | Source |
+|---|---|---|
+| A turn's tools fold into one row: "Working for 12s" with a sweep, then "Worked for 3m 12s". A tap opens the steps, each with its start time; a running step shows the loading shape, the failed turn's last step is red | `ui/feed/Feed.kt`, `ui/feed/FeedRows.kt` | T3 Code (MIT): `ThreadFeed.tsx` run fold, `thread-work-log.tsx`, `work-log-layout.tsx`, `work-shimmer-steps.ts`, `orchestrationTimingCopy.ts` |
+| The living activity row: the bot's face with a mood (thinking, replying, waiting on Burooj) and one live line under a soft sweep, held 260 ms after the work ends | `ui/feed/Feed.kt` (`activityOf`), `ui/feed/FeedRows.kt` (`ActivityRow`, `MoodFace`) | OpenBot idea 1, **from the clean-room description only** (ADR 0003). No OpenBot code was opened. |
+| Jump to latest: a 44 dp button that slides in over 240 ms when Burooj is away from the end, with a selection haptic | `ui/ConversationScreen.kt` (`Messages`) | T3 Code: `floating-working-control.tsx` (size, timing) |
+| Burooj's send is pinned under the top bar, with room below for the reply to grow into; the keyboard lifts the list only when it is at the end | `ui/ConversationScreen.kt` (`Messages`) | OpenBot's idea from the description, T3 Code's 16 dp pin |
+| Approvals: the command without its shell wrapper and with `~` for home, one sentence on what allowing does. Questions: answer chips. A settled card shrinks to a one-line receipt that opens again on a tap | `ui/feed/CardText.kt`, `ui/feed/Cards.kt` | OpenBot idea 4 (description only); Threebot (MIT) `RequestReceipt.tsx`; T3 Code card sizes |
+| Half-written italics, strike and links hold steady while a reply streams | `ui/markdown/StreamingMarkdown.kt`, `ui/markdown/Markdown.kt` | Threebot (MIT) `streamingMarkdown.ts`, inline part only: Radio's parser already holds fences, tables, bold and code |
+| Call turns ("Said in a call") wear the quiet bubble | `ui/ConversationScreen.kt` | review of #49 |
+| Messages carry their time and turn id from the store | `conversation/Transcript.kt`, `store/ConversationStore.kt` | |
+
+## Screenshots
+
+`ConversationScreenshotTest` writes these from `ConversationFixture` (fixed clock, 400×2600 dp):
+
+- `light.png`, `dark.png`: a settled turn (its tools folded, its approval a receipt), a running tool, an open approval with the cleaned command, a question with chips, the activity row waiting on Burooj.
+- `working-light.png`, `working-dark.png`: a bot at work, with the work log opened to its three steps and the activity row's live line.
+
+Slice 1's pictures, `../slice-1/`, are the "before".
+
+## Red first
+
+The new tests were written with the code and run green first; red was then shown by mutating each feature in place (`red-mutants.diff`) and running the new tests on the Mac lane: 24 of 29 failed, each for its feature (`red-run.txt`). The five that stayed green guard what no mutant touched (duration copy, step titles, the activity row's words, complete Markdown unchanged, linear time). The activity-hold test first failed for the wrong reason (the fold mutant's cast), so it was run again with only the hold mutant; that result is at the end of `red-run.txt`.
+
+## Proof still owed
+
+- `proof: human`. Not run: it needs Burooj, and ADB can't reach the phone (it's off Wi-Fi). Recipe: install this branch's debug APK (`app/install-on-phone.sh`), open Otto, and send "list the files in /tmp, then tell me the biggest". Then check:
+  - the work log ticks and then settles;
+  - the activity row's face and line, and that the list doesn't jump when it leaves;
+  - after scrolling up, Jump to latest appears and takes you back;
+  - your next message pins under the top bar;
+  - an approval shows its command cleanly, and once answered it shrinks to one line;
+  - the keyboard leaves your reading position alone when you're scrolled up.
