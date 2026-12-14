@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -116,74 +117,78 @@ fun BotFace(
             ),
     ) {
         @Suppress("UNUSED_EXPRESSION") tick // redraw on every frame of the character
-        val frame = character.frame
-        paths.update(frame)
-        val scale = this.size.minDimension / (VIEW_HALF * 2)
-        val origin = CENTER - VIEW_HALF
-        withTransform({
-            scale(scale, scale, pivot = Offset.Zero)
-            translate(-origin, -origin)
-        }) {
-            // A spirit's light, behind it: a soft glow and a thin ring.
-            val auraCenter = Offset(CENTER, frame.auraY)
-            if (frame.glowAlpha > 0.01f) {
-                val glowRadius = frame.auraRadius * 1.1f
-                drawCircle(
-                    Brush.radialGradient(
-                        0.45f to fill.copy(alpha = 0.42f * frame.glowAlpha),
-                        1f to fill.copy(alpha = 0f),
-                        center = auraCenter, radius = glowRadius,
-                    ),
-                    glowRadius, auraCenter,
-                )
-            }
-            if (frame.haloAlpha > 0.01f) {
-                drawCircle(
-                    fill.copy(alpha = 0.55f * frame.haloAlpha), frame.auraRadius * 0.95f, auraCenter,
-                    style = Stroke(width = frame.auraRadius * 0.055f),
-                )
-            }
-            rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
-                drawPath(paths.body, fill)
-                // The eyes are cut out, so they show the page; faceFill keeps the body apart from it, so they read.
-                drawPath(paths.eyes, Color.Black, blendMode = BlendMode.Clear)
-                // The shape's own lines (a hat's band, a rose's petals), cut out as the eyes are.
-                val d = frame.details
-                for (i in 0 until frame.detailCount) {
-                    val o = i * 8
-                    val ink = Color.Black.copy(alpha = d[o + 7].coerceIn(0f, 1f))
-                    if (d[o] == d[o + 4] && d[o + 1] == d[o + 5]) {
-                        drawCircle(ink, d[o + 6] / 2, Offset(d[o], d[o + 1]), blendMode = BlendMode.DstOut)
-                    } else {
-                        paths.detail.rewind()
-                        paths.detail.moveTo(d[o], d[o + 1])
-                        paths.detail.quadraticTo(d[o + 2], d[o + 3], d[o + 4], d[o + 5])
-                        drawPath(paths.detail, ink, style = Stroke(width = d[o + 6], cap = StrokeCap.Round), blendMode = BlendMode.DstOut)
-                    }
+        drawFace(character.frame, paths, fill)
+    }
+}
+
+/** Draws one frame of a face: its light, its body with the eyes and lines cut out, and its effect. */
+internal fun DrawScope.drawFace(frame: FaceFrame, paths: FacePaths, fill: Color) {
+    paths.update(frame)
+    val scale = this.size.minDimension / (VIEW_HALF * 2)
+    val origin = CENTER - VIEW_HALF
+    withTransform({
+        scale(scale, scale, pivot = Offset.Zero)
+        translate(-origin, -origin)
+    }) {
+        // A spirit's light, behind it: a soft glow and a thin ring.
+        val auraCenter = Offset(CENTER, frame.auraY)
+        if (frame.glowAlpha > 0.01f) {
+            val glowRadius = frame.auraRadius * 1.1f
+            drawCircle(
+                Brush.radialGradient(
+                    0.45f to fill.copy(alpha = 0.42f * frame.glowAlpha),
+                    1f to fill.copy(alpha = 0f),
+                    center = auraCenter, radius = glowRadius,
+                ),
+                glowRadius, auraCenter,
+            )
+        }
+        if (frame.haloAlpha > 0.01f) {
+            drawCircle(
+                fill.copy(alpha = 0.55f * frame.haloAlpha), frame.auraRadius * 0.95f, auraCenter,
+                style = Stroke(width = frame.auraRadius * 0.055f),
+            )
+        }
+        rotate(frame.rotation, pivot = Offset(CENTER, CENTER)) {
+            drawPath(paths.body, fill)
+            // The eyes are cut out, so they show the page; faceFill keeps the body apart from it, so they read.
+            drawPath(paths.eyes, Color.Black, blendMode = BlendMode.Clear)
+            // The shape's own lines (a hat's band, a rose's petals), cut out as the eyes are.
+            val d = frame.details
+            for (i in 0 until frame.detailCount) {
+                val o = i * 8
+                val ink = Color.Black.copy(alpha = d[o + 7].coerceIn(0f, 1f))
+                if (d[o] == d[o + 4] && d[o + 1] == d[o + 5]) {
+                    drawCircle(ink, d[o + 6] / 2, Offset(d[o], d[o + 1]), blendMode = BlendMode.DstOut)
+                } else {
+                    paths.detail.rewind()
+                    paths.detail.moveTo(d[o], d[o + 1])
+                    paths.detail.quadraticTo(d[o + 2], d[o + 3], d[o + 4], d[o + 5])
+                    drawPath(paths.detail, ink, style = Stroke(width = d[o + 6], cap = StrokeCap.Round), blendMode = BlendMode.DstOut)
                 }
             }
-            // A spirit's sparks, circling it.
-            for (i in 0 until frame.sparkCount) {
-                val alpha = frame.sparks[i * 4 + 3].coerceIn(0f, 1f)
-                if (alpha > 0.01f) drawCircle(fill.copy(alpha = fill.alpha * alpha), frame.sparks[i * 4 + 2], Offset(frame.sparks[i * 4], frame.sparks[i * 4 + 1]))
-            }
-            for (i in 0 until frame.dotCount) {
-                val alpha = frame.dots[i * 4 + 3].coerceIn(0f, 1f)
-                drawCircle(fill.copy(alpha = fill.alpha * alpha), frame.dots[i * 4 + 2], Offset(frame.dots[i * 4], frame.dots[i * 4 + 1]))
-            }
-            if (frame.strokeWidth > 0f) {
-                drawLine(
-                    fill.copy(alpha = fill.alpha * frame.strokeAlpha.coerceIn(0f, 1f)),
-                    Offset(frame.x0, frame.y0), Offset(frame.x1, frame.y1),
-                    strokeWidth = frame.strokeWidth, cap = StrokeCap.Round,
-                )
-            }
+        }
+        // A spirit's sparks, circling it.
+        for (i in 0 until frame.sparkCount) {
+            val alpha = frame.sparks[i * 4 + 3].coerceIn(0f, 1f)
+            if (alpha > 0.01f) drawCircle(fill.copy(alpha = fill.alpha * alpha), frame.sparks[i * 4 + 2], Offset(frame.sparks[i * 4], frame.sparks[i * 4 + 1]))
+        }
+        for (i in 0 until frame.dotCount) {
+            val alpha = frame.dots[i * 4 + 3].coerceIn(0f, 1f)
+            drawCircle(fill.copy(alpha = fill.alpha * alpha), frame.dots[i * 4 + 2], Offset(frame.dots[i * 4], frame.dots[i * 4 + 1]))
+        }
+        if (frame.strokeWidth > 0f) {
+            drawLine(
+                fill.copy(alpha = fill.alpha * frame.strokeAlpha.coerceIn(0f, 1f)),
+                Offset(frame.x0, frame.y0), Offset(frame.x1, frame.y1),
+                strokeWidth = frame.strokeWidth, cap = StrokeCap.Round,
+            )
         }
     }
 }
 
 /** The body and eyes as paths, rebuilt from each frame's points (Threebot's quadratic-through-midpoints outline). */
-private class FacePaths {
+internal class FacePaths {
     val body = Path()
     val eyes = Path()
     val detail = Path()

@@ -532,7 +532,10 @@ private fun materials(): List<FaceShape> = listOf(
 ).map { (name, shape) -> still(name, shape.first, FaceKind.Basic, reach(shape.second)) }
 
 /** Every face a bot can wear, in the picker's order. */
-val FACE_LIBRARY: List<FaceShape> = characters() + sharpCharacters() + spirits() + edges() +
+val FACE_LIBRARY: List<FaceShape> = buildFaceLibrary()
+
+/** Builds every face, outlines and eyes included. */
+internal fun buildFaceLibrary(): List<FaceShape> = characters() + sharpCharacters() + spirits() + edges() +
     BASIC_LABELS.map { (name, label) ->
         val outline = fitted(BASIC_OUTLINES.getValue(name))
         FaceShape(name, label, FaceKind.Basic, outline, fitEyes(outline))
