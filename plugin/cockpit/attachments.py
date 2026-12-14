@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import private
+
 logger = logging.getLogger(__name__)
 
 MAX_ATTACHMENTS = 5
@@ -157,8 +159,10 @@ def classify(name: str, data: bytes) -> str:
 class AttachmentStore:
     def __init__(self, root: Path, *, retention_days: int = RETENTION_DAYS, max_bytes: int = MAX_ATTACHMENT_BYTES,
                  max_count: int = MAX_ATTACHMENTS, max_total_bytes: int = MAX_UPLOAD_BYTES,
-                 new_id: Optional[Callable[[], str]] = None, clock: Callable[[], float] = time.time):
+                 new_id: Optional[Callable[[], str]] = None, clock: Callable[[], float] = time.time,
+                 own_root: bool = True):
         self.root = Path(root)
+        self.own_root = own_root  # False for a configured folder: its own mode is left as it is
         self.retention_days = retention_days
         self.max_bytes = max_bytes
         self.max_count = max_count
@@ -264,8 +268,9 @@ class AttachmentStore:
         return self.root / f"{attachment_id}.json"
 
     def _ensure_root(self) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.root, 0o700)
+        private.make_dir(self.root)
+        if self.own_root:
+            private.tighten_dir(self.root)
 
     @staticmethod
     def _write_private(path: Path, data: bytes) -> None:

@@ -41,6 +41,7 @@ from .hub import EventHub
 from .keys import DeviceKeyStore
 from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
+from . import private
 from .replyform import ReplyForms
 from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
 
@@ -222,10 +223,21 @@ class CockpitAdapter(BasePlatformAdapter):
         history_path = Path(extra["history_store"]) if extra.get("history_store") else _default_history_store()
         self.hub = EventHub(log=MessageLog(history_path))
         self.keys = DeviceKeyStore(Path(extra["device_store"]) if extra.get("device_store") else _default_device_store())
+        # T-257: the data folder holds Burooj's conversations and keys, and Hermes Agent makes it with the umask.
+        # Only that folder: a configured ``device_store`` can sit anywhere, and its folder is not ours to change.
+        if not extra.get("device_store"):
+            try:
+                private.tighten_dir(self.keys.path.parent)
+            except OSError as exc:
+                logger.warning("cockpit: could not make the data folder private: %s", exc.strerror)
+        else:
+            logger.info("cockpit: a device_store is configured, so its folder is left as it is (not made private)")
         # What Burooj attaches to a message (T-223), beside the device keys, deleted after its retention period.
         self.attachments = AttachmentStore(
             Path(extra["upload_store"]) if extra.get("upload_store") else self.keys.path.parent / "uploads",
-            retention_days=int(extra.get("attachment_days") or RETENTION_DAYS))
+            retention_days=int(extra.get("attachment_days") or RETENTION_DAYS), own_root=not extra.get("upload_store"))
+        if extra.get("upload_store"):
+            logger.info("cockpit: an upload_store is configured, so its folder keeps its own mode (files in it are 600)")
         self._purge_task: Optional[asyncio.Task] = None
         # Radio builds the updater offers (plugin/publish-app.sh fills it), beside the device keys.
         self.app_dir = Path(extra["app_dir"]) if extra.get("app_dir") else self.keys.path.parent / "app"
@@ -235,7 +247,9 @@ class CockpitAdapter(BasePlatformAdapter):
             logger.warning("cockpit: ignoring part of the feedback configuration: %s", problem)
         self.feedback = feedback.FeedbackStore(
             Path(extra["feedback_store"]) if extra.get("feedback_store") else self.keys.path.parent / "feedback",
-            retention_days=retention)
+            retention_days=retention, own_root=not extra.get("feedback_store"))
+        if extra.get("feedback_store"):
+            logger.info("cockpit: a feedback_store is configured, so its folder keeps its own mode (files in it are 600)")
         # Pushes through ntfy (T-221): off unless the platform's config names the ntfy server.
         self._ntfy_base_url = str(extra["ntfy_base_url"]).rstrip("/") if extra.get("ntfy_base_url") else None
         self.push = PushRegistry(_default_device_store().with_name("push.json") if not extra.get("device_store")

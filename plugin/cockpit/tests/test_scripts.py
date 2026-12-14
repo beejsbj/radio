@@ -248,6 +248,68 @@ def test_install_turns_radio_tool_progress_off_in_each_routed_profile_only(tmp_p
                for c in calls), "in a profile, install writes only the cockpit platform's display keys"
 
 
+def test_install_makes_existing_plugin_data_private_and_changes_nothing_else(tmp_path):
+    """T-257 criterion 2, through install.sh itself: folders 775 and files 644 before; 700 and 600 after,
+    every file byte-identical, and a sibling plugin's data untouched."""
+    repo, home = _install_setup(tmp_path)
+    data = home / "plugin-data" / "cockpit"
+    contents = {"history.db": b"\x00sqlite", "history.db-wal": b"w" * 40, "devices.json": b"{}\n",
+                "uploads/a_1": b"png", "feedback/2026-12-13/fb_1.json": b"{}", "app/radio-1.apk": b"PK" * 20}
+    for name, body in contents.items():
+        (data / name).parent.mkdir(parents=True, exist_ok=True)
+        (data / name).write_bytes(body)
+        (data / name).chmod(0o644)
+    for folder in [data, *[p for p in data.rglob("*") if p.is_dir()]]:
+        folder.chmod(0o775)
+    sibling = home / "plugin-data" / "other-plugin"
+    sibling.mkdir()
+    (sibling / "state.json").write_text("{}")
+    sibling.chmod(0o775)
+    (sibling / "state.json").chmod(0o644)
+    env = {**os.environ, "HERMES_HOME": str(home), "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("COCKPIT_PYTHON", None)
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    modes = {str(p.relative_to(data)): stat.S_IMODE(p.stat().st_mode) for p in data.rglob("*")}
+    assert all(m == (0o700 if (data / n).is_dir() else 0o600) for n, m in modes.items()), modes
+    assert stat.S_IMODE(data.stat().st_mode) == 0o700
+    assert {n: (data / n).read_bytes() for n in contents} == contents
+    assert stat.S_IMODE(sibling.stat().st_mode) == 0o775 and stat.S_IMODE((sibling / "state.json").stat().st_mode) == 0o644
+
+
+def test_install_has_tightened_the_data_before_a_later_step_stops_it(tmp_path):
+    repo, home = _install_setup(tmp_path)
+    data = home / "plugin-data" / "cockpit"
+    data.mkdir(parents=True)
+    (data / "history.db").write_text("x")
+    (data / "history.db").chmod(0o644)
+    data.chmod(0o775)
+    env = {**os.environ, "HERMES_HOME": str(home), "STUB_FAIL": "set:root",  # the first `hermes config set` fails, and install.sh stops there (set -e)
+           "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("COCKPIT_PYTHON", None)
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
+
+    assert result.returncode != 0
+    assert stat.S_IMODE((data / "history.db").stat().st_mode) == 0o600 and stat.S_IMODE(data.stat().st_mode) == 0o700
+
+
+def test_install_says_a_tightening_failure_at_once_so_a_later_stop_does_not_hide_it(tmp_path):
+    repo, home = _install_setup(tmp_path)
+    failing = repo / "plugin" / "tighten-data.sh"
+    failing.write_text("#!/usr/bin/env bash\necho 'tighten-data: could not tighten: x' >&2\nexit 1\n")
+    env = {**os.environ, "HERMES_HOME": str(home), "STUB_FAIL": "set:root",
+           "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("COCKPIT_PYTHON", None)
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
+
+    assert result.returncode != 0  # the later `hermes config set` stopped it
+    assert "could not make everything private" in result.stderr and "run it again: plugin/tighten-data.sh" in result.stderr
+
+
 # T-246: profile-display.sh and uninstall.sh ------------------------------------------------------
 
 def _config_of(home: Path, profile: str | None = None) -> dict:

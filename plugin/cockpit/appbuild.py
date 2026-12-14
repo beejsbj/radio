@@ -25,6 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import private
 from .contract import CONTRACT_VERSION, now_iso
 
 LATEST = "latest.json"
@@ -83,7 +84,7 @@ def _write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, private.FILE_MODE)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -117,12 +118,12 @@ def publish(directory: Path, apk: Path, *, version_code: int, version_name: str,
         if version_code < current:
             raise PublishError(f"version {version_code} is older than the published {current}; "
                                "phones would never be offered it. Use --force to roll back on purpose")
-    directory.mkdir(parents=True, exist_ok=True)
+    private.make_dir(directory)
     digest = sha256_of(apk)
     target = directory / apk_name(version_code, digest)
     staging = directory / f".{target.name}.part"
     shutil.copyfile(apk, staging)
-    os.chmod(staging, 0o644)
+    private.tighten_file(staging)
     if sha256_of(staging) != digest:
         staging.unlink(missing_ok=True)
         raise PublishError(f"{apk} changed while it was being copied; publish it again")

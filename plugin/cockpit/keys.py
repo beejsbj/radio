@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import private
 from .contract import now_iso
 
 KEY_PREFIX = "cpr_"
@@ -116,7 +117,7 @@ class DeviceKeyStore:
     # Writing ---------------------------------------------------------------------------------
 
     def _save(self, devices: list[Device]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        private.make_dir(self.path.parent)
         body = json.dumps(
             {"devices": [d.__dict__ for d in devices]}, indent=2, sort_keys=True
         )
