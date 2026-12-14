@@ -42,7 +42,7 @@ set -uo pipefail
 apk=${1:?usage: locked-speech-probe.sh APK|- PLAN OUT_DIR}
 plan=${2:?plan file}
 out=${3:?output dir}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 probe=$package/.calling.CallProbeService
@@ -221,7 +221,13 @@ while read -r -u 3 kind rest; do
   if [[ $kind == restart-call ]]; then
     step "end the call, to start another"
     end_call
+    # Ended, so the end of the run has no call of its own to hang up. A call found after the wait is
+    # Burooj's (T-237, PR #36 round 5): look before starting over it, and leave it alone. If this run's own
+    # call is slow to go, that stops the run too, which is the safe side (it changes nothing more).
+    call_ended=1
     sleep 4
+    check_no_call_running
+    call_ended=0
     start_call
     continue
   fi

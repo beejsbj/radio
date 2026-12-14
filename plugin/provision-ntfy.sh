@@ -39,5 +39,5 @@ docker exec "$container" ntfy token add --label "cockpit radio publish $(date +%
 "$HOME/.local/share/bjs-secret/venv/bin/python" "$here/store-key-in-bws.py" NTFY_COCKPIT_RADIO_TOKEN "$work/token" \
   "Token for the cockpit plugin to publish pushes to ntfy.burooj.dev: write-only on up* topics (user cockpit-radio). Created by plugin/provision-ntfy.sh."
 export PATH="$HOME/.local/bin:$PATH"
-id="$(bjs-bws secret list <bitwarden id> | python3 -c 'import json,sys; print(next(s["id"] for s in json.load(sys.stdin) if s["key"]=="NTFY_COCKPIT_RADIO_TOKEN"))')"
+id="$(bjs-bws secret list "$("$here/../tools/local-config.sh" bws.infrastructureProjectId)" | python3 -c 'import json,sys; print(next(s["id"] for s in json.load(sys.stdin) if s["key"]=="NTFY_COCKPIT_RADIO_TOKEN"))')"
 echo "NTFY_COCKPIT_RADIO_TOKEN is secret id $id"
