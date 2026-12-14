@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -29,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -71,21 +71,23 @@ fun ConversationTopBar(
                 }
             },
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // The face is a button: a tap or a long press opens the face picker. It keeps a 48 dp target
-                    // around its 40 dp drawing.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The face is a button: a tap or a long press opens the face picker. The button is 48 dp, a
+                    // full touch target, around the 40 dp drawing.
                     var picking by remember { mutableStateOf(false) }
-                    BotFace(
-                        bot, size = 40, presence = presence,
-                        modifier = Modifier
-                            .testTag("top-bar-face")
-                            .minimumInteractiveComponentSize()
+                    Box(
+                        Modifier
+                            .testTag("top-bar-face-button")
+                            .size(48.dp)
                             .clip(CircleShape)
                             .combinedClickable(
                                 onClickLabel = "Change face", onClick = { picking = true },
                                 onLongClickLabel = "Change face", onLongClick = { picking = true },
                             ),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BotFace(bot, size = 40, presence = presence, modifier = Modifier.testTag("top-bar-face"))
+                    }
                     if (picking) FacePickerSheet(bot, onDismiss = { picking = false })
                     Column {
                         Text(bot.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

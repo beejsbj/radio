@@ -92,7 +92,7 @@ class FaceCostTest {
                 ConversationTopBar(cook, BotPresence.Idle, SyncStatus(connected = true), VoiceMessages.None, onBack = {}, onCall = {})
             }
         }
-        val face = compose.onNodeWithTag("top-bar-face")
+        val face = compose.onNodeWithTag("top-bar-face-button")
         face.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         face.assert(SemanticsMatcher("a tap says it changes the face") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Change face" })
         face.performClick()
