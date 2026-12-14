@@ -7,7 +7,7 @@ Branch `t-269-wave2-a`, from `t-269-chat-slice-1` (PR #49) with `origin/main` an
 | What | Files | Source |
 |---|---|---|
 | A turn's tools fold into one row: "Working for 12s" with a sweep, then "Worked for 3m 12s". A tap opens the steps, each with its start time; a running step shows the loading shape, the failed turn's last step is red | `ui/feed/Feed.kt`, `ui/feed/FeedRows.kt` | T3 Code (MIT): `ThreadFeed.tsx` run fold, `thread-work-log.tsx`, `work-log-layout.tsx`, `work-shimmer-steps.ts`, `orchestrationTimingCopy.ts` |
-| The living activity row: the bot's face with a mood (thinking, replying, waiting on Burooj) and one live line under a soft sweep, held 260 ms after the work ends | `ui/feed/Feed.kt` (`activityOf`), `ui/feed/FeedRows.kt` (`ActivityRow`, `MoodFace`) | OpenBot idea 1, **from the clean-room description only** (ADR 0003). No OpenBot code was opened. |
+| The living activity row: the bot's face with a mood (thinking, replying, waiting on Burooj) and one live line under a soft sweep, held 260 ms after the work ends | `ui/feed/Feed.kt` (`activityOf`), `ui/feed/FeedRows.kt` (`ActivityRow`, drawing builder C's `BotFace` with its `BotPresence`) | OpenBot idea 1, **from the clean-room description only** (ADR 0003). No OpenBot code was opened. |
 | Jump to latest: a 44 dp button that slides in over 240 ms when Burooj is away from the end, with a selection haptic | `ui/ConversationScreen.kt` (`Messages`) | T3 Code: `floating-working-control.tsx` (size, timing) |
 | Burooj's send is pinned under the top bar, with room below for the reply to grow into; the keyboard lifts the list only when it is at the end | `ui/ConversationScreen.kt` (`Messages`) | OpenBot's idea from the description, T3 Code's 16 dp pin |
 | Approvals: the command without its shell wrapper and with `~` for home, one sentence on what allowing does. Questions: answer chips. A settled card shrinks to a one-line receipt that opens again on a tap | `ui/feed/CardText.kt`, `ui/feed/Cards.kt` | OpenBot idea 4 (description only); Threebot (MIT) `RequestReceipt.tsx`; T3 Code card sizes |
@@ -37,3 +37,12 @@ The new tests were written with the code and run green first; red was then shown
   - your next message pins under the top bar;
   - an approval shows its command cleanly, and once answered it shrinks to one line;
   - the keyboard leaves your reading position alone when you're scrolled up.
+
+## Full lane
+
+On head `b0db89b` (this branch with `origin/main` and builder C's branch merged), on the Mac lane:
+
+- `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`: BUILD SUCCESSFUL; 654 app tests, 161 call tests and 17 speech tests, with 0 failures and 0 skipped. `:call:test` and `:speech:testDebugUnitTest` were up to date from the previous full run, which ran them green.
+- `assembleDebug`, as its own run: BUILD SUCCESSFUL.
+
+One earlier full run (before C's merge) had `ChatLookTest` fail with `UncaughtExceptionsBeforeTest`. The exception was the known leak from `CallServiceTest` ("an Error from a start's voice lookup is not swallowed"), not this branch's code; `ChatLookTest` alone was green, and the next full run was green.
