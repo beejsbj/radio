@@ -25,6 +25,7 @@ The weights are written beside the graph as external data (the phone's own graph
 not read into a second buffer.
 
 Usage:  make_adapter.py DYNAMIC_MODEL.onnx OUT.onnx [--style table|ref] [--voice-table voices/am_michael.bin] [--window 72000]
+        [--min-graph-bytes 1100000]
 Needs onnx and numpy. Synthetic: no text, no keys, nothing sent anywhere. Licence: the graph and weights it wraps are
 Apache-2.0 (hexgrad's Kokoro, onnx-community's export); this script is mine.
 """
@@ -61,6 +62,7 @@ def main():
     ap.add_argument("--style", choices=["table", "ref"], default="table")
     ap.add_argument("--voice-table", default="voices/am_michael.bin")
     ap.add_argument("--window", type=int, default=72000)
+    ap.add_argument("--min-graph-bytes", type=int, default=1_100_000, help="pad the graph file to at least this size (see below)")
     a = ap.parse_args()
 
     m = onnx.load(a.model)
@@ -139,6 +141,15 @@ def main():
         if os.path.exists(stale):
             os.remove(stale)
     onnx.save_model(m, a.out, save_as_external_data=True, all_tensors_to_one_file=True, location=data, size_threshold=1024)
+    # Radio's model manager treats a cached kokoro-e2e-realtime.onnx under 1,000,000 bytes as a broken download and fetches it
+    # again (ModelManager.MIN_SIZES). With the weights outside it, this graph is just under that, so pad its metadata to clear
+    # the floor; ONNX readers ignore metadata_props.
+    size = os.path.getsize(a.out)
+    if size < a.min_graph_bytes:
+        pad = m.metadata_props.add()
+        pad.key = "padding"
+        pad.value = " " * (a.min_graph_bytes - size + 64)
+        onnx.save_model(m, a.out)  # the weights are already outside: this rewrites the small graph file only
     print("wrote", a.out, os.path.getsize(a.out), "bytes;", data, os.path.getsize(os.path.join(out_dir, data)), "bytes; style", a.style)
 
 

@@ -190,4 +190,5 @@ def main():
     print("load_after", open("/proc/loadavg").read().split()[:3])
 
 
-main()
+if __name__ == "__main__":
+    main()
