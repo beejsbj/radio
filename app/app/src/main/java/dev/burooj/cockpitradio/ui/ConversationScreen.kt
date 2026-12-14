@@ -156,6 +156,7 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onSend = { model.send(botId, it) },
             onAnswer = { cardId, choice -> model.answer(botId, cardId, choice) },
             onRetry = { model.retry(botId, it) },
+            onDiscard = { model.discard(botId, it) },
             onCall = { onCall(bot) },
             onBack = onBack,
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
@@ -195,6 +196,8 @@ fun ConversationContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onAnswerChoices: (cardId: String, choices: List<String>) -> Unit = { _, _ -> },
+    /** Lets a message marked not sent go, with its files (T-251). */
+    onDiscard: (String) -> Unit = {},
     /** Older messages exist beyond the top of [messages] (T-229): reaching the top asks for them. */
     hasOlder: Boolean = false,
     loadingOlder: Boolean = false,
@@ -260,6 +263,7 @@ fun ConversationContent(
                     onAnswer = onAnswer,
                     onAnswerChoices = onAnswerChoices,
                     onRetry = onRetry,
+                    onDiscard = onDiscard,
                     hasOlder = hasOlder,
                     loadingOlder = loadingOlder,
                     onLoadOlder = onLoadOlder,
@@ -306,6 +310,7 @@ private fun Messages(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     hasOlder: Boolean,
     loadingOlder: Boolean,
     onLoadOlder: () -> Unit,
@@ -369,7 +374,7 @@ private fun Messages(
                         )
                         .padding(bottom = gapAfter(message, messages.getOrNull(index + 1))),
                 ) {
-                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry, onDiscard)
                 }
             }
         }
@@ -457,6 +462,7 @@ private fun Item(
     onAnswer: (String, String) -> Unit,
     onAnswerChoices: (String, List<String>) -> Unit,
     onRetry: (String) -> Unit,
+    onDiscard: (String) -> Unit,
 ) {
     when {
         message.author == Author.Notice -> ConversationNotice(message)
@@ -464,7 +470,7 @@ private fun Item(
         message.kind == MessageKind.Approval -> ApprovalCard(bot, message, onAnswer)
         message.kind == MessageKind.Question -> QuestionCard(bot, message, onAnswer, onAnswerChoices)
         message.kind == MessageKind.VoiceTurn -> HoldForActions(message) { VoiceTurnBubble(message) }
-        message.author == Author.Burooj -> HoldForActions(message) { MyBubble(message, waitingForSignal, onRetry) }
+        message.author == Author.Burooj -> HoldForActions(message) { MyBubble(message, waitingForSignal, onRetry, onDiscard) }
         else -> HoldForActions(message) { BotReply(message) }
     }
 }
@@ -477,7 +483,7 @@ private const val MY_BUBBLE_ON_ACCENT = false
 
 /** Burooj's typed message: right-aligned in T3 Code's quiet bubble, radius 20, at most 85% of the width. */
 @Composable
-private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
+private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit, onDiscard: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
@@ -497,8 +503,8 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
         }
         // What Burooj attached (T-223) goes with the message; a message of only a file has no bubble of words.
         if (message.attachments.isNotEmpty()) AttachmentTiles(message.attachments, Modifier.padding(top = 6.dp))
-        // Refused for good: why, with Retry and Edit (T-269). Still on its way: a quiet line.
-        UnsentNote(message)
+        // Refused for good: why, with Retry, Edit and Discard (T-269, T-251). Still on its way: a quiet line.
+        UnsentNote(message, onDiscard)
         if (message.delivery == Delivery.Sending) {
             Text(
                 if (waitingForSignal) "Waiting for signal" else "Sending",

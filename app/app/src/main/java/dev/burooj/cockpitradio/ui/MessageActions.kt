@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -270,16 +271,15 @@ private fun SheetAction(label: String, icon: Int, onClick: () -> Unit) {
  * message is marked not sent only when the backend said no to it, so nothing went through, and a retry keeps its
  * id, so it can never arrive twice. A message whose fate is unknown (a send cut off mid-way) is not marked; it stays
  * "Sending", and the outbox repeats it under the same id by itself, so it offers no Retry. Edit puts its words back in
- * the composer.
- *
- * shortcut: Edit leaves the refused message where it is. Once #50 (T-251's Discard) lands, Edit can discard it too.
+ * the composer. Discard (T-251) lets it go, files and all, once Burooj says yes: it can't be undone.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun UnsentNote(message: ChatMessage) {
+fun UnsentNote(message: ChatMessage, onDiscard: (String) -> Unit) {
     if (message.delivery != Delivery.Failed) return
     val actions = LocalMessageActions.current
     val error = MaterialTheme.colorScheme.error
+    var asking by remember(message.id) { mutableStateOf(false) }
     Column(Modifier.padding(top = 4.dp), horizontalAlignment = Alignment.End) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -303,6 +303,10 @@ fun UnsentNote(message: ChatMessage) {
                 Icon(painterResource(R.drawable.ic_edit), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Edit", Modifier.padding(start = 6.dp))
             }
+            TextButton(onClick = { asking = true }, shapes = ButtonDefaults.shapes()) {
+                Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("Discard", Modifier.padding(start = 6.dp))
+            }
             TextButton(
                 onClick = { actions.retry(message.id) },
                 shapes = ButtonDefaults.shapes(),
@@ -312,6 +316,17 @@ fun UnsentNote(message: ChatMessage) {
                 Text("Retry", Modifier.padding(start = 6.dp))
             }
         }
+    }
+    if (asking) {
+        val files = message.attachments.size
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            text = { Text(when (files) { 0 -> "Discard this message?"; 1 -> "Discard this message and its file?"; else -> "Discard this message and its $files files?" }) },
+            confirmButton = {
+                TextButton({ asking = false; onDiscard(message.id) }, Modifier.testTag("confirm-discard")) { Text("Discard") }
+            },
+            dismissButton = { TextButton({ asking = false }) { Text("Cancel") } },
+        )
     }
 }
 

@@ -337,6 +337,11 @@ class RadioViewModel(
         }
     }
 
+    /** Lets a message marked not sent go, with its files (T-251). */
+    fun discard(botId: String, messageId: String) {
+        viewModelScope.launch { withContext(NonCancellable) { store.discardFailed(botId, messageId) } }
+    }
+
     /** Tries a message marked not sent again. */
     fun retry(botId: String, messageId: String) {
         viewModelScope.launch {
