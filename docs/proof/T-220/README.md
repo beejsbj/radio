@@ -18,6 +18,10 @@ Every result below is for the PR's final commit unless it says otherwise. Nothin
 | 10 | Wake listening follows the headset on the phone | `not run: no ADB (phone off Wi-Fi)` (recipe A) | not run |
 | 11 | False wakes counted over an hour of talk with a headset | `not run: no ADB (phone off Wi-Fi)` (recipe D) | not run |
 
+## Test counts (round 4, head of the PR; Mac lane)
+
+`:call:test` 287 run, 0 failed. The targeted app classes (`calling.*`, `wake.*`, `*UpdaterTest`, `*Feel*`, `*MainActivity*`) 196 run, 0 failed. CI runs the full suites.
+
 ## Switch-off checks (each test goes red for the stated reason)
 
 Each behaviour was turned off alone, the tests run, then it was restored (`git checkout`):
@@ -29,6 +33,7 @@ Each behaviour was turned off alone, the tests run, then it was restored (`git c
 | The idle end (`CallEngine.tick`) | 4 in `StartEndCallsTimelineTest` (all four idle tests) |
 | "Bye" (`Goodbye` in `sendTurn`) | 4 in `StartEndCallsTimelineTest` (all four ending tests) |
 | `Calls.active` counts only a running call | see `mutation-calls-active.txt` |
+| The blocked-notification check removed from `WakeService.refresh` (round 4) | 3 in `WakeServiceTest` (the channel broadcast, the app broadcast, the next refresh) |
 
 The wake and idle tests were written before the behaviour for the idle end and "bye" (they failed first: `EndReason.Bye` didn't exist, then each idle and bye test failed on behaviour). The policy and listener were written with their tests, so for those the switch-off table is the evidence.
 
