@@ -10,13 +10,13 @@ NativeLogTest > no_log_call_formats_event_text FAILED
 
 2 tests completed, 2 failed
 
-[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-fd7ed5e9-ac7b004807b66438/app/build/reports/problems/problems-report.html
+[Incubating] Problems report is available at: file://<home>/.t3/worktrees/cockpit-radio/t3-fd7ed5e9-ac7b004807b66438/app/build/reports/problems/problems-report.html
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':speech:testDebugUnitTest'.
-> There were failing tests. See the report at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-fd7ed5e9-ac7b004807b66438/app/speech/build/reports/tests/testDebugUnitTest/index.html
+> There were failing tests. See the report at: file://<home>/.t3/worktrees/cockpit-radio/t3-fd7ed5e9-ac7b004807b66438/app/speech/build/reports/tests/testDebugUnitTest/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
