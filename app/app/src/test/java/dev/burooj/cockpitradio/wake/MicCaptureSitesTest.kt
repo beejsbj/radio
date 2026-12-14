@@ -28,6 +28,8 @@ class MicCaptureSitesTest {
     private val allowed = mapOf(
         "VoiceFront.kt" to (setOf("AudioRecord") to "the call's own microphone, opened only while a call runs"),
         "MicCapture.kt" to (setOf("AudioRecord") to "wake listening's microphone, opened only by WakeListener when ListeningPolicy says so"),
+        "OwnVoiceEnrolment.kt" to (setOf("AudioRecord") to
+            "T-216: records Burooj reading a passage once, only while he is on the Feel page's \"Your voice\" section and has asked it to; the reading stays in memory and becomes a print"),
         "SpeechRecognitionService.kt" to (setOf("AudioRecord", "RecognitionService") to
             "soniqo's recognition service, copied into :speech; Radio's manifests do not declare it (checked below), so nothing can bind or start it"),
     )
