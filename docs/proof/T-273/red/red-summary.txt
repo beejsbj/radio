@@ -1,0 +1,20 @@
+Red run on signature-only stubs (CallNotification returned a plain notification, CallAudio/CallButtons did nothing, afterHold returned null). The 7 tests not listed passed on the stub because they assert that nothing happens.
+CallAudioTest > a ringing call turned down resumes the Radio call too FAILED
+CallAudioTest > a connected headset takes the call, Bluetooth first FAILED
+CallAudioTest > a phone call ringing holds the Radio call, and its end takes the audio back FAILED
+CallAudioTest > a call runs in communication mode, on the loudspeaker when nothing is connected FAILED
+CallAudioTest > a headset connected or gone mid-call moves the call to it and back FAILED
+CallAudioTest > a headset connected while on hold waits for the phone call to end FAILED
+CallButtonsTest > the hook button hangs up, once per press FAILED
+CallButtonsTest > the session is live while the call is, and gone after FAILED
+CallButtonsTest > a headset's play-pause hangs up too FAILED
+CallHoldTest > hands-free, the microphone comes back after the phone call FAILED
+CallNotificationTest > it is a call-style ongoing call with the bot as the other end FAILED
+CallNotificationTest > it asks for the status-bar chip and counts the call's time FAILED
+CallNotificationTest > Hang up ends the call through the call service FAILED
+CallNotificationTest > tapping it goes back to the call FAILED
+CallNotificationTest > on hold for a phone call it says so FAILED
+CallNotificationTest > the service shows it from the start, as a phone-call foreground service FAILED
+23 tests completed, 16 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 40s
