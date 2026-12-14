@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "no_bot_chat",
+    "message": "'rose' has no Bot Chat here. Hermes Agent makes one; Radio never does."
+  }
+}
