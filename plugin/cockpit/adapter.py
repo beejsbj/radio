@@ -400,6 +400,9 @@ class CockpitAdapter(BasePlatformAdapter):
         if (source.profile or None) != expected or getattr(source, "profile_route_rejected", False):
             logger.warning("cockpit: bot %s has no profile route for the cockpit platform", bot_id)
             raise BotNotRouted(bot_id)
+        from .voice_guard import decline, is_voice_command  # T-260: Hermes Agent's /voice never reaches the gateway
+        if is_voice_command(text):
+            return await decline(self, bot_id, text, client_message_id, kind, attachments)
         # A voice turn is a voice message holding only its transcript: no media, so the gateway has
         # nothing to transcribe, and its VOICE type is the marker spoken-style and the
         # auxiliary.voice_chat route read.
