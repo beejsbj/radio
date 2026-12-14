@@ -1,0 +1,104 @@
+# CI for pull requests and main (T-274). No secrets: nothing here reads one, and the debug signing
+# key never comes to CI. The app job signs with a throwaway key made in the job, so a CI APK can't
+# install over the Radio on the phone (that needs bjslab's key, docs/dev.md "One debug key").
+#
+# Actions are pinned to full commit SHAs (tag in the comment); bump them together.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugin:
+    name: Plugin tests (Hermes-free half)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Hermes Agent's venv on bjslab is Python 3.11; match it.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: plugin/test.sh
+      # The tests marked requires_hermes (adapter, attachments, private data, voice guard) need Hermes
+      # Agent importable, which only bjslab has: they skip here and still run there through
+      # `cockpit resources run --profile local-small -- plugin/test.sh`. HERMES_AGENT_DIR points
+      # nowhere so a runner can never pick one up by accident.
+      - name: plugin/test.sh
+        env:
+          HERMES_AGENT_DIR: /nonexistent
+        run: plugin/test.sh -rs
+      - name: Say what was skipped
+        if: always()
+        run: |
+          echo "Hermes Agent-backed plugin tests are skipped in CI; they run on bjslab only." >> "$GITHUB_STEP_SUMMARY"
+
+  app:
+    name: App unit tests and debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Full history: app/git-version.sh numbers the build by its commits on main and refuses a
+      # shallow clone, and it needs origin/main to find where a branch left main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # docs/dev.md: JDK 17. Robolectric runs the Compose tests at API 34, which works on 17.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      # basic = the MIT-licensed cache provider (actions/cache underneath), not the default
+      # "enhanced" one, which is a proprietary component under Gradle's own terms of use.
+      # Only main saves the cache; pull requests restore it read-only.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # Robolectric fetches its android-all jars from Maven Central into ~/.m2 on first use, outside
+      # Gradle's cache. Nothing else the tests use is downloaded: speech models are fetched on the
+      # phone at the first call (app/speech/UPSTREAM.md), and the keyword bundle is built by hand
+      # (app/models/kws/build-bundle.sh). soniqo's AAR comes through Gradle, so the Gradle cache holds it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+      # A key made for this job only, outside the checkout, so app/check-tracked-keys.sh never sees
+      # it and nothing can commit it. It has the debug key's alias and passwords, which the build
+      # expects (app/app/build.gradle.kts), and lives one day.
+      - name: Make a throwaway debug signing key
+        run: |
+          key="$RUNNER_TEMP/ci-throwaway-debug.keystore"
+          keytool -genkeypair -noprompt -keystore "$key" -storetype pkcs12 \
+            -alias androiddebugkey -storepass android -keypass android \
+            -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Cockpit Radio CI throwaway"
+          echo "RADIO_DEBUG_KEYSTORE=$key" >> "$GITHUB_ENV"
+      # app/build.sh keeps the project's own JVM settings (sized for bjslab's 2 GiB job slot), so CI
+      # builds the way bjslab does. shortcut: one Gradle worker is slow on a 4-core runner; pass a
+      # bigger heap and more workers here if CI time starts to matter.
+      - name: Unit tests and assembleDebug
+        run: app/build.sh :app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug
+      - name: Keep test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: app/*/build/reports/tests/
+          retention-days: 7
