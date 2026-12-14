@@ -6,6 +6,8 @@
 // MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui.feed
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -298,6 +300,8 @@ fun ActivityRow(bot: Bot, activity: Activity, leaving: Boolean, modifier: Modifi
             fontWeight = if (activity.mood == BotPresence.Waiting) FontWeight.Medium else null,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            // The line is announced as it changes, and when the row appears (T-288).
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }

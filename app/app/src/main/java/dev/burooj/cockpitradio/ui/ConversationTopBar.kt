@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -107,6 +109,8 @@ fun ConversationTopBar(
                                 fontWeight = if (busy) FontWeight.Medium else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                // A change ("Working…" to "Waiting for you") is announced, not silent (T-288).
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
                     }
