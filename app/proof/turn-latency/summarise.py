@@ -53,6 +53,12 @@ if problems:
 # every hit is set only against pauses and speech from its own call's section.
 calls = re.split(r"^== \S+  call with proof audio files/(\S+)", log, flags=re.M)
 table = []
+hits_in_log = len(re.findall(r"keyword (?:\w+ )?atMs=\d+", log))
+if hits_in_log and len(calls) < 3:
+    # Each call's clock starts at 0, so a hit can only be placed within its own call's section.
+    print(f"\nWARNING: {hits_in_log} spotter hit{'s' if hits_in_log != 1 else ''} in the log, but no "
+          "`call with proof audio files/` header to say which call each belongs to (a log cut by hand, or from an "
+          "older recipe), so none is timed. Use the whole log from turn-latency-proof.sh.")
 for directory, body in zip(calls[1::2], calls[2::2]):
     pauses = sorted({int(m) for m in re.findall(r"pause atMs=(\d+)", body)})
     starts = sorted({int(m) for m in re.findall(r"speech started atMs=(\d+)", body)})

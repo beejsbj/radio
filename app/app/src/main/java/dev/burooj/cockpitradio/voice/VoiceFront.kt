@@ -131,7 +131,8 @@ class VoiceFront(
 
     // Hands-free only. The models are guarded by [native], like the pipeline.
     private var turnModel: TurnModel? = null
-    private var spotter: CommandSpotter? = null
+    // Read by the microphone loop and written by it, by adopt() and by close(): visible across all of them.
+    @Volatile private var spotter: CommandSpotter? = null
     private val turnAudio = TurnAudio(TurnModel.WINDOW)
     @Volatile private var pausedAt: Long? = null
     // A pause's turn-model question, asked once the recogniser has finished with the stretch.
@@ -289,25 +290,20 @@ class VoiceFront(
 
     /** Hands-free: Smart Turn (downloaded with the speech models) and the keyword spotter (pushed
      *  to the phone; see docs/dev.md). Either may be missing: the call still works without it. */
-    private fun loadHandsFree(dir: String): Pair<TurnModel?, CommandSpotter?> {
-        val model = try {
-            TurnModel(java.io.File(dir, TurnModel.FILE))
-        } catch (e: Exception) {
-            // Without it, pauses end turns at the engine's limit for an unfinished verdict.
-            Log.e(TAG, "turn model failed", e)
-            listener.onProblem("Turn model failed to load: ${e.message ?: e.javaClass.simpleName}")
-            null
-        }
-        val commands = try {
+    private fun loadHandsFree(dir: String): Pair<TurnModel?, CommandSpotter?> = loadHandsFreeModels(
+        loadTurnModel = { TurnModel(java.io.File(dir, TurnModel.FILE)) },
+        loadSpotter = {
             CommandSpotter.load(context.filesDir).also {
                 if (it == null) Log.w(TAG, "keyword spotter off: no ${CommandSpotter.DIR} bundle on the phone")
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "keyword spotter failed", e)
-            null
-        }
-        return model to commands
-    }
+        },
+        // Without the turn model, pauses end turns at the engine's limit for an unfinished verdict.
+        turnModelFailed = { e ->
+            Log.e(TAG, "turn model failed", e)
+            listener.onProblem("Turn model failed to load: ${e.message ?: e.javaClass.simpleName}")
+        },
+        spotterFailed = { e -> Log.e(TAG, "keyword spotter failed", e) },
+    )
 
     private suspend fun collect(p: SpeechPipeline) {
         p.events.collect { event ->
@@ -892,4 +888,35 @@ private class TurnAudio(private val capacity: Int) {
         for (i in 0 until n) out[i] = ring[((start + i) % capacity).toInt()]
         return out
     }
+}
+
+/**
+ * Load the hands-free call's two models. Either may be missing (a failure with an exception, or no
+ * bundle on the phone): the call still works without it, and the failure is reported. A failure
+ * that is an `Error` rather than an `Exception` (an `UnsatisfiedLinkError` from the spotter's
+ * native library, say) stops the load, and frees the turn model that was already loaded, which no
+ * one else holds yet.
+ */
+internal fun <M : AutoCloseable, S : AutoCloseable> loadHandsFreeModels(
+    loadTurnModel: () -> M,
+    loadSpotter: () -> S?,
+    turnModelFailed: (Exception) -> Unit,
+    spotterFailed: (Exception) -> Unit,
+): Pair<M?, S?> {
+    val model = try {
+        loadTurnModel()
+    } catch (e: Exception) {
+        turnModelFailed(e)
+        null
+    }
+    val commands = try {
+        loadSpotter()
+    } catch (e: Exception) {
+        spotterFailed(e)
+        null
+    } catch (e: Throwable) {
+        model?.close()
+        throw e
+    }
+    return model to commands
 }

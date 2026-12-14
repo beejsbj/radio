@@ -123,7 +123,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             // whether that comes before or after this hit.
             speaking && at - stretchStartedAt >= MIN_PHRASE_MS -> spotted = keyword
             // The phrase the last stretch's transcript ended with: confirmed.
-            unconfirmed == keyword -> {
+            // (Up to the same limit as [decide]'s, so a hit at the very end of the wait is not confirmed
+            // or missed according to whether it or the tick is handled first.)
+            unconfirmed == keyword && at - unconfirmedSince < KEYWORD_WAIT_MS -> {
                 val stripped = strip(heard[unconfirmedIndex], keyword)
                 if (stripped.isEmpty()) heard.removeAt(unconfirmedIndex) else heard[unconfirmedIndex] = stripped
                 unconfirmed = null

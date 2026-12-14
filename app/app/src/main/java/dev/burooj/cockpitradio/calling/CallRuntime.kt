@@ -277,7 +277,7 @@ class CallRuntime(
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
             is CallAction.EndCall -> finish()
             // Not emitted by any rule yet (see CallAction).
-            else -> Log.w(TAG, "no adapter for $action yet")
+            else -> Log.w(TAG, unhandled(action))
         }
     }
 
@@ -317,7 +317,7 @@ class CallRuntime(
             !streamOpen -> CallPhase.Connecting
             else -> phaseOf(status)
         }
-        _state.update { it.copy(phase = phase, gateOpen = status.talking && !ended) }
+        _state.update { it.copy(phase = phase, gateOpen = engine.micOpen && !ended) }
     }
 
     /**
@@ -376,6 +376,10 @@ class CallRuntime(
          */
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
+
+        /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
+         *  question carries what Burooj said). */
+        fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
 
         /** The screen's phase for the engine's [status], once the voice and the stream are up. */
         fun phaseOf(status: CallStatus): CallPhase = when {

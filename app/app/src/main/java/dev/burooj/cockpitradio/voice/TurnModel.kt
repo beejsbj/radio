@@ -23,7 +23,13 @@ import java.nio.FloatBuffer
 class TurnModel(modelFile: File) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
-    private val session = env.createSession(modelFile.absolutePath, options)
+    // The options are the session's to free once it exists; until then (a bad model file) they are ours.
+    private val session = try {
+        env.createSession(modelFile.absolutePath, options)
+    } catch (t: Throwable) {
+        options.close()
+        throw t
+    }
     private val window = FloatArray(WINDOW)
 
     /** The probability that the turn whose audio is [turn] (oldest first) is complete. */

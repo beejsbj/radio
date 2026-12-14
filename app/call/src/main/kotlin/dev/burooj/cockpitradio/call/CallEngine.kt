@@ -82,6 +82,10 @@ class CallEngine(private val callId: String) {
     private var playing: String? = null
     private var unanswered: CallBot? = null
 
+    /** Whether the microphone is on: Burooj's gate is open. A hands-free call's gate stays open
+     *  while a reply is awaited or plays, when [status] says something else. */
+    val micOpen: Boolean get() = active && gateOpen
+
     val status: CallStatus
         get() = when {
             !active -> CallStatus()
@@ -89,6 +93,8 @@ class CallEngine(private val callId: String) {
             settings.handsFree && gateOpen -> when {
                 playing != null -> CallStatus(speaking = true)
                 sentTurns.isNotEmpty() || held.isNotEmpty() -> CallStatus(asking = true)
+                // Until Burooj speaks again ([CallEvent.SpeechStarted]).
+                unanswered != null -> CallStatus(unanswered = unanswered)
                 else -> CallStatus(talking = true)
             }
             gateOpen -> CallStatus(talking = true)
@@ -111,7 +117,11 @@ class CallEngine(private val callId: String) {
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
             is CallEvent.SpeechStarted ->
-                if (listening) apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null)) else emptyList()
+                if (listening) {
+                    // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
+                    if (playing == null) unanswered = null
+                    apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
+                } else emptyList()
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
             is CallEvent.KeywordHit -> if (listening) apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null)) else emptyList()
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
