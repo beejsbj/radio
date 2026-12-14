@@ -354,6 +354,8 @@ data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long, 
 fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold {
     if (previous == null) return Hold(wanted, now, now)
     if (previous.quieted == wanted) return previous
+    // Anything else wanted ends the quiet, even plain ready: the next failure is a new one and shows.
+    if (previous.quieted != null) return holdStep(previous.copy(quieted = null), wanted, now)
     if (previous.shown == wanted) {
         // A failure has had its beat: settle, and remember it so it doesn't bob again.
         if (wanted == BotPresence.Failed && now >= previous.since + FAILED_SHOW_MS) return Hold(BotPresence.Idle, now, now, quieted = wanted)
