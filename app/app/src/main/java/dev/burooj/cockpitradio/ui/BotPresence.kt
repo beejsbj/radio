@@ -27,6 +27,12 @@ enum class BotPresence(val faceState: String, val label: String, val urgent: Boo
     Offline("drowsy", "Offline"),
 }
 
+/** Red-first stub (Opus review of #53). */
+val LocalPresenceClock = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { { System.currentTimeMillis() } }
+
+/** Red-first stub (Opus review of #53). */
+val FacePresenceKey = androidx.compose.ui.semantics.SemanticsPropertyKey<BotPresence>("FacePresence")
+
 /**
  * The open conversation's presence, from the live stream's [status] and the stored [messages]. Only the
  * open conversation is followed, so only it has a live presence; the bot list shows the rest as they were

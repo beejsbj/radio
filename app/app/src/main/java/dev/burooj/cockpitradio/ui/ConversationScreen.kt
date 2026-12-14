@@ -217,6 +217,8 @@ fun ConversationContent(
     voice: VoiceMessages = VoiceMessages.None,
     /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
     loaded: Boolean = true,
+    /** Red-first stub (Opus review of #53). */
+    synced: Boolean = true,
 ) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
     Scaffold(
         modifier = modifier,

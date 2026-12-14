@@ -46,7 +46,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** What a screen shows for one bot: its messages in order, and whether older ones can still be fetched. */
-data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false)
+data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val synced: Boolean = true)
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
 data class PendingSend(

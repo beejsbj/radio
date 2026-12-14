@@ -335,6 +335,12 @@ class FaceCharacter(shape: String, state: String, private val random: Random = R
 /** Shortest time any state stays on screen before the next one may replace it (Threebot's HOLD_MS). */
 const val HOLD_MS = 1_200L
 
+/** Red-first stub (Opus review of #53). */
+const val FAILED_SHOW_MS = 4_000L
+
+/** Red-first stub (Opus review of #53). */
+fun Hold.wakeAt(wanted: BotPresence): Long? = null
+
 /** What is on screen, since when, and how long it must stay. */
 data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long)
 

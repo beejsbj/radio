@@ -11,6 +11,7 @@ import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.store.ConversationStore
 import dev.burooj.cockpitradio.store.JdbcSqlDatabase
 import dev.burooj.cockpitradio.store.Outbox
+import dev.burooj.cockpitradio.store.SyncStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -147,6 +148,16 @@ class RadioViewModelBotsTest {
         assertEquals(1, unread("otto"))
         model.close("otto")
         assertEquals(0, unread("otto"))
+    }
+
+    @Test fun `closing a conversation forgets its stream's status, so the next one opens clean`() {
+        val model = model()
+        model.open("otto")
+        assertEquals(true, model.status.value.connected)
+
+        model.close("otto")
+
+        assertEquals(SyncStatus(), model.status.value)
     }
 
     private fun unread(bot: String) = runBlocking { store.summaries().first().getValue(bot).unread }
