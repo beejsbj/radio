@@ -19,6 +19,10 @@ Burooj: "When I call Duet or OpenBot, the phone knows it's in call mode. When I 
 4. **Headset buttons**: `CallButtonsTest` sends media-button intents to the session's callback: the hook button hangs up once per press (down, repeat and up); play-pause hangs up; other keys are left alone; nothing after the call. On the phone: `not run: needs Burooj`.
 5. **Nothing regresses**: the full Mac lane and `assembleDebug` on the final commit (results below). `CallServiceTest`'s title assertion now expects "Otto", the call notification's title, instead of "Call with Otto"; nothing else in it changed.
 
+## Results
+
+- Mac lane, `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`: app 606, call 161, speech 17; 0 failures, 0 skipped (`tests-final.txt`). `assembleDebug`, run on its own: BUILD SUCCESSFUL (`assemble-debug.txt`). Both ran on `de9d1a2`, after merging main (T-267, T-275). The later commits change docs only.
+
 ## On the phone (`proof: human`)
 
 Install the PR's APK, then:
