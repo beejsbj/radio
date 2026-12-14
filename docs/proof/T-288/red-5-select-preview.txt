@@ -1,0 +1,2 @@
+    <failure message="java.lang.AssertionError: Failed to assert count of nodes.&#10;Reason: Did not expect any node but found '1' node that satisfies: ((hasAnyAncestorThat(TestTag = 'select-text')) &amp;&amp; (Text + InputText + EditableText contains '**' (ig
+    <failure message="org.junit.ComparisonFailure: expected:&lt;Two things: [2:30 call] 4:00 dentist&gt; but was:&lt;Two things: [- 2:30 call -] 4:00 dentist&gt;"

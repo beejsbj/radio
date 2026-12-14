@@ -1,0 +1,1 @@
+    <failure message="java.lang.AssertionError: Retry like Edit expected:&lt;Color(0.7411765, 0.12941177, 0.44705883, 1.0, sRGB IEC61966-2.1)&gt; but was:&lt;Color(0.8509804, 0.1764706, 0.2784314, 1.0, sRGB IEC61966-2.1)&gt;"

@@ -1,0 +1,2 @@
+    <failure message="java.lang.AssertionError: asks for capital letters at the start of a sentence (inputType 0x28001)"
+    <failure message="java.lang.AssertionError: asks for capital letters at the start of a sentence (inputType 0x28001)"

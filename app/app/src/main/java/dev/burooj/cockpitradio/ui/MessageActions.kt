@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.burooj.cockpitradio.R
+import dev.burooj.cockpitradio.ui.markdown.Markdown
 import dev.burooj.cockpitradio.conversation.Author
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.Delivery
@@ -201,7 +202,9 @@ private fun ActionSheet(message: ChatMessage, voice: VoiceMessages, onShare: (St
                     TextButton(onClick = ::close) { Text("Done") }
                 }
                 SelectionContainer(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).testTag("select-text")) {
-                    Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                    // A bot's reply is selected as it reads, so a pick has no asterisks in it (T-288). Burooj's own
+                    // words stay as he typed them. Copy still takes the Markdown source: pasting into notes wants it.
+                    if (message.author == Author.Bot) Markdown(message.text) else Text(message.text, style = MaterialTheme.typography.bodyLarge)
                 }
             }
         } else {
@@ -254,8 +257,12 @@ internal fun ActionList(
             }
 }
 
-/** The message as one run of plain words, for the sheet's two-line preview: no line breaks, no bold or italic marks. */
-internal fun preview(text: String): String = text.replace(Regex("[*_`]+"), "").replace(Regex("\\s+"), " ").trim()
+/** The message as one run of plain words, for the sheet's two-line preview: no line breaks, no list or heading marks, no bold or italic marks. */
+internal fun preview(text: String): String = text
+    .replace(Regex("(?m)^[ \\t]*(?:[-*+]|\\d+\\.|#{1,6})[ \\t]+"), "")
+    .replace(Regex("[*_`]+"), "")
+    .replace(Regex("\\s+"), " ")
+    .trim()
 
 @Composable
 private fun SheetAction(label: String, icon: Int, onClick: () -> Unit) {
@@ -310,11 +317,9 @@ fun UnsentNote(message: ChatMessage, onDiscard: (String) -> Unit) {
                 Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Discard", Modifier.padding(start = 6.dp))
             }
-            TextButton(
-                onClick = { actions.retry(message.id) },
-                shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.textButtonColors(contentColor = error),
-            ) {
+            // As quiet as Edit and Discard: a refusal the phone itself made (a file over 20 MB) fails the same way again,
+            // so Retry is not the loud one (T-288). The reason above stays red.
+            TextButton(onClick = { actions.retry(message.id) }, shapes = ButtonDefaults.shapes()) {
                 Icon(painterResource(R.drawable.ic_retry), contentDescription = null, modifier = Modifier.size(16.dp))
                 Text("Retry", Modifier.padding(start = 6.dp))
             }

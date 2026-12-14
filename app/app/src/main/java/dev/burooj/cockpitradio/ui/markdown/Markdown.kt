@@ -175,7 +175,7 @@ private fun MarkdownBlock(block: Block, caret: Boolean, color: Color, first: Boo
         }
         is Block.Paragraph -> Text(inlineText(block.text, caret), style = body, color = color)
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
+            Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
             Text(inlineText(block.text, caret), Modifier.padding(start = 12.dp), style = body, color = muted)
         }
         is Block.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -186,7 +186,7 @@ private fun MarkdownBlock(block: Block, caret: Boolean, color: Color, first: Boo
                 }
             }
         }
-        is Block.Rule -> HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        is Block.Rule -> HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         is Block.Code -> CodeBlock(block)
         is Block.Table -> MarkdownTable(block, color)
     }
@@ -210,7 +210,7 @@ private fun CodeBlock(block: Block.Code) {
         Column(
             Modifier.fillMaxWidth()
                 .background(colors.codeBackground, BLOCK_SHAPE)
-                .border(hairline(), MaterialTheme.colorScheme.outline, BLOCK_SHAPE),
+                .border(hairline(), MaterialTheme.colorScheme.outlineVariant, BLOCK_SHAPE),
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -304,11 +304,11 @@ private fun MarkdownTable(table: Block.Table, color: Color) {
     Column(
         Modifier.fillMaxWidth()
             .clip(BLOCK_SHAPE)
-            .border(hairline(), scheme.outline, BLOCK_SHAPE),
+            .border(hairline(), scheme.outlineVariant, BLOCK_SHAPE),
     ) {
         TableRow(table.header, columns, header = true, color = color)
         table.rows.forEach { row ->
-            HorizontalDivider(thickness = hairline(), color = scheme.outline)
+            HorizontalDivider(thickness = hairline(), color = scheme.outlineVariant)
             TableRow(row, columns, header = false, color = color)
         }
     }

@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -40,11 +44,13 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.RadioGraph
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.Sender
@@ -109,11 +115,13 @@ fun BotChatContent(
     onSend: (String) -> Unit,
     onRetry: (String) -> Unit,
     onBack: () -> Unit,
-) {
+) = BotTheme(bot) { // the bot's own colour on its Bot Chat, as on its conversation (T-288)
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back") }
+                },
                 title = {
                     Column {
                         Text("Bot Chat")
@@ -189,7 +197,8 @@ private fun Line(bot: Bot, line: BotChatLine, onRetry: (String) -> Unit) {
     val (background, foreground) = when (look) {
         Look.BUROOJ -> colors.primaryContainer to colors.onPrimaryContainer
         Look.OTHER_BOT -> colors.tertiaryContainer to colors.onTertiaryContainer
-        else -> colors.surfaceVariant to colors.onSurfaceVariant
+        // This bot's own words: as bright as Burooj's and another bot's, not dimmed (T-288).
+        else -> colors.surfaceContainerHigh to colors.onSurface
     }
     val mine = look == Look.BUROOJ
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
@@ -247,6 +256,7 @@ private fun Composer(bot: Bot, onSend: (String) -> Unit) {
             onValueChange = { text = it },
             modifier = Modifier.weight(1f).testTag("bot-chat-input"),
             placeholder = { Text("Message ${bot.name}'s Bot Chat") },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         )
         Button(
             onClick = {

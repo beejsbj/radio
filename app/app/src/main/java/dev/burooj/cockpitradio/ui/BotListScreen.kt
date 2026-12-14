@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,7 +33,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -149,11 +151,18 @@ fun BotListContent(
                 ),
                 actions = {
                     IconButton(onClick = onFeel) { Icon(painterResource(R.drawable.ic_tune), contentDescription = "Feel") }
-                    IconButton(onClick = onSetup) { Icon(painterResource(R.drawable.ic_notifications), contentDescription = "Notifications") }
-                    if (updates != null) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "More") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    // Setup lives in this menu, not behind a bell that said "Notifications" and showed none (T-288).
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "More") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Notifications and battery") },
+                                onClick = {
+                                    menuOpen = false
+                                    onSetup()
+                                },
+                            )
+                            if (updates != null) {
                                 DropdownMenuItem(
                                     text = { Text("Check for updates") },
                                     onClick = {
@@ -318,6 +327,8 @@ private fun BotRow(
                         lastLineText(bot, summary),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        // With nothing said, the line is who the bot is, not something it said (T-288).
+                        fontStyle = if (summary.lastLine == null) FontStyle.Italic else null,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -327,15 +338,21 @@ private fun BotRow(
                         unread -> UnreadBadge(summary.unread, accent, accented.onPrimary, Modifier.padding(start = 8.dp))
                     }
                 }
-            }
-            // The bot's Bot Chat (T-268), its own conversation: a second stop beside the row's own.
-            if (bot.botChat) {
-                Spacer(Modifier.width(8.dp))
-                // Every row may offer one, so a screen reader hears whose it is.  (T-286)
-                TextButton(
-                    onClick = onBotChat,
-                    modifier = Modifier.semantics { contentDescription = "Bot Chat with ${bot.name}" },
-                ) { Text("Bot Chat") }
+                // The bot's Bot Chat (T-268), its own conversation: a second stop beside the row's own. It sits
+                // under the last line, not in the trailing slot, where it took ~120 dp of the name and the line.
+                // Every row may offer one, so a screen reader hears whose it is.  (T-286, T-288)
+                if (bot.botChat) {
+                    AssistChip(
+                        onClick = onBotChat,
+                        label = { Text("Bot Chat") },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                        border = null,
+                        modifier = Modifier.semantics { contentDescription = "Bot Chat with ${bot.name}" },
+                    )
+                }
             }
         }
     }
@@ -355,7 +372,7 @@ private fun lastLineText(bot: Bot, summary: BotSummary) = buildAnnotatedString {
 private fun rowDescription(bot: Bot, summary: BotSummary, presence: BotPresence): String = buildString {
     append(bot.name)
     // "Needs you" already says the bot is waiting.
-    if (presence != BotPresence.Waiting) append(", ${presence.label.lowercase().removeSuffix("…")}")
+    if (presence != BotPresence.Waiting) append(", ${presence.spoken.lowercase().removeSuffix("…")}")
     if (summary.needsYou) append(", needs you")
     if (summary.unread > 0) append(", ${summary.unread} unread")
 }

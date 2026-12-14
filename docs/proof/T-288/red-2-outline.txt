@@ -1,0 +1,1 @@
+ThemeTest > outline reads at 3 to 1 against the page and every surface, in both palettes: java.lang.AssertionError: outline on background (dark=false): 1.335588  (main 6f589e0)
