@@ -1,0 +1,15 @@
+# assembleDebug on its own, Mac lane, at 44ae62b (same code as 54e1c19; docs only since)
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-619482b1-4bd77ee37429c8f8: assembleDebug
+BUILD SUCCESSFUL in 26s
+[radio-mac-gradle] exit 0, elapsed 26s
+
+# APK
+82015266 app/app/build/outputs/apk/debug/app-debug.apk
+Signer #1 certificate SHA-256 digest: 8063da543d9e65ccf8ec4267e0710439f67af51d4990720f0ae36bef236a98ca
+
+# Fonts in the APK
+78356 res/font/dm_sans_bold.ttf
+82868 res/font/dm_sans_italic.ttf
+78124 res/font/dm_sans_medium.ttf
+78256 res/font/dm_sans_regular.ttf
