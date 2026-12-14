@@ -68,6 +68,14 @@ _Avoid_: voice message (that is Burooj's side)
 The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
 _Avoid_: filter, wake check
 
+**Own-voice check**:
+The gate's first test: whether a stretch of speech in a hands-free call is Burooj's, by comparing it with his voice print. Speech that fails it, or that it cannot judge, never leaves the phone.
+_Avoid_: voice filter, speaker verification
+
+**Voice print**:
+The numbers that describe Burooj's voice, made when he enrols by reading a passage aloud, and kept only on the phone. Never audio.
+_Avoid_: fingerprint, embedding, voiceprint
+
 **Cue**:
 A short pre-recorded sound or phrase in Hermes's voice, such as "asking Otto" or the sound while a tool runs.
 _Avoid_: filler, earcon, clip
