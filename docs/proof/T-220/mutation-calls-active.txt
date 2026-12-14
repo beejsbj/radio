@@ -1,0 +1,6 @@
+Disabled: Calls.active counts only a running call (the "|| starting" removed).
+Ran: :app:testDebugUnitTest --tests *CallsActiveTest --tests *UpdaterTest
+Result: 28 tests, 2 failed, both the ones that name the behaviour:
+  CallsActiveTest > a start the service accepted counts as a call until it is given up on
+  UpdaterTest > a call still starting from a wake phrase, the side key or the tile holds the install too
+Restored with git checkout; the full suite then passed on the merged tree.
