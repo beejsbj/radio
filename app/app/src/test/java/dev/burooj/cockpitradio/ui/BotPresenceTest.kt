@@ -11,6 +11,7 @@ import dev.burooj.cockpitradio.store.SyncStatus
 import dev.burooj.cockpitradio.ui.face.FAILED_SHOW_MS
 import dev.burooj.cockpitradio.ui.face.HOLD_MS
 import dev.burooj.cockpitradio.ui.face.holdStep
+import dev.burooj.cockpitradio.ui.face.wakeAt
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
