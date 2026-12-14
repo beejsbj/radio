@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.unit.dp
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -34,6 +37,8 @@ class BotChatScreenshotTest {
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         compose.onNodeWithText("🤖 Librarian").assertExists()
+        // What the picture must show: the refused message's Try again, visible beside nothing that squeezes it.
+        compose.onNodeWithText("Try again").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
         val dir = File("build/screenshots/T-268").apply { mkdirs() }
         val file = File(dir, "$name.png")
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
