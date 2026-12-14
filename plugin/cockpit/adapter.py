@@ -444,7 +444,24 @@ class CockpitAdapter(BasePlatformAdapter):
         # handle_message returns once the gateway has taken the message (and started its turn in
         # the background), or having dropped it. Only a message it took is echoed and logged: a
         # row for a dropped one would make every retry answer "already have it".
-        if getattr(event, "_gateway_accepted", False) is not True:
+        #
+        # A bot that is busy takes a message another way too (T-267): in interrupt mode the gateway's
+        # busy-session handler admits the message (``_bot_loop_admitted``) and redirects the running turn
+        # onto it, and nothing marks the event accepted. Read as "dropped", that answered 503 "send it
+        # again", and each retry redirected Otto's work once more. A message the gateway admitted has been
+        # acted on, so it counts as taken; one it turned away before admitting it (not an authorized
+        # user, the bot-loop budget) does not, and its retry gets another try. Admitted is not the same as
+        # acted on, though: while the gateway drains for a restart, interrupt mode drops the message with a
+        # "restarting" notice after admitting it. That one is not taken: a 503 is a few notices while Radio
+        # retries until the restart is over, and "accepted" would lose the message for good.
+        # Known and left alone: a full busy queue (32 waiting) also drops an admitted message; a muted bot
+        # drops one on purpose, and is answered accepted.
+        # shortcut: reads two private markers of Hermes Agent's event; a test pins that the busy handler
+        # still sets the second, and the day Hermes Agent marks redirects accepted this can go.
+        draining = getattr(self.gateway_runner, "_draining", False) is True
+        taken = (getattr(event, "_gateway_accepted", False) is True
+                 or (getattr(event, "_bot_loop_admitted", False) is True and not draining))
+        if not taken:
             self._reply_forms.forget(client_message_id)
             logger.warning("cockpit: the gateway did not take a message for bot %s", bot_id)
             raise NotAccepted(bot_id)
