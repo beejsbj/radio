@@ -57,13 +57,13 @@ class HermesBackendBotChatTest {
 
     @Test fun `a send goes to the Bot Chat as text, under its id`() = runTest {
         respond(202, Fixtures.read("bot-chat-message-accepted.json"))
-        val receipt = backend.sendBotChat("otto", "Ask Librarian when the atlas is due.", "c_ask")
-        assertEquals(SendReceipt("otto", "c_ask", "c_ask"), receipt)
+        val receipt = backend.sendBotChat("otto", "Ask Librarian when the atlas is due.", "c_map")
+        assertEquals(SendReceipt("otto", "c_map", "c_map"), receipt)  // as the fixture answers
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/cockpit/v0/bots/otto/bot-chat/messages", request.url.encodedPath)
         assertEquals("Bearer cpr_test", request.headers["Authorization"])
-        assertEquals("""{"text":"Ask Librarian when the atlas is due.","client_message_id":"c_ask"}""", request.body!!.utf8())
+        assertEquals("""{"text":"Ask Librarian when the atlas is due.","client_message_id":"c_map"}""", request.body!!.utf8())
     }
 
     @Test fun `a refusal for good is never retried, and only a passing failure is`() = runTest {

@@ -13,8 +13,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,10 +28,12 @@ class BotChatModelTest {
     private var ids = 0
     private val model = BotChatModel("otto", backend, sends, BotChatOutbox(sends, backend), newId = { "c${++ids}" })
 
+    // The model runs in backgroundScope, which advanceUntilIdle() doesn't wait for: runCurrent() and
+    // advanceTimeBy() run it, and runCurrent() alone shows what happens with no time passing (no backoff).
     private fun TestScope.started() {
         backgroundScope.launch { model.run() }
         backend.events.trySend(BotChatEvent.Opened(0, "ep1", false))
-        advanceUntilIdle()
+        runCurrent()
     }
 
     private fun lines() = model.state.value.lines.map { it.sender.name to it.text }
@@ -55,12 +57,12 @@ class BotChatModelTest {
         val librarian = Sender(Sender.Kind.BOT, "librarian", "Librarian")
         backend.events.trySend(message(2, "bc_110", librarian, "The map is in the annex.", 110))
         backend.events.trySend(message(3, "bc_110", librarian, "The map is in the annex.", 110))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, lines().count { it.second == "The map is in the annex." })
 
         backend.page = BotChatPage("otto", "botchat-new", listOf(BotChatMessage("bc_5", null, librarian, "Fresh start.", 5, "")), null)
         backend.events.trySend(message(4, "bc_6", librarian, "In the new one.", 6, logId = "botchat-new"))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf("Librarian" to "Fresh start."), lines())
     }
 
@@ -68,11 +70,11 @@ class BotChatModelTest {
         started()
         backend.sendResults += BackendException.Http(503, "draining")
         model.send("Ask Librarian about the map.", this)
-        advanceUntilIdle()
+        runCurrent()
         val pending = model.state.value.lines.last()
         assertEquals(Sender.Burooj to BotChatLine.Delivery.Sending, pending.sender to pending.delivery)
         backend.events.trySend(message(2, "c1", Sender.Burooj, "Ask Librarian about the map.", 111))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, lines().count { it.second == "Ask Librarian about the map." })
         assertEquals(BotChatLine.Delivery.Stored, model.state.value.lines.last().delivery)
     }
@@ -81,11 +83,11 @@ class BotChatModelTest {
         started()
         backend.sendResults += BackendException.Http(422, "Hermes Agent refused this message (invalid_params).")
         model.send("Hello.", this)
-        advanceUntilIdle()
+        runCurrent()
         val refused = model.state.value.lines.last()
         assertEquals(BotChatLine.Delivery.NotSent("Hermes Agent refused this message (invalid_params)."), refused.delivery)
         model.retry(refused.id, this)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf("c1", "c1"), backend.sent.map { it.third })
         assertEquals(BotChatLine.Delivery.Sending, model.state.value.lines.last().delivery)
     }
@@ -93,7 +95,7 @@ class BotChatModelTest {
     @Test fun `a bot without a Bot Chat says so and stops`() = runTest {
         backend.events.close(BackendException.NoBotChat("otto"))
         backgroundScope.launch { model.run() }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("\"otto\" has no Bot Chat.", model.state.value.problem)
         assertEquals(1, backend.streamRequests.size)
     }
@@ -102,29 +104,30 @@ class BotChatModelTest {
         started()
         val librarian = Sender(Sender.Kind.BOT, "librarian", "Librarian")
         backend.events.trySend(message(2, "bc_200", librarian, "Seen before the resync.", 200))
-        advanceUntilIdle()
+        runCurrent()
         backend.page = BotChatPage("otto", "botchat-sess_root_0001", listOf(BotChatMessage("bc_5", null, librarian, "From history.", 5, "")), null)
         val old = backend.events
         backend.events = Channel(Channel.UNLIMITED)
         backend.events.trySend(BotChatEvent.Opened(0, "ep1", false))
         old.trySend(BotChatEvent.Resync(2))
         old.close()
-        advanceUntilIdle()
-        assertEquals("no after: the buffer no longer holds what it missed", listOf(null, null), backend.streamRequests)
+        runCurrent()
+        // With no time passing: no backoff before the reconnect, and no after (the buffer lost what it missed).
+        assertEquals(listOf(null, null), backend.streamRequests)
         assertEquals(2, backend.historyReads)
         assertEquals(listOf("Librarian" to "From history."), lines())
-        assertEquals("no backoff before the reconnect", 0L, currentTime)
     }
 
     @Test fun `a dropped stream reconnects from the last event it saw`() = runTest {
         started()
         backend.events.trySend(BotChatEvent.Working(5, true))
-        advanceUntilIdle()
+        runCurrent()
         // The stream ends; the model reconnects with its cursor and reads history again on opening.
         val old = backend.events
         backend.events = Channel(Channel.UNLIMITED)
         old.close()
-        advanceUntilIdle()
+        advanceTimeBy(1_001)  // the first backoff
+        runCurrent()
         assertEquals(2, backend.streamRequests.size)
         assertEquals(5L, backend.streamRequests.last()?.seq)
         assertNull(model.state.value.problem)
