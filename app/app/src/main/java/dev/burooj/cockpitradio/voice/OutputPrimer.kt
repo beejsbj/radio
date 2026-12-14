@@ -4,6 +4,9 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -21,19 +24,29 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Any thread may [close] it, more than once and at the same time: every caller returns with the
  * track stopped, without waiting for the writer (close sits on the reply's first-audio path), and
- * only the writer frees the track, once it is out of `write()`.
+ * only the writer frees the track, once it is out of `write()`. If the writer is still stuck in
+ * `write()` [RELEASE_BACKSTOP_MS] after a close (a pause that was swallowed just before a write
+ * began leaves it waiting for room that a paused track never makes), the track is released from
+ * outside, which is what wakes a blocked write; the writer then leaves on its own.
  */
 class OutputPrimer internal constructor(
     attributes: AudioAttributes,
+    /** How long after a close a writer still stuck in `write()` is left before the track is released from outside. */
+    private val releaseBackstopMs: Long = RELEASE_BACKSTOP_MS,
     newTrack: (AudioAttributes) -> AudioTrack,
 ) : AutoCloseable {
-    constructor(attributes: AudioAttributes) : this(attributes, { silenceTrack(it) })
+    constructor(attributes: AudioAttributes) : this(attributes, newTrack = { silenceTrack(it) })
 
     // Guards running, play(), pause(), release() and the frame count, so close() never races the
     // writer on them and nothing is counted once close() has returned.
     private val lock = Any()
     @Volatile private var running = true
+    private var released = false // guarded by lock
+    private var backstop: ScheduledFuture<*>? = null // guarded by lock
     private val written = AtomicLong()
+
+    /** Counted down when the writer thread has left, after the track was freed (by it or by the backstop). Tests wait on it. */
+    internal val writerLeft = java.util.concurrent.CountDownLatch(1)
 
     /** Frames of silence written so far. */
     val framesWritten: Long get() = written.get()
@@ -63,11 +76,13 @@ class OutputPrimer internal constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "primer stopped: ${e.message}")
             } finally {
-                // Freed here and only here, once this thread is out of write().
+                // Freed here, once this thread is out of write() (or by the backstop, if it never was).
                 synchronized(lock) {
                     running = false
-                    runCatching { t.release() }
+                    backstop?.cancel(false)
+                    release(t)
                 }
+                writerLeft.countDown()
             }
         }, "RadioPrimer").apply {
             isDaemon = true
@@ -83,14 +98,28 @@ class OutputPrimer internal constructor(
         synchronized(lock) {
             if (running) {
                 running = false
-                track?.let { runCatching { it.pause(); it.flush() } }
+                track?.let { t ->
+                    runCatching { t.pause(); t.flush() }
+                    backstop = REAPER.schedule({ synchronized(lock) { release(t) } }, releaseBackstopMs, TimeUnit.MILLISECONDS)
+                }
             }
         }
+    }
+
+    /** Free [t] once, whichever of the writer and the backstop gets here first. Called under [lock]. */
+    private fun release(t: AudioTrack) {
+        if (released) return
+        released = true
+        runCatching { t.release() }
     }
 
     private companion object {
         const val TAG = "RadioVoiceFront"
         const val RATE = 24_000
+        const val RELEASE_BACKSTOP_MS = 500L
+
+        /** One idle daemon thread for every primer's backstop; a task waits here for half a second at most. */
+        val REAPER = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "RadioPrimerReaper").apply { isDaemon = true } }
 
         fun silenceTrack(attributes: AudioAttributes): AudioTrack = AudioTrack.Builder()
             .setAudioAttributes(attributes)

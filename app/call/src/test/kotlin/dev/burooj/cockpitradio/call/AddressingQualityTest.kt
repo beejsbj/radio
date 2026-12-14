@@ -34,36 +34,66 @@ class AddressingQualityTest {
         Example(field(it, "id")!!.toInt(), field(it, "set")!!, field(it, "current")!!, field(it, "transcript")!!, field(it, "to"))
     }
 
+    /** How the rules did on [lines]: right, false switches (the rules moved a turn that should stay,
+     *  or moved it to the wrong bot) and misses (the turn should move and the rules left it). */
+    private data class Score(val total: Int, val right: Int, val falseSwitches: List<Int>, val misses: List<Int>)
+
+    private fun score(lines: List<Example>, routed: Map<Int, String?>): Score {
+        val falseSwitches = lines.filter { routed[it.id] != null && routed[it.id] != it.to }.map { it.id }
+        val misses = lines.filter { it.to != null && routed[it.id] == null }.map { it.id }
+        return Score(lines.size, lines.count { routed[it.id] == it.to }, falseSwitches, misses)
+    }
+
+    private fun Score.json() =
+        """{"examples": $total, "right": $right, "false_switches": ${falseSwitches.size}, "misses": ${misses.size}, """ +
+            """"false_switch_ids": $falseSwitches, "miss_ids": $misses}"""
+
     @Test
-    fun `the phone's rules route the labelled set at least as well as when last measured`() {
+    fun `the phone's rules route the labelled sets at least as well as when last measured`() {
         assertTrue("the set has at least 40 examples", examples.size >= 40)
         assertTrue("the roster was read", roster.size >= 9)
-        val wrong = mutableListOf<Int>()
+        val routed = mutableMapOf<Int, String?>()
         val micros = mutableListOf<Long>()
         repeat(5) { AddressingRules.addressed("warm up, Rose", "otto", roster) } // JIT, not measured
         for (example in examples) {
             val started = System.nanoTime()
             val said = AddressingRules.addressed(example.transcript, example.current, roster).botId
             micros += (System.nanoTime() - started) / 1_000
-            val routed = said?.takeIf { it != example.current }
-            if (routed != example.to) wrong += example.id
+            routed[example.id] = said?.takeIf { it != example.current }
         }
-        val right = examples.size - wrong.size
         val median = micros.sorted()[micros.size / 2]
+        val earlier = score(examples.filter { it.set != "fresh-dev" && it.set != "statements" }, routed)
+        val freshDev = score(examples.filter { it.set == "fresh-dev" }, routed)
+        val statements = score(examples.filter { it.set == "statements" }, routed)
         val heldOut = examples.filter { it.set == "held-out" }
-        val heldOutRight = heldOut.count { it.id !in wrong }
-        val report = """{"provider": "phone-rules", "examples": ${examples.size}, "right": $right, """ +
-            """"accuracy": ${"%.3f".format(right.toDouble() / examples.size)}, """ +
-            """"held_out": ${heldOut.size}, "held_out_right": $heldOutRight, """ +
-            """"median_latency_us": $median, "wrong_ids": $wrong}"""
+        val report = """{"provider": "phone-rules", "median_latency_us": $median, """ +
+            """"held_out": ${heldOut.size}, "held_out_right": ${heldOut.count { routed[it.id] == it.to }}, """ +
+            """"earlier_sets": ${earlier.json()}, "fresh_dev": ${freshDev.json()}, "statements": ${statements.json()}}"""
         File("build/reports").apply { mkdirs() }.resolve("addressing-rules.json").writeText(report + "\n")
         println(report)
-        assertTrue("the rules got worse: $report", right >= RIGHT_WHEN_LAST_MEASURED)
+        assertTrue("the rules got worse on the earlier sets: $report", earlier.right >= EARLIER_RIGHT)
+        assertTrue("the rules switch falsely more often on the earlier sets: $report", earlier.falseSwitches.size <= EARLIER_FALSE_SWITCHES)
+        assertTrue("the rules got worse on the fresh-dev lines: $report", freshDev.right >= FRESH_DEV_RIGHT)
+        assertTrue("the rules switch falsely more often on the fresh-dev lines: $report", freshDev.falseSwitches.size <= FRESH_DEV_FALSE_SWITCHES)
+        assertTrue("the rules got worse on the statement lines: $report", statements.right >= STATEMENTS_RIGHT)
+        assertTrue("the rules switch falsely more often on the statement lines: $report", statements.falseSwitches.size <= STATEMENTS_FALSE_SWITCHES)
     }
 
     private companion object {
-        /** 75 of 80, measured 2026-12-13 (docs/proof/T-215/quality/phone-rules.json). Raise it when
-         *  the rules improve; never lower it to make a change pass. */
-        const val RIGHT_WHEN_LAST_MEASURED = 87
+        /** Measured 2026-12-13 (docs/proof/T-255/). Raise them when the rules improve; never lower
+         *  them to make a change pass. "Earlier" is the 92 lines of T-215 (87 right, 2 false
+         *  switches, 3 misses before T-255 too); "fresh-dev" is the 60 written for T-255 by an agent
+         *  that had not seen the rules (50 right, 5 false switches, 5 misses before, then fixed
+         *  with those lines in view: 60 until round 3, which dropped "the" from the question words, so
+         *  "Rose is the dog fed yet" (1006, 1011, 1047) became three safe misses: 57 is the floor, 0 false
+         *  switches the ceiling, deliberately); "statements" is the 24
+         *  lines T-255 round 2 added, half statements that must stay and half questions that switch
+         *  (16 right, 5 false switches, 3 misses under round 1; 19, 0, 5 now). */
+        const val EARLIER_RIGHT = 87
+        const val EARLIER_FALSE_SWITCHES = 2
+        const val FRESH_DEV_RIGHT = 57
+        const val FRESH_DEV_FALSE_SWITCHES = 0
+        const val STATEMENTS_RIGHT = 19
+        const val STATEMENTS_FALSE_SWITCHES = 0
     }
 }

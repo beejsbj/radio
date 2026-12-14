@@ -10,12 +10,12 @@ In a real call on the locked S23+, Samsung keeps Radio on the three little CPU c
 
 ## How it was measured
 
-- **The call.** T-211's `CallService`, started by `am start-foreground-service … START_CALL` on the locked phone, following Otto's stream (nothing sent). A debug-only probe, `CallProbeService`, speaks fixed bot replies inside that call through the call's own `VoiceFront.speak`, as a bot reply would be spoken: focus, Kokoro over ONNX Runtime, a real `AudioTrack` on the media stream at volume 0. It never presses Talk; the microphone was never opened and nothing was recorded.
-- **Time to first audio:** from the moment the reply is handed to `VoiceFront.speak` to its first audio chunk being written to the track (`SpokenTiming.firstAudioMs`, now logged for every reply).
-- **Replies:** T-212's ten (`ProbeReplies`, copied from `BenchmarkReplies` on `t-212-voice-bakeoff` at `426dac9`), after one throw-away line; 3 s between replies; starting 8 s after the probe's own start so its service start has no part in it.
+- **The call.** T-211's `CallService`, started by `am start-foreground-service … START_CALL` on the locked phone, following Otto's stream (nothing sent). A debug-only probe, `CallProbeService`, speaks fixed bot replies inside that call through the call's own `VoiceFront.speak`, as a bot reply would be spoken: focus, Kokoro over ONNX Runtime, a real `AudioTrack` on the media stream at volume 0. It never presses Talk, so Radio itself never opened the microphone; whether anything recorded was not looked at in sessions 1 and 2 (the owed run records it, before and after, below).
+- **Time to first audio:** from the moment the reply is handed to `VoiceFront.speak` to its first audio chunk being handed to the track (`SpokenTiming.firstAudioMs`, now logged for every reply). That excludes the device's output latency after the hand-over (the audio path to the speaker).
+- **Replies:** T-212's ten (`BenchmarkReplies`; sessions 1 and 2 ran a copy of it, `ProbeReplies`, identical at `426dac9` and since removed), after one throw-away line; 3 s between replies; starting 8 s after the probe's own start so its service start has no part in it.
 - **Placement, from inside the app every 500 ms:** the process's `Cpus_allowed_list`, cpuset and cpu cgroup, and for each busy thread its CPU, nice value, cpuset and allowed CPUs (`/proc/self`). From outside every 30 s: `dumpsys activity oom` (the sched group letter, `F` or `M`), the process's cgroups, `top -H`.
 - **Phone:** SM-S916W, Android 17, battery 56%, unplugged, thermal status 0, about 1.7 GB available and 4.6 GB of swap in use, media volume 0 (checked every 10 s). Screen off and keyguard showing held for session 1 throughout; in session 2 the phone was unlocked at 13:50:51Z, during the ADPF run (below).
-- **Time to first audio, as defined in these runs:** stamped when the first chunk arrived from Kokoro, before the reply's track was created. From this PR on it is stamped after the track has taken that chunk (so it includes stopping the primer and starting the track); the owed run uses the new stamp.
+- **Time to first audio, as defined in these runs:** stamped when the first chunk arrived from Kokoro, before the reply's track was created. From this PR on it is stamped when that chunk is handed to the track, just before the first write, so it includes stopping the primer and starting the track. **New numbers therefore come out slightly later than the tables here, not earlier**; the owed run uses the new stamp, and is not directly comparable with these rows by that margin.
 - **Builds:** `a46f73a` (sessions 1 and 2). Script: `app/proof/locked-speech-probe.sh`; table: `app/proof/probe-table.py`. Raw data: `docs/proof/T-231/session-1/`, `session-2/` (a `jsonl` line per reply with every sample, the script's log and its plan).
 
 ## The baseline: a real call while locked
@@ -118,6 +118,6 @@ About 15 minutes. Set `INSTALL_OK=yes` only once installing on the phone is agre
 
 1. The `baseline-2` control looks like session 1, a median of 7 to 9 s. Otherwise the phone was warm or different, and the run says nothing.
 2. The `prime` row's median first audio is under 2 s, with its replies in `foreground` before first audio.
-3. Its underruns are reported: zero, or a count to weigh against option 5.
+3. Its underruns are reported: zero, or a count to weigh against option 5. A reply that kept ahead of its playback reads 0 underruns and 0 gaps (`underruns` is read when rendering ends, so the queue running dry at the end of the stream is not counted; `gaps` and `gap_ms` come from when each chunk arrived: docs/research/2026-12-14-reply-gaps.md).
 
 Also not run, lower value: the ADPF hint session locked for a whole run (`--ez hint true`), and `THREAD_PRIORITY_AUDIO`.

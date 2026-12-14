@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import dev.burooj.cockpitradio.voice.BenchmarkReplies
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -83,10 +84,15 @@ class CallProbeService : Service() {
         runtime.speechTuning = o.tuning
         val silence = if (o.silentTrack) SilentTrack().also { it.start() } else null
         try {
-            delay(o.delayMs)
+            // Watched all through, not only before each reply: someone may pick the phone up in a pause.
+            waitWhileSafe(o.delayMs, SAFETY_POLL_MS, { unsafe(context) })?.let { reason ->
+                runtime.end()
+                status.writeText("failed ${o.tag}: stopped before the first reply, $reason\n")
+                return
+            }
             out.delete()
             for (i in -o.warmup until o.replies) {
-                val text = if (i < 0) WARMUP else ProbeReplies.all[i % ProbeReplies.all.size]
+                val text = if (i < 0) WARMUP else BenchmarkReplies.all[i % BenchmarkReplies.all.size]
                 unsafe(context)?.let { reason ->
                     runtime.end()
                     status.writeText("failed ${o.tag}: stopped before reply ${i + 1}, $reason\n")
@@ -101,7 +107,11 @@ class CallProbeService : Service() {
                 }
                 out.appendText(line.toString() + "\n")
                 Log.i(TAG, "${o.tag} reply ${i + 1}: first audio ${line.opt("first_audio_ms")} ms")
-                delay(o.gapMs)
+                waitWhileSafe(o.gapMs, SAFETY_POLL_MS, { unsafe(context) })?.let { reason ->
+                    runtime.end()
+                    status.writeText("failed ${o.tag}: stopped after reply ${i + 1}, $reason\n")
+                    return
+                }
             }
             status.writeText("done ${o.tag}\n")
         } catch (e: Exception) {
@@ -140,7 +150,7 @@ class CallProbeService : Service() {
         return JSONObject()
             .put("tag", o.tag).put("reply", index + 1).put("warmup", index < 0).put("chars", text.length)
             .put("first_audio_ms", t?.firstAudioMs).put("render_ms", t?.renderMs).put("audio_ms", t?.audioMs)
-            .put("chunks", t?.chunks).put("underruns", t?.underruns).put("failed", t?.failed ?: if (t == null) "timed out" else null)
+            .put("chunks", t?.chunks).put("underruns", t?.underruns).put("gaps", t?.gaps).put("gap_ms", t?.gapMs).put("failed", t?.failed ?: if (t == null) "timed out" else null)
             .put("major_faults", ProcSampler.majorFaults() - faultsBefore)
             .put("mem_kb", JSONObject(mem.toMap()))
             .put("tuning", o.tuning.toString()).put("silent_track", o.silentTrack)
@@ -244,6 +254,8 @@ class CallProbeService : Service() {
         private const val WARMUP = "Okay, I'm here."
         private const val READY_TIMEOUT_MS = 300_000L
         private const val REPLY_TIMEOUT_MS = 240_000L
+        /** How often the phone is checked while the probe waits between replies. */
+        private const val SAFETY_POLL_MS = 500L
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         @Volatile private var running: Job? = null
     }
