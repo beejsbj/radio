@@ -65,7 +65,9 @@ fun BotFace(bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, 
     val character = remember(bot.id) { FaceCharacter(faceShapeFor(bot), shown.faceState) }
     character.setState(shown.faceState)
     var tick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(character, still) {
+    // Held still, no frame comes to redraw the face: a new presence restarts this effect, which ticks the draw
+    // once. Animated, the loop's own frames show it, so the key stays the same and the loop runs on.
+    LaunchedEffect(character, still, if (still) shown.faceState else null) {
         if (still) {
             character.holdFrame()
             tick++
