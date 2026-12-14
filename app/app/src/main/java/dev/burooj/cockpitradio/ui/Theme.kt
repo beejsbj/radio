@@ -159,6 +159,9 @@ private val NightExtras = RadioColors(
 
 val LocalRadioColors = staticCompositionLocalOf { LavenderExtras }
 
+/** The extra colours for [dark], as [RadioTheme] provides them. */
+internal fun radioExtras(dark: Boolean): RadioColors = if (dark) NightExtras else LavenderExtras
+
 /** The palette for [dark]; screens read it through MaterialTheme.colorScheme, never directly. */
 fun radioColorScheme(dark: Boolean): ColorScheme = if (dark) NightCockpit else StudioLavender
 
@@ -181,7 +184,7 @@ private fun TextStyle.dmSans() = copy(fontFamily = DmSans)
  * emphasis (T-269 wave 2): display and headline sizes are bold and drawn a little tighter, titles are medium
  * or bold, so a screen's name and a bot's name carry weight while the body stays quiet.
  */
-private val RadioTypography = Typography().run {
+internal val RadioTypography = Typography().run {
     copy(
         displayLarge = displayLarge.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
         displayMedium = displayMedium.dmSans().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.75).sp),
@@ -218,7 +221,7 @@ val RadioShapes = Shapes(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RadioTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalRadioColors provides if (darkTheme) NightExtras else LavenderExtras) {
+    CompositionLocalProvider(LocalRadioColors provides radioExtras(darkTheme)) {
         MaterialExpressiveTheme(
             colorScheme = radioColorScheme(darkTheme),
             motionScheme = MotionScheme.expressive(),
