@@ -54,7 +54,7 @@ class FaceShapesTest {
         assertEquals("coin", defaultFaceShape(bot("Bookkeeper")))
     }
 
-    @Test fun `the library is cheap to list: building it costs less than a frame`() {
+    @Test fun `building the face library costs less than a frame`() {
         buildFaceLibrary() // warm: classes loaded, as on the phone after the first screen
         val runs = (0 until 3).map {
             val start = System.nanoTime()
