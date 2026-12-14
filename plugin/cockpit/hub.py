@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 REPLAY_LIMIT = 500
 
 
+class StreamDropped(Exception):
+    """The subscription fell more than its queue behind and was dropped. The hub's epoch changed with it, so
+    the client, reconnecting, sees a new ``X-Cockpit-Epoch`` and syncs from history again: past that many
+    events, the replay buffer may no longer hold all it missed."""
+
+
 class EventHub:
     def __init__(self, replay_limit: int = REPLAY_LIMIT, clock: Callable[[], str] = now_iso,
                  epoch: Optional[str] = None, log: Optional[MessageLog] = None):
@@ -31,7 +37,8 @@ class EventHub:
         self._clock = clock
         self._seq = itertools.count(1)
         self._replay: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=replay_limit))
-        self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
+        self._replay_limit = replay_limit
+        self._subscribers: dict[str, set["Subscription"]] = defaultdict(set)
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
         # A per-process id so clients can tell a restarted hub from a gap.
         self.epoch = epoch or uuid.uuid4().hex[:12]
@@ -51,8 +58,8 @@ class EventHub:
         if record:
             self.log.record(event, key=key)
         self._replay[key].append(event)
-        for queue in list(self._subscribers[key]):
-            queue.put_nowait(event)
+        for subscription in list(self._subscribers[key]):
+            subscription._offer(event)
         if not notify:
             return event
         for listener in self._listeners:
@@ -74,21 +81,41 @@ class EventHub:
     def subscriber_count(self, key: str) -> int:
         return len(self._subscribers[key])
 
+    def _drop(self, subscription: "Subscription") -> None:
+        # shortcut: one slow reader changes the epoch for every client, which then re-reads history. Rare
+        # (a reader a whole replay buffer behind); upgrade to a per-stream reset signal if it ever isn't.
+        self._subscribers[subscription._bot_id].discard(subscription)
+        self.epoch = uuid.uuid4().hex[:12]
+        logger.warning("cockpit: dropped a stream that fell %d events behind; the epoch is now new",
+                       subscription._queue.maxsize)
+
 
 class Subscription:
     def __init__(self, hub: EventHub, bot_id: str, after: Optional[int]):
         self._hub = hub
         self._bot_id = bot_id
-        self._queue: asyncio.Queue = asyncio.Queue()
-        hub._subscribers[bot_id].add(self._queue)
+        # Bounded: a reader this far behind is dropped (``StreamDropped``) rather than held in memory.
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=hub._replay_limit)
+        self.dropped = False
+        hub._subscribers[bot_id].add(self)
         self._last = 0
         if after is not None:
             for event in hub.replay(bot_id, after):
                 self._queue.put_nowait(event)
 
+    def _offer(self, event: dict[str, Any]) -> None:
+        try:
+            self._queue.put_nowait(event)
+        except asyncio.QueueFull:
+            self.dropped = True
+            self._hub._drop(self)
+
     async def next(self, timeout: Optional[float] = None) -> Optional[dict[str, Any]]:
-        """The next event, or None when ``timeout`` seconds pass without one."""
+        """The next event, or None when ``timeout`` seconds pass without one. Raises StreamDropped once the
+        reader fell too far behind."""
         while True:
+            if self.dropped:
+                raise StreamDropped()
             try:
                 event = await asyncio.wait_for(self._queue.get(), timeout=timeout)
             except asyncio.TimeoutError:
@@ -98,7 +125,7 @@ class Subscription:
                 return event
 
     def close(self) -> None:
-        self._hub._subscribers[self._bot_id].discard(self._queue)
+        self._hub._subscribers[self._bot_id].discard(self)
 
     def __enter__(self) -> "Subscription":
         return self

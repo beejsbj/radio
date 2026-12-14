@@ -14,7 +14,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract
-from cockpit.botchat import BotChats, LinkFailed, Ref, Update, translate
+from cockpit.botchat import BotChats, LinkFailed, Ref, Refused, Update, translate
 from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
 from cockpit.server import UnknownBot, create_app
@@ -73,12 +73,21 @@ class StubLink:
         self.submits: list[tuple[str, str, str]] = []
         self.fail_submits = 0
         self.submit_delay = 0.0
+        # Store the row and wake the watchers, then wait this long before answering, as a live gateway may.
+        self.answer_delay = 0.0
+        self.lose_answer = False  # ...and then lose the answer, though the row is stored
+        self.refuse: Exception | None = None
+        self.first_snapshot_delay = 0.0
+        self.find_error: Exception | None = None
         self.created = []  # the stub has no way to create a session; this stays empty
         self._changed: dict[str, asyncio.Event] = {}
 
     async def find(self, bot_id):
+        if self.find_error is not None:
+            error, self.find_error = self.find_error, None
+            raise error
         s = self.sessions.get(bot_id)
-        return Ref(session_id=s.tip, root_id=s.root) if s else None
+        return Ref(session_id=s.tip, root_id=s.root) if s and s.title == "Bot Chat" else None
 
     async def transcript(self, bot_id, ref):
         return [dict(r) for r in self.sessions[bot_id].rows]
@@ -86,6 +95,8 @@ class StubLink:
     async def submit(self, bot_id, ref, text, submission_id):
         self.submits.append((bot_id, submission_id, text))
         await asyncio.sleep(self.submit_delay)
+        if self.refuse is not None:
+            raise self.refuse
         if self.fail_submits:
             self.fail_submits -= 1
             raise LinkFailed("disconnected")
@@ -94,6 +105,9 @@ class StubLink:
         if not any((r.get("display_metadata") or {}).get("submission_id") == submission_id for r in s.rows):
             s.add({"role": "user", "text": text, "display_metadata": {"submission_id": submission_id}})
             self.poke(bot_id)
+        await asyncio.sleep(self.answer_delay)
+        if self.lose_answer:
+            raise LinkFailed("ConnectionClosed")
         return {"admission_id": "adm_" + submission_id, "status": "queued"}
 
     def poke(self, bot_id):
@@ -101,12 +115,18 @@ class StubLink:
             self._changed[bot_id].set()
 
     async def watch(self, bot_id, ref):
+        """Like the real link: ends when the bot's Bot Chat is no longer ``ref``."""
         changed = self._changed.setdefault(bot_id, asyncio.Event())
+        changed.clear()
         s = self.sessions[bot_id]
+        await asyncio.sleep(self.first_snapshot_delay)
         yield Update(rows=[dict(r) for r in s.rows], working=s.working)
         while True:
             await changed.wait()
             changed.clear()
+            if await self.find(bot_id) != ref:
+                return
+            s = self.sessions[bot_id]
             yield Update(rows=[dict(r) for r in s.rows], working=s.working)
 
 
@@ -146,12 +166,13 @@ def auth(key):
     return {"Authorization": f"Bearer {key}"}
 
 
-def _go(app, body):
+def _go(app, body, timeout=10):
+    """``body(client)`` against the app; a test that would hang fails after ``timeout`` seconds instead."""
     async def go():
         client = TestClient(TestServer(app))
         await client.start_server()
         try:
-            return await body(client)
+            return await asyncio.wait_for(body(client), timeout)
         finally:
             await client.close()
     return run(go())
@@ -468,10 +489,227 @@ def test_no_bot_chat_text_reaches_the_logs(tmp_path, caplog):
     with caplog.at_level(logging.DEBUG):
         _go(app, body)
     assert caplog.records, "expected the plugin to log what it did"
-    assert not [r for r in caplog.records if secret in r.getMessage()]
+    # Whole records, tracebacks included (``exc_info``), not only their messages.
+    assert not [r for r in caplog.records if secret in logging.Formatter().format(r)]
 
 
 def test_translate_ignores_rows_it_cannot_place():
     rows = [{"role": "user", "text": "x", "row_id": True}, {"role": "system", "text": "y", "row_id": 3},
             {"role": "assistant", "text": "  ", "row_id": 4}, {"role": "assistant", "text": 5, "row_id": 5}]
     assert translate(rows, BOTS[1], {"otto"}) == []
+
+
+# Round 2 (PR #54 review): the stream misses nothing, echoes once, and follows a replaced Bot Chat ----------
+
+def _user_events(events, message_id):
+    return [e for e in events if e["type"] == "message.user" and e["data"]["message_id"] == message_id]
+
+
+def test_a_message_stored_just_after_the_client_read_history_still_reaches_the_stream(tmp_path):
+    """Open the stream, then read history (the contract's order). A message stored after that read but before
+    the watcher's first look at the session must still come on the stream: the stream opens only once the
+    watcher knows where the session stands."""
+    app, key, _hub, _bridge, link, sessions = _setup(tmp_path)
+    link.first_snapshot_delay = 0.3
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        page = await (await client.get("/cockpit/v0/bots/otto/bot-chat/history", headers=auth(key))).json()
+        sessions["otto"].add({"role": "assistant", "text": "Stored right after your history read."})
+        link.poke("otto")
+        events, _raw = await read_events(stream, 2, timeout=2)
+        return page, events
+
+    page, events = _go(app, body)
+    assert "Stored right after your history read." not in [m["text"] for m in page["messages"]]
+    assert [e["data"]["text"] for e in events] == ["Stored right after your history read."] * 2
+
+
+def test_a_client_reconnecting_with_after_gets_what_was_stored_while_no_one_listened(tmp_path):
+    app, key, _hub, bridge, link, sessions = _setup(tmp_path)
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        sessions["otto"].add({"role": "assistant", "text": "First."})
+        link.poke("otto")
+        events, _raw = await read_events(stream, 2, timeout=2)
+        stream.close()
+        for _ in range(100):
+            if "otto" not in bridge.bot_chats._watchers:
+                break
+            await asyncio.sleep(0.01)
+        assert "otto" not in bridge.bot_chats._watchers
+        sessions["otto"].add({"role": "assistant", "text": "While you were away."})
+        again = await client.get(f"/cockpit/v0/bots/otto/bot-chat/events?after={events[-1]['seq']}", headers=auth(key))
+        later, _raw = await read_events(again, 2, timeout=2)
+        return later
+
+    assert [e["data"]["text"] for e in _go(app, body)] == ["While you were away."] * 2
+
+
+def test_a_stream_whose_watcher_cannot_read_the_session_is_a_503_before_it_starts(tmp_path, monkeypatch):
+    from cockpit import botchat
+    monkeypatch.setattr(botchat, "BASELINE_SECONDS", 0.2)
+    app, key, _hub, _bridge, link, _sessions = _setup(tmp_path)
+
+    async def never(bot_id, ref):
+        raise LinkFailed("gateway draining")
+        yield  # pragma: no cover
+
+    link.watch = never
+
+    async def body(client):
+        resp = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        return resp.status, (await resp.json())["error"]["code"]
+
+    assert _go(app, body) == (503, "bot_chat_unreachable")
+
+
+def test_a_send_the_watcher_sees_before_the_gateway_answers_is_echoed_once(tmp_path):
+    app, key, _hub, bridge, link, sessions = _setup(tmp_path)
+    link.answer_delay = 0.2  # the row is stored and the watcher woken well before the answer
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        status, _body = await _send(client, key, "Ask Librarian.", "c_race")
+        sessions["otto"].add({"role": "assistant", "text": "Asking."})
+        link.poke("otto")
+        events, _raw = await read_events(stream, 3, timeout=2)
+        return status, events
+
+    status, events = _go(app, body)
+    assert status == 202
+    assert len(_user_events(events, "c_race")) == 1
+    assert [e["type"] for e in events] == ["message.user", "message.delta", "message.completed"]
+    assert bridge.bot_chats._follows["otto"].pending == {}  # pruned once its row was seen
+
+
+def test_a_send_whose_answer_was_lost_after_the_row_was_stored_is_accepted_once(tmp_path):
+    app, key, _hub, _bridge, link, _sessions = _setup(tmp_path)
+    link.answer_delay = 0.2
+    link.lose_answer = True
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        answer = await _send(client, key, "Ask Librarian.", "c_lost")
+        events, _raw = await read_events(stream, 1, timeout=2)
+        return answer, events
+
+    (status, accepted), events = _go(app, body)
+    assert status == 202 and accepted["message_id"] == "c_lost"
+    assert len(_user_events(events, "c_lost")) == 1
+
+
+def test_a_send_that_failed_unseen_is_published_when_its_row_turns_up(tmp_path):
+    """The gateway may have admitted a send whose answer was lost: if its row turns up later, the watcher
+    publishes it, because the failed send took back its mark."""
+    app, key, _hub, bridge, link, sessions = _setup(tmp_path)
+    link.fail_submits = 1
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        status, _b = await _send(client, key, "Admitted after all.", "c_late")
+        sessions["otto"].add({"role": "user", "text": "Admitted after all.",
+                              "display_metadata": {"submission_id": "cockpit:c_late"}})
+        link.poke("otto")
+        events, _raw = await read_events(stream, 1, timeout=2)
+        return status, events
+
+    status, events = _go(app, body)
+    assert status == 503 and len(_user_events(events, "c_late")) == 1
+    assert bridge.bot_chats._follows["otto"].pending == {}
+
+
+@pytest.mark.parametrize("how", ["replaced", "renamed aside, then a new one"])
+def test_the_stream_follows_a_bot_chat_hermes_agent_replaced_mid_follow(tmp_path, monkeypatch, how):
+    from cockpit import botchat
+    monkeypatch.setattr(botchat, "RETRY_SECONDS", 0.01)
+    app, key, _hub, _bridge, link, sessions = _setup(tmp_path)
+    fresh = StubSession([{"role": "assistant", "text": "A new Bot Chat.", "row_id": 50, "timestamp": T0}])
+    fresh.root, fresh.tip = "sess_root_0003", "sess_root_0003"
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        if how == "renamed aside, then a new one":
+            sessions["otto"].title = "Bot Chat (old)"
+            link.poke("otto")
+            await asyncio.sleep(0.1)
+        sessions["otto"] = fresh  # row ids below what the old one had reached
+        link.poke("otto")
+        await asyncio.sleep(0.05)
+        fresh.add({"role": "assistant", "text": "And then this."})
+        link.poke("otto")
+        events, _raw = await read_events(stream, 4, timeout=3)
+        return events
+
+    events = _go(app, body)
+    completed = [e["data"] for e in events if e["type"] == "message.completed"]
+    assert [(d["text"], d["log_id"]) for d in completed] == [("A new Bot Chat.", "botchat-sess_root_0003"),
+                                                             ("And then this.", "botchat-sess_root_0003")]
+
+
+@pytest.mark.parametrize("refusal,status,code", [
+    (Refused("invalid_params"), 422, "bot_chat_refused"),
+    (Refused("permission_denied"), 422, "bot_chat_refused"),
+    (Refused("admission_conflict"), 409, "idempotency_key_conflict"),
+    (LinkFailed("draining"), 503, "not_accepted"),
+])
+def test_a_refusal_for_good_is_a_4xx_and_only_a_passing_one_is_a_503(tmp_path, refusal, status, code):
+    app, key, _hub, _bridge, link, _sessions = _setup(tmp_path)
+    link.refuse = refusal
+
+    async def body(client):
+        return await _send(client, key, "Hello.", "c_r")
+
+    got_status, got = _go(app, body)
+    assert (got_status, got["error"]["code"]) == (status, code)
+    if code == "bot_chat_refused" and refusal.reason == "invalid_params":
+        check_fixture("bot-chat-message-refused.json", got)
+
+
+def test_closing_bot_chats_stops_every_watcher_and_waits_for_it(tmp_path):
+    app, key, _hub, bridge, _link, _sessions = _setup(tmp_path)
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        watcher = bridge.bot_chats._watchers["otto"]
+        await bridge.bot_chats.close()
+        stream.close()
+        return watcher.done(), dict(bridge.bot_chats._watchers)
+
+    assert _go(app, body) == (True, {})
+
+
+def test_a_failed_lookup_logs_no_traceback(tmp_path, caplog):
+    """A lookup's exception could carry anything in its text: only its type is logged."""
+    app, key, _hub, _bridge, link, _sessions = _setup(tmp_path)
+    secret = "zebra-quartz-7731"
+    link.find_error = RuntimeError(f"lookup failed near {secret}")
+
+    async def body(client):
+        return (await client.get("/cockpit/v0/bots/otto/bot-chat/history", headers=auth(key))).status
+
+    with caplog.at_level(logging.DEBUG):
+        assert _go(app, body) == 404
+    formatted = [logging.Formatter().format(r) for r in caplog.records]
+    assert formatted and not [f for f in formatted if secret in f]
+
+
+def test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes():
+    """A slow stream can't hold events without bound: past the replay buffer it is dropped, and the new
+    epoch tells its client, reconnecting, to sync from history."""
+    from cockpit.hub import StreamDropped
+    hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
+
+    async def go():
+        with hub.subscribe("otto/bot-chat") as slow, hub.subscribe("otto/bot-chat") as keeping_up:
+            for n in range(4):
+                hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT,
+                            record=False)
+                await keeping_up.next(timeout=1)
+            with pytest.raises(StreamDropped):
+                await slow.next(timeout=1)
+            return hub.subscriber_count("otto/bot-chat")
+
+    assert run(go()) == 1
+    assert hub.epoch != FIXED_EPOCH

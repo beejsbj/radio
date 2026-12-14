@@ -19,10 +19,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, Optional, Protocol
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional, Protocol
 
 from . import contract
 from .history import DEFAULT_PAGE, MAX_PAGE
@@ -51,6 +51,11 @@ NOTICE = {"kind": "notice", "id": None, "name": "Hermes Agent"}
 # A watcher that lost its link tries again after this long, doubling up to the cap.
 RETRY_SECONDS = 1.0
 RETRY_CAP_SECONDS = 30.0
+# A stream opens only once Radio knows where the session stands (the first watcher's first snapshot), so
+# nothing stored between the stream opening and the client reading history is missed. Past this, 503.
+BASELINE_SECONDS = 10.0
+# Burooj's sends whose echo is out but whose stored row the watcher hasn't seen yet, at most this many.
+PENDING_LIMIT = 256
 
 
 class NoBotChat(LookupError):
@@ -58,8 +63,19 @@ class NoBotChat(LookupError):
 
 
 class LinkFailed(RuntimeError):
-    """The gateway could not be reached, or refused. For a send, nothing was admitted that a retry with the
-    same id could duplicate: the gateway's idempotency key makes a retry the same admission."""
+    """The gateway could not be reached, or is briefly unable (draining for a restart, busy): sending again
+    later may work. For a send, nothing was admitted that a retry with the same id could duplicate: the
+    gateway's idempotency key makes a retry the same admission."""
+
+
+class Refused(LinkFailed):
+    """The gateway received the request and refused it for good (``reason``, its bounded code, such as
+    ``invalid_params`` or ``permission_denied``): the same request gets the same answer, so a client must
+    not retry it."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -100,6 +116,11 @@ class Link(Protocol):
 
 def _iso(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _log_id(ref: Ref) -> str:
+    """The log a Bot Chat's positions belong to: a replaced Bot Chat is a new log."""
+    return f"botchat-{ref.root_id}"
 
 
 def submission_id(client_message_id: str) -> str:
@@ -168,13 +189,16 @@ def page(messages: list[dict[str, Any]], before: Optional[int], limit: int) -> t
 
 
 @dataclass
-class _Watcher:
-    task: asyncio.Task
-    published: set[str] = field(default_factory=set)
+class _Follow:
+    """Where Radio stands in one bot's Bot Chat. It outlives the watcher, so a watcher started again (a
+    client reconnecting with ``after``, a dropped link) publishes what was stored while none ran."""
+    ready: asyncio.Event = field(default_factory=asyncio.Event)  # set once ``known`` is
+    root_id: Optional[str] = None  # the Bot Chat ``known`` belongs to
+    known: Optional[int] = None  # the newest row id published or left to history
+    # Burooj's sends whose echo went out (or is going out) on the stream, by client_message_id, until the
+    # watcher sees their stored row: that row is then not published a second time.
+    pending: dict[str, None] = field(default_factory=dict)
     working: bool = False
-    # The newest row id this watcher has seen. Kept across reconnects, so what was stored while the link was
-    # down is still published to the clients listening all along.
-    known: Optional[int] = None
 
 
 class BotChats:
@@ -190,7 +214,8 @@ class BotChats:
         self.link = link
         self.hub = hub
         self._bots = bots
-        self._watchers: dict[str, _Watcher] = {}
+        self._follows: dict[str, _Follow] = {}
+        self._watchers: dict[str, asyncio.Task] = {}
 
     @property
     def available(self) -> bool:
@@ -209,8 +234,9 @@ class BotChats:
             raise NoBotChat(bot_id)
         try:
             ref = await self.link.find(bot_id)
-        except Exception:
-            logger.warning("cockpit: could not look for %s's Bot Chat", bot_id, exc_info=True)
+        except Exception as exc:
+            # The failure's type only: no traceback, whose text could hold anything.
+            logger.warning("cockpit: could not look for %s's Bot Chat (%s)", bot_id, type(exc).__name__)
             raise NoBotChat(bot_id) from None
         if ref is None:
             raise NoBotChat(bot_id)
@@ -224,8 +250,8 @@ class BotChats:
         async def one(bot_id: str) -> Optional[str]:
             try:
                 return bot_id if await self.link.find(bot_id) is not None else None
-            except Exception:
-                logger.warning("cockpit: could not look for %s's Bot Chat", bot_id, exc_info=True)
+            except Exception as exc:
+                logger.warning("cockpit: could not look for %s's Bot Chat (%s)", bot_id, type(exc).__name__)
                 return None
 
         return {b for b in await asyncio.gather(*(one(b) for b in bot_ids)) if b}
@@ -240,41 +266,70 @@ class BotChats:
         ref = await self._ref(bot_id)
         rows = await self.link.transcript(bot_id, ref)
         messages, next_before = page(translate(rows, bot, served), before, limit)
-        return {"log_id": f"botchat-{ref.root_id}", "messages": messages, "next_before": next_before}
+        return {"log_id": _log_id(ref), "messages": messages, "next_before": next_before}
 
     async def send(self, bot_id: str, text: str, client_message_id: str) -> dict[str, Any]:
         """Submit Burooj's message into the bot's Bot Chat, and echo it on the Bot Chat's stream (which also
         keeps it in the log, for the duplicate answer). The caller holds the ``(bot, id)`` claim."""
         await self._bot(bot_id)
         ref = await self._ref(bot_id)
-        await self.link.submit(bot_id, ref, text, submission_id(client_message_id))
-        watcher = self._watchers.get(bot_id)
-        if watcher is not None:
-            watcher.published.add(client_message_id)
+        follow = self._follow_of(bot_id)
+        # Marked before the submit: the watcher may see the stored row before the gateway answers, and the
+        # echo below is then the only ``message.user`` for it.
+        follow.pending[client_message_id] = None
+        while len(follow.pending) > PENDING_LIMIT:
+            del follow.pending[next(iter(follow.pending))]
+        try:
+            await self.link.submit(bot_id, ref, text, submission_id(client_message_id))
+        except LinkFailed:
+            if client_message_id in follow.pending:
+                del follow.pending[client_message_id]
+                raise
+            # The watcher already saw the row stored: the gateway admitted it and only its answer was lost.
+            logger.info("cockpit: a message into %s's Bot Chat was stored though the gateway's answer was lost",
+                        bot_id)
         self.hub.publish(bot_id, contract.MESSAGE_USER, {
             "message_id": client_message_id, "client_message_id": client_message_id, "text": text,
-            "kind": contract.DEFAULT_MESSAGE_KIND, "sender": dict(BUROOJ)},
+            "kind": contract.DEFAULT_MESSAGE_KIND, "sender": dict(BUROOJ), "log_id": _log_id(ref)},
             conversation=contract.BOT_CHAT, notify=False)
         logger.info("cockpit: submitted a message into %s's Bot Chat", bot_id)
         return {"client_message_id": client_message_id, "message_id": client_message_id}
 
+    def _follow_of(self, bot_id: str) -> _Follow:
+        return self._follows.setdefault(bot_id, _Follow())
+
     # The live stream ------------------------------------------------------------------------------
 
-    @contextmanager
-    def subscribe(self, bot_id: str, after: Optional[int]) -> Iterator[Subscription]:
-        """The Bot Chat's stream, with a watcher following the session while anyone listens."""
+    @asynccontextmanager
+    async def subscribe(self, bot_id: str, after: Optional[int]) -> AsyncIterator[Subscription]:
+        """The Bot Chat's stream, with a watcher following the session while anyone listens. Entered only
+        once the watcher knows where the session stands; LinkFailed when it can't learn that in time."""
         key = contract.stream_key(bot_id, contract.BOT_CHAT)
+        follow = self._follow_of(bot_id)
         with self.hub.subscribe(key, after) as subscription:
             if bot_id not in self._watchers:
-                self._watchers[bot_id] = _Watcher(asyncio.ensure_future(self._watch(bot_id)))
+                follow.working = False
+                self._watchers[bot_id] = asyncio.ensure_future(self._watch(bot_id))
             try:
+                try:
+                    await asyncio.wait_for(follow.ready.wait(), BASELINE_SECONDS)
+                except asyncio.TimeoutError:
+                    raise LinkFailed("no first snapshot") from None
                 yield subscription
             finally:
                 subscription.close()
                 if self.hub.subscriber_count(key) == 0:
                     watcher = self._watchers.pop(bot_id, None)
                     if watcher is not None:
-                        watcher.task.cancel()
+                        watcher.cancel()
+
+    async def close(self) -> None:
+        """Stop every watcher, and wait until each has."""
+        watchers = list(self._watchers.values())
+        self._watchers.clear()
+        for watcher in watchers:
+            watcher.cancel()
+        await asyncio.gather(*watchers, return_exceptions=True)
 
     async def _watch(self, bot_id: str) -> None:
         delay = RETRY_SECONDS
@@ -295,49 +350,58 @@ class BotChats:
     async def _follow(self, bot_id: str) -> None:
         bot, served = await self._bot(bot_id)
         ref = await self._ref(bot_id)
+        follow = self._follow_of(bot_id)
+        if follow.root_id is not None and follow.root_id != ref.root_id:
+            # Hermes Agent replaced the Bot Chat (a /new, a rename aside): all of the new one is new here.
+            logger.info("cockpit: %s's Bot Chat was replaced; following the new one", bot_id)
+            follow.known = 0
+        follow.root_id = ref.root_id
+        me = asyncio.current_task()
         async for update in self.link.watch(bot_id, ref):
-            watcher = self._watchers.get(bot_id)
-            if watcher is None:
+            if self._watchers.get(bot_id) is not me:
                 return
             # Working shows before what the turn wrote, idle after it.
-            if update.working is True and not watcher.working:
-                self._status(bot_id, watcher, True)
+            if update.working is True and not follow.working:
+                self._status(bot_id, follow, True)
             if update.rows is not None:
                 messages = translate(update.rows, bot, served)
-                if watcher.known is None:
-                    # What was there when the watch began is history's to serve, not the stream's.
-                    watcher.known = max((m["position"] for m in messages), default=0)
-                    watcher.published.update(m["message_id"] for m in messages)
-                fresh = [m for m in messages
-                         if m["position"] > watcher.known and m["message_id"] not in watcher.published]
-                watcher.known = max([watcher.known, *(m["position"] for m in messages)])
+                if follow.known is None:
+                    # What was there when Radio first followed is history's to serve, not the stream's.
+                    follow.known = max((m["position"] for m in messages), default=0)
+                fresh = []
+                for m in messages:
+                    if m["message_id"] in follow.pending:
+                        del follow.pending[m["message_id"]]  # its echo is the stream's message.user
+                    elif m["position"] > follow.known:
+                        fresh.append(m)
+                follow.known = max([follow.known, *(m["position"] for m in messages)])
+                follow.ready.set()
                 for message in fresh:
-                    self._publish(bot_id, message)
-                    watcher.published.add(message["message_id"])
+                    self._publish(bot_id, message, _log_id(ref))
                 if fresh:
                     logger.info("cockpit: %d new message(s) in %s's Bot Chat", len(fresh), bot_id)
-            if update.working is False and watcher.working:
-                self._status(bot_id, watcher, False)
+            if update.working is False and follow.working:
+                self._status(bot_id, follow, False)
 
-    def _status(self, bot_id: str, watcher: _Watcher, working: bool) -> None:
-        watcher.working = working
+    def _status(self, bot_id: str, follow: _Follow, working: bool) -> None:
+        follow.working = working
         self.hub.publish(bot_id, contract.STATUS, {"state": "working" if working else "idle", "turn_id": None},
                          conversation=contract.BOT_CHAT, record=False, notify=False)
 
-    def _publish(self, bot_id: str, message: dict[str, Any]) -> None:
+    def _publish(self, bot_id: str, message: dict[str, Any], log_id: str) -> None:
         publish = lambda kind, data: self.hub.publish(bot_id, kind, data, conversation=contract.BOT_CHAT,  # noqa: E731
                                                       record=False, notify=False)
         if message["role"] == "user":
             publish(contract.MESSAGE_USER, {
                 "message_id": message["message_id"], "client_message_id": message["client_message_id"],
                 "text": message["text"], "kind": contract.DEFAULT_MESSAGE_KIND, "sender": message["sender"],
-                "position": message["position"], "created_at": message["created_at"]})
+                "position": message["position"], "created_at": message["created_at"], "log_id": log_id})
             return
         # A whole message, as a bot message outside a turn arrives on the Radio stream: one delta, then done.
         # shortcut: no streaming partials; a reply appears when the gateway has stored it. Upgrade by
         # forwarding the gateway's ``message.delta`` frames under the id the stored row will get.
         body = {"message_id": message["message_id"], "turn_id": None, "role": "assistant",
                 "text": message["text"], "sender": message["sender"], "position": message["position"],
-                "created_at": message["created_at"]}
+                "created_at": message["created_at"], "log_id": log_id}
         publish(contract.MESSAGE_DELTA, {**body, "delta": message["text"]})
         publish(contract.MESSAGE_COMPLETED, body)

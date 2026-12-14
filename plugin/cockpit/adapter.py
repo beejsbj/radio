@@ -342,6 +342,8 @@ class CockpitAdapter(BasePlatformAdapter):
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        if self._bot_chats is not None:
+            await self._bot_chats.close()  # the watchers, cancelled and waited for before the loop goes
         if self.notifier is not None:
             await self.notifier.close()
         await asyncio.to_thread(self.hub.log.close)

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "bot_chat_refused",
+    "message": "Hermes Agent refused this message (invalid_params); sending it again won't help."
+  }
+}

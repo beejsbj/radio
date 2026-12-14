@@ -41,6 +41,12 @@ def test_the_gateway_dial_is_shaped_as_the_link_calls_it():
     assert _params(discover_gateway_endpoint)[:1] == ["profile_home"]
     assert "timeout" in _params(discover_gateway_endpoint)
     assert _params(gateway_client._session_ticket)[:2] == ["home", "endpoint"]
+    # The policy ``outside_restart_wait()`` sets: the link asks for it on every ticket.
+    assert "refuse_restart_wait" in _params(gateway_client._session_ticket)
+    assert '"restart_wait": "refuse"' in inspect.getsource(gateway_client._session_ticket)
+    # The reason a refusal names is ``str(exc)``; ``code`` is the JSON-RPC number.
+    refusal = gateway_client.GatewayRPCError("permission_denied", -32000)
+    assert str(refusal) == "permission_denied" and refusal.code == -32000
     assert _params(gateway_client.gateway_ws_target) == ["endpoint", "ticket"]
     assert _params(gateway_client.gateway_owner_keepalive) == ["url"]
     assert {"subprotocols", "open_timeout", "max_size", "proxy"} <= set(_params(connect))
@@ -51,6 +57,22 @@ def test_the_gateway_dial_is_shaped_as_the_link_calls_it():
     # The discovery answer the link reads.
     from hermes_cli.gateway_runtime import GatewayDiscovery
     assert {"state", "endpoint"} <= {f for f in GatewayDiscovery.__dataclass_fields__}
+
+
+def test_no_two_sessions_can_hold_the_title_bot_chat():
+    """Why Radio needs no rule for two Bot Chats: the store keeps titles unique."""
+    from persistence.sqlite import _schema
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_title_unique ON sessions(title)" in inspect.getsource(_schema)
+
+
+def test_the_gateways_passing_refusals_are_the_ones_radio_retries():
+    """Each reason Radio treats as "not now" is one the gateway sends."""
+    from cockpit.botchat_link import TRANSIENT_REASONS
+    import gateway
+    root = Path(gateway.__file__).parent
+    source = "\n".join(p.read_text("utf-8", errors="replace") for p in root.rglob("*.py") if "tests" not in p.parts)
+    sent = {r for r in TRANSIENT_REASONS if f"'{r}'" in source or f'"{r}"' in source}
+    assert {"draining", "busy", "session_busy", "unavailable", "restart_wait"} <= sent
 
 
 def test_the_session_store_finds_a_bot_chat_by_its_exact_title_as_the_link_asks():
@@ -133,20 +155,28 @@ class FakeClient:
         raise AssertionError(f"the link called {method}")
 
 
-def _link(client):
+def _link(client, current=None):
+    """The link with its dial replaced by ``client``; ``find`` answers ``current["ref"]`` (the Bot Chat the
+    store holds now), by default the one the tests follow."""
+    from cockpit.botchat import Ref
     from cockpit.botchat_link import HermesBotChatLink
 
     async def homes():
         return {"otto": Path("/nonexistent/profiles/otto")}
 
     link = HermesBotChatLink(homes)
+    current = current if current is not None else {"ref": Ref("sess_tip", "sess_root")}
 
     @asynccontextmanager
     async def connect(bot_id):
         assert bot_id == "otto"
         yield client
 
+    async def find(bot_id):
+        return current["ref"]
+
     link._connect = connect
+    link.find = find
     return link
 
 
@@ -212,19 +242,86 @@ def test_the_link_follows_the_session_partials_mark_it_working_and_a_completion_
     _only_resume_by_id_and_submit(client.calls)
 
 
-def test_a_gateway_refusal_is_a_link_failure_that_names_only_its_code():
-    from cockpit.botchat import LinkFailed, Ref
-
-    class Refused(Exception):
-        code = "admission_conflict"
+@pytest.mark.parametrize("reason,for_good", [("permission_denied", True), ("invalid_params", True),
+                                             ("admission_conflict", True), ("draining", False),
+                                             ("session_busy", False)])
+def test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good(reason, for_good):
+    """The real ``GatewayRPCError``: its reason is ``str(exc)`` and its ``code`` the JSON-RPC number."""
+    from hermes_cli.gateway_client import GatewayRPCError
+    from cockpit.botchat import LinkFailed, Ref, Refused
 
     class RefusingClient(FakeClient):
         async def rpc(self, method, **params):
-            raise Refused("the text of whatever was sent")
+            raise GatewayRPCError(reason, -32000, {"detail": "the text of whatever was sent"})
 
     with pytest.raises(LinkFailed) as raised:
         run(_link(RefusingClient([])).submit("otto", Ref("sess_tip", "r"), "secret words", "cockpit:c1"))
-    assert str(raised.value) == "admission_conflict"
+    assert str(raised.value) == reason
+    assert isinstance(raised.value, Refused) is for_good
+
+
+def test_a_lost_answer_is_a_passing_failure_named_by_its_type():
+    from cockpit.botchat import LinkFailed, Ref, Refused
+
+    class DroppingClient(FakeClient):
+        async def rpc(self, method, **params):
+            raise ConnectionResetError("the text of whatever was sent")
+
+    with pytest.raises(LinkFailed) as raised:
+        run(_link(DroppingClient([])).submit("otto", Ref("sess_tip", "r"), "secret words", "cockpit:c1"))
+    assert str(raised.value) == "ConnectionResetError" and not isinstance(raised.value, Refused)
+
+
+def test_the_link_asks_the_gateway_to_refuse_it_during_a_restarts_wait(monkeypatch, tmp_path):
+    """Like ``outside_restart_wait()``: an open Radio stream must never hold a gateway restart behind it."""
+    from hermes_cli import gateway_client, gateway_runtime
+    from cockpit.botchat import LinkFailed, Ref
+    from cockpit.botchat_link import HermesBotChatLink
+    asked = {}
+
+    class Discovery:
+        state, endpoint = "ready", object()
+
+    class Stop(Exception):
+        pass
+
+    def ticket(home, endpoint, **kwargs):
+        asked.update(kwargs)
+        raise Stop()
+
+    monkeypatch.setattr(gateway_runtime, "discover_gateway_endpoint", lambda home, timeout: Discovery())
+    monkeypatch.setattr(gateway_client, "_session_ticket", ticket)
+
+    async def homes():
+        return {"otto": tmp_path}
+
+    with pytest.raises(LinkFailed):
+        run(HermesBotChatLink(homes).transcript("otto", Ref("sess_tip", "sess_root")))
+    assert asked == {"refuse_restart_wait": True}
+
+
+@pytest.mark.parametrize("quiet", [False, True], ids=["after a change", "on a quiet poll"])
+def test_the_watch_ends_when_the_bot_chat_is_no_longer_the_one_it_follows(monkeypatch, quiet):
+    """Replaced, renamed aside or compacted to a new tip: the watcher then looks it up again."""
+    from cockpit import botchat_link
+    from cockpit.botchat import Ref
+    monkeypatch.setattr(botchat_link, "SETTLE_SECONDS", 0.01)
+    monkeypatch.setattr(botchat_link, "POLL_SECONDS", 0.05)
+    client = FakeClient([_snapshot(ROWS)])
+    current = {"ref": Ref("sess_tip", "sess_root")}
+
+    async def go():
+        watch = _link(client, current).watch("otto", Ref("sess_tip", "sess_root"))
+        await watch.__anext__()
+        current["ref"] = Ref("new_tip", "new_root")
+        if not quiet:
+            client.events.put_nowait({"method": "event", "params": {"session_id": "sess_tip",
+                                                                     "type": "message.complete"}})
+        with pytest.raises(StopAsyncIteration):
+            await watch.__anext__()
+
+    run(go())
+    assert [m for m, _p in client.calls] == ["session.resume"]  # the old session is not read again
 
 
 def test_the_link_never_starts_a_gateway_for_a_profile_whose_gateway_is_not_running(test_home):

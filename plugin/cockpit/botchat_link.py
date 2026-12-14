@@ -29,7 +29,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
-from .botchat import TITLE, LinkFailed, Ref, Update
+from .botchat import TITLE, LinkFailed, Ref, Refused, Update
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +37,17 @@ logger = logging.getLogger(__name__)
 REQUIRED: dict[str, tuple[str, ...]] = {
     "persistence_assembly": ("open_persistence_reader", "profile_scope", "store_exists"),
     "hermes_cli.gateway_runtime": ("discover_gateway_endpoint",),
-    "hermes_cli.gateway_client": ("GatewayClient", "GatewayClientError", "_session_ticket", "gateway_ws_target",
-                                  "gateway_owner_keepalive", "GATEWAY_WS_PROTOCOL", "DEFAULT_MAX_FRAME_BYTES"),
+    "hermes_cli.gateway_client": ("GatewayClient", "GatewayClientError", "GatewayRPCError", "_session_ticket",
+                                  "gateway_ws_target", "gateway_owner_keepalive", "GATEWAY_WS_PROTOCOL",
+                                  "DEFAULT_MAX_FRAME_BYTES"),
     "websockets.asyncio.client": ("connect",),
 }
+
+# The gateway's refusals that say "not now" rather than "never": it is draining for a restart, or busy.
+# Every other refusal it sends (``invalid_params``, ``permission_denied``, ``not_found``,
+# ``admission_conflict``, ...) is for good, and a client must not retry it (``Refused``).
+TRANSIENT_REASONS = frozenset({"draining", "restart_wait", "busy", "session_busy", "unavailable",
+                               "request_failed", "timeout"})
 
 # Events that only say the bot is still writing: they mark it working, and need no fresh transcript.
 _PARTIAL = frozenset({"message.delta", "reasoning.delta", "thinking.delta", "tool.progress"})
@@ -114,7 +121,11 @@ class HermesBotChatLink:
             discovery = await asyncio.to_thread(discover_gateway_endpoint, home, timeout=5)
             if discovery.state != "ready" or discovery.endpoint is None:
                 raise LinkFailed(f"gateway {discovery.state}")
-            ticket = await asyncio.to_thread(_session_ticket, home, discovery.endpoint)
+            # Like ``outside_restart_wait()``: a restart's after-turn wait refuses this socket rather than admit
+            # it, so an open Radio stream never holds a restart (or an update) behind it. A socket already
+            # open when the wait begins is cut by the gateway, and the watcher's retries are refused until the
+            # new gateway is up.
+            ticket = await asyncio.to_thread(_session_ticket, home, discovery.endpoint, refuse_restart_wait=True)
             url, protocols = gateway_ws_target(discovery.endpoint, ticket)
         except LinkFailed:
             raise
@@ -134,11 +145,18 @@ class HermesBotChatLink:
 
     @staticmethod
     async def _rpc(client: Any, method: str, **params: Any) -> dict[str, Any]:
-        """One RPC. A refusal or a lost answer is a LinkFailed naming only the gateway's reason code."""
+        """One RPC. A refusal is Refused (for good) or LinkFailed (not now), naming only the gateway's bounded
+        reason code (``str(GatewayRPCError)``; its ``code`` is the JSON-RPC number). A lost answer is a
+        LinkFailed naming the failure's type."""
+        from hermes_cli.gateway_client import GatewayRPCError
+
         try:
             result = await client.rpc(method, **params)
+        except GatewayRPCError as exc:
+            reason = str(exc) or "request_failed"
+            raise (LinkFailed(reason) if reason in TRANSIENT_REASONS else Refused(reason)) from exc
         except Exception as exc:
-            raise LinkFailed(str(getattr(exc, "code", None) or type(exc).__name__)) from exc
+            raise LinkFailed(type(exc).__name__) from exc
         return result if isinstance(result, dict) else {}
 
     async def _resume(self, client: Any, ref: Ref, *, messages: bool) -> dict[str, Any]:
@@ -159,6 +177,8 @@ class HermesBotChatLink:
             return await self._rpc(client, "prompt.submit", session_id=stored, text=text, submission_id=submission_id)
 
     async def watch(self, bot_id: str, ref: Ref) -> AsyncIterator[Update]:
+        """Ends when the socket closes, or when the bot's Bot Chat is no longer ``ref`` (Hermes Agent
+        replaced it, renamed it aside, or compacted it to a new tip): the caller looks it up again."""
         async with self._connect(bot_id) as client:
             snapshot = await self._resume(client, ref, messages=True)
             stored = str(snapshot.get("stored_session_id") or ref.session_id)
@@ -170,6 +190,9 @@ class HermesBotChatLink:
                 if kinds and kinds <= _PARTIAL:
                     yield Update(working=True)
                     continue
+                # After a batch of changes, and on every quiet poll: is this still the Bot Chat?
+                if await self.find(bot_id) != ref:
+                    return
                 snapshot = await self._resume(client, ref, messages=True)
                 stored = str(snapshot.get("stored_session_id") or stored)
                 yield Update(rows=_rows(snapshot), working=bool(snapshot.get("running")))

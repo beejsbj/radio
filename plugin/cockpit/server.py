@@ -22,9 +22,9 @@ from pathlib import Path
 from . import appbuild, contract, judge as judging
 from . import feedback as feedback_intake
 from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
-from .botchat import LinkFailed, NoBotChat  # T-268: the bot has no Bot Chat, or Bot Chats can't be reached
+from .botchat import LinkFailed, NoBotChat, Refused  # T-268: Bot Chat outcomes
 from .history import DEFAULT_PAGE, MAX_POSITION
-from .hub import EventHub
+from .hub import EventHub, StreamDropped
 from .keys import DeviceKeyStore
 from . import webpush
 from .push import InvalidEndpoint, PushRegistry, validate_endpoint
@@ -539,6 +539,8 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 await response.write(frame.encode("utf-8"))
         except (ConnectionResetError, BrokenPipeError):
             pass  # the client went away; the subscription closes on the way out
+        except StreamDropped:
+            pass  # too far behind: the client reconnects, sees the new epoch, and syncs from history
         except Exception:
             # The stream has started, so there is no error body to send: end it, and the
             # client reconnects from its last seq.
@@ -620,8 +622,16 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             return _unknown_bot(bot_id)
         except NoBotChat:
             return _no_bot_chat(bot_id)
+        except Refused as exc:
+            # For good: the same message gets the same answer, so a client must not send it again.
+            if exc.reason == "admission_conflict":
+                return _conflict()
+            return _json(contract.error_body(
+                "bot_chat_refused", f"Hermes Agent refused this message ({exc.reason}); sending it again won't help."),
+                422)
         except LinkFailed:
-            # The gateway's own key (``submission_id``) makes a retry with the same id the same admission.
+            # Not now (unreachable, draining, busy). The gateway's own key (``submission_id``) makes a retry with
+            # the same id the same admission.
             return _json(contract.error_body(
                 "not_accepted", "The gateway did not take the message; send it again."), 503)
         finally:
@@ -643,8 +653,13 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 after = max(0, int(after_raw))
             except ValueError:
                 return _json(contract.error_body("bad_request", "after must be an integer."), 400)
-        with bot_chats.subscribe(bot_id, after) as subscription:
-            return await _stream(request, subscription, f"{bot_id} Bot Chat")
+        try:
+            async with bot_chats.subscribe(bot_id, after) as subscription:
+                return await _stream(request, subscription, f"{bot_id} Bot Chat")
+        except LinkFailed:
+            # Raised only before the stream starts: the watcher couldn't read the session in time.
+            return _json(contract.error_body(
+                "bot_chat_unreachable", "Hermes Agent's gateway didn't answer for this Bot Chat; try again."), 503)
 
     async def answer_card(request: web.Request, kind: str) -> web.Response:
         bot_id = request.match_info["bot"]
