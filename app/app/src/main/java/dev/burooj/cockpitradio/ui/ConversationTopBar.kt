@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -71,14 +72,19 @@ fun ConversationTopBar(
             },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // A long press on the face opens the face picker.
+                    // The face is a button: a tap or a long press opens the face picker. It keeps a 48 dp target
+                    // around its 40 dp drawing.
                     var picking by remember { mutableStateOf(false) }
                     BotFace(
                         bot, size = 40, presence = presence,
                         modifier = Modifier
                             .testTag("top-bar-face")
+                            .minimumInteractiveComponentSize()
                             .clip(CircleShape)
-                            .combinedClickable(onClick = {}, onLongClick = { picking = true }, onLongClickLabel = "Change face"),
+                            .combinedClickable(
+                                onClickLabel = "Change face", onClick = { picking = true },
+                                onLongClickLabel = "Change face", onLongClick = { picking = true },
+                            ),
                     )
                     if (picking) FacePickerSheet(bot, onDismiss = { picking = false })
                     Column {
