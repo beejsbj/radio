@@ -1,0 +1,11 @@
+# T-284 criterion 2, GREEN: NativeLogPatchTest against the real NativeLogPatch
+# command: radio-mac-gradle <worktree> :speech:testDebugUnitTest --tests '*NativeLogPatchTest*'   (BUILD SUCCESSFUL)
+tests=8 skipped=0 failures=0 errors=0
+  PASSED  every_other_byte_is_untouched
+  PASSED  the_original_and_patched_strings_have_the_same_length
+  PASSED  requirePatched_accepts_a_patched_library_only
+  PASSED  two_occurrences_fail_the_build
+  PASSED  the_input_array_is_not_modified
+  PASSED  an_already_patched_library_fails_patch_because_the_original_is_gone
+  PASSED  zero_occurrences_fail_the_build_and_name_the_file
+  PASSED  one_occurrence_is_rewritten_in_place_with_the_length_kept

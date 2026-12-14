@@ -5,6 +5,7 @@
 // shortcut: native code is prebuilt, not built from src/main/cpp; build it from source (soniqo's
 // setup.sh + externalNativeBuild) when Radio first needs to change speech-core or the JNI bridge.
 
+import dev.burooj.cockpitradio.buildlogic.NativeLogPatch
 import java.security.MessageDigest
 
 plugins {
@@ -34,6 +35,14 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    // The binary patch (T-284) is plain Kotlin in buildSrc, which the build scripts use. Compiling that
+    // folder into the unit tests too lets `:speech:testDebugUnitTest` test it. Keep Gradle-API code out of it.
+    sourceSets {
+        named("test") {
+            kotlin.directories += "../buildSrc/src/main/kotlin"
+        }
+    }
 }
 
 /** soniqo's published AAR for the copied tag. Only its jni/ folder is used. */
@@ -55,7 +64,20 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
 }
 
-/** Unpacks the AAR's arm64-v8a native libraries after checking the AAR's SHA-256. */
+/**
+ * Unpacks the AAR's arm64-v8a native libraries after checking the AAR's SHA-256, then patches
+ * libspeech_android.so (T-284). This is the earliest point the build owns the libraries: the output
+ * folder is a generated jniLibs source, so merge<Variant>NativeLibs, stripping and packaging all see
+ * the patched copy, and the AAR in Gradle's cache stays as published.
+ *
+ * shortcut: the binary is patched, not rebuilt. soniqo's published libspeech_android.so still logs
+ * `text='%.60s'` (the first 60 characters of every transcript and reply) at INFO; jni_bridge.cpp was fixed
+ * (T-282) but this module does not compile it. The 12 bytes are rewritten to `text='%.0s' `, the same
+ * length, so nothing in the ELF file moves. The build fails unless the original occurs exactly once in
+ * each library, so an AAR upgrade makes someone look again. app/app/build.gradle.kts reads the finished
+ * APK back. Upgrade path: build the native code from source (UPSTREAM.md, "How it builds"), then delete
+ * this patch, buildSrc's NativeLogPatch and the APK check. The modification is noted in UPSTREAM.md and NOTICE.
+ */
 abstract class ExtractSoniqoNative : DefaultTask() {
     @get:InputFiles
     abstract val aar: ConfigurableFileCollection
@@ -84,6 +106,12 @@ abstract class ExtractSoniqoNative : DefaultTask() {
                 includeEmptyDirs = false
             }
             into(outputDir)
+        }
+        // Every ABI that was unpacked, not just arm64-v8a, so adding an ABI above can't skip the patch.
+        val speechLibs = outputDir.get().asFile.walkTopDown().filter { it.isFile && it.name == "libspeech_android.so" }.toList()
+        check(speechLibs.isNotEmpty()) { "no libspeech_android.so in $file: nothing to patch, so the AAR's layout changed" }
+        for (lib in speechLibs) {
+            lib.writeBytes(NativeLogPatch.patch(lib.readBytes(), "${lib.parentFile.name}/${lib.name} from ${file.name}"))
         }
     }
 }

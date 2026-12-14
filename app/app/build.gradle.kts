@@ -1,5 +1,8 @@
+import com.android.build.api.artifact.SingleArtifact
+import dev.burooj.cockpitradio.buildlogic.NativeLogPatch
 import java.net.URI
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -229,9 +232,43 @@ val backendFiles = tasks.register<BackendFiles>("backendFiles") {
     assetsDir.set(layout.buildDirectory.dir("generated/backend/assets"))
 }
 
+// T-284: soniqo's prebuilt libspeech_android.so is patched in :speech so it no longer logs transcript text.
+// This reads the finished APK back, so a packaging change that bypasses the patch (another jniLibs source,
+// a different AAR, a library that comes from somewhere else) fails the build too. Every ABI's copy is read.
+// shortcut: goes with the patch; delete both when the native code is built from source (speech/UPSTREAM.md).
+abstract class VerifySpeechLogPatched : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apks: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        val apkFiles = apks.asFileTree.matching { include("**/*.apk") }.files.sortedBy { it.name }
+        check(apkFiles.isNotEmpty()) { "no APK to check under ${apks.files.joinToString()}" }
+        for (apk in apkFiles) {
+            ZipFile(apk).use { zip ->
+                val libs = zip.entries().asSequence()
+                    .filter { Regex("lib/[^/]+/libspeech_android\\.so").matches(it.name) }.toList()
+                check(libs.isNotEmpty()) { "${apk.name} has no lib/<abi>/libspeech_android.so to check" }
+                for (entry in libs) {
+                    NativeLogPatch.requirePatched(zip.getInputStream(entry).use { it.readBytes() }, "${apk.name}!${entry.name}")
+                    logger.lifecycle("${apk.name}!${entry.name}: text='%.60s' absent, text='%.0s' present once")
+                }
+            }
+        }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(backendFiles, BackendFiles::resDir)
         variant.sources.assets?.addGeneratedSourceDirectory(backendFiles, BackendFiles::assetsDir)
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val verify = tasks.register<VerifySpeechLogPatched>("verify${name}SpeechLogPatched") {
+            apks.from(variant.artifacts.get(SingleArtifact.APK))
+        }
+        // Whenever the APK is packaged (assemble, install), it is checked right after.
+        // (AGP registers its package task after this callback, hence matching.)
+        tasks.matching { it.name == "package$name" }.configureEach { finalizedBy(verify) }
     }
 }
