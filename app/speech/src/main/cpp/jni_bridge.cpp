@@ -1,3 +1,5 @@
+// Modified by Cockpit Radio (T-282): event log lines carry the text's length, not its text.
+// Copied from soniqo speech-android (Apache-2.0); see app/speech/UPSTREAM.md.
 #include <jni.h>
 #include <android/log.h>
 #include <malloc.h>
@@ -247,8 +249,9 @@ static jint to_kotlin_event(speech_core::EventType t) {
 
 static void dispatch_event(PipelineHandle* h,
                            const speech_core::PipelineEvent& event) {
-    LOGI("event type=%d text='%.60s' audio=%zu stt=%.0fms tts=%.0fms",
-         static_cast<int>(event.type), event.text.c_str(),
+    // T-282: log the text's length, never its text. Transcripts and replies are user content.
+    LOGI("event type=%d text_len=%zu audio=%zu stt=%.0fms tts=%.0fms",
+         static_cast<int>(event.type), event.text.size(),
          event.audio_data.size(), event.stt_duration_ms,
          event.tts_duration_ms);
 
