@@ -64,6 +64,8 @@ sealed interface ConversationEvent {
         val turnId: String?,
         val outcome: String,
         override val at: String = "",
+        /** The message the turn was for, as the phone named it, when the backend says (contract v0). */
+        val clientMessageId: String? = null,
     ) : ConversationEvent
 
     /** The bot started a tool; [label] says what it is doing, written to follow its name ("is running ls…"). */
