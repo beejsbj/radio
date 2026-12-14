@@ -111,6 +111,37 @@ class VoiceFrontLoadTest {
         voice.close()
     }
 
+    // PR #34 round 2 (Opus): a failure after the pipeline is built (here the keyword spotter's native
+    // library, which isn't on this JVM) frees the pipeline, and what the caller sees is that failure.
+    @Test fun `a hands-free model failing after the pipeline is built closes the pipeline`() {
+        val bundle = java.io.File(app.filesDir, CommandSpotter.DIR).apply { mkdirs() }
+        java.io.File(bundle, "config.json").writeText("{}")
+        java.io.File(bundle, "keywords.json").writeText("""[{"phrase":"send now","tokens":[1,2]}]""")
+        val handsFree = VoiceFront(
+            app, scope, System::currentTimeMillis,
+            object : VoiceFront.Listener {
+                override fun onModelsProgress(percent: Int) {}
+                override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean) = false
+                override fun onReady() { ready.incrementAndGet() }
+                override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
+                override fun onEndOfTurn() {}
+                override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {}
+                override fun onInterrupted(reason: String) {}
+                override fun onProblem(message: String) {}
+            },
+            handsFree = true,
+            buildPipeline = { _: SpeechConfig -> LoadedPipeline().also { synchronized(pipelines) { pipelines += it } } },
+        )
+        finishBuilding.countDown()
+        val thrown = try { kotlinx.coroutines.runBlocking { handsFree.load("/no/such/models") }; null } catch (e: Error) { e }
+
+        assertTrue("the load failed with an Error (the spotter's library), not quietly: $thrown", thrown != null)
+        val pipeline = awaitPipeline()
+        assertTrue("the pipeline was closed", pipeline.closed.await(2, TimeUnit.SECONDS))
+        assertEquals("closed once", 1, pipeline.closes.get())
+        assertEquals("nobody was told it was ready", 0, ready.get())
+    }
+
     private fun awaitPipeline(): LoadedPipeline {
         val deadline = System.currentTimeMillis() + 2_000
         while (synchronized(pipelines) { pipelines.isEmpty() } && System.currentTimeMillis() < deadline) Thread.sleep(5)
