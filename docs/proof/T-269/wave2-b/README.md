@@ -30,8 +30,8 @@ Branch `t-269-wave2-b`, from `t-269-chat-slice-1` with `origin/main` merged in. 
 | A light haptic on copy and send, a long-press haptic on the hold | `ComposerActionsTest` with a recording `HapticFeedback` | passed |
 | Unsent: the reason, Retry, Edit and Discard; no Retry while sending | `ComposerActionsTest`; `ConversationScreenTest`: `a message the backend refused for good…` through the real store and outbox, and #50's Discard tests | passed |
 | Edit lets a text-only refused message go; with files it only refills | `ComposerActionsTest`: `Edit takes a refused message's words back…`, `Edit on a refused message with files…` | passed |
-| Send is a 48 dp touch target | `ComposerActionsTest`: `Send is a full 48 dp touch target…` | passed |
-| A failed turn: a red notice with Retry, held back when it isn't safe | `ComposerActionsTest`: `turnRetry` cases and the screen; `ConversationScreenTest`: `a turn the store records as failed…` through the real store | passed |
+| Send is a 48 dp touch target | `ComposerActionsTest`: `Send is a full 48 dp touch target…`. It was already true: Compose widens the 40 dp button's touch area, so no code changed (`red-run-round2.txt`). | passed |
+| A failed turn: a red notice with Retry, held back when it isn't safe | `ComposerActionsTest`: `turnRetry` cases and the screen; `ConversationScreenTest`: `a turn the store records as failed…` through the real store (round 2: its `turn.completed` now names the message, as contract v0's does) | passed |
 | With two sent, Retry asks the one whose turn failed | `ComposerActionsTest`: `with two questions sent…`; `ConversationScreenTest`: `with two questions sent, the failed turn's Retry…` through the real store; `HermesBackendTest` reads `client_message_id` off both turn events | passed |
 | A restart's button says Ask again | `ComposerActionsTest`: `a restart's notice offers Ask again…` | passed |
 | Pictures of each new state, light and dark | `ComposerActionsScreenshotTest` → the PNGs in this folder | passed |

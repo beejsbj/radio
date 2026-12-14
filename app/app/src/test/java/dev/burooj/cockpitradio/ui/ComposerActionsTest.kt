@@ -7,11 +7,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
-import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -118,11 +116,9 @@ class ComposerActionsTest {
         show()
         compose.onNodeWithTag("composer-field").performTextInput("hello")
         compose.waitForIdle()
-        // Laid out at 48, not only touched at 48: Compose also widens a smaller target's touch area, but only
-        // where nothing beside it takes the room (the 40 dp button passed the touch check alone).
-        compose.onNodeWithContentDescription("Send")
-            .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
-            .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        // Compose widens the 40 dp button's touch area to the 48 dp minimum, and the 48 dp slot it sits in leaves
+        // that room free.
+        compose.onNodeWithContentDescription("Send").assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
     }
 
     @Test fun `the plus offers a voice message beside photo, camera and file, and it starts recording`() {

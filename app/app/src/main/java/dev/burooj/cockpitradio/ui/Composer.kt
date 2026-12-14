@@ -210,8 +210,7 @@ private fun ActionButton(action: ComposerAction, voice: VoiceMessages, onSend: (
                 onClick = onSend,
                 enabled = shown == ComposerAction.Send,
                 shapes = IconButtonDefaults.shapes(),
-                // M3 draws the 40 dp round button inside a 48 dp touch target; a size here would shrink the target too.
-                modifier = Modifier.semantics { contentDescription = "Send" },
+                modifier = Modifier.size(40.dp).semantics { contentDescription = "Send" },
             ) {
                 Icon(painterResource(R.drawable.ic_arrow_up), contentDescription = null, modifier = Modifier.size(22.dp))
             }

@@ -116,7 +116,8 @@ class ConversationScreenTest {
             store.queueSend("otto", "what's the weather?", "c_1")
             store.markSent("otto", "c_1")
             // Stamped by the store's own clock (an empty time), so it sorts after the question, as a live failure does.
-            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", ""))
+            // It names the message the turn was for, as contract v0's turn.completed does.
+            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", "", clientMessageId = "c_1"))
         }
         val model = RadioViewModel(backend, store, Outbox(store, backend))
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
