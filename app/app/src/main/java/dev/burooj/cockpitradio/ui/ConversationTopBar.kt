@@ -67,11 +67,11 @@ fun ConversationTopBar(
                     Column {
                         Text(bot.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val line = conversationStatus(bot, presence, stream)
+                        val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                         AnimatedContent(
                             targetState = line,
                             transitionSpec = {
-                                (fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + slideInVertically { it / 2 })
-                                    .togetherWith(fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + slideOutVertically { -it / 2 })
+                                (fadeIn(fade) + slideInVertically { it / 2 }).togetherWith(fadeOut(fade) + slideOutVertically { -it / 2 })
                             },
                             label = "status line",
                         ) { (text, busy) ->
