@@ -7,6 +7,8 @@
 // ideas from OpenBot, reached only through the clean-room description (ADR 0003): no OpenBot code was read.
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -139,6 +141,7 @@ internal fun Composer(
                             modifier = Modifier.fillMaxWidth().testTag("composer-field"),
                             placeholder = { Text("Message ${bot.name}…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             maxLines = 5,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             textStyle = MaterialTheme.typography.bodyLarge,
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,

@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -247,6 +249,7 @@ private fun Composer(bot: Bot, onSend: (String) -> Unit) {
             onValueChange = { text = it },
             modifier = Modifier.weight(1f).testTag("bot-chat-input"),
             placeholder = { Text("Message ${bot.name}'s Bot Chat") },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         )
         Button(
             onClick = {
