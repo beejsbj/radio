@@ -28,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The approval card is what Burooj allows on, so it shows the whole command, every character of it, and
@@ -36,6 +37,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 // Robolectric runs API 35 and later only on Java 21; the build uses JDK 17. 384 dp: the review's phone width.
 @Config(sdk = [34], qualifiers = "w384dp-h800dp")
+// Native graphics, so text is measured with real fonts: without it every glyph is about 0 px wide and a
+// command can't overflow its box (the first red run showed it: the two width tests passed before the fix).
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ApprovalTrustTest {
     @get:Rule val compose = createComposeRule()
 
