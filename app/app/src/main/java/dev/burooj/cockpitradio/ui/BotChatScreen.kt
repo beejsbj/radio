@@ -201,7 +201,8 @@ private fun Line(bot: Bot, line: BotChatLine, onRetry: (String) -> Unit) {
             }
             when (val delivery = line.delivery) {
                 BotChatLine.Delivery.Sending -> Status("Sending…", colors.onSurfaceVariant)
-                is BotChatLine.Delivery.NotSent -> Row(verticalAlignment = Alignment.CenterVertically) {
+                // Stacked, not side by side: a long reason would squeeze the button to nothing.
+                is BotChatLine.Delivery.NotSent -> Column(horizontalAlignment = Alignment.End) {
                     Status("Not sent: ${delivery.reason}", colors.error)
                     TextButton(onClick = { onRetry(line.id) }) { Text("Try again") }
                 }

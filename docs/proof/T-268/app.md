@@ -16,3 +16,7 @@ The first run of these tests (29 with the UI tests) failed 10. Seven of those we
 
 - Six model tests never ran the model: it runs in `backgroundScope`, which `advanceUntilIdle()` never waits for. They now use `runCurrent()` and `advanceTimeBy()`.
 - One send test expected the id `c_ask`, but the plugin re-recorded `bot-chat-message-accepted.json` with `c_map` in round 2.
+
+## Red first: Try again squeezed to nothing
+
+The first screenshots (`w400dp-h900dp-xhdpi`) showed a refused message's "Try again" with no width beside its long reason, and the reason pushed well below the bubble. The screen test still passed, because it checked only that the node existed, and at its own density and height the button shows. With the screenshot test asked to check the button is visible and at least 40 dp wide before the picture: 2 tests, 2 failed (`Actual width is 5.0.dp, expected at least 40.0.dp`). The reason and the button are now stacked, not side by side.
