@@ -1,117 +1,23 @@
+# Trimmed to test results (PR #45 round 3, to keep the diff to its evidence).
 # Mutation red (T-216): the app's own-voice tests against three deliberate breaks:
 #  1. OwnVoiceCheck fails open (no model, or a failed print, counts as Burooj)
 #  2. VoiceFront reports segments unchecked even with a voice print
 #  3. Enrolment averages in a second voice instead of refusing the reading
 # The breaks were reverted after this run.
-[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
 [radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.voice.*OwnVoice* --tests dev.burooj.cockpitradio.voice.EnrolmentTest --tests dev.burooj.cockpitradio.voice.StretchAudioTest
-To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
-Daemon will be stopped at the end of the build 
-> Task :call:checkKotlinGradlePluginConfigurationErrors SKIPPED
-> Task :call:compileKotlin UP-TO-DATE
-> Task :call:compileJava NO-SOURCE
-> Task :call:processResources NO-SOURCE
-> Task :call:classes UP-TO-DATE
-> Task :call:jar UP-TO-DATE
-> Task :app:checkNoTrackedKeys
-> Task :app:preBuild
-> Task :app:preDebugBuild
-> Task :app:generateDebugBuildConfig UP-TO-DATE
-> Task :app:generateDebugResources UP-TO-DATE
-> Task :app:packageDebugResources UP-TO-DATE
-> Task :speech:preBuild UP-TO-DATE
-> Task :speech:preDebugBuild UP-TO-DATE
-> Task :speech:processDebugNavigationResources UP-TO-DATE
-> Task :app:processDebugNavigationResources UP-TO-DATE
-> Task :app:parseDebugLocalResources UP-TO-DATE
-> Task :app:generateDebugRFile UP-TO-DATE
-> Task :speech:generateDebugResources UP-TO-DATE
-> Task :speech:packageDebugResources UP-TO-DATE
-> Task :speech:parseDebugLocalResources UP-TO-DATE
-> Task :speech:generateDebugRFile UP-TO-DATE
-> Task :speech:compileDebugKotlin UP-TO-DATE
-> Task :speech:javaPreCompileDebug UP-TO-DATE
-> Task :speech:compileDebugJavaWithJavac NO-SOURCE
-> Task :speech:bundleLibCompileToJarDebug UP-TO-DATE
-> Task :app:javaPreCompileDebug UP-TO-DATE
-> Task :speech:writeDebugAarMetadata UP-TO-DATE
-> Task :app:checkDebugAarMetadata UP-TO-DATE
-> Task :app:mapDebugSourceSetPaths UP-TO-DATE
-> Task :app:compileDebugNavigationResources UP-TO-DATE
-> Task :app:mergeDebugResources UP-TO-DATE
-> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
-> Task :app:extractDeepLinksDebug UP-TO-DATE
-> Task :speech:extractDeepLinksDebug UP-TO-DATE
-> Task :speech:processDebugManifest UP-TO-DATE
-> Task :app:processDebugMainManifest UP-TO-DATE
-> Task :app:processDebugManifest UP-TO-DATE
-> Task :app:processDebugManifestForPackage UP-TO-DATE
-> Task :speech:mapDebugSourceSetPaths UP-TO-DATE
-> Task :speech:compileDebugLibraryResources UP-TO-DATE
-> Task :app:processDebugResources UP-TO-DATE
-> Task :app:preDebugUnitTestBuild
-> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
-> Task :app:generateDebugAssets UP-TO-DATE
-> Task :speech:generateDebugAssets UP-TO-DATE
-> Task :speech:mergeDebugAssets UP-TO-DATE
-> Task :app:mergeDebugAssets UP-TO-DATE
-> Task :app:packageDebugUnitTestForUnitTest UP-TO-DATE
-> Task :app:mergeDebugUnitTestManifest UP-TO-DATE
-> Task :app:processDebugUnitTestManifest UP-TO-DATE
-> Task :speech:bundleLibRuntimeToJarDebug UP-TO-DATE
-> Task :speech:compressDebugJavaRes UP-TO-DATE
-> Task :app:compileDebugKotlin
-> Task :app:compileDebugJavaWithJavac UP-TO-DATE
-> Task :app:compressDebugJavaRes UP-TO-DATE
-> Task :app:bundleDebugClassesToCompileJar
-> Task :app:bundleDebugClassesToRuntimeJar
-> Task :app:compileDebugUnitTestKotlin UP-TO-DATE
-> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
-> Task :app:compressDebugUnitTestJavaRes UP-TO-DATE
-> Task :app:extractDebugUnitTestJavaRes UP-TO-DATE
-> Task :app:generateDebugUnitTestConfig UP-TO-DATE
-
-> Task :app:testDebugUnitTest
-
 EnrolmentTest > a reading with someone else in it is refused, not kept FAILED
     java.lang.AssertionError at EnrolmentTest.kt:49
-
 OwnVoiceCheckTest > a print from another model is never compared FAILED
     java.lang.AssertionError at OwnVoiceCheckTest.kt:49
-
 OwnVoiceCheckTest > with no voice model it fails closed FAILED
     java.lang.AssertionError at OwnVoiceCheckTest.kt:40
-
 OwnVoiceCheckTest > a model that fails to print fails closed FAILED
     java.lang.AssertionError at OwnVoiceCheckTest.kt:44
-
 VoiceFrontOwnVoiceTest > each stretch is reported with whose voice it is, in order FAILED
     java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:91
-
 VoiceFrontOwnVoiceTest > with a print but no voice model, every stretch is unjudged, so it fails closed FAILED
     java.lang.AssertionError at VoiceFrontOwnVoiceTest.kt:102
-
 21 tests completed, 6 failed
-
 > Task :app:testDebugUnitTest FAILED
-
-[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/build/reports/problems/problems-report.html
-
-FAILURE: Build failed with an exception.
-
-* What went wrong:
-Execution failed for task ':app:testDebugUnitTest'.
-> There were failing tests. See the report at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/build/reports/tests/testDebugUnitTest/index.html
-
-* Try:
-> Run with --scan to get full insights from a Build Scan (powered by Develocity).
-
-Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
-
-You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
-
-For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
-
 BUILD FAILED in 25s
 51 actionable tasks: 5 executed, 46 up-to-date
-[radio-mac-gradle] exit 1, elapsed 25s
