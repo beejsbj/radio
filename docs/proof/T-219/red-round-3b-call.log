@@ -1,0 +1,9 @@
+# :call:test with Hydrogen's H1/H2 cases added (round 3, second set). 92 tests, 4 failed. Failure messages:
+CueEchoTest > short sentences of his that share words with the cue stay
+    org.junit.ComparisonFailure: expected:<[how are you]> but was:<[]>
+CueEchoTest > the cue's words at the edge go and his word stays
+    org.junit.ComparisonFailure: expected:<[wait]> but was:<[]>
+CuesTimelineTest > his short sentence that starts with the cue's words keeps the rest
+    java.lang.AssertionError: expected:<[what time is it, wait]> but was:<[what time is it]>
+CuesTimelineTest > a stop report closes its own cue, not the first one left open
+    java.lang.AssertionError: expected:<[working on it]> but was:<[]>

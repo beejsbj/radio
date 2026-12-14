@@ -1,0 +1,4 @@
+> Task :call:test FAILED
+CuesTimelineTest > a command phrase heard while a cue sounds is ignored FAILED
+64 tests completed, 1 failed
+BUILD FAILED in 11s

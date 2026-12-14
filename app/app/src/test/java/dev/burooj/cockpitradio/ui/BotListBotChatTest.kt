@@ -1,6 +1,8 @@
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -56,10 +58,27 @@ class BotListBotChatTest {
         assertNull(opened)
 
         // The row is still one stop that says who it is, and its tap still opens the conversation.
-        val otto = compose.onAllNodes(hasClickAction() and hasContentDescription("Otto", substring = true))
+        val otto = compose.onAllNodes(hasClickAction() and hasContentDescription("Otto, ready, 2 unread"))
         otto.assertCountEquals(1)
         assertEquals("Otto, ready, 2 unread", otto[0].fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
         otto[0].performClick()
         assertEquals("otto", opened)
+    }
+
+    @Test fun `the Bot Chat button names the bot it opens and has a 48 dp touch target`() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            RadioTheme(darkTheme = false) {
+                BotListContent(BotsState.Loaded(bots), summaries, hasKey = true, onOpen = {}, onRetry = {}, now = now, onOpenBotChat = {})
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+
+        // Several rows may offer one, so a screen reader hears whose it is, not just "Bot Chat".
+        val button = compose.onAllNodes(hasClickAction() and hasContentDescription("Bot Chat with Otto"))
+        button.assertCountEquals(1)
+        // Touch targets count the space around the button too: the semantics bounds use it, the drawn button may be smaller.
+        button[0].assertTouchHeightIsEqualTo(48.dp)
     }
 }

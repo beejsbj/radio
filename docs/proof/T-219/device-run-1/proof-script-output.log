@@ -1,0 +1,93 @@
+
+== 2026-12-13T13:03:47Z  phone state
+device
+isKeyguardShowing=true
+  mWakefulness=Dozing
+
+== 2026-12-13T13:03:47Z  media volume to 0
+volume is 0
+
+== 2026-12-13T13:03:47Z  speech models present?
+config.json
+dict_es.json
+dict_fr.json
+
+== 2026-12-13T13:03:47Z  install the debug build
+Performing Streamed Install
+Success
+    versionName=0.1.0
+
+== 2026-12-13T13:04:04Z  start a call with Otto
+--------- beginning of main
+12-13 08:04:22.377 29802 29860 I RadioCues: rendered 7 cues (voice='default') in 17455 ms; kept 0; failed {}
+total 424
+-rw------- 1 u0_a434 u0_a434 30330 2026-12-13 08:04 done.37904dc1.wav
+-rw------- 1 u0_a434 u0_a434 39812 2026-12-13 08:04 heard-you.c941d0a3.wav
+-rw------- 1 u0_a434 u0_a434 88122 2026-12-13 08:04 needs-yes-or-no.84236d11.wav
+-rw------- 1 u0_a434 u0_a434 50584 2026-12-13 08:04 no-signal.75be82d6.wav
+-rw------- 1 u0_a434 u0_a434 86622 2026-12-13 08:04 switched-to-direct.6c0dfaaa.wav
+-rw------- 1 u0_a434 u0_a434 72224 2026-12-13 08:04 switching-otto.402d65b6.wav
+-rw------- 1 u0_a434 u0_a434 51708 2026-12-13 08:04 working.e24b6932.wav
+
+== 2026-12-13T13:04:32Z  warm-up: one of each event, not counted
+
+== 2026-12-13T13:04:55Z  measure: 10 runs of each event
+cue_played lines: 60
+
+== 2026-12-13T13:08:08Z  the cues switch: off, then fire every event
+cue_played while off: 0
+cue_played after switching back on: 1
+
+== 2026-12-13T13:08:25Z  a voice change re-renders (ff_siwis, then back to the default)
+--------- beginning of main
+12-13 08:08:25.946 29802 29802 I RadioCallService: debug_setting cues=true cue_voice='ff_siwis'
+total 828
+-rw------- 1 u0_a434 u0_a434 30330 2026-12-13 08:04 done.37904dc1.wav
+-rw------- 1 u0_a434 u0_a434 41388 2026-12-13 08:08 done.6e371e4d.wav
+-rw------- 1 u0_a434 u0_a434 48318 2026-12-13 08:08 heard-you.8fb044eb.wav
+-rw------- 1 u0_a434 u0_a434 39812 2026-12-13 08:04 heard-you.c941d0a3.wav
+-rw------- 1 u0_a434 u0_a434 88122 2026-12-13 08:04 needs-yes-or-no.84236d11.wav
+-rw------- 1 u0_a434 u0_a434 94194 2026-12-13 08:08 needs-yes-or-no.d167df90.wav
+-rw------- 1 u0_a434 u0_a434 50584 2026-12-13 08:04 no-signal.75be82d6.wav
+-rw------- 1 u0_a434 u0_a434 60474 2026-12-13 08:09 no-signal.b914f880.wav
+-rw------- 1 u0_a434 u0_a434 86622 2026-12-13 08:04 switched-to-direct.6c0dfaaa.wav
+-rw------- 1 u0_a434 u0_a434 96272 2026-12-13 08:08 switched-to-direct.9d2a6330.wav
+-rw------- 1 u0_a434 u0_a434 72224 2026-12-13 08:04 switching-otto.402d65b6.wav
+-rw------- 1 u0_a434 u0_a434 64024 2026-12-13 08:08 working.a10c7303.wav
+-rw------- 1 u0_a434 u0_a434 51708 2026-12-13 08:04 working.e24b6932.wav
+
+Exception occurred while executing 'start-foreground-service':
+java.lang.IllegalArgumentException: Argument expected after "cue_voice"
+	at android.os.Debug$$ExternalSyntheticBUOutline2.m$6(D8$$SyntheticClass:0)
+	at com.android.modules.utils.BasicShellCommandHandler.getNextArgRequired(BasicShellCommandHandler.java:295)
+	at android.content.Intent.parseCommandArgs(Intent.java:9731)
+	at com.android.server.am.ActivityManagerShellCommand.makeIntent(qb/117500687 1b50c2cf2e42c248e8c18e55cc2e728d4801f9215506d6edb01074e32f86ef57:60)
+	at com.android.server.am.ActivityManagerShellCommand.runStartService(qb/117500687 1b50c2cf2e42c248e8c18e55cc2e728d4801f9215506d6edb01074e32f86ef57:5)
+	at com.android.server.am.ActivityManagerShellCommand.onCommand(qb/117500687 1b50c2cf2e42c248e8c18e55cc2e728d4801f9215506d6edb01074e32f86ef57:1732)
+	at com.android.modules.utils.BasicShellCommandHandler.exec(BasicShellCommandHandler.java:97)
+	at android.os.ShellCommand.exec(ShellCommand.java:39)
+	at com.android.server.am.ActivityManagerService.onShellCommand(qb/117500687 1b50c2cf2e42c248e8c18e55cc2e728d4801f9215506d6edb01074e32f86ef57:163)
+	at android.os.Binder.shellCommand(Binder.java:1124)
+	at android.os.Binder.onTransact(Binder.java:972)
+	at android.app.IActivityManager$Stub.onTransact(IActivityManager.java:6073)
+	at com.android.server.am.ActivityManagerService.onTransact(qb/117500687 1b50c2cf2e42c248e8c18e55cc2e728d4801f9215506d6edb01074e32f86ef57:453)
+	at android.os.Binder.execTransactInternal(Binder.java:1418)
+	at android.os.Binder.execTransact(Binder.java:1372)
+--------- beginning of main
+12-13 08:09:18.711 29802 29868 I RadioCues: rendered 7 cues (voice='ff_siwis') in 52727 ms; kept 0; failed {}
+
+== 2026-12-13T13:09:33Z  copy the rendered cue files out
+total 480
+-rw-rw-r-- 1 admin admin 41388 Dec 13 08:09 done.6e371e4d.wav
+-rw-rw-r-- 1 admin admin 48318 Dec 13 08:09 heard-you.8fb044eb.wav
+-rw-rw-r-- 1 admin admin 94194 Dec 13 08:09 needs-yes-or-no.d167df90.wav
+-rw-rw-r-- 1 admin admin 60474 Dec 13 08:09 no-signal.b914f880.wav
+-rw-rw-r-- 1 admin admin 96272 Dec 13 08:09 switched-to-direct.9d2a6330.wav
+-rw-rw-r-- 1 admin admin 76208 Dec 13 08:09 switching-otto.77e2b065.wav
+-rw-rw-r-- 1 admin admin 64024 Dec 13 08:09 working.a10c7303.wav
+
+== 2026-12-13T13:09:33Z  end the call
+(no services: call ended)
+phone left locked: isKeyguardShowing=true
+media volume: volume is 0
+exit=0

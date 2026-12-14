@@ -20,6 +20,14 @@ package dev.burooj.cockpitradio.call
  *    without a word once started) ends in [CallAction.NoAnswer]. The call carries on.
  *  - Both sides land in the call transcript. Nothing else is kept.
  *
+ * Cues (T-219): the engine says what Burooj should hear by ear, as [CallAction.PlayCue], at the
+ * state changes it already has. Heard you: a turn is sent. Working: the bot starts its first tool
+ * in a turn. Done: that turn's reply is ready, if Working was cued. Switching: the judge says
+ * Burooj addressed another bot of the call's roster (T-215 owns the rest of that rule). Needs a
+ * yes or no: the bot asks for an approval. Switching to direct mode: live mode lost (T-225 owns
+ * the rest of that rule). No signal: the network went, or a turn got no answer. With
+ * [CallSettings.cues] off none is emitted.
+ *
  * Hands-free calls (T-213, [CallSettings.handsFree]): the gate opens when the call starts, and
  * [HandsFreeTurns] decides when each turn ends (the turn model, "send now", "hold on", the pause
  * slider). The talk control then means "send now". An interruption, reported as the control's
@@ -73,6 +81,13 @@ class CallEngine(private val callId: String) {
     private var bot: CallBot? = null
     private var mode = CallMode.Direct
     private var settings = CallSettings()
+
+    /** The network is down and Burooj has been told so; reset when it comes back. */
+    private var offline = false
+
+    /** Approval requests already announced, so a replayed event doesn't cue twice. */
+    private val announcedApprovals = mutableSetOf<String>()
+
     private val handsFree = HandsFreeTurns(settings)
 
     /** The own-voice gate, when Burooj has enrolled his voice (T-216). */
@@ -91,6 +106,7 @@ class CallEngine(private val callId: String) {
         val text: String,
         val endedAt: Long,
         val speechEndedAt: Long?,
+        val quiet: Boolean = false,
         var questionId: String? = null,
         var askedAt: Long = 0,
     )
@@ -138,8 +154,16 @@ class CallEngine(private val callId: String) {
     private var utteranceCount = 0
 
     /** A turn sent and not yet answered: who it went to, whether the backend started it, and when
-     *  the call last heard anything about it. [timing] is its timings so far (T-214). */
-    private class SentTurn(val bot: CallBot, var started: Boolean, var lastHeardAt: Long, val timing: TurnTiming)
+     *  the call last heard anything about it. [timing] is its timings so far (T-214). [quiet]: made only
+     *  of what a cue's echo can be, so no cue is played for it (T-219). */
+    private class SentTurn(
+        val bot: CallBot,
+        var started: Boolean,
+        var lastHeardAt: Long,
+        val timing: TurnTiming,
+        var working: Boolean = false,
+        val quiet: Boolean = false,
+    )
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
     private val awaitingAudio = linkedMapOf<String, TurnTiming>()
@@ -158,6 +182,7 @@ class CallEngine(private val callId: String) {
     private val earlyMessages = mutableMapOf<String, String>()
 
     private var playing: String? = null
+
     private var unanswered: CallBot? = null
 
     /** When something last passed between Burooj and a bot: the call's start, a turn sent, a reply
@@ -190,6 +215,7 @@ class CallEngine(private val callId: String) {
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
+        now = event.at
         return when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
@@ -199,6 +225,8 @@ class CallEngine(private val callId: String) {
             is CallEvent.Run -> run(event)
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
+            is CallEvent.Connectivity -> connectivity(event)
+            is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted -> {
                 speechStartedAt = event.at
                 if (listening) {
@@ -214,7 +242,7 @@ class CallEngine(private val callId: String) {
                 // whether it comes before that stretch's segment or after it.
                 gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
                 event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
-                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null))
+                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null, cueSince = cueWindowStart(event.at)))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
@@ -226,6 +254,7 @@ class CallEngine(private val callId: String) {
                 due + if (due.any { it is CallAction.EndCall }) emptyList() else idleEnd(event.at)
             }
             is CallEvent.SettingsChanged -> settingsChanged(event)
+            is CallEvent.CueSounding -> cueSounding(event)
             is CallEvent.Roster -> {
                 roster = event.bots
                 emptyList()
@@ -233,11 +262,46 @@ class CallEngine(private val callId: String) {
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
             // Rules for these arrive with later tickets (see CallEvent).
             is CallEvent.LiveVoice,
-            is CallEvent.Connectivity,
-            is CallEvent.Credit,
             -> emptyList()
         }
     }
+
+    /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
+    private class SoundedCue(val phrase: String, val startedAt: Long, var endedAt: Long? = null) {
+        /** Until it stopped, or [CUE_MAX_MS] if the stop was never reported, and a moment more for what the recogniser hears late. */
+        fun windowEnd() = (endedAt ?: (startedAt + CUE_MAX_MS)) + ECHO_TAIL_MS
+
+        fun covers(at: Long) = at >= startedAt && at <= windowEnd()
+    }
+
+    private val soundedCues = ArrayDeque<SoundedCue>()
+
+    private fun cueSounding(event: CallEvent.CueSounding): List<CallAction> {
+        if (event.sounding) {
+            // The report is stamped when the runtime's queue reaches it, which under load is after speech
+            // the cue caused was stamped: the cue began no later than the engine asked for it.
+            val asked = askedCues.firstOrNull { it.phrase == event.phrase }?.also { askedCues.remove(it) }
+            soundedCues += SoundedCue(event.phrase, minOf(event.at, asked?.at ?: event.at))
+            while (soundedCues.size > RECENT_CUES) soundedCues.removeFirst()
+        } else {
+            // The cue whose stop this is, not the first left open: an older cue's lost stop report must not close it.
+            (soundedCues.firstOrNull { it.endedAt == null && it.phrase == event.phrase } ?: soundedCues.firstOrNull { it.endedAt == null })
+                ?.endedAt = event.at
+        }
+        return emptyList()
+    }
+
+    /** When the cue sounding at [at] (or just over) started; null if none. */
+    private fun cueWindowStart(at: Long): Long? = soundedCues.lastOrNull { it.covers(at) }?.startedAt
+
+    /**
+     * A stretch's transcript without the words of any cue that sounded when it began. Only speech that
+     * began after a cue did can be its echo, and only the cue's own words are taken out: what Burooj
+     * says as a cue plays is his (T-213: losing his words is worse than anything a cue could cost).
+     */
+    private fun withoutCueWords(event: CallEvent.SpeechSegment): String =
+        soundedCues.filter { it.phrase.isNotBlank() && it.covers(event.startedAt) }
+            .fold(event.transcript) { text, cue -> CueEcho.strip(text, cue.phrase) }
 
     /** A hands-free call whose microphone is on: its turns are [handsFree]'s to end. */
     private val listening: Boolean get() = settings.handsFree && gateOpen
@@ -286,8 +350,48 @@ class CallEngine(private val callId: String) {
     private fun apply(at: Long, step: HandsFreeTurns.Step): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
-        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt) }
+        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet) }
         return actions
+    }
+
+    /** [cue] as an action, unless the cues switch is off. */
+    private fun cue(cue: Cue, bot: CallBot? = null): List<CallAction> {
+        if (!settings.cues) return emptyList()
+        // Only the newest ask of a phrase: one the player skipped (held, not rendered) never reports,
+        // and must not pair with the next report of the same words.
+        val phrase = cue.phrase(bot?.name)
+        askedCues.removeAll { it.phrase == phrase }
+        askedCues += AskedCue(phrase, now)
+        while (askedCues.size > RECENT_CUES * 2) askedCues.removeFirst()
+        return listOf(CallAction.PlayCue(cue, bot))
+    }
+
+    /** A cue the engine asked for, and when; the player's report that it sounds may be stamped later. */
+    private class AskedCue(val phrase: String, val at: Long)
+
+    private val askedCues = ArrayDeque<AskedCue>()
+
+    /** The time of the event being handled. */
+    private var now = 0L
+
+    private fun connectivity(event: CallEvent.Connectivity): List<CallAction> {
+        if (event.online) {
+            offline = false
+            return emptyList()
+        }
+        if (offline) return emptyList()
+        offline = true
+        return cue(Cue.NoSignal)
+    }
+
+    /**
+     * Live mode ran out of credit: carry on in direct mode. T-225 adds the rest of the rule
+     * (between turns, never mid-sentence).
+     */
+    private fun credit(event: CallEvent.Credit): List<CallAction> {
+        if (event.liveAvailable || mode != CallMode.Live) return emptyList()
+        mode = CallMode.Direct
+        return listOf<CallAction>(CallAction.SwitchMode(CallMode.Direct)) + cue(Cue.SwitchedToDirect)
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
@@ -370,8 +474,16 @@ class CallEngine(private val callId: String) {
         if (settings.handsFree) {
             if (!gateOpen) return emptyList()
             if (split > 0) handsFree.editLast { FeltOff.withoutHead(it, split) }
+            val words = withoutCueWords(stretch)
+            // Short as well as inside a cue's window: his requests are longer than any cue, so a real
+            // follow-up that starts as "heard you" sounds is still acknowledged.
+            val duringCue = soundedCues.any { it.covers(event.startedAt) } && words.trim().split(Regex("\\s+")).size <= MAX_ECHO_WORDS
+            // Only the cue's own words were heard: not Burooj speaking, so it leaves no trace. A stretch
+            // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well (not
+            // one that was only the marker: that was said).
+            val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
             // Marked after the turn rules, so the mark holds what they just sent or kept.
-            val actions = apply(event.at, handsFree.segment(stretch))
+            val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue))
             return if (markAt != null) actions + markFeltOff(markAt) else actions
         }
         val opened = windowOpenedAt ?: return emptyList()
@@ -435,7 +547,7 @@ class CallEngine(private val callId: String) {
      * Burooj's turn is over: send what he said to the current bot, unless it names another bot (or
      * an earlier turn still waits for the judge), in which case it waits its turn (T-215).
      */
-    private fun sendTurn(at: Long, text: String, speechEndedAt: Long? = null): List<CallAction> {
+    private fun sendTurn(at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false): List<CallAction> {
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // "Bye" ends the call; it is never sent to the bot (T-220).
@@ -445,7 +557,7 @@ class CallEngine(private val callId: String) {
         }
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
-        val turn = HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt)
+        val turn = HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet)
         if (held.isEmpty() && !mustAsk(text, to)) return dispatch(at, to, turn)
         held.addLast(turn)
         return nextHeld(at)
@@ -508,6 +620,7 @@ class CallEngine(private val callId: String) {
         if (to != null && to.id != bot?.id) {
             bot = to
             actions += CallAction.SwitchBot(to)
+            actions += cue(Cue.Switching, to)
         }
         bot?.let { actions += dispatch(at, it, head) }
         return actions + nextHeld(at)
@@ -534,8 +647,9 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
-        sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing)
-        return listOf(
+        sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
+        // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
+        return (if (turn.quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
             append(TranscriptLine(at, Speaker.Burooj, turn.text)),
             CallAction.SendVoiceTurn(to, turn.text, clientTurnId),
         )
@@ -574,10 +688,32 @@ class CallEngine(private val callId: String) {
                 }
                 emptyList()
             }
+            is RunEvent.Tool -> toolRan(event.at, run)
+            is RunEvent.ApprovalRequested -> approvalRequested(run)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
             is RunEvent.BackendRestarted -> sentTurns.keys.toList().flatMap { noAnswer(event.at, it) }
             else -> emptyList()
         }
+
+    /**
+     * Any tool event keeps its turn alive (a bot can run tools for minutes without a message). The
+     * first tool a turn starts says "working", later ones don't repeat it; with cues off it says
+     * nothing and the turn isn't marked, so a "done" never follows a "working" that wasn't heard.
+     */
+    private fun toolRan(at: Long, run: RunEvent.Tool): List<CallAction> {
+        val turn = run.turnId?.let { backendTurns[it] }?.let { sentTurns[it] } ?: return emptyList()
+        turn.lastHeardAt = at
+        // A quiet turn (likely a cue's own echo) says nothing, not even "working": the bot's tool would be
+        // heard again as the next turn, one backend turn per loop.
+        if (run.finished || !settings.cues || turn.working || turn.quiet) return emptyList()
+        turn.working = true
+        return cue(Cue.Working)
+    }
+
+    private fun approvalRequested(run: RunEvent.ApprovalRequested): List<CallAction> {
+        if (run.botId != bot?.id || !announcedApprovals.add(run.requestId)) return emptyList()
+        return cue(Cue.NeedsYesOrNo)
+    }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
         run.turnId?.let { earlyMessages.remove(it) }
@@ -585,6 +721,7 @@ class CallEngine(private val callId: String) {
             ?: return emptyList()
         val reply = replies[client]
         if (run.outcome != "success" || reply.isNullOrBlank()) return noAnswer(at, client)
+        val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
         val to = forget(client) ?: return emptyList()
         val utteranceId = "$callId-say-${++utteranceCount}"
@@ -594,7 +731,8 @@ class CallEngine(private val callId: String) {
         val line = TranscriptLine(at, Speaker.Bot(to.id), reply)
         playingLine = line
         timing?.let { awaitingAudio[utteranceId] = it }
-        return listOf(
+        // "Done" closes a "working": a quick answer has neither.
+        return (if (worked) cue(Cue.Done) else emptyList()) + listOf(
             append(line),
             CallAction.Speak(utteranceId, reply, to.voice),
         )
@@ -639,11 +777,16 @@ class CallEngine(private val callId: String) {
 
     private fun noAnswer(at: Long, client: String): List<CallAction> {
         lastActiveAt = at
+        // A quiet turn (likely a cue's echo) plays no cue at all: its "no signal" would leak back as the next
+        // quiet turn, and so on for as long as the backend keeps failing.
+        val quiet = sentTurns[client]?.quiet == true
         val timing = sentTurns[client]?.timing
         val to = forget(client) ?: return emptyList()
         unanswered = to
         val actions = mutableListOf<CallAction>(CallAction.NoAnswer(to, client))
         timing?.let { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.NoAnswer)) }
+        // Burooj hears no signal, unless he already has: the network going is what he was told.
+        if (!offline && !quiet) actions += cue(Cue.NoSignal)
         return actions
     }
 
@@ -704,6 +847,21 @@ class CallEngine(private val callId: String) {
         /** How long a started turn may go without any event before it counts as unanswered.
          *  Generous, because a bot can run tools for a while without a message. */
         const val TURN_QUIET_TIMEOUT_MS = 180_000L
+
+        /** The longest a cue is taken to sound without reporting its end (the longest is about 2 s). */
+        const val CUE_MAX_MS = 4_000L
+
+        /** How long after a cue the recogniser may still be hearing it (the speech detector's start, the spotter's lag). */
+        const val ECHO_TAIL_MS = 600L
+        const val RECENT_CUES = 4
+
+        /**
+         * A stretch longer than this is not a cue's echo. The longest cue, "Needs a yes or no.", has five
+         * words, but the limit stays four: five would also take a real five-word request that begins in a
+         * cue window for an echo, and it would get no cues; the whole five-word cue is matched by [CueEcho]
+         * on its own words, whatever this limit is.
+         */
+        const val MAX_ECHO_WORDS = 4
 
         /** How long a turn that names another bot waits for the judge before the phone's rules
          *  decide where it goes (T-215). */

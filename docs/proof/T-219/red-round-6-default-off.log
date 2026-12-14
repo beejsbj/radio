@@ -1,0 +1,8 @@
+# red, default-off (the orchestrator's decision), before RadioSettings.KEY_CUES flips to false: :app:testDebugUnitTest --tests CuesSwitchTest, RadioSettingsTest, DebugCueEventsTest
+
+FAILED: CuesSwitchTest a fresh install has cues off and no cue plays in a call
+    java.lang.AssertionError: expected:<false> but was:<true>
+
+FAILED: RadioSettingsTest cues are off and in the engine's default voice until changed
+    java.lang.AssertionError: expected:<false> but was:<true>
+

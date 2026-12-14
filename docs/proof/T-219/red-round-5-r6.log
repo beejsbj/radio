@@ -1,0 +1,4 @@
+# R6 with the hit moved to 61.2 s (round 5's test), run on 6d67de7's engine (the code that had the ask-age rule's predecessor):
+CuesTimelineTest > R6 a skipped cue long ago does not take his hold on for the next one's voice FAILED
+    java.lang.AssertionError: expected:<[tell Rose the meeting moved to Thursday at ten]> but was:<[tell Rose the meeting moved, hold on, to Thursday at ten]>
+2 tests completed, 1 failed

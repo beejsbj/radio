@@ -1,0 +1,7 @@
+CuePlayerTest > a cue reports when it starts to sound and when it stops FAILED
+CuePlayerTest > a cue cut short still reports that it stopped FAILED
+CuePlayerTest > while held no cue plays and none asks for audio focus, and releasing lets them play again FAILED
+CuePlayerTest > holding cuts a cue that is sounding FAILED
+334 tests completed, 4 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 52s

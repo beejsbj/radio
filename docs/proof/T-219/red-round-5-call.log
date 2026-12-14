@@ -1,0 +1,17 @@
+# red, round 5 (tests only, on 43c2231's code): ./gradlew :call:test --continue -> 106 tests, 5 failed
+
+FAILED: S5 a leak does not chain through no signal when every turn fails
+    java.lang.AssertionError: turns sent: 14
+
+FAILED: S4 a blank echo during a hold on keeps the hold
+    java.lang.AssertionError: expected:<[tell Rose the meeting moved to Thursday at ten]> but was:<[tell Rose the meeting moved, to Thursday at ten]>
+
+FAILED: S8c a report stamped 4 and a half seconds late with slow recognition still takes the echo out
+    java.lang.AssertionError: expected:<[what time is it]> but was:<[what time is it, heard you, heard you, heard you, heard you, heard you]>
+
+FAILED: S3b a leak does not chain through no signal when the backend never answers
+    java.lang.AssertionError: no signal cues: 26, turns sent: 28
+
+FAILED: S3 a leak does not chain through no signal when the backend refuses every turn
+    java.lang.AssertionError: no signal cues: 45, turns sent: 0
+

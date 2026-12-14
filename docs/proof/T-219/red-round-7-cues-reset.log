@@ -1,0 +1,4 @@
+# red, before the one-time reset (cues_default_off_1): :app:testDebugUnitTest --tests RadioSettingsTest
+
+FAILED: RadioSettingsTest a stored cues on is reset to off once, and a switch-on after that is kept
+    java.lang.AssertionError: the stored on is gone expected:<false> but was:<true>

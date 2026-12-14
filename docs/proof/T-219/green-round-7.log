@@ -1,0 +1,1 @@
+# green (Mac lane): :call:test 247 passed; :app:testDebugUnitTest 958 passed; assembleDebug OK (own run). The hold-on test (red at main) and the cues-reset test (red before the reset) pass.

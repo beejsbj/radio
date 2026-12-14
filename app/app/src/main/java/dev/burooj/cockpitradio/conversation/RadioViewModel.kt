@@ -157,6 +157,10 @@ class RadioViewModel(
     /** Start following [botId] on the backend (and stop following any other). */
     fun open(botId: String) {
         if (syncBot == botId && syncJob?.isActive == true) return
+        // Switching straight from another conversation (a notification tap while it is open): its screen is still
+        // fading out, so its own close() comes late and finds this bot open and does nothing. What arrived there
+        // was seen, so mark it here (T-286).
+        syncBot?.takeIf { it != botId }?.let { left -> viewModelScope.launch { store.markRead(left) } }
         syncJob?.cancel()
         syncBot = botId
         // Burooj is looking at this conversation, so a reply to it needs no notification (T-221).
