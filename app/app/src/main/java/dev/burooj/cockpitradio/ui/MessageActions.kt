@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.burooj.cockpitradio.R
+import dev.burooj.cockpitradio.ui.markdown.Markdown
 import dev.burooj.cockpitradio.conversation.Author
 import dev.burooj.cockpitradio.conversation.ChatMessage
 import dev.burooj.cockpitradio.conversation.Delivery
@@ -201,7 +202,9 @@ private fun ActionSheet(message: ChatMessage, voice: VoiceMessages, onShare: (St
                     TextButton(onClick = ::close) { Text("Done") }
                 }
                 SelectionContainer(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()).testTag("select-text")) {
-                    Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                    // A bot's reply is selected as it reads, so a pick has no asterisks in it (T-288). Burooj's own
+                    // words stay as he typed them. Copy still takes the Markdown source: pasting into notes wants it.
+                    if (message.author == Author.Bot) Markdown(message.text) else Text(message.text, style = MaterialTheme.typography.bodyLarge)
                 }
             }
         } else {
@@ -254,8 +257,12 @@ internal fun ActionList(
             }
 }
 
-/** The message as one run of plain words, for the sheet's two-line preview: no line breaks, no bold or italic marks. */
-internal fun preview(text: String): String = text.replace(Regex("[*_`]+"), "").replace(Regex("\\s+"), " ").trim()
+/** The message as one run of plain words, for the sheet's two-line preview: no line breaks, no list or heading marks, no bold or italic marks. */
+internal fun preview(text: String): String = text
+    .replace(Regex("(?m)^[ \\t]*(?:[-*+]|\\d+\\.|#{1,6})[ \\t]+"), "")
+    .replace(Regex("[*_`]+"), "")
+    .replace(Regex("\\s+"), " ")
+    .trim()
 
 @Composable
 private fun SheetAction(label: String, icon: Int, onClick: () -> Unit) {
