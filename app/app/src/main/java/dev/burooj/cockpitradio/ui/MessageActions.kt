@@ -234,7 +234,7 @@ internal fun ActionList(
 ) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                 Text(
-                    message.text,
+                    preview(message.text),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -249,6 +249,9 @@ internal fun ActionList(
                 SheetAction("Share", R.drawable.ic_share, onShare)
             }
 }
+
+/** The message as one run of plain words, for the sheet's two-line preview: no line breaks, no bold or italic marks. */
+internal fun preview(text: String): String = text.replace(Regex("[*_`]+"), "").replace(Regex("\\s+"), " ").trim()
 
 @Composable
 private fun SheetAction(label: String, icon: Int, onClick: () -> Unit) {
