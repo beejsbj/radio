@@ -1,11 +1,29 @@
+import java.net.URI
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Where the debug build finds the cockpit plugin. Tailnet only; see docs/contract/v0.md.
-val backendUrl = (findProperty("cockpit.backendUrl") as String?) ?: "http://<bjslab tailnet address>:8643/cockpit/v0"
+// Where the build finds the cockpit plugin: bjslab's tailnet address, which is not in the repository (T-274).
+// In order: -Pcockpit.backendUrl=..., COCKPIT_BACKEND_URL, or cockpit.backendUrl in this machine's private settings
+// (COCKPIT_RADIO_CONFIG, default ~/.cockpit-radio/local.properties; docs/dev.md "Machine-local settings").
+// Without any of them the build still works, for CI and tests, but talks to a placeholder that reaches nothing,
+// and plugin/publish-app.sh refuses to publish it.
+val placeholderBackendUrl = "http://cockpit-backend.invalid:8643/cockpit/v0"
+val localSettings = Properties().apply {
+    val file = file(System.getenv("COCKPIT_RADIO_CONFIG") ?: "${System.getProperty("user.home")}/.cockpit-radio/local.properties")
+    if (file.isFile) file.reader().use { load(it) }
+}
+val backendUrl: String = listOf(
+    findProperty("cockpit.backendUrl") as String?,
+    System.getenv("COCKPIT_BACKEND_URL"),
+    localSettings.getProperty("cockpit.backendUrl"),
+).firstOrNull { !it.isNullOrBlank() }?.trim() ?: placeholderBackendUrl.also {
+    logger.warn("No cockpit.backendUrl on this machine: this build talks to $it and can't be published. See docs/dev.md, \"Machine-local settings\".")
+}
 
 // The debug signing key lives outside the repository (T-233): a key in a repo that may go public lets
 // anyone sign an APK Android accepts as an update to Radio, with Radio's data and device key. Every
@@ -173,4 +191,47 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     // Real SQLite on the JVM for the conversation store's tests (the app itself uses Android's).
     testImplementation(libs.sqlite.jdbc)
+}
+
+// T-274: what the backend URL decides, generated so the address lives only in the machine-local settings.
+// res/xml/network_security_config.xml allows plain HTTP to the backend's host alone (the tailnet carries the encryption,
+// docs/contract/v0.md); assets/cockpit-backend-url.txt lets plugin/publish-app.sh see which backend an APK talks to.
+abstract class BackendFiles : DefaultTask() {
+    @get:Input
+    abstract val url: Property<String>
+
+    @get:OutputDirectory
+    abstract val resDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val assetsDir: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val uri = URI(url.get())
+        val host = requireNotNull(uri.host) { "cockpit.backendUrl has no host: ${url.get()}" }
+        val cleartext = if (uri.scheme == "http") {
+            "    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"false\">$host</domain>\n    </domain-config>\n"
+        } else ""
+        resDir.get().dir("xml").asFile.apply { mkdirs() }.resolve("network_security_config.xml").writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<!-- Generated from cockpit.backendUrl (app/app/build.gradle.kts). Plain HTTP is allowed only to the backend's\n" +
+                "     tailnet host: Tailscale (WireGuard) encrypts that link. Everything else stays HTTPS-only. -->\n" +
+                "<network-security-config>\n$cleartext</network-security-config>\n",
+        )
+        assetsDir.get().asFile.apply { mkdirs() }.resolve("cockpit-backend-url.txt").writeText(url.get() + "\n")
+    }
+}
+
+val backendFiles = tasks.register<BackendFiles>("backendFiles") {
+    url.set(backendUrl)
+    resDir.set(layout.buildDirectory.dir("generated/backend/res"))
+    assetsDir.set(layout.buildDirectory.dir("generated/backend/assets"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(backendFiles, BackendFiles::resDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(backendFiles, BackendFiles::assetsDir)
+    }
 }

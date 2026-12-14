@@ -45,6 +45,8 @@ case "\$*" in
       *)
         # FAKE_CALL_LATE: the first look finds nothing; every later one finds a call that began meanwhile.
         echo x >> "$work/dumps"
+        # FAKE_CALL_AFTER_END: once this run has ended its own call, one of Burooj's is found (a restart's gap).
+        [ -z "\${FAKE_CALL_AFTER_END:-}" ] || ! grep -q 'action.END_CALL' "$work/log" || FAKE_CALL_RUNNING=15
         [ -z "\${FAKE_CALL_LATE:-}" ] || [ "\$(wc -l < "$work/dumps")" -lt 2 ] || FAKE_CALL_RUNNING=15
         echo "ACTIVITY MANAGER SERVICES (dumpsys activity services)"
         if [ -n "\${FAKE_CALL_RUNNING:-}" ]; then
@@ -145,6 +147,17 @@ check "a call that began after the first look: no call was started" "0" "$(grep 
 check "a call that began after the first look: no call was hung up" "0" "$(grep -c 'action.END_CALL' "$work/log")"
 check "a call that began after the first look: the volume was put back" "7" "$(cat "$work/volume")"
 check "a call that began after the first look: it says a call is running" "yes" "$(grep -qxF "$running_line" "$work/stdout" && echo yes || echo no)"
+
+# T-237 PR #36 round 5 (Haiku 2): the restart-call step ends the probe's own call, waits, and starts another. A
+# call of Burooj's that begins in that gap is found, left alone (the end of the run doesn't hang it up) and
+# no second call is started over it.
+echo "restart-call" > "$work/restart-plan"
+: > "$work/log"; echo 7 > "$work/volume"; : > "$work/dumps"
+FAKE_CALL_AFTER_END=1 bash "$probe" - "$work/restart-plan" "$work/out" > "$work/stdout" 2>&1
+check "a call that began while restarting: only the first start" "1" "$(grep -c 'action.START_CALL' "$work/log")"
+check "a call that began while restarting: only the probe's own end" "1" "$(grep -c 'action.END_CALL' "$work/log")"
+check "a call that began while restarting: the volume was put back" "7" "$(cat "$work/volume")"
+check "a call that began while restarting: it says a call is running" "yes" "$(grep -qxF "$running_line" "$work/stdout" && echo yes || echo no)"
 
 for broken in fail empty noheader headerthenfail; do
   early "a dump that is $broken" FAKE_DUMP=$broken

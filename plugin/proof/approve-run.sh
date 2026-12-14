@@ -10,7 +10,7 @@
 # Agent's dangerous patterns, so the run stops for approval, and it removes only what it just made.
 set -euo pipefail
 key_file="${1:?key file}"; bot="${2:?bot}"
-base="${3:-http://<bjslab tailnet address>:8643/cockpit/v0}"
+base="${3:-$("$(dirname "$0")/../../tools/local-config.sh" cockpit.backendUrl)}"
 dir=/tmp/cockpit-t222
 auth() { printf 'Authorization: Bearer %s\n' "$(cat "$key_file")"; }  # via a pipe, never argv
 out="$(mktemp)"; trap 'rm -f "$out"; kill "$curl_pid" 2>/dev/null || true' EXIT
