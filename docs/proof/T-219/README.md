@@ -144,3 +144,11 @@ Red first: [red-round-5-call.log](red-round-5-call.log), 5 failures on 43c2231's
 - **R6 test.** The spotter's hit moves from 60.5 s to 61.2 s, after the cue's stop report at 60.94 s, so only the stale window of the skipped cue could make it an echo's. Red at 6d67de7's code, green now: see below.
 - **Opus S2d, S2e, S2f (an echo between his transcript and the spotter's hit).** Tried with `holdDuringEcho`: S2d and S2f pass on 43c2231 already (I could not reproduce them from the description); S2e (hit a second late) fails both before and after this round. No fix here, no test added: left for T-249.
 - Docs: `docs/dev.md` now says what an echo can still do. Comment on `MAX_ECHO_WORDS` corrected.
+
+### Default off, and the port to the new history (after round 5)
+
+The orchestrator's decision (the review budget is spent, and every open finding is a loop or a drop that happens only while cues play): cues land **opt-in**. `RadioSettings.KEY_CUES` now defaults to `false`; the Feel page's "Spoken cues" switch says they are experimental and may talk over him on speaker; turning it on works as before. T-249 carries the known limits and the five-word leak loop.
+
+- Red first: [red-round-6-default-off.log](red-round-6-default-off.log): `CuesSwitchTest > a fresh install has cues off and no cue plays in a call` (`expected:<false> but was:<true>`) and `RadioSettingsTest > cues are off ...`. Green after the flip: [green-default-off.log](green-default-off.log).
+- The branch was ported onto the rewritten history (beejsbj/radio) and `origin/main` merged (no rebase): see the merge commit message.
+- Phone proofs are `not run` (the device runner does them). The proof script turns the switch on itself, so a cue-latency run is unaffected by the default.

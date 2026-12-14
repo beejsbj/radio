@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * phone, held as flows so the Feel page and a running call see the same value at once. One
  * instance per process: use [of].
  *
- * @property cuesEnabled the cues switch: whether Hermes's short spoken cues play in a call.
+ * @property cuesEnabled the cues switch: whether Hermes's short spoken cues play in a call. Off until Burooj
+ *   turns it on (they are experimental and may talk over him on speaker).
  * @property cueVoice the speech-engine voice id the cues are rendered in; empty is the engine's
  *   default voice. This is the one place the cue voice is chosen, so T-212's pick for Hermes
  *   becomes this value (see [DEFAULT_CUE_VOICE]).
@@ -27,7 +28,7 @@ class RadioSettings internal constructor(private val prefs: SharedPreferences) {
         }
     }
 
-    private val _cuesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CUES, true))
+    private val _cuesEnabled = MutableStateFlow(prefs.getBoolean(KEY_CUES, false))
     val cuesEnabled: StateFlow<Boolean> = _cuesEnabled.asStateFlow()
 
     private val _cueVoice = MutableStateFlow(prefs.getString(KEY_CUE_VOICE, DEFAULT_CUE_VOICE) ?: DEFAULT_CUE_VOICE)

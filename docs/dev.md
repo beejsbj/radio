@@ -349,12 +349,12 @@ How an agent turns the records into tracker tickets: [feedback-grouping.md](feed
 
 ## Cues (T-219)
 
-Hermes speaks short cues by ear: "Heard you.", "Working on it.", "Done.", "Switching to <bot>.", "Needs a yes or no.", "Switching to direct mode.", "No signal." They are pre-rendered, never spoken on demand.
+Cues are **off until switched on** (Feel page, "Spoken cues"). With them on, Hermes speaks short cues by ear: "Heard you.", "Working on it.", "Done.", "Switching to <bot>.", "Needs a yes or no.", "Switching to direct mode.", "No signal." They are pre-rendered, never spoken on demand.
 
 - **Which event plays which cue.** The call engine decides (`CallAction.PlayCue`, tested in `CuesTimelineTest`): heard you when a turn is sent; working at the first tool a turn starts; done when that turn's reply is ready (only after a working); switching when the judge says Burooj addressed another bot; needs a yes or no on an approval request; switching to direct mode when live mode is lost; no signal when the network goes or a turn gets no answer.
 - **Rendering.** `CueLibrary` renders them with on-phone Kokoro (the models the call already uses; no download, no paid service) into `files/cues/<cue>.<hash>.wav`. The hash covers engine, voice and text, so a changed voice renders again and removes the old file. "Switching to <bot>" is one clip per bot, from the bot list. Rendering happens when the app opens, when a call starts and when the voice or bot list changes, never when a cue is due; a cue not rendered yet is skipped.
 - **Voice.** `RadioSettings.cueVoice` is the one place the cue voice is chosen. Empty is the engine's default voice, until T-212 picks Hermes's.
-- **Switch.** `RadioSettings.cuesEnabled`, on the Feel page (Bot list, top right), which T-214 grows.
+- **Switch, off by default.** `RadioSettings.cuesEnabled` is **off** on a fresh install: cues are opt-in, because they are experimental (the known limits below, and they may talk over Burooj on speaker). The "Spoken cues" switch is on the Feel page (the bot list's Feel button), in `FeelScreen`'s `cues` slot; turning it on works from the call in progress (the runtime tells the engine), and the debug proof script sets it on itself. A test (`CuesSwitchTest`) holds that a fresh install plays no cue in a call.
 - **Playback.** `CuePlayer` plays from memory at the device's output rate on a low-latency track, through the call's audio path. Each cue logs `cue_played` (and `cue_presented`) to logcat tag `RadioCue` with `System.nanoTime` stamps.
 - **Time a cue on the phone** (debug build only; the call service is exported only there, behind the shell's DUMP permission):
 
