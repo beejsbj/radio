@@ -28,7 +28,9 @@ class VoiceMessageRuntimeTest {
         var open = false
         var released = false
         var opens = 0
+        var prepares = 0
         override suspend fun prepare(): Boolean {
+            prepares++
             gate?.await()
             if (!models) listener.onNeedsDownload(150_000_000, mobile = true)
             return models
@@ -36,6 +38,8 @@ class VoiceMessageRuntimeTest {
         override fun open(): Boolean { open = true; opens++; return true }
         override fun close() { open = false }
         override fun release() { open = false; released = true }
+        /** The microphone finishing its opening after the recorder gave up on it: on, with nothing in the recorder that would close it. */
+        fun openedLate() { open = true }
         val say get() = listener
     }
 
@@ -43,10 +47,11 @@ class VoiceMessageRuntimeTest {
         val sent = mutableListOf<Pair<String, String>>()
         val drafts = mutableListOf<Pair<String, String>>()
         lateinit var mic: FakeMic
+        var made = 0
         val runtime = VoiceMessageRuntime(
             scope = scope.backgroundScope,
             clock = { scope.testScheduler.currentTime },
-            newMic = { FakeMic(it, models, gate).also { m -> mic = m } },
+            newMic = { FakeMic(it, models, gate).also { m -> mic = m; made++ } },
             onSend = { bot, text -> sent += bot.id to text },
             onDraft = { bot, text -> drafts += bot.id to text },
         )
@@ -182,5 +187,101 @@ class VoiceMessageRuntimeTest {
         assertFalse(rig.mic.open)
         assertTrue(rig.mic.released)
         assertTrue(rig.sent.isEmpty() && rig.drafts.isEmpty())
+    }
+
+    @Test fun `pausing the screen turns the microphone off but keeps the speech models loaded`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        assertTrue("listening for the phrase", rig.mic.open)
+
+        rig.runtime.paused(); runCurrent()
+        assertFalse("the microphone is off the moment the screen pauses", rig.mic.open)
+        assertFalse("but the recogniser is not freed: the models stay loaded", rig.mic.released)
+        assertEquals(1, rig.mic.prepares)
+    }
+
+    @Test fun `resuming after a pause turns the microphone on again without loading the models a second time`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        rig.runtime.paused(); runCurrent()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+
+        assertTrue("listening again", rig.mic.open)
+        assertEquals("one recogniser, made once", 1, rig.made)
+        assertEquals("the models were loaded exactly once across the pause", 1, rig.mic.prepares)
+        assertEquals(2, rig.mic.opens)
+    }
+
+    @Test fun `stopping after a pause frees the recogniser, and the next visit loads the models afresh`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        rig.runtime.paused(); runCurrent()
+        rig.runtime.closed(); runCurrent()
+        assertTrue("stopped: the recogniser and microphone are freed", rig.mic.released && !rig.mic.open)
+
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        assertEquals("a new recogniser for the new visit", 2, rig.made)
+        assertEquals(1, rig.mic.prepares)
+        assertTrue(rig.mic.open)
+    }
+
+    @Test fun `a recording in progress when the screen pauses is kept as a draft, and the microphone is off`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = false); runCurrent()
+        rig.runtime.pressed(); advanceTimeBy(50); rig.runtime.released(); runCurrent()
+        advanceTimeBy(300); rig.mic.say.onSpeechStarted(testScheduler.currentTime); runCurrent()
+        advanceTimeBy(1_000); rig.mic.say.onSegment(300, 1_300, "half a thought"); runCurrent()
+
+        rig.runtime.paused(); runCurrent()
+        assertTrue("never sent unasked", rig.sent.isEmpty())
+        assertEquals(listOf("rose" to "half a thought"), rig.drafts)
+        assertFalse(rig.mic.open)
+        assertFalse("the models stay loaded", rig.mic.released)
+    }
+
+    @Test fun `pausing while the models load never turns the microphone on, and resuming turns it on without loading them again`() = runTest {
+        val loading = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val rig = Rig(this, gate = loading)
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        rig.runtime.paused(); runCurrent()
+        loading.complete(Unit); runCurrent()
+        assertEquals("never opened for a screen that had paused", 0, rig.mic.opens)
+        assertFalse(rig.mic.released)
+
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        assertEquals(1, rig.mic.opens)
+        assertEquals(1, rig.mic.prepares)
+    }
+
+    // PR #47 review (Haiku 1): the microphone is off after a pause whatever the recorder believes. Normally the recorder's
+    // own CloseMic does it; this is the case where it doesn't know the microphone is on (it opened after the recorder had
+    // already stopped listening for the phrase), so only the runtime's own close on pause can switch it off.
+    @Test fun `pausing turns the microphone off even when the recorder believes it is already off`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        rig.runtime.spokenTriggerChanged(false); runCurrent()
+        assertFalse("the recorder closed it", rig.mic.open)
+        rig.mic.openedLate()
+        assertTrue(rig.mic.open)
+
+        rig.runtime.paused(); runCurrent()
+        assertFalse("off, though the recorder had nothing to close", rig.mic.open)
+        assertFalse("and the models stay loaded", rig.mic.released)
+    }
+
+    @Test fun `a paused screen gives the models up when asked to trim memory, and a screen in front does not`() = runTest {
+        val rig = rig()
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        rig.runtime.trimmed(); runCurrent()
+        assertFalse("in front: the models stay", rig.mic.released)
+        assertTrue(rig.mic.open)
+
+        rig.runtime.paused(); runCurrent()
+        rig.runtime.trimmed(); runCurrent()
+        assertTrue("paused: freed", rig.mic.released && !rig.mic.open)
+
+        rig.runtime.opened(rose, spokenTrigger = true); runCurrent()
+        assertEquals("the next visit loads afresh", 2, rig.made)
+        assertTrue(rig.mic.open)
     }
 }

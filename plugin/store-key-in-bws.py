@@ -9,14 +9,26 @@ prompt; this reads the value from a 0600 file instead.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from bitwarden_sdk import BitwardenClient, DeviceType, client_settings_from_dict
 
-ORGANIZATION_ID = "<bitwarden id>"
-INFRASTRUCTURE_PROJECT = "<bitwarden id>"
+# Bitwarden ids are machine-local settings (T-274), read with tools/local-config.sh.
+LOCAL_CONFIG = Path(__file__).resolve().parents[1] / "tools" / "local-config.sh"
+
+
+def local_setting(key: str) -> str:
+    result = subprocess.run(["bash", str(LOCAL_CONFIG), key], capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit(result.stderr.strip())
+    return result.stdout.strip()
+
+
+ORGANIZATION_ID = local_setting("bws.organizationId")
+INFRASTRUCTURE_PROJECT = local_setting("bws.infrastructureProjectId")
 TOKEN_FILE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "bjslab" / "bws-token"
 
 

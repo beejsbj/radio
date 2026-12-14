@@ -1,0 +1,11 @@
+T-274 APK check, 2026-12-14T15:46:47Z, commit 92a99f4, Mac lane (radio-mac-gradle)
+apk: app/app/build/outputs/apk/debug/app-debug.apk
+assets/cockpit-backend-url.txt equals this machine's cockpit.backendUrl: yes
+res/xml/network_security_config.xml allows cleartext to the backend's host: yes
+network security config: one domain-config holding one domain (the backend host)
+cleartextTrafficPermitted present: yes
+signer: 8063da543d9e65cc…
+
+publish-app.sh on this APK into a scratch app dir (not the plugin's):
+  with this machine's cockpit.backendUrl: exit 0
+  with another backend configured: exit 1 (app/app/build/outputs/apk/debug/app-debug.apk talks to http://<bjslab tailnet address>:8643/cockpit/v0, but this machine's cockpit.backendUrl is http://198.51.1)

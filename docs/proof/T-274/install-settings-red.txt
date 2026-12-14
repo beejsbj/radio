@@ -1,0 +1,3 @@
+FAILED cockpit/tests/test_scripts.py::test_install_listens_on_the_host_of_this_machines_backend_url_and_names_its_ntfy_secret
+FAILED cockpit/tests/test_scripts.py::test_install_refuses_without_this_machines_backend_url
+2 failed, 19 deselected in 5.74s

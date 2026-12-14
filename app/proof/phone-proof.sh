@@ -15,7 +15,7 @@ out=${1:?usage: phone-proof.sh OUT_DIR [TEXT [NAME]]}
 text=${2:-say hi in five words}
 name=${3:-otto-reply-streams}
 mkdir -p "$out"
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 adb=(adb -s "$serial")
 here=$(cd "$(dirname "$0")" && pwd)
