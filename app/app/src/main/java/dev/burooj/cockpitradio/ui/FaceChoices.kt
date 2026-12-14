@@ -24,7 +24,10 @@ private val NAME_MATCHES = listOf(
     "cat" to setOf("cat", "kitty", "kitten", "felix", "whiskers", "mittens", "meow"),
     "owl" to setOf("owl", "librarian", "library", "book", "books", "reader", "scholar", "sage"),
     "whistle" to setOf("coach", "trainer", "fitness", "gym", "sport", "sports", "referee"),
-    "coin" to setOf("ledger", "money", "finance", "finances", "budget", "bank", "coin", "coins", "cash", "tax", "taxes"),
+    "coin" to setOf(
+        "ledger", "money", "finance", "finances", "budget", "bank", "coin", "coins", "cash", "tax", "taxes",
+        "accountant", "accounts", "accounting", "bookkeeper", "bookkeeping",
+    ),
     "claw" to setOf("klaw", "claw", "crab", "lobster", "pincer"),
 )
 
