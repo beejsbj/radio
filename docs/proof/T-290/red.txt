@@ -1,0 +1,42 @@
+Red at main 9a2fd22 + failing tests (90d33e87): 17 of 23 fail
+
+FAIL BotChatRebuildTest > criterion 1 - Burooj's line is the conversation's neutral bubble in dark
+     java.lang.AssertionError: dark=true: Burooj's bubble is surfaceContainerHigh, as in a conversation expected:<-15001301> but was:<-12708052>
+FAIL BotChatRebuildTest > criterion 2 - another bot's line shows its 24 dp face beside its name, and no robot emoji
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'speaker-bc_103') 
+pass BotChatRebuildTest > criterion 3 - at the end, a new line is followed
+FAIL BotChatRebuildTest > criterion 4 - holding Burooj's line opens it too
+     java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-a1') 
+FAIL BotChatRebuildTest > criterion 4 - the sheet's preview of a bot's list reply drops the dashes
+     java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-a2') 
+FAIL BotChatRebuildTest > criterion 1 - a bot's line is a full-width reply, not a card in a narrow bubble
+     java.lang.AssertionError: Failed to retrieve bounds of the node. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-bc_103') 
+FAIL BotChatRebuildTest > criterion 1 - Burooj's line is the conversation's neutral bubble in light
+     java.lang.AssertionError: dark=false: Burooj's bubble is surfaceContainerHigh, as in a conversation expected:<-1382918> but was:<-8723>
+FAIL BotChatRebuildTest > criterion 1 - bot lines and Burooj's are held for actions, notices are not
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-bc_102') 
+FAIL BotChatRebuildTest > criterion 4 - holding a bot's line opens the actions sheet
+     java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-a2') 
+pass BotChatRebuildTest > criterion 4 - a bot's Markdown is drawn, not shown as source, in a reply from another bot too
+FAIL BotChatRebuildTest > criterion 1 - typing and sending through the composer hands the text to the Bot Chat
+     java.lang.AssertionError: Failed to perform text input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'composer-field') 
+FAIL BotChatRebuildTest > criterion 3 - reading back, a new line leaves the list where it is, and Jump to latest returns
+     java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'messages') 
+FAIL BotChatRebuildTest > criterion 2 - this bot's own lines carry no name or face, as a conversation's replies
+     java.lang.AssertionError: Failed to assert count of nodes. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'speaker-face-bc_103') 
+FAIL BotChatRebuildTest > criterion 1 - the old text field and Send button are gone from the source
+     java.lang.AssertionError: OutlinedTextField is still in BotChatScreen.kt
+FAIL BotChatRebuildTest > criterion 1 - the composer is the conversation's, not an outlined field with a Send word
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'composer-field') 
+FAIL BotChatRebuildTest > criterion 4 - Select text on a bot's line shows it rendered, with no asterisks
+     java.lang.AssertionError: Failed to inject touch input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'hold-a3') 
+pass BotChatScreenTest > back is the arrow icon named Back, with no text button
+FAIL BotChatScreenTest > each message is labelled with who wrote it, the other bot by name
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Librarian' (ignoreCase: false)) 
+FAIL BotChatScreenTest > typing and sending hands the text to the Bot Chat
+     java.lang.AssertionError: Failed to perform text input. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'composer-field') 
+pass BotChatScreenTest > the other bot's name is readable in light and dark
+pass BotChatScreenTest > the stream closes when the app goes to the background and reopens when it comes back
+pass BotChatScreenTest > a bot without a Bot Chat says so, with nowhere to type
+FAIL BotChatScreenTest > Burooj's sends show on their way, and one refused for good says why and can be tried again
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Sending' (ignoreCase: false)) 

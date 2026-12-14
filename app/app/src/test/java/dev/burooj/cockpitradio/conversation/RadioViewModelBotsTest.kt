@@ -42,6 +42,9 @@ class RadioViewModelBotsTest {
         var reachable = false
         var asked = 0
 
+        /** The bots whose event stream is subscribed right now. */
+        val streaming = mutableSetOf<String>()
+
         override suspend fun listBots(): List<Bot> {
             asked++
             if (!reachable) throw BackendException.Unreachable(IOException("no route to host"))
@@ -55,8 +58,13 @@ class RadioViewModelBotsTest {
         override suspend fun answerQuestion(botId: String, questionId: String, answer: String) = Unit
         override suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>) = Unit
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = flow {
-            emit(ConversationEvent.StreamOpened(after?.seq ?: 0, botId, "e1", restarted = false))
-            awaitCancellation()
+            streaming += botId
+            try {
+                emit(ConversationEvent.StreamOpened(after?.seq ?: 0, botId, "e1", restarted = false))
+                awaitCancellation()
+            } finally {
+                streaming -= botId
+            }
         }
     }
 
@@ -170,6 +178,70 @@ class RadioViewModelBotsTest {
         model.close("otto")
         assertEquals("rose", VisibleConversation.botId)
         model.close("rose")
+    }
+
+    @Test fun `in an A to B to A switch inside one transition, A's late close from its first screen leaves A syncing`() {
+        val model = model()
+        model.open("otto")
+        // A tap on Rose's notification, then at once one on Otto's: each new screen opens while the one before is
+        // still fading out (about 300 ms), so both old closes arrive after the second open of Otto.
+        model.open("rose")
+        model.open("otto")
+
+        model.close("otto") // the first Otto screen, late
+        assertEquals("Otto's stream is still subscribed", setOf("otto"), backend.streaming)
+        assertEquals("Otto is still the visible conversation", "otto", VisibleConversation.botId)
+        assertEquals(true, model.status.value.connected)
+
+        model.close("rose") // Rose's screen, later still: she is not the open one
+        assertEquals(setOf("otto"), backend.streaming)
+        assertEquals("otto", VisibleConversation.botId)
+
+        model.close("otto") // Otto's second screen leaves for real
+        assertEquals(emptySet<String>(), backend.streaming)
+        assertEquals(null, VisibleConversation.botId)
+        assertEquals(SyncStatus(), model.status.value)
+    }
+
+    @Test fun `in an A to B to A switch inside one transition, B is read when A comes back and A is read on its real close`() {
+        val model = model()
+        runBlocking {
+            store.apply(HistoryPage("otto", listOf(reply(1, "o1", "2026-12-14T09:00:00.000Z")), null))
+            store.apply(HistoryPage("rose", listOf(reply(1, "r1", "2026-12-14T09:00:00.000Z")), null))
+        }
+        model.open("otto")
+        model.open("rose")
+        runBlocking { store.apply(HistoryPage("rose", listOf(reply(2, "r2", "2026-12-14T09:01:00.000Z")), null)) }
+        assertEquals("a reply arrived while Rose's was open", 1, unread("rose"))
+
+        model.open("otto")
+        assertEquals("leaving Rose's marks what she sent as seen", 0, unread("rose"))
+        model.close("otto") // late
+        model.close("rose") // later still
+
+        runBlocking { store.apply(HistoryPage("otto", listOf(reply(2, "o2", "2026-12-14T09:02:00.000Z")), null)) }
+        assertEquals("Otto's second screen is still open, so this is not read yet", 1, unread("otto"))
+        model.close("otto")
+        assertEquals("his real close marks it", 0, unread("otto"))
+    }
+
+    @Test fun `when Otto's screen is the one that returns, Rose's close hands sync back to Otto and reads Rose`() {
+        val model = model()
+        runBlocking { store.apply(HistoryPage("rose", listOf(reply(1, "r1", "2026-12-14T09:00:00.000Z")), null)) }
+        // Otto, then Rose; the animation then brings Otto's own screen back, which does not open again.
+        model.open("otto")
+        model.open("rose")
+        runBlocking { store.apply(HistoryPage("rose", listOf(reply(2, "r2", "2026-12-14T09:01:00.000Z")), null)) }
+        assertEquals(1, unread("rose"))
+
+        model.close("rose") // Rose's screen finishes leaving
+        assertEquals("Otto's stream is followed again", setOf("otto"), backend.streaming)
+        assertEquals("otto", VisibleConversation.botId)
+        assertEquals("what arrived while Rose's was open was seen", 0, unread("rose"))
+
+        model.close("otto")
+        assertEquals(emptySet<String>(), backend.streaming)
+        assertEquals(null, VisibleConversation.botId)
     }
 
     @Test fun `closing a conversation forgets its stream's status, so the next one opens clean`() {

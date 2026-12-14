@@ -58,11 +58,11 @@ class SentenceCapsTest {
         assertSentenceCaps(editorInfoAfterFocus("composer-field"))
     }
 
-    @Test fun `Bot Chat's input asks for sentence capitals`() {
+    @Test fun `Bot Chat's input, the same composer, asks for sentence capitals`() {
         compose.setContent {
             view = LocalView.current
             RadioTheme { BotChatContent(BotChatFixture.otto, BotChatFixture.state(), onSend = {}, onRetry = {}, onBack = {}) }
         }
-        assertSentenceCaps(editorInfoAfterFocus("bot-chat-input"))
+        assertSentenceCaps(editorInfoAfterFocus("composer-field"))
     }
 }
