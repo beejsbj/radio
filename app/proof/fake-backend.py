@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A throwaway contract-v0 backend with synthetic data, for the v18 emulator smoke test.
 
-Published Radio builds talk to a baked-in URL (<bjslab tailnet address>:8643) and have no fixture mode
+Published Radio builds talk to a baked-in URL (bjslab's tailnet address, port 8643) and have no fixture mode
 (FakeBackend is test-only), so the smoke test points that address at this server instead, from
 inside the emulator (see docs/proof/smoke-v18/README.md). Nothing here talks to bjslab. Every reply is made up.
 It is NOT a reference for authentication: it accepts any bearer that starts with `cpr_` and never

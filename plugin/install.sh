@@ -16,12 +16,15 @@ repo="$(cd "$here/.." && pwd)"
 hermes_home="${HERMES_HOME:-$HOME/.hermes}"
 core="$hermes_home/hermes-agent"
 dest="$hermes_home/plugins/cockpit"
-host="${COCKPIT_HOST:-<bjslab tailnet address>}"
+# T-274: bjslab's tailnet address and the Bitwarden id are machine-local settings (tools/local-config.sh); the
+# plugin listens on the host of cockpit.backendUrl, the same address the app builds against.
+host="${COCKPIT_HOST:-$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname or "")' "$("$repo/tools/local-config.sh" cockpit.backendUrl)")}"
+[ -n "$host" ] || { echo "cockpit.backendUrl has no host; see docs/dev.md, \"Machine-local settings\"." >&2; exit 1; }
 port="${COCKPIT_PORT:-8643}"
 # Pushes (T-221): Burooj's own ntfy server, and the id (not the value) of the Bitwarden secret holding the
 # write-only token plugin/provision-ntfy.sh made. The plugin reads the token from Bitwarden when it needs it.
 ntfy_base="${COCKPIT_NTFY_BASE_URL:-https://ntfy.burooj.dev}"
-ntfy_secret_id="${COCKPIT_NTFY_TOKEN_SECRET_ID:-<bitwarden id>}"
+ntfy_secret_id="${COCKPIT_NTFY_TOKEN_SECRET_ID:-$("$repo/tools/local-config.sh" bws.ntfyTokenSecretId)}"
 
 core_dirty() { git -C "$core" status --short; }
 if [ -n "$(core_dirty)" ]; then

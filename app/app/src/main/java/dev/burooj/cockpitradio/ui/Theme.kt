@@ -1,3 +1,7 @@
+// Values from T3 Code (https://github.com/pingdotgg/t3code) at ef54fc1:
+//   apps/mobile/global.css (DM Sans and the type sizes)
+//   apps/mobile/src/native/EnrichedMarkdownText.tsx (the code block's syntax colours)
+// MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -5,6 +9,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -12,6 +17,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.burooj.cockpitradio.R
 
 /*
  * Radio's look (T-222), from the provisional design pick (docs/design/2026-12-13-directions/PICK.md):
@@ -19,8 +31,8 @@ import androidx.compose.ui.graphics.Color
  * Cockpit the dark one, chosen by the system's dark mode. Every screen takes its colours from here,
  * so a re-pick is a token swap in this file only.
  *
- * Type is Material 3's own type scale (the mockups' Inter was a mock-up convenience, PICK.md #10).
- * Shape and motion are Material 3 Expressive: the expressive motion scheme, and the components'
+ * Type is DM Sans on Material 3's type scale, with the body at T3 Code's 16/23 (T-269, which overturns
+ * PICK.md #10's plain Material 3 type). Shape and motion are Material 3 Expressive: the expressive motion scheme, and the components'
  * own expressive shapes (morphing buttons, the loading indicator, MaterialShapes faces).
  */
 
@@ -104,7 +116,8 @@ private val NightCockpit = darkColorScheme(
 
 /**
  * Colours Material 3 has no role for. One meaning per colour (PICK.md): green is "gate open", amber is
- * "direct mode". The code block keeps one dark look in both palettes (Expressive Pulse's).
+ * "direct mode". The code block follows the palette (T-269): a white panel in light, a dark one in dark,
+ * with T3 Code's syntax colours for each.
  */
 @Immutable
 data class RadioColors(
@@ -122,21 +135,48 @@ data class RadioColors(
 private val LavenderExtras = RadioColors(
     gateOpen = Color(0xFF148653), gateOpenContainer = Color(0xFFE3F7ED),
     directMode = Color(0xFFB45309), directModeContainer = Color(0xFFFEF3C7),
-    codeBackground = Color(0xFF1B1533), codeText = Color(0xFFE9E2FF),
-    codeKeyword = Color(0xFFC084FC), codeString = Color(0xFF6EE7B7), codeComment = Color(0xFF8A80AD),
+    codeBackground = Color(0xFFFFFFFF), codeText = Color(0xFF1B1830),
+    codeKeyword = Color(0xFFCF222E), codeString = Color(0xFF0A3069), codeComment = Color(0xFF6E7781),
 )
 
 private val NightExtras = RadioColors(
     gateOpen = Color(0xFF34D399), gateOpenContainer = Color(0x2934D399),
     directMode = Color(0xFFFBBF24), directModeContainer = Color(0x26FBBF24),
-    codeBackground = Color(0xFF1B192B), codeText = Color(0xFFE9E2FF),
-    codeKeyword = Color(0xFFC084FC), codeString = Color(0xFF6EE7B7), codeComment = Color(0xFF8A80AD),
+    codeBackground = Color(0xFF12111D), codeText = Color(0xFFF5F3FF),
+    codeKeyword = Color(0xFFFF7B72), codeString = Color(0xFFA5D6FF), codeComment = Color(0xFF8B949E),
 )
 
 val LocalRadioColors = staticCompositionLocalOf { LavenderExtras }
 
 /** The palette for [dark]; screens read it through MaterialTheme.colorScheme, never directly. */
 fun radioColorScheme(dark: Boolean): ColorScheme = if (dark) NightCockpit else StudioLavender
+
+/**
+ * DM Sans, the face T3 Code uses on Android: regular, medium, bold and italic (T-269). A semibold request
+ * draws in bold, as T3 Code's own semibold does. The files and their licence are in res/font and
+ * THIRD_PARTY_NOTICES.
+ */
+val DmSans = FontFamily(
+    Font(R.font.dm_sans_regular, FontWeight.Normal),
+    Font(R.font.dm_sans_medium, FontWeight.Medium),
+    Font(R.font.dm_sans_bold, FontWeight.Bold),
+    Font(R.font.dm_sans_italic, FontWeight.Normal, FontStyle.Italic),
+)
+
+private fun TextStyle.dmSans() = copy(fontFamily = DmSans)
+
+/** Material 3's scale in DM Sans; the body sizes are T3 Code's (text-base 16/23, text-sm 14/19). */
+private val RadioTypography = Typography().run {
+    copy(
+        displayLarge = displayLarge.dmSans(), displayMedium = displayMedium.dmSans(), displaySmall = displaySmall.dmSans(),
+        headlineLarge = headlineLarge.dmSans(), headlineMedium = headlineMedium.dmSans(), headlineSmall = headlineSmall.dmSans(),
+        titleLarge = titleLarge.dmSans(), titleMedium = titleMedium.dmSans(), titleSmall = titleSmall.dmSans(),
+        bodyLarge = bodyLarge.dmSans().copy(fontSize = 16.sp, lineHeight = 23.sp),
+        bodyMedium = bodyMedium.dmSans().copy(fontSize = 14.sp, lineHeight = 19.sp),
+        bodySmall = bodySmall.dmSans(),
+        labelLarge = labelLarge.dmSans(), labelMedium = labelMedium.dmSans(), labelSmall = labelSmall.dmSans(),
+    )
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -145,6 +185,7 @@ fun RadioTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable 
         MaterialExpressiveTheme(
             colorScheme = radioColorScheme(darkTheme),
             motionScheme = MotionScheme.expressive(),
+            typography = RadioTypography,
             content = content,
         )
     }

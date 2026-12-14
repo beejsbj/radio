@@ -24,7 +24,9 @@ package dev.burooj.cockpitradio.call
  *    and takes the phrase off the text if it comes within [LATE_HIT_MS] of the transcript (later,
  *    it can't be told from another phrase, and the words stay). Provisional (T-213 review): losing
  *    his words is worse than missing a command now and then.
- *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot.
+ *  - A counted phrase is taken off the turn's text: it was said to Radio, not to the bot. (Not one
+ *    that comes more than [LATE_HIT_MS] after the transcript: a "send now" that late still acts, but its
+ *    words stay.)
  *  - The spotter lags the speech, so a hit is first placed by when it came: [MIN_PHRASE_MS] or
  *    more into the stretch being said, it is that stretch's; otherwise it is the stretch before's,
  *    the only one whose trailing phrase it can confirm. A hit for a turn that has ended is dropped

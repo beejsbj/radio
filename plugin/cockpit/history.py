@@ -135,20 +135,21 @@ class MessageLog:
 
     # Writing: fed by EventHub.publish -------------------------------------------------------
 
-    def record(self, event: dict[str, Any]) -> None:
-        """Queues the event's write and returns at once; it never raises into the event stream."""
+    def record(self, event: dict[str, Any], key: Optional[str] = None) -> None:
+        """Queues the event's write and returns at once; it never raises into the event stream. ``key`` is
+        the conversation's key (``contract.stream_key``) when it isn't the bot's Radio conversation."""
         if self._closed:
             logger.warning("cockpit: history is closed; dropped a %s event", event.get("type"))
             return
         try:
-            self._worker.submit(self._record, event).add_done_callback(_report_failure)
+            self._worker.submit(self._record, event, key).add_done_callback(_report_failure)
         except RuntimeError:
             # close() ran between the check above and this call, on another thread, and has shut the
             # worker down: the event is dropped the same way as one that arrived after close().
             logger.warning("cockpit: history closed while recording; dropped a %s event", event.get("type"))
 
-    def _record(self, event: dict[str, Any]) -> None:
-        kind, bot, data = event["type"], event["bot"], event.get("data") or {}
+    def _record(self, event: dict[str, Any], key: Optional[str] = None) -> None:
+        kind, bot, data = event["type"], key or event["bot"], event.get("data") or {}
         message_id = data.get("message_id")
         if not message_id:
             return

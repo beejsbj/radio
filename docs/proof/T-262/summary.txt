@@ -1,0 +1,71 @@
+# T-262 Gradle runs, summarised (the raw logs were trimmed). All on the Mac lane, one build at a time.
+
+## Round 1 red: the new tests on a no-op paused() (4 of 15 fail)
+VoiceMessagePauseTest > a pause turns the microphone off and keeps the models, a resume turns it on again, and a stop frees everything FAILED
+VoiceMessageRuntimeTest > pausing the screen turns the microphone off but keeps the speech models loaded FAILED
+VoiceMessageRuntimeTest > pausing while the models load never turns the microphone on, and resuming turns it on without loading them again FAILED
+VoiceMessageRuntimeTest > a recording in progress when the screen pauses is kept as a draft, and the microphone is off FAILED
+15 tests completed, 4 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 33s
+[radio-mac-gradle] exit 1, elapsed 34s
+
+## Round 1 green: app, call, speech (Mac lane)
+BUILD SUCCESSFUL in 54s
+[radio-mac-gradle] exit 0, elapsed 54s
+exit 0
+
+## Round 1 calling package alone
+BUILD SUCCESSFUL in 12s
+[radio-mac-gradle] exit 0, elapsed 13s
+
+## Round 1 assembleDebug
+BUILD SUCCESSFUL in 11s
+[radio-mac-gradle] exit 0, elapsed 11s
+
+## The flake on the PR head: a test that runs after CallServiceTest's fatal-error test fails (full :app:testDebugUnitTest)
+ConversationReviewTest > a reply that grows doesn't pull Burooj back down once they have scrolled up FAILED
+    kotlinx.coroutines.test.UncaughtExceptionsBeforeTest at TestScope.kt:231
+561 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 50s
+[radio-mac-gradle] exit 1, elapsed 51s
+exit 1
+
+## The same flake on origin/main (555 tests, 1 failed)
+ConversationScreenTest > a message the backend refused for good says why, in plain words, and can be tried again FAILED
+    kotlinx.coroutines.test.UncaughtExceptionsBeforeTest at TestScope.kt:231
+555 tests completed, 1 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 54s
+[radio-mac-gradle] exit 1, elapsed 55s
+
+## Round 2 red: five new tests fail on stubs and on the removed explicit close
+VoiceFrontPauseTest > closing the microphone with the gate already shut still drops the turn FAILED
+VoiceFrontPauseTest > closing the microphone for a pause drops the turn in flight and keeps the pipeline loaded FAILED
+VoiceMessageRuntimeTest > pausing turns the microphone off even when the recorder believes it is already off FAILED
+VoiceMessageRuntimeTest > a paused screen gives the models up when asked to trim memory, and a screen in front does not FAILED
+VoiceMessagePauseTest > a paused screen gives the models up when the phone runs short of memory FAILED
+22 tests completed, 5 failed
+> Task :app:testDebugUnitTest FAILED
+BUILD FAILED in 33s
+[radio-mac-gradle] exit 1, elapsed 33s
+
+## Round 2 green: app outside the calling package, call, speech
+BUILD SUCCESSFUL in 56s
+[radio-mac-gradle] exit 0, elapsed 57s
+
+## Round 2 calling package alone
+BUILD SUCCESSFUL in 15s
+[radio-mac-gradle] exit 0, elapsed 15s
+
+## Round 2 assembleDebug
+BUILD SUCCESSFUL in 17s
+[radio-mac-gradle] exit 0, elapsed 18s
+
+## What the flake's own report said (read from the JUnit XML of the first PR-head full run; the XML is not kept)
+The failing test's report listed, as the suppressed cause:
+  dev.burooj.cockpitradio.calling.CallServiceTest$an Error from a start's voice lookup is not swallowed$Fatal: not for the start job to hide
+That is the one place in the app tests that lets a fatal Error reach the thread's uncaught handler on purpose.
+It is a single report from one run, not a proof of the mechanism; which test fails varies (ConversationScreenTest on
+origin/main, ConversationReviewTest or others on the PR head), and a full run sometimes passes (Haiku's did).

@@ -35,7 +35,16 @@ Studio Lavender and Night Cockpit already share one layout across all four scree
 7. **Question cards start unanswered.** No pre-selected chips.
 8. **Spec coverage the mockups missed:** the after-call "felt good / felt off" prompt (story 65), a voice message inline in the conversation (story 59), and the wake-listening switch on the Feel page (story 8).
 9. **Out of spec:** the "Shift preset" chip. Leave it out unless Burooj asks for it.
-10. **Type.** Use Material 3's type scale; the mockups' Inter font is a mock-up convenience, not a decision.
+10. **Type.** Use Material 3's type scale; the mockups' Inter font is a mock-up convenience, not a decision. *Overturned by T-269: DM Sans on Material 3's scale (see the next section).*
+
+## T-269 slice 1 (2026-12-14): the conversation takes T3 Code's chat
+
+Burooj asked for Radio's chat to look and behave like T3 Code's mobile chat ("T3code. But also openbot and threebot"), so where it is a design choice the conversation now takes T3 Code's default (ADR 0005). Four provisional decisions, each reversible:
+
+1. **Burooj's messages** use a neutral bubble (`surfaceContainerHigh` with `onSurface`), T3 Code's default, not the accent. To reverse: set `MY_BUBBLE_ON_ACCENT = true` in `ConversationScreen.kt`.
+2. **Bot replies** drop Studio Lavender's carded look: no surface and no border, the Markdown full width. This overturns "the conversation's cards" above. Approval and question cards stay cards. To reverse: wrap `BotReply`'s Markdown in a `Surface` again.
+3. **Type is DM Sans**, as T3 Code uses, which overturns correction 10 below. Regular, medium, bold and italic are bundled (about 320 KB); semibold draws in bold, as T3 Code's does. To reverse: drop `typography = RadioTypography` in `Theme.kt` and the four files in `res/font`.
+4. **The code block follows the theme**: a white panel in light and a dark one in dark, with T3 Code's syntax colours. This overturns "the code block in chat" from Expressive Pulse, which was dark in both. To reverse: restore the old `code*` values in `RadioColors`.
 
 ## How to reverse
 

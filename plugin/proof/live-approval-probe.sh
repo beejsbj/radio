@@ -6,7 +6,7 @@
 #
 #   plugin/proof/live-approval-probe.sh KEY_FILE [BOT] [BASE_URL]
 set -uo pipefail
-key_file="${1:?key file}"; bot="${2:-otto}"; base="${3:-http://<bjslab tailnet address>:8643/cockpit/v0}"
+key_file="${1:?key file}"; bot="${2:-otto}"; base="${3:-$("$(dirname "$0")/../../tools/local-config.sh" cockpit.backendUrl)}"
 auth() { printf 'Authorization: Bearer %s\n' "$(cat "$key_file")"; }
 post() {  # post TEXT
   local body; body="$(python3 -c 'import json,sys,uuid; print(json.dumps({"text": sys.argv[1], "client_message_id": "probe-"+uuid.uuid4().hex[:8]}))' "$1")"
