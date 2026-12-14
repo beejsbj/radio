@@ -105,6 +105,13 @@ class RadioViewModel(
     private var syncJob: Job? = null
     private var syncBot: String? = null
 
+    /**
+     * How many screens have opened each conversation and not closed it yet. A screen's [close] comes after its
+     * fade, so in a quick A, B, A the first A screen closes after the second has opened; counting keeps that
+     * late close from stopping the A that is on screen (T-287).
+     */
+    private val openScreens = mutableMapOf<String, Int>()
+
     /** The bot list's fetch and its retries; declared before init, which starts the first. */
     private var botsJob: Job? = null
 
@@ -156,6 +163,7 @@ class RadioViewModel(
 
     /** Start following [botId] on the backend (and stop following any other). */
     fun open(botId: String) {
+        openScreens.merge(botId, 1, Int::plus)
         if (syncBot == botId && syncJob?.isActive == true) return
         // Switching straight from another conversation (a notification tap while it is open): its screen is still
         // fading out, so its own close() comes late and finds this bot open and does nothing. What arrived there
@@ -171,10 +179,13 @@ class RadioViewModel(
 
     /**
      * Stop following [botId]; the screen calls this when it leaves or goes to the background. A
-     * late call for a bot that is no longer the open one changes nothing.
+     * late call for a bot that is no longer the open one changes nothing, and neither does one from an
+     * earlier screen of a bot that has been opened again since: only the last close stops it (T-287).
      */
     fun close(botId: String) {
-        if (syncBot != botId) return
+        val stillOpen = (openScreens[botId] ?: 0) - 1
+        if (stillOpen > 0) openScreens[botId] = stillOpen else openScreens.remove(botId)
+        if (stillOpen > 0 || syncBot != botId) return
         // What arrived while it was open has been seen (T-269).
         viewModelScope.launch { store.markRead(botId) }
         syncJob?.cancel()
