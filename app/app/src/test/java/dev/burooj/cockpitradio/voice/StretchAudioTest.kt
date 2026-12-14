@@ -102,6 +102,33 @@ class StretchAudioTest {
         assertArrayEquals("the stretch after", FloatArray(1_000) { 2_000f + it }, own(audio.take()!!), 0f)
     }
 
+    // PR #45 round 3 (Hydrogen 1).
+    @Test fun `a stretch open when the gate shut doesn't stop the next one being captured`() {
+        val audio = StretchAudio()
+        audio.begin(0, heard = true)
+        frames(audio, 0, 1_000)
+        audio.reset() // the gate shut and opened again; this stretch never ends
+        gap(audio)
+        audio.begin(400, heard = true)
+        frames(audio, 2_000, 1_000)
+        audio.end(500, 0)
+
+        assertNull("the stretch from before", audio.take()!!.audio)
+        assertArrayEquals("the next one, whole", FloatArray(1_000) { 2_000f + it }, own(audio.take()!!), 0f)
+    }
+
+    @Test fun `stretches waiting for transcripts that never come keep only a few seconds of audio`() {
+        val audio = StretchAudio()
+        repeat(12) { i ->
+            gap(audio)
+            audio.begin(i * 1_000L, heard = true)
+            frames(audio, 0, 16_000)
+            audio.end(i * 1_000L + 900, 0)
+        }
+        val kept = generateSequence { audio.take() }.count { it.audio != null }
+        assertTrue("$kept stretches' audio kept", kept <= 4)
+    }
+
     @Test fun `a transcript while its stretch is still open takes that stretch, unjudged`() {
         val audio = StretchAudio()
         audio.begin(0, heard = true)

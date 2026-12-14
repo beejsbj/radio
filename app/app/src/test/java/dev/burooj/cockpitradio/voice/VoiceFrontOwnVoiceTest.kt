@@ -36,6 +36,9 @@ class VoiceFrontOwnVoiceTest {
     private val app = RuntimeEnvironment.getApplication() as Application
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val segments = LinkedBlockingQueue<Pair<String, OwnVoice>>()
+    private val spans = LinkedBlockingQueue<Triple<String, Long, Long>>()
+    /** The call's clock, moved by the test. */
+    private val clock = java.util.concurrent.atomic.AtomicLong(100_000)
     private val started = LinkedBlockingQueue<Long>()
     private val problems = LinkedBlockingQueue<String>()
     private val input = PushedInput()
@@ -50,6 +53,7 @@ class VoiceFrontOwnVoiceTest {
             segments += transcript to OwnVoice.Unchecked
         }
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String, ownVoice: OwnVoice) {
+            spans += Triple(transcript, startedAt, endedAt)
             segments += transcript to ownVoice
         }
         override fun onEndOfTurn() {}
@@ -60,7 +64,7 @@ class VoiceFrontOwnVoiceTest {
     }
 
     private fun front(profile: OwnVoiceProfile?, printer: VoicePrinter?) =
-        VoiceFront(app, scope, System::currentTimeMillis, listener, handsFree = true, input = input, ownVoice = profile).also {
+        VoiceFront(app, scope, clock::get, listener, handsFree = true, input = input, ownVoice = profile).also {
             assertTrue(it.adopt(pipeline, prints = printer))
             assertTrue(it.openGate())
         }
@@ -190,6 +194,97 @@ class VoiceFrontOwnVoiceTest {
         stretch("and then I said", TaggedPrinter.buroojs(31.0))
 
         assertEquals("and then I said" to OwnVoice.Unjudged, next())
+    }
+
+    // PR #45 round 3. Stretches and transcripts are paired by their order: the recogniser's events
+    // carry no index. However that pairing slips, a transcript must never be judged on another
+    // stretch's audio and pass.
+
+    private suspend fun ready() = withTimeout(5_000) { pipeline.events.subscriptionCount.first { it > 0 } }
+
+    /** Speech starts, [audio] and the pause arrive, the detector hears the pause; no transcript yet. */
+    private suspend fun spoken(audio: FloatArray) {
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        clock.addAndGet(audio.size / 16L)
+        input.push(audio)
+        input.push(TaggedPrinter.silence(0.3))
+        clock.addAndGet(300)
+        pipeline.events.emit(SpeechEvent.SpeechEnded)
+    }
+
+    private suspend fun transcript(text: String) = pipeline.events.emit(SpeechEvent.TranscriptionCompleted(text, 1f, 50f))
+
+    // Sonnet F2: a stretch that never gets its transcript.
+    @Test fun `a stretch whose transcript never comes doesn't lend its audio to the next`() = runBlocking {
+        front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        spoken(TaggedPrinter.buroojs(1.5)) // its transcript never comes
+        spoken(TaggedPrinter.someoneElses(1.5))
+        transcript("and now the news")
+
+        val (_, voice) = next()!!
+        assertTrue("the TV's words are not passed as Burooj's: $voice", voice != OwnVoice.Burooj)
+    }
+
+    @Test fun `ten seconds on, a stretch left without its transcript no longer counts`() = runBlocking {
+        front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        spoken(TaggedPrinter.buroojs(1.5)) // its transcript never comes
+        spoken(TaggedPrinter.someoneElses(1.5))
+        transcript("and now the news")
+        next()
+        clock.addAndGet(11_000)
+        spoken(TaggedPrinter.buroojs(1.5))
+        transcript("what's the weather")
+
+        assertEquals("what's the weather" to OwnVoice.Burooj, next())
+    }
+
+    // Hydrogen 1: the gate shuts and opens again with a stretch left without its transcript.
+    @Test fun `after the gate opens again, a stretch from before it never puts the TV on Burooj's audio`() = runBlocking {
+        val voice = front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        spoken(TaggedPrinter.buroojs(1.5)) // its transcript never comes
+        voice.closeGate()
+        assertTrue(voice.openGate())
+        spoken(TaggedPrinter.buroojs(1.5))
+        spoken(TaggedPrinter.someoneElses(1.5))
+        transcript("what's the weather")
+        transcript("and now the news")
+
+        next()
+        val (_, second) = next()!!
+        assertTrue("the TV's words are not passed as Burooj's: $second", second != OwnVoice.Burooj)
+    }
+
+    // Hydrogen 2: a transcript while its stretch is still open, after an earlier stretch.
+    @Test fun `a transcript for a stretch still open is reported with a span that runs forwards`() = runBlocking {
+        front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        spoken(TaggedPrinter.buroojs(1.5))
+        transcript("what's the weather")
+        spans.poll(5, TimeUnit.SECONDS)!!
+        clock.addAndGet(1_000)
+        pipeline.events.emit(SpeechEvent.SpeechStarted)
+        started.poll(5, TimeUnit.SECONDS)!!
+        clock.addAndGet(800)
+        input.push(TaggedPrinter.someoneElses(0.8))
+        transcript("send now")
+
+        val (_, from, to) = spans.poll(5, TimeUnit.SECONDS)!!
+        assertTrue("started $from, ended $to", from <= to)
+    }
+
+    // Sonnet F3: too long to check is said, not silent.
+    @Test fun `a stretch too long to check says so`() {
+        front(TaggedPrinter.profile, TaggedPrinter())
+
+        stretch("and then I said", TaggedPrinter.buroojs(31.0))
+
+        assertEquals(OwnVoice.Unjudged, next()!!.second)
+        val problem = problems.poll(5, TimeUnit.SECONDS)
+        assertTrue("told: $problem", problem != null && problem.contains("too long"))
     }
 
     /** Frames pushed by the test, as the microphone would deliver them. */

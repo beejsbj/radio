@@ -315,6 +315,89 @@ class OwnVoiceGateTimelineTest {
             6_750L, call.actions.first { it.value is CallAction.SendVoiceTurn }.at)
     }
 
+    // PR #45 round 3 (Sonnet 1, Hydrogen 3): a second stretch starts before the first one's segment
+    // is in. The first one's verdict mustn't end the stretch still under way.
+
+    /** Burooj starts a turn; another voice speaks 3.0–3.8 s (its segment at 4.35 s), and a second
+     *  stretch [second] begins at 4.1 s, before it. The spotter's [keyword] hit comes at [hitAtMs]. */
+    private fun twoStretches(second: (CallTimeline) -> Unit, keyword: Keyword = Keyword.SendNow, hitAtMs: Long?): List<String> {
+        val call = call()
+        call.backend.answers("otto", "Noted.")
+        call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+        call.burooj.someoneElseSays("the kettle's on", fromMs = 3_000, toMs = 3_800, turnModel = TurnModelSays.Incomplete)
+        second(call)
+        if (hitAtMs != null) call.at(hitAtMs) { CallEvent.KeywordHit(it, keyword) }
+        call.run(untilMs = 40_000)
+        return call.actions.filter { it.value is CallAction.SendVoiceTurn }.map { "${it.at}: ${it.value}" }
+    }
+
+    private val tvSendNow: (CallTimeline) -> Unit = {
+        it.burooj.someoneElseSays("send now", fromMs = 4_100, toMs = 4_900, turnModel = TurnModelSays.Incomplete)
+    }
+    private val tvHoldOn: (CallTimeline) -> Unit = {
+        it.burooj.someoneElseSays("hold on", fromMs = 4_100, toMs = 4_900, turnModel = TurnModelSays.Incomplete)
+    }
+
+    @Test
+    fun `a second other voice's "send now", heard before the first one's segment, sends nothing`() {
+        val alone = twoStretches(tvSendNow, hitAtMs = null)
+        assertEquals("one turn", 1, alone.size)
+        assertEquals("hit inside the second stretch", alone, twoStretches(tvSendNow, hitAtMs = 4_800))
+        assertEquals("hit after it ended, before its segment", alone, twoStretches(tvSendNow, hitAtMs = 5_000))
+    }
+
+    @Test
+    fun `a second other voice's "hold on", heard before the first one's segment, holds nothing`() {
+        val alone = twoStretches(tvHoldOn, keyword = Keyword.HoldOn, hitAtMs = null)
+        assertEquals("one turn", 1, alone.size)
+        assertEquals(alone, twoStretches(tvHoldOn, keyword = Keyword.HoldOn, hitAtMs = 4_800))
+    }
+
+    @Test
+    fun `Burooj carrying on before another voice's segment is in keeps his turn whole`() {
+        val call = call()
+        call.backend.answers("otto", "Noted.")
+        call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+        call.burooj.someoneElseSays("the kettle's on", fromMs = 3_000, toMs = 3_800, turnModel = TurnModelSays.Incomplete)
+        call.burooj.says("milk", fromMs = 4_100, toMs = 4_900)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("add to my list milk"), call.sent())
+    }
+
+    @Test
+    fun `"hold on" still holds through two other voices in a row`() {
+        val call = call(settings = quiet.copy(holdOnMaxMs = 30_000))
+        call.backend.answers("otto", "Noted.")
+        call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+        call.burooj.says("hold on", fromMs = 2_400, toMs = 3_000)
+        call.burooj.someoneElseSays("did you see my keys", fromMs = 4_000, toMs = 4_800)
+        call.burooj.someoneElseSays("they're on the table", fromMs = 5_000, toMs = 5_800)
+        call.burooj.says("buy batteries", fromMs = 12_000, toMs = 13_000)
+
+        call.run(untilMs = 25_000)
+
+        assertEquals(listOf("add to my list buy batteries"), call.sent())
+    }
+
+    // PR #45 round 3 (Hydrogen 2): a segment whose span came out backwards (an open stretch's
+    // transcript, with the last pause's time) still keeps its stretch's hits away.
+    @Test
+    fun `a spotter hit in another voice's stretch is ignored even when its span came out backwards`() {
+        fun sends(hit: Boolean): List<Long> {
+            val call = call()
+            call.backend.answers("otto", "Noted.")
+            call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
+            call.at(3_000) { CallEvent.SpeechStarted(it) }
+            call.at(3_400) { CallEvent.SpeechSegment(it, 3_000, 2_000, "send now", OwnVoice.Unjudged) }
+            if (hit) call.at(3_700) { CallEvent.KeywordHit(it, Keyword.SendNow) }
+            call.run(untilMs = 20_000)
+            return call.actions.filter { it.value is CallAction.SendVoiceTurn }.map { it.at }
+        }
+        assertEquals(sends(hit = false), sends(hit = true))
+    }
+
     @Test
     fun `the "no answer" chip clears only for Burooj's own voice`() {
         val call = call()
