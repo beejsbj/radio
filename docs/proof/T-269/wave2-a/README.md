@@ -51,11 +51,13 @@ One earlier full run (before C's merge) had `ChatLookTest` fail with `UncaughtEx
 ## Review round 2
 
 The review of 863b0ef (claude-sonnet-5-5) found that an approval could show a command that meant something else than what runs, and touch targets under 48 dp.
-- Red first: the new and changed tests on 310213b, before the fix, failed 10 of 22, each at its assertion (`round2-red.txt`).
-- The fix, at acee964:
+- Red first: the new and changed tests on 96ada6c, before the fix, failed 10 of 22, each at its assertion (`round2-red.txt`).
+- The fix, at 726f77a:
   - the wrapper is dropped only for exactly `bash -c '…'` or `sh -c '…'` with nothing after it;
   - `~` is used only for the bot's own home, which the app doesn't know yet, so never today;
   - "Show as written" reveals the exact command, and the receipt names it as written;
   - the jump button, answer chips, receipt rows and the work-log header are 48 dp targets.
 - Targeted tests (`ui.feed.*`, `FeedScreenTest`, `Conversation*`): 54 tests, 0 failures.
-- Full lane at f1e8c62: 682 app, 161 call and 17 speech tests, with 0 failures and 0 skipped. The app tests ran fresh; `:call` and `:speech` were up to date.
+- Full lane at fb0e8b3: 682 app, 161 call and 17 speech tests, with 0 failures and 0 skipped. The app tests ran fresh; `:call` and `:speech` were up to date.
+
+Commit ids above round 2 (b0db89b, c3ac2cc, 5584627, d8b7572 and the like) are from the archived history (T-274): the same content has other ids here.

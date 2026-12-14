@@ -1,4 +1,4 @@
-# Review round 2, red first: the new and changed tests on 310213b (before the fix), Mac lane
+# Review round 2, red first: the new and changed tests on 96ada6c (before the fix), Mac lane
 
 ConversationScreenshotTest > light palette FAILED
     java.lang.AssertionError at ConversationScreenshotTest.kt:101
