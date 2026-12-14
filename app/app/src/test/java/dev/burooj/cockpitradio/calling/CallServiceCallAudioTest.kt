@@ -61,7 +61,8 @@ class CallServiceCallAudioTest {
         Robolectric.buildService(CallService::class.java, CallService.startIntent(context, "otto", "Otto", null))
             .create().startCommand(0, 1)
             .also {
-                assertEquals("a starting call is already in communication mode", MODE_IN_COMMUNICATION, audio.mode)
+                // [DIAG-t285] which of: the start job already gave the audio back (stoppedBySelf), or start() never began (a call already current)
+                assertEquals("a starting call is already in communication mode [DIAG-t285 stoppedBySelf=${shadowOf(it.get()).isStoppedBySelf} callsCurrent=${Calls.current.value != null} radioRequest=${audio.radioRequest}]", MODE_IN_COMMUNICATION, audio.mode)
                 assertEquals("on the loudspeaker", TYPE_BUILTIN_SPEAKER, audio.routed?.type)
             }
 
