@@ -109,6 +109,9 @@ class HermesBackendTest {
         assertEquals(listOf(false, false, false, true), texts.map { it.complete })
         assertEquals(1, texts.map { it.messageId }.distinct().size)
         assertEquals((1L..9L).toList(), events.map { it.seq })
+        // Both ends of the turn name the message it was for, so a failed turn's Retry can ask that one again (T-269).
+        assertEquals("c1", events.filterIsInstance<ConversationEvent.TurnStarted>().single().clientMessageId)
+        assertEquals("c1", events.filterIsInstance<ConversationEvent.TurnCompleted>().single().clientMessageId)
     }
 
     @Test fun `a quiet stream shows as open before any event arrives`() = runTest {
