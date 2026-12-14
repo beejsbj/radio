@@ -4,6 +4,7 @@ the app's tests load."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,7 @@ class StubRunner:
     def __init__(self):
         from gateway.profile_routing import parse_profile_routes
         self.config = SimpleNamespace(multiplex_profiles=True, profile_routes=parse_profile_routes(ROUTES))
+        self._draining = False  # the real runner's flag: set while the gateway drains for a restart
 
     def _profile_name_for_source(self, source, adapter_profile=None):
         from gateway.profile_routing import match_profile_route
@@ -112,14 +114,30 @@ def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
         await a.on_processing_complete(event, ProcessingOutcome.SUCCESS)
 
     a.gateway_accepts = True
+    a.gateway_redirects = False
+    a.gateway_delay = 0.0
+    a.redirects = []
     a.turns = []
 
     async def fake_gateway(event):
         """What the gateway does with a message: say whether it took it (``_gateway_accepted``) and,
         when it did, run the turn in the background, in streaming (send + edit) mode. handle_message
         itself returns at once, as Hermes Agent's does."""
-        import asyncio
         a.received.append(event)
+        if getattr(a, "gateway_drops_admitted", False):
+            # Draining for a restart: admitted, then dropped with a notice. Nothing was acted on.
+            event._bot_loop_admitted = True
+            event._gateway_accepted = False
+            return
+        if a.gateway_redirects:
+            # A bot that is busy, in interrupt mode (T-267): the gateway's busy-session handler admits the
+            # message (``_bot_loop_admitted``), redirects the running turn onto it and returns True, and
+            # nothing marks the event accepted: ``_gateway_accepted`` stays False, as handle_message set it.
+            event._bot_loop_admitted = True
+            event._gateway_accepted = False
+            a.redirects.append(event)
+            await asyncio.sleep(a.gateway_delay)
+            return
         event._gateway_accepted = a.gateway_accepts
         if a.gateway_accepts:
             a.turns.append(asyncio.ensure_future(run_turn(event)))
@@ -463,6 +481,111 @@ def test_a_message_the_gateway_drops_is_not_recorded_so_the_retry_reaches_the_bo
     assert [(m["role"], m["text"]) for m in history["messages"]][0] == ("user", "buy cat food")
     assert [m["text"] for m in history["messages"]].count("buy cat food") == 1
     check_fixture("not-accepted.json", first[1])
+
+
+# T-267: Burooj's one message to a busy Otto reached it five times, each one "Redirected" Otto's work. A busy
+# bot in interrupt mode takes a message by redirecting its running turn, and the gateway never marks that
+# event accepted, so the plugin answered 503 "send it again" and the phone did, with the same id, five times.
+
+def _send_copies(adapter, text, cid, n, *, together):
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+
+            async def one():
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers,
+                                         json={"text": text, "client_message_id": cid})
+                return resp.status, await resp.json()
+
+            if together:
+                answers = await asyncio.gather(*[one() for _ in range(n)])
+            else:
+                answers = [await one() for _ in range(n)]
+            history = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            return answers, history
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+@pytest.mark.parametrize("together", [False, True], ids=["one after another", "all at once"])
+def test_a_message_to_a_busy_bot_reaches_the_gateway_once_however_often_it_is_sent(adapter, together):
+    adapter.gateway_redirects = True
+    adapter.gateway_delay = 0.05  # long enough for the copies sent together to overlap
+
+    answers, history = _send_copies(adapter, "maybe ask librarian?", "c_ce081a86c84f4059", 5, together=together)
+
+    assert [a[0] for a in answers] == [202] * 5, answers
+    assert [e.message_id for e in adapter.received] == ["c_ce081a86c84f4059"], "the gateway got it more than once"
+    assert len(adapter.redirects) == 1
+    firsts = [a for a in answers if "duplicate" not in a[1]]
+    assert len(firsts) == 1 and all(a[1].get("duplicate") is True for a in answers if a not in firsts)
+    assert [m["text"] for m in history["messages"]] == ["maybe ask librarian?"]
+
+
+def test_a_message_the_busy_handler_never_admitted_is_still_not_taken(adapter):
+    """The marker is not a blanket pass: an event the gateway turned away before admitting it (not an
+    authorized user, the bot-loop budget) is still a 503, so the retry gets another try."""
+    async def refuse(event):
+        event._gateway_accepted = False  # never admitted: no ``_bot_loop_admitted``
+
+    adapter.handle_message = refuse
+    first, retry, _history = _post(adapter, "otto", "buy cat food", "c1")
+    assert first[0] == 503 and first[1]["error"]["code"] == "not_accepted"
+
+
+def test_a_busy_bot_that_is_draining_for_a_restart_has_not_taken_the_message_so_it_is_sent_again(adapter):
+    """The busy handler admits a message (``_bot_loop_admitted``) before it looks at whether the gateway is draining
+    for a restart; in interrupt mode a draining gateway drops it with a "restarting" notice and acts on nothing.
+    Answering "accepted" would record the message as delivered and nothing would ever send it again (T-267 round 2):
+    a 503 is a few "restarting" notices while Radio retries, a lost message is worse."""
+    key = adapter.keys.issue("radio-test")
+    adapter.gateway_redirects = True
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+
+            async def send():
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers,
+                                         json={"text": "maybe ask librarian?", "client_message_id": "c_drain"})
+                return resp.status, await resp.json()
+
+            adapter.gateway_runner._draining = True
+            adapter.gateway_drops_admitted = True  # the drain notice is all the gateway does with it
+            during = [await send(), await send()]
+            history_during = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            adapter.gateway_runner._draining = False  # the restart is over
+            adapter.gateway_drops_admitted = False
+            after = [await send(), await send()]
+            return during, history_during, after
+        finally:
+            await client.close()
+
+    during, history_during, after = run(go())
+    assert [d[0] for d in during] == [503, 503] and during[0][1]["error"]["code"] == "not_accepted"
+    assert history_during["messages"] == [], "nothing was recorded while the gateway was draining"
+    assert [a[0] for a in after] == [202, 202] and "duplicate" not in after[0][1] and after[1][1]["duplicate"] is True
+    assert len(adapter.redirects) == 1, "after the drain the message reached the busy bot once"
+
+
+def test_hermes_agents_busy_handler_still_marks_the_messages_it_admits():
+    """The adapter reads ``_bot_loop_admitted`` as "the busy gateway acted on this message" (T-267). If a
+    Hermes Agent update stops setting it in the busy-session handler, this goes red before a redirected
+    message is answered "not accepted" again, and the day Hermes Agent marks redirects accepted itself the
+    adapter's second marker can go."""
+    import inspect
+    from gateway.run_busy import GatewayBusySessionMixin
+    source = inspect.getsource(GatewayBusySessionMixin._handle_active_session_busy_message)
+    assert "event._bot_loop_admitted = True" in source
+    assert "_redirect_active_turn" in inspect.getsource(GatewayBusySessionMixin._resolve_busy_steer_or_redirect)
 
 
 def test_a_message_the_gateway_fails_on_is_not_recorded_either(adapter):
