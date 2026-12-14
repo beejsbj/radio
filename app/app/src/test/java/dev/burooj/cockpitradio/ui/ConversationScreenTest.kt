@@ -6,6 +6,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.performClick
+import dev.burooj.cockpitradio.conversation.Author
+import dev.burooj.cockpitradio.conversation.Delivery
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.ConversationEvent
@@ -97,7 +102,59 @@ class ConversationScreenTest {
         compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
         compose.waitForIdle()
 
-        compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one. · tap to try again").assertExists()
+        // T-269 wave 2: the reason in words, then Retry as its own button (it was "· tap to try again" on the line).
+        // Retry puts it back in the queue; the outbox may deliver it at once, so "no longer refused" is the check.
+        compose.onNodeWithText("Not sent: The backend no longer accepts this phone's key. It may have been revoked: ask for a new one.").assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(5_000) { runBlocking { store.conversation("otto").first() }.messages.single().delivery != Delivery.Failed }
+    }
+
+    @Test fun `a turn the store records as failed offers Retry, which asks the same question again as a new message`() {
+        val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication(), "screen-turn-failed.db"), Dispatchers.Main.immediate)
+        runBlocking {
+            store.queueSend("otto", "what's the weather?", "c_1")
+            store.markSent("otto", "c_1")
+            // Stamped by the store's own clock (an empty time), so it sorts after the question, as a live failure does.
+            // It names the message the turn was for, as contract v0's turn.completed does.
+            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", "", clientMessageId = "c_1"))
+        }
+        val model = RadioViewModel(backend, store, Outbox(store, backend))
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(TURN_FAILED).assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(5_000) {
+            runBlocking { store.conversation("otto").first() }.messages.count { it.author == Author.Burooj && it.text == "what's the weather?" } == 2
+        }
+        val mine = runBlocking { store.conversation("otto").first() }.messages.filter { it.author == Author.Burooj }
+        assertEquals("a new message, not the old one again", 2, mine.map { it.id }.toSet().size)
+        compose.onAllNodesWithText("Retry").assertCountEquals(0)
+    }
+
+    @Test fun `with two questions sent, the failed turn's Retry asks the one whose turn failed`() {
+        val backend = SteppedBackend(listOf(Bot("otto", "Otto", null, null, null, true)))
+        val store = ConversationStore(AndroidSqlDatabase.open(RuntimeEnvironment.getApplication(), "screen-turn-failed-two.db"), Dispatchers.Main.immediate)
+        runBlocking {
+            store.queueSend("otto", "first", "c_1")
+            store.queueSend("otto", "second", "c_2")
+            store.markSent("otto", "c_1")
+            store.markSent("otto", "c_2")
+            // The plugin names the message a turn is for, on turn.started and again on turn.completed.
+            store.apply(ConversationEvent.TurnStarted(0, "otto", "t1", "c_1"))
+            store.apply(ConversationEvent.TurnCompleted(0, "otto", "t1", "failure", "", clientMessageId = "c_1"))
+        }
+        val model = RadioViewModel(backend, store, Outbox(store, backend))
+        compose.setContent { RadioTheme { ConversationScreen(model, "otto", onCall = {}, onBack = {}) } }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitUntil(5_000) {
+            runBlocking { store.conversation("otto").first() }.messages.count { it.author == Author.Burooj } == 3
+        }
+        val mine = runBlocking { store.conversation("otto").first() }.messages.filter { it.author == Author.Burooj }
+        assertEquals(listOf("first", "second", "first"), mine.map { it.text })
     }
 
     // T-251: a message refused for good can be let go from the screen, after Burooj confirms, and the conversation says so.

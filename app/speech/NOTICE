@@ -28,6 +28,10 @@ Models are not part of this repository. The app downloads them from Hugging Face
     commercial use and redistribution and carries use-based restrictions that must be passed on.
     See docs/research/2026-12-13-voice-bakeoff.md.
 
+The own-voice gate (T-216), only once Burooj enrols his voice, downloads:
+  - ReDimNet2-B6 (soniqo/ReDimNet2-B6-ONNX-FP32 at e911e3f063899805f3d94ee5d1db53fff8e9f3e8, from
+    PalabraAI/redimnet2): MIT, Copyright (c) 2026 Palabra.ai. Its LICENSE is downloaded beside it.
+
 Hands-free calls (T-213) also use, outside this directory:
   - Smart Turn v3.2 (soniqo/Smart-Turn-v3.2-ONNX at b48fdbe20772bcec1fef02f4a1a355236ef6359e, from
     pipecat-ai/smart-turn-v3): BSD-2-Clause, Copyright (c) 2024-2025, Daily. Downloaded by
