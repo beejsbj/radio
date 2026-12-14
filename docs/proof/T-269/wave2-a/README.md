@@ -61,3 +61,7 @@ The review of 863b0ef (claude-sonnet-5-5) found that an approval could show a co
 - Full lane at fb0e8b3: 682 app, 161 call and 17 speech tests, with 0 failures and 0 skipped. The app tests ran fresh; `:call` and `:speech` were up to date.
 
 Commit ids above round 2 (b0db89b, c3ac2cc, 5584627, d8b7572 and the like) are from the archived history (T-274): the same content has other ids here.
+
+## Review round 3
+
+The Opus re-check of 08c3f5e found that the command box could hide what runs, low-contrast feed text, invisible characters, a blank command shown as an empty box, and a wrong TalkBack label. Red first: `round3-red.txt` (4b0da7a, then a161727 with native graphics for the width tests). Fix: af1be5f. Targeted after the fix (`ui.feed.*`, `ui.markdown.*`, `FeedScreenTest`, `ConversationScreenshotTest`, `ComposerActionsTest`, `ConversationScreenTest`): 91 tests, 0 failures. The screenshots are refreshed: step counts and times are now in `onSurfaceVariant`.
