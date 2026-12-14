@@ -1,0 +1,1 @@
+    <failure message="org.junit.ComparisonFailure: expected:&lt;[Last turn failed]&gt; but was:&lt;[The last turn didn't finish]&gt;"

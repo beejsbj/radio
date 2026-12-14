@@ -7,6 +7,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
@@ -180,7 +183,37 @@ class ComposerActionsTest {
         compose.onNodeWithText("Select text").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("select-text").assertExists()
-        compose.onNodeWithText(reply.text).assertExists()
+        // T-288, criterion 5: a bot's reply is selected as it reads, not as Markdown source.
+        compose.onNode(hasAnyAncestor(hasTestTag("select-text")) and hasText("standup", substring = true)).assertExists()
+        compose.onAllNodes(hasAnyAncestor(hasTestTag("select-text")) and hasText("**", substring = true)).assertCountEquals(0)
+    }
+
+    @Test fun `Select text opens on a reply with a table and a code block, and shows their words`() {
+        val rich = ChatMessage("r2", Author.Bot, "| Day | Plan |\n| --- | --- |\n| Mon | **Gym** |\n\n```\nls -la\n```")
+        show(listOf(rich))
+        compose.onNodeWithTag("hold-r2").performTouchInput { longClick() }
+        compose.onNodeWithText("Select text").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasAnyAncestor(hasTestTag("select-text")) and hasText("Gym", substring = true), useUnmergedTree = true).assertExists()
+        compose.onNode(hasAnyAncestor(hasTestTag("select-text")) and hasText("ls -la", substring = true), useUnmergedTree = true).assertExists()
+        compose.onAllNodes(hasAnyAncestor(hasTestTag("select-text")) and hasText("**", substring = true), useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun `Select text on Burooj's own message keeps his words as he typed them`() {
+        show(listOf(ChatMessage("c1", Author.Burooj, "use **bold** please")))
+        compose.onNodeWithTag("hold-c1").performTouchInput { longClick() }
+        compose.onNodeWithText("Select text").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasAnyAncestor(hasTestTag("select-text")) and hasText("use **bold** please")).assertExists()
+    }
+
+    /** T-288, criterion 5: the sheet's two-line preview drops list markers and heading marks, as it drops bold marks. */
+    @Test fun `the action sheet's preview drops list markers and headings`() {
+        assertEquals("Two things: 2:30 call 4:00 dentist", preview("Two things:\n- 2:30 call\n- 4:00 dentist"))
+        assertEquals("Plan Do this 1st thing then that", preview("## Plan\n* Do this\n1. 1st thing\n+ then that"))
+        assertEquals("Two meetings today: standup at 10.", preview(reply.text))
+        // A dash inside a line, and a number with no list after it, are words.
+        assertEquals("a - b, 3.5 hours", preview("a - b, 3.5 hours"))
     }
 
     @Test fun `Share hands the text to Android's share sheet`() {
@@ -229,6 +262,27 @@ class ComposerActionsTest {
         show(listOf(withFile))
         compose.onNodeWithText("Edit").performClick()
         assertEquals(listOf("edit the report"), log)
+    }
+
+    /** T-288, criterion 9: Retry was error-red, the loudest action, even for a refusal that fails the same way again. */
+    @Test fun `Retry is drawn in the same quiet colour as Edit and Discard`() {
+        show(listOf(ChatMessage("c1", Author.Burooj, "hello", delivery = Delivery.Failed, problem = "That file is over 20 MB.")))
+        fun colour(label: String): androidx.compose.ui.graphics.Color {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(label).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            return layouts.single().layoutInput.style.color
+        }
+        assertEquals("Retry like Edit", colour("Edit"), colour("Retry"))
+        assertEquals("Discard like Edit", colour("Edit"), colour("Discard"))
+        // The reason above them is the one thing in red.
+        assertTrue("the reason keeps the error colour", colour("Retry") != colourOfReason())
+    }
+
+    private fun colourOfReason(): androidx.compose.ui.graphics.Color {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("Not sent: That file is over 20 MB.").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        return layouts.single().layoutInput.style.color
     }
 
     @Test fun `a message still on its way offers no Retry, because the outbox repeats it under the same id`() {

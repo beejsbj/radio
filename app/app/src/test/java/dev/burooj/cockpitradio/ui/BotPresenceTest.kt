@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.ui
 
+import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.backend.CardChoice
 import dev.burooj.cockpitradio.conversation.Author
 import dev.burooj.cockpitradio.conversation.Card
@@ -20,6 +21,15 @@ class BotPresenceTest {
     private val online = SyncStatus(connected = true)
     private val asked = ChatMessage("m1", Author.Burooj, "what's on today?")
     private val choices = listOf(CardChoice("once", "Allow once"), CardChoice("deny", "Deny"))
+
+    /** T-288, criterion 6: "The last turn didn't finish" was cut to "The last turn didn't fin…" in the top bar at 1×. */
+    @Test fun `a failed turn says it in a few words, and keeps the long form for a screen reader`() {
+        assertEquals("Last turn failed", BotPresence.Failed.label)
+        assertEquals("Last turn failed", conversationStatus(Bot("otto", "Otto", null, null, null, true), BotPresence.Failed, online).first)
+        assertEquals("The last turn didn't finish", BotPresence.Failed.spoken)
+        // Every other presence is spoken as it is written.
+        BotPresence.entries.filter { it != BotPresence.Failed }.forEach { assertEquals(it.label, it.spoken) }
+    }
 
     @Test fun `a quiet bot on a live stream is ready`() {
         assertEquals(BotPresence.Idle, presenceOf(online, listOf(asked, ChatMessage("m2", Author.Bot, "Two meetings."))))

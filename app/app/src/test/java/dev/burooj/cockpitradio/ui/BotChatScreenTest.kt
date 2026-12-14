@@ -1,7 +1,9 @@
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -53,6 +55,17 @@ class BotChatScreenTest {
         compose.onNodeWithText("Ask Librarian when the atlas is due.").assertExists()
         compose.onAllNodesWithText("Burooj").assertCountEquals(0)
         compose.onNodeWithText("Hermes Agent: Background job finished.").assertExists()
+    }
+
+    /** T-288, criterion 4: the same back arrow as every other screen, not the word "Back" in a text button. */
+    @Test fun `back is the arrow icon named Back, with no text button`() {
+        var back = 0
+        compose.setContent { RadioTheme { BotChatContent(BotChatFixture.otto, BotChatFixture.state(), onSend = {}, onRetry = {}, onBack = { back++ }) } }
+        compose.onAllNodesWithText("Back").assertCountEquals(0)
+        val arrow = compose.onNodeWithContentDescription("Back")
+        arrow.assertHasClickAction()
+        arrow.performClick()
+        assertEquals(1, back)
     }
 
     @Test fun `Burooj's sends show on their way, and one refused for good says why and can be tried again`() {

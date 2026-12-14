@@ -20,10 +20,11 @@ import kotlinx.coroutines.delay
 
 /**
  * What a bot is doing, as its face shows it (T-269). [faceState] is the character state the face acts out
- * (Threebot's names); [label] is the plain words, for the status line and screen readers. [urgent] ones
+ * (Threebot's names); [label] is the plain words, for the status line, and [spoken] is the same for screen
+ * readers (longer where the written form must fit a top bar). [urgent] ones
  * show at once, without waiting out the face's hold.
  */
-enum class BotPresence(val faceState: String, val label: String, val urgent: Boolean = false) {
+enum class BotPresence(val faceState: String, val label: String, val urgent: Boolean = false, spoken: String? = null) {
     Idle("idle", "Ready"),
     /** A turn is running and nothing is showing yet: the bot is deciding what to do. */
     Thinking("thinking", "Thinking…"),
@@ -34,9 +35,13 @@ enum class BotPresence(val faceState: String, val label: String, val urgent: Boo
     /** An approval or question is waiting for Burooj. */
     Waiting("notifying", "Waiting for you", urgent = true),
     /** The last turn failed, was cancelled or was cut off. */
-    Failed("alerting", "The last turn didn't finish", urgent = true),
+    Failed("alerting", "Last turn failed", urgent = true, spoken = "The last turn didn't finish"),
     /** The phone can't follow the bot right now (no signal, or the backend is away). */
     Offline("drowsy", "Offline"),
+    ;
+
+    /** [label] as a screen reader says it: the same words, except where the written form is cut short to fit. */
+    val spoken: String = spoken ?: label
 }
 
 /**
