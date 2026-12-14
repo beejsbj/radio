@@ -90,3 +90,87 @@
 {"id": 90, "set": "review", "current": "otto", "transcript": "Cook what can I make with leftover rice", "to": "cook", "for_a_bot": true, "why": "common-word name then a question word, no comma (near variant)"}
 {"id": 91, "set": "review", "current": "otto", "transcript": "Hey, Rose, did I log my run?", "to": "rose", "for_a_bot": true, "why": "greeting with commas then a call (near variant)"}
 {"id": 92, "set": "review", "current": "otto", "transcript": "Hi Rose, my sister is visiting, what should we eat?", "to": "rose", "for_a_bot": true, "why": "relation word after the call (near variant)"}
+{"id": 1001, "set": "fresh-dev", "current": "accountant", "transcript": "Tell Hermes that Rose can take the early shift on Monday.", "to": null, "for_a_bot": true, "why": "several names"}
+{"id": 1002, "set": "fresh-dev", "current": "accountant", "transcript": "Okay Hermes, put the rent reminder in for the first.", "to": "hermes", "for_a_bot": true, "why": "lead-in then name"}
+{"id": 1003, "set": "fresh-dev", "current": "hermes", "transcript": "Ask Burooj Inc whether the June retreat is still on.", "to": null, "for_a_bot": true, "why": "Burooj Inc or multi-word name"}
+{"id": 1004, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Accountant or not, someone needs to check the card statement.", "to": null, "for_a_bot": true, "why": "bot name as ordinary word"}
+{"id": 1005, "set": "fresh-dev", "current": "cook", "transcript": "coach how far should i go on the bike today", "to": "coach", "for_a_bot": true, "why": "lowercase, no punctuation, misheard"}
+{"id": 1006, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Rose is the dog fed yet", "to": "rose", "for_a_bot": true, "why": "question, name first, no comma"}
+{"id": 1007, "set": "fresh-dev", "current": "librarian", "transcript": "I'm going to be late again, sorry, Rose.", "to": "rose", "for_a_bot": true, "why": "name at end or mid-sentence"}
+{"id": 1008, "set": "fresh-dev", "current": "librarian", "transcript": "rose's got the car till three so the school run is on me", "to": null, "for_a_bot": true, "why": "lowercase, no punctuation, misheard"}
+{"id": 1009, "set": "fresh-dev", "current": "otto", "transcript": "Burooj Inc says the quarter report is nearly done.", "to": null, "for_a_bot": true, "why": "name as report subject"}
+{"id": 1010, "set": "fresh-dev", "current": "coach", "transcript": "The new team is Mo, Amir, Rose, and Leila, all in the same group.", "to": null, "for_a_bot": true, "why": "name in list or aside"}
+{"id": 1011, "set": "fresh-dev", "current": "hermes", "transcript": "Otto is the reservation still on for eight", "to": "otto", "for_a_bot": true, "why": "question, name first, no comma"}
+{"id": 1012, "set": "fresh-dev", "current": "accountant", "transcript": "Love, the bins are out front, I'll wheel them in later.", "to": null, "for_a_bot": false, "why": "name in list or aside"}
+{"id": 1013, "set": "fresh-dev", "current": "librarian", "transcript": "The cousin I mentioned, Rose, is visiting in June.", "to": null, "for_a_bot": true, "why": "relation word near name"}
+{"id": 1014, "set": "fresh-dev", "current": "otto", "transcript": "Rose says the bakery is out of rye until Monday.", "to": null, "for_a_bot": true, "why": "name as report subject"}
+{"id": 1015, "set": "fresh-dev", "current": "accountant", "transcript": "The Burooj Inc invoice from March still hasn't been paid.", "to": null, "for_a_bot": true, "why": "Burooj Inc or multi-word name"}
+{"id": 1016, "set": "fresh-dev", "current": "cook", "transcript": "Coach, my knee's sore again, should I skip the run?", "to": "coach", "for_a_bot": true, "why": "vocative, comma"}
+{"id": 1017, "set": "fresh-dev", "current": "librarian", "transcript": "Librarian, put a hold on the atlas for me.", "to": null, "for_a_bot": true, "why": "current bot named"}
+{"id": 1018, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Okay love, I'm going out for ten minutes, the door's on the latch.", "to": null, "for_a_bot": false, "why": "lead-in then name"}
+{"id": 1019, "set": "fresh-dev", "current": "rose", "transcript": "The rose hedge along the fence needs cutting back before spring.", "to": null, "for_a_bot": true, "why": "bot name as ordinary word"}
+{"id": 1020, "set": "fresh-dev", "current": "rose", "transcript": "Hey Burooj Inc, the wifi at the office keeps dropping.", "to": "burooj-inc", "for_a_bot": true, "why": "Burooj Inc or multi-word name"}
+{"id": 1021, "set": "fresh-dev", "current": "klaw", "transcript": "Accountant, is the electricity bill due before the fifteenth?", "to": "accountant", "for_a_bot": true, "why": "vocative, comma"}
+{"id": 1022, "set": "fresh-dev", "current": "coach", "transcript": "Earlier I mentioned the Burooj Inc accounts to my sister.", "to": null, "for_a_bot": true, "why": "Burooj Inc or multi-word name"}
+{"id": 1023, "set": "fresh-dev", "current": "coach", "transcript": "Klaw do we still have space on the backup drive", "to": "klaw", "for_a_bot": true, "why": "question, name first, no comma"}
+{"id": 1024, "set": "fresh-dev", "current": "otto", "transcript": "Rose, is the bus running late this morning?", "to": "rose", "for_a_bot": true, "why": "vocative, comma"}
+{"id": 1025, "set": "fresh-dev", "current": "otto", "transcript": "Put the invoices in the shared folder, please, Burooj Inc.", "to": "burooj-inc", "for_a_bot": true, "why": "name at end or mid-sentence"}
+{"id": 1026, "set": "fresh-dev", "current": "otto", "transcript": "My sister Rose has the car until Saturday, so plan around that.", "to": null, "for_a_bot": true, "why": "relation word near name"}
+{"id": 1027, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Burooj Inc, read me the notes from yesterday's standup.", "to": null, "for_a_bot": true, "why": "current bot named"}
+{"id": 1028, "set": "fresh-dev", "current": "librarian", "transcript": "Hermes, tell the others the car's in the garage now.", "to": "hermes", "for_a_bot": true, "why": "vocative, comma"}
+{"id": 1029, "set": "fresh-dev", "current": "otto", "transcript": "Burooj Inc, can you check the studio rota for next week?", "to": "burooj-inc", "for_a_bot": true, "why": "vocative, comma"}
+{"id": 1030, "set": "fresh-dev", "current": "rose", "transcript": "Um, Otto, the freezer's making a noise again, any idea why?", "to": "otto", "for_a_bot": true, "why": "lead-in then name"}
+{"id": 1031, "set": "fresh-dev", "current": "hermes", "transcript": "Right then Cook, what goes with the salmon tonight?", "to": "cook", "for_a_bot": true, "why": "lead-in then name"}
+{"id": 1032, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Rose and Cook are both on the rota, so check the Friday cover.", "to": null, "for_a_bot": true, "why": "several names"}
+{"id": 1033, "set": "fresh-dev", "current": "hermes", "transcript": "Otto and Cook are both free on Friday, so put the dinner plan in.", "to": null, "for_a_bot": true, "why": "several names"}
+{"id": 1034, "set": "fresh-dev", "current": "rose", "transcript": "Cook is there enough flour for the cake", "to": "cook", "for_a_bot": true, "why": "question, name first, no comma"}
+{"id": 1035, "set": "fresh-dev", "current": "hermes", "transcript": "Tell Milo, Rose, and the twins that dinner is at seven.", "to": null, "for_a_bot": true, "why": "name in list or aside"}
+{"id": 1036, "set": "fresh-dev", "current": "cook", "transcript": "Cook, is the oven still hot from before?", "to": null, "for_a_bot": true, "why": "current bot named"}
+{"id": 1037, "set": "fresh-dev", "current": "rose", "transcript": "Otto, ask Cook whether the oven is fixed.", "to": "otto", "for_a_bot": true, "why": "several names"}
+{"id": 1038, "set": "fresh-dev", "current": "otto", "transcript": "hey rose when do the bins go out again", "to": "rose", "for_a_bot": true, "why": "lowercase, no punctuation, misheard"}
+{"id": 1039, "set": "fresh-dev", "current": "klaw", "transcript": "I need the spare key cut by Friday, could you ring the locksmith, Hermes?", "to": "hermes", "for_a_bot": true, "why": "name at end or mid-sentence"}
+{"id": 1040, "set": "fresh-dev", "current": "cook", "transcript": "Coach said the run is off because of the rain.", "to": null, "for_a_bot": true, "why": "name as report subject"}
+{"id": 1041, "set": "fresh-dev", "current": "otto", "transcript": "What's the bus timetable for the number nine, Rose?", "to": "rose", "for_a_bot": true, "why": "name at end or mid-sentence"}
+{"id": 1042, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Otto, the Burooj Inc numbers are in, can you check them?", "to": "otto", "for_a_bot": true, "why": "Burooj Inc or multi-word name"}
+{"id": 1043, "set": "fresh-dev", "current": "otto", "transcript": "hermes can you let jo know the gate code changed", "to": "hermes", "for_a_bot": true, "why": "lowercase, no punctuation, misheard"}
+{"id": 1044, "set": "fresh-dev", "current": "hermes", "transcript": "The garden guide has a page on moths, and the one called hermes is huge.", "to": null, "for_a_bot": true, "why": "bot name as ordinary word"}
+{"id": 1045, "set": "fresh-dev", "current": "cook", "transcript": "Do we still owe the plumber for the boiler, Accountant?", "to": "accountant", "for_a_bot": true, "why": "name at end or mid-sentence"}
+{"id": 1046, "set": "fresh-dev", "current": "coach", "transcript": "My son wants to cook his own eggs on Sunday.", "to": null, "for_a_bot": true, "why": "bot name as ordinary word"}
+{"id": 1047, "set": "fresh-dev", "current": "accountant", "transcript": "Librarian is the large print edition back on the shelf", "to": "librarian", "for_a_bot": true, "why": "question, name first, no comma"}
+{"id": 1048, "set": "fresh-dev", "current": "klaw", "transcript": "Accountant thinks the refund should land by Friday.", "to": null, "for_a_bot": true, "why": "name as report subject"}
+{"id": 1049, "set": "fresh-dev", "current": "accountant", "transcript": "We need to hire an accountant before the tax deadline.", "to": null, "for_a_bot": true, "why": "bot name as ordinary word"}
+{"id": 1050, "set": "fresh-dev", "current": "rose", "transcript": "Pick up the parcels from Nadia, Ollie, and Rose's shop by Friday.", "to": null, "for_a_bot": true, "why": "name in list or aside"}
+{"id": 1051, "set": "fresh-dev", "current": "librarian", "transcript": "Hermes reckons the bus will be on time, but I doubt it.", "to": null, "for_a_bot": true, "why": "name as report subject"}
+{"id": 1052, "set": "fresh-dev", "current": "coach", "transcript": "Klaw, tell Otto the backup finished and he can stop the job.", "to": "klaw", "for_a_bot": true, "why": "several names"}
+{"id": 1053, "set": "fresh-dev", "current": "cook", "transcript": "Rose, my wife, is out at the market until three.", "to": null, "for_a_bot": true, "why": "relation word near name"}
+{"id": 1054, "set": "fresh-dev", "current": "klaw", "transcript": "Klaw, pull up the list of open pull requests.", "to": null, "for_a_bot": true, "why": "current bot named"}
+{"id": 1055, "set": "fresh-dev", "current": "burooj-inc", "transcript": "Gift for Rose, Tom, and Alice, the big box is in the hall.", "to": null, "for_a_bot": true, "why": "name in list or aside"}
+{"id": 1056, "set": "fresh-dev", "current": "klaw", "transcript": "burooj inc did the invoice go out", "to": "burooj-inc", "for_a_bot": true, "why": "lowercase, no punctuation, misheard"}
+{"id": 1057, "set": "fresh-dev", "current": "coach", "transcript": "Right, Klaw, let's look at the backup script before lunch.", "to": "klaw", "for_a_bot": true, "why": "lead-in then name"}
+{"id": 1058, "set": "fresh-dev", "current": "otto", "transcript": "My partner, Rose, will pick up the kids after school.", "to": null, "for_a_bot": true, "why": "relation word near name"}
+{"id": 1059, "set": "fresh-dev", "current": "otto", "transcript": "Otto, pardon the noise, the drill's going upstairs.", "to": null, "for_a_bot": true, "why": "current bot named"}
+{"id": 1060, "set": "fresh-dev", "current": "klaw", "transcript": "Rose, the neighbour's daughter, dropped off the parcel.", "to": null, "for_a_bot": true, "why": "relation word near name"}
+{"id": 2001, "set": "statements", "current": "otto", "transcript": "Rose is there already, she got in at six.", "to": null, "for_a_bot": true, "why": "shape1 name + 'is there', statement about a person"}
+{"id": 2002, "set": "statements", "current": "klaw", "transcript": "Cook is there on Thursdays, so I'll drop the box off then.", "to": null, "for_a_bot": true, "why": "shape1 name + 'is there', statement"}
+{"id": 2003, "set": "statements", "current": "otto", "transcript": "Rose is there any bread left?", "to": "rose", "for_a_bot": true, "why": "shape1 name + 'is there', no comma, question"}
+{"id": 2004, "set": "statements", "current": "coach", "transcript": "Otto is there anything on my calendar tomorrow afternoon?", "to": "otto", "for_a_bot": true, "why": "shape1 name + 'is there', no comma, question"}
+{"id": 2005, "set": "statements", "current": "otto", "transcript": "Cook does the cooking on Sundays, so I'll handle Saturday.", "to": null, "for_a_bot": true, "why": "shape2 name + 'does', statement"}
+{"id": 2006, "set": "statements", "current": "librarian", "transcript": "Rose isn't coming on Saturday, her train got cancelled.", "to": null, "for_a_bot": true, "why": "shape2 name + 'isn't', statement about a person"}
+{"id": 2007, "set": "statements", "current": "hermes", "transcript": "Cook does the rice need soaking first?", "to": "cook", "for_a_bot": true, "why": "shape2 name + 'does', no comma, question"}
+{"id": 2008, "set": "statements", "current": "cook", "transcript": "Burooj Inc isn't the invoice template still showing the old address?", "to": "burooj-inc", "for_a_bot": true, "why": "shape2 name + 'isn't', no comma, question"}
+{"id": 2009, "set": "statements", "current": "otto", "transcript": "I walked in and said hello Cook was already chopping onions.", "to": null, "for_a_bot": true, "why": "shape3 mid-sentence greeting before name, report"}
+{"id": 2010, "set": "statements", "current": "accountant", "transcript": "Mum waved and said hi Rose is staying over tonight.", "to": null, "for_a_bot": true, "why": "shape3 mid-sentence greeting before name, report"}
+{"id": 2011, "set": "statements", "current": "otto", "transcript": "Hey Rose will it rain this afternoon?", "to": "rose", "for_a_bot": true, "why": "shape3 greeting opens line, addresses bot"}
+{"id": 2012, "set": "statements", "current": "coach", "transcript": "Right, hello Accountant, did the refund land yet?", "to": "accountant", "for_a_bot": true, "why": "shape3 greeting after filler, addresses bot"}
+{"id": 2013, "set": "statements", "current": "otto", "transcript": "That was my wife Rose on the phone.", "to": null, "for_a_bot": true, "why": "shape4 relation word then name at end, statement"}
+{"id": 2014, "set": "statements", "current": "hermes", "transcript": "I'm picking up my cousin Rose from the station.", "to": null, "for_a_bot": true, "why": "shape4 relation word then name at end, statement"}
+{"id": 2015, "set": "statements", "current": "cook", "transcript": "Did my mum ring, Rose?", "to": "rose", "for_a_bot": true, "why": "shape4 relation word then closing vocative, question"}
+{"id": 2016, "set": "statements", "current": "klaw", "transcript": "Should I make extra for my brother, Cook?", "to": "cook", "for_a_bot": true, "why": "shape4 relation word then closing vocative, question"}
+{"id": 2017, "set": "statements", "current": "otto", "transcript": "My dad's neighbour Rose is bringing a cake on Sunday.", "to": null, "for_a_bot": true, "why": "shape5 possessive relation then name, statement"}
+{"id": 2018, "set": "statements", "current": "librarian", "transcript": "My mum's friend Rose lent me that book.", "to": null, "for_a_bot": true, "why": "shape5 possessive relation then name, statement"}
+{"id": 2019, "set": "statements", "current": "otto", "transcript": "Rose, my brother's staying for dinner, how much rice should I make?", "to": "rose", "for_a_bot": true, "why": "shape5 vocative then possessive relation, request"}
+{"id": 2020, "set": "statements", "current": "klaw", "transcript": "Coach, my wife's joining me for the run, what pace should I start at?", "to": "coach", "for_a_bot": true, "why": "shape5 vocative then possessive relation, question"}
+{"id": 2021, "set": "statements", "current": "otto", "transcript": "coach doesnt eat meat on mondays so skip the sausages", "to": null, "for_a_bot": true, "why": "shape6 asr lowercase, name + 'doesnt', statement"}
+{"id": 2022, "set": "statements", "current": "cook", "transcript": "i just spoke to my aunt rose", "to": null, "for_a_bot": true, "why": "shape6 asr lowercase, relation word then name at end, statement"}
+{"id": 2023, "set": "statements", "current": "rose", "transcript": "otto is there anything on tomorrow afternoon", "to": "otto", "for_a_bot": true, "why": "shape6 asr lowercase, name + 'is there', question"}
+{"id": 2024, "set": "statements", "current": "coach", "transcript": "rose my mums staying for dinner can you check what we have in the fridge", "to": "rose", "for_a_bot": true, "why": "shape6 asr lowercase, vocative then possessive relation, request"}
