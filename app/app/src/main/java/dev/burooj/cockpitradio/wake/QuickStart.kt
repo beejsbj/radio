@@ -96,6 +96,11 @@ object QuickStart {
 
 /** After a restart or an update, put the quick-start button back (a service can't be started from here). */
 class QuickStartReceiver : BroadcastReceiver() {
+    companion object {
+        /** The wake notification was swiped away (its delete intent): put it back. */
+        const val ACTION_DISMISSED = "dev.burooj.cockpitradio.action.QUICK_START_DISMISSED"
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         // Only the two broadcasts it asked for (the manifest filter is not a guarantee against an explicit intent).
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return

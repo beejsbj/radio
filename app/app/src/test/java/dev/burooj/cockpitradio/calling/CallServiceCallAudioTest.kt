@@ -149,6 +149,29 @@ class CallServiceCallAudioTest {
         assertAudioGivenBack()
     }
 
+    // PR #8 round 4 (Opus): the phone call's hold is reported before the call has begun (the voice lookup is still
+    // out), when Calls.current is empty. The call that begins afterwards must still be told.
+    @Test fun `a phone call that came while the call was still starting holds the call that begins`() {
+        val started = mutableListOf<CallRuntime>()
+        CallService.startRuntime = { started += it }
+        try {
+            starting()
+            audio.phone(MODE_RINGTONE)
+            lookup.complete("v")
+
+            val deadline = System.currentTimeMillis() + 5_000
+            while (Calls.current.value == null && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+
+            val runtime = checkNotNull(Calls.current.value) { "the call never began" }
+            assertTrue("the call that began is held", runtime.phoneHeld)
+        } finally {
+            CallService.startRuntime = { it.start() }
+        }
+    }
+
     @Test fun `a phone call holds the call in its notification, and its end picks the call up again`() {
         starting()
 

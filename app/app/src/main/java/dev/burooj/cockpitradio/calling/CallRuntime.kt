@@ -330,14 +330,22 @@ class CallRuntime(
     }
 
     /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
+    /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
+    @Volatile var phoneHeld = false
+        private set
+
     fun resumeAfterHold() {
+        phoneHeld = false
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).
         post { CallEvent.PhoneHold(now(), held = false) }
         post { afterHold(settings.handsFree, engine.micOpen, now()) }
     }
 
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
-    fun holdBegan() = post { CallEvent.PhoneHold(now(), held = true) }
+    fun holdBegan() {
+        phoneHeld = true
+        post { CallEvent.PhoneHold(now(), held = true) }
+    }
 
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
     /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */

@@ -171,6 +171,28 @@ class StartEndCallsTimelineTest {
             ended.at in (960_000 + tenMinutes - liveBefore)..(960_000 + tenMinutes - liveBefore + 1_000))
     }
 
+    // PR #8 round 4 (Opus): a reply that finishes while the call is held is activity inside the hold. The quiet then
+    // starts when the call is back, not later by the length of the hold.
+    @Test
+    fun `a reply that finishes during a phone call leaves exactly ten minutes of live quiet after the call`() {
+        val call = call(handsFree = true)
+        call.backend.answers("otto", "x".repeat(400))
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        call.at(4_000) { CallEvent.PhoneHold(it, held = true) }
+        call.at(4_000 + 900_000) { CallEvent.PhoneHold(it, held = false) }
+        call.ticks(untilMs = 2_000_000)
+
+        call.run(untilMs = 2_000_000)
+
+        val spoke = call.speaker.spoken.single()
+        assertTrue("the reply ends during the hold (it spoke ${spoke.text.length * 60L} ms from ${spoke.at})",
+            spoke.at + spoke.text.length * 60L in 4_000..904_000)
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("it ended at ${ended.at}: ten minutes after the call was back at 904000",
+            ended.at in (904_000 + tenMinutes)..(904_000 + tenMinutes + 1_000))
+    }
+
     @Test
     fun `a call held at the ten-minute mark stays open`() {
         val call = call(handsFree = true)

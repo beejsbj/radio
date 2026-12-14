@@ -280,7 +280,7 @@ class CallService : Service() {
         follow = follower
         setStarting(false)
         startingName = null
-        runtime.start()
+        startRuntime(runtime)
     }
 
     /**
@@ -429,6 +429,10 @@ class CallService : Service() {
         /** The phone's audio as a call sees it; a test swaps in one it can read (PR #55 review). */
         @VisibleForTesting
         internal var callAudioDevices: (Context) -> CallAudioDevices = ::PlatformCallAudio
+
+        /** Starts a call's runtime; a test swaps it for nothing, so a call can begin without its voice models. */
+        @VisibleForTesting
+        internal var startRuntime: (CallRuntime) -> Unit = { it.start() }
 
         /** What a call does when the phone call that held it ends; a test swaps it to count. */
         @VisibleForTesting

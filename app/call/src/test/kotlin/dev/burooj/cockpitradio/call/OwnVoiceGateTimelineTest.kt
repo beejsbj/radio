@@ -510,6 +510,23 @@ class OwnVoiceGateTimelineTest {
         assertTrue("the judge was asked first", "Otto, bye" in judge.asked)
     }
 
+    // PR #8 round 4 (Opus): a farewell held for the gate is never sent as a turn, even if hands-free is turned off
+    // (so the gate is gone) before the judge has answered the turn ahead of it.
+    @Test
+    fun `a farewell held behind a turn is not sent to the bot if the gate goes before it is asked`() {
+        val judge = LineJudge()
+        val call = call(judge)
+        call.judgeLatencyMs = 5_000
+        call.backend.answers("otto", "It's half past four.")
+        call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, bye", fromMs = 3_000, toMs = 3_600)
+        call.at(4_500) { CallEvent.SettingsChanged(it, quiet.copy(handsFree = false)) }
+
+        call.run(untilMs = 40_000)
+
+        assertFalse("the farewell was never a turn for the bot", call.sent().any { "bye" in it })
+    }
+
     @Test
     fun `with no voice enrolled a farewell ends the call at once, as before`() {
         val judge = LineJudge()
