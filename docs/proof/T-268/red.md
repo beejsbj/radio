@@ -136,3 +136,39 @@ test_botchat_hermes.py::test_the_watch_ends_when_the_bot_chat_is_no_longer_the_o
 ```
 
 A self-review after that run found that a queue sized to the replay buffer alone would drop a client handed a full replay (`after=0`, as every client reconnects after a new epoch) at the next event, and loop. With the queue at that size, `test_a_client_handed_a_full_replay_is_not_dropped_by_the_next_event` fails (1 failed); at twice it, it passes.
+
+## Round 3
+
+The round-3 tests written first, run on round 2's code (79cbaf6 merged with `origin/main`) before any fix. `plugin/test.sh -k botchat` on the Mac, Hermes Agent 1432f26: 22 failed. Some of the hub tests fail first on the new `bounded` argument; the mutation below shows their epoch assertions are what holds.
+
+```
+test_botchat.py::test_a_bot_chat_reader_a_whole_buffer_behind_is_dropped_alone_and_the_epoch_stays
+test_botchat.py::test_a_radio_reader_far_behind_is_kept_as_before
+test_botchat.py::test_a_bot_chat_client_reconnecting_from_a_seq_the_buffer_no_longer_holds_is_told_to_resync
+test_botchat.py::test_a_bot_chat_backlog_resyncs_only_that_stream_and_the_radio_epoch_stays
+test_botchat.py::test_every_stream_a_new_watcher_serves_waits_for_its_first_snapshot
+test_botchat.py::test_a_send_whose_id_looks_like_a_row_id_hides_no_row
+test_botchat.py::test_a_refusal_is_logged_with_its_traceback_and_no_content
+test_botchat.py::test_a_client_handed_a_full_replay_is_not_dropped_by_the_next_event
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[runtime_draining, a restart's after-turn wait]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[runtime_draining, the authority retiring or the runner draining]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[runtime_draining, the profile still starting]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[runtime_retired]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[storage_unavailable, a store failure]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[storage_unavailable, a resume overtaken]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[queue_full]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[stale_epoch]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[stale_generation]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[revision_conflict]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[not_found: the session moved between Radio's lookup and the resume; the retry looks it up again]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[SESSION_OWNER_BUSY, a turn running (free-text message, reason in data)]
+test_botchat_hermes.py::test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good[a reason this Radio has never seen]
+test_botchat_hermes.py::test_a_gateway_refusing_the_socket_itself_is_a_passing_failure
+```
+
+Passed before the fix, kept as pins: the refusal frames already for good, the frame with no message at all (it was already `request_failed`, a 503), the source-line drift pin, and `test_a_send_stored_before_any_stream_opened_is_not_kept_pending`. That last one is round 2's review finding "a pending entry already in the first baseline stays until the cap": the first snapshot's loop already clears it, and the test pins that.
+
+Mutations after the fix:
+
+- The epoch changed again on a drop (`hub._drop`): `test_a_bot_chat_reader_a_whole_buffer_behind_is_dropped_alone_and_the_epoch_stays` and `test_a_bot_chat_backlog_resyncs_only_that_stream_and_the_radio_epoch_stays` fail.
+- `ready` not cleared when a stream starts a watcher: `test_every_stream_a_new_watcher_serves_waits_for_its_first_snapshot` fails.

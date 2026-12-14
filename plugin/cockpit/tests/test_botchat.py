@@ -653,6 +653,7 @@ def test_the_stream_follows_a_bot_chat_hermes_agent_replaced_mid_follow(tmp_path
     (Refused("permission_denied"), 422, "bot_chat_refused"),
     (Refused("admission_conflict"), 409, "idempotency_key_conflict"),
     (LinkFailed("draining"), 503, "not_accepted"),
+    (LinkFailed("runtime_draining"), 503, "not_accepted"),
 ])
 def test_a_refusal_for_good_is_a_4xx_and_only_a_passing_one_is_a_503(tmp_path, refusal, status, code):
     app, key, _hub, _bridge, link, _sessions = _setup(tmp_path)
@@ -695,14 +696,16 @@ def test_a_failed_lookup_logs_no_traceback(tmp_path, caplog):
     assert formatted and not [f for f in formatted if secret in f]
 
 
-def test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes():
-    """A slow stream can't hold events without bound: a whole replay buffer behind live events, it is
-    dropped, and the new epoch tells its client, reconnecting, to sync from history."""
+def test_a_bot_chat_reader_a_whole_buffer_behind_is_dropped_alone_and_the_epoch_stays():
+    """A slow Bot Chat stream can't hold events without bound: a whole replay buffer behind live events, it is
+    dropped, alone. The epoch is the backend's and changes only when it restarts: a new one would tell every
+    client, the Radio conversation's included, that the backend had restarted."""
     from cockpit.hub import StreamDropped
     hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
 
     async def go():
-        with hub.subscribe("otto/bot-chat") as slow, hub.subscribe("otto/bot-chat") as keeping_up:
+        with hub.subscribe("otto/bot-chat", bounded=True) as slow, \
+                hub.subscribe("otto/bot-chat", bounded=True) as keeping_up:
             for n in range(7):
                 hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT,
                             record=False)
@@ -712,18 +715,175 @@ def test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes():
             return hub.subscriber_count("otto/bot-chat")
 
     assert run(go()) == 1
-    assert hub.epoch != FIXED_EPOCH
+    assert hub.epoch == FIXED_EPOCH
+
+
+def test_a_radio_reader_far_behind_is_kept_as_before():
+    """The Radio conversation's stream is unbounded, as before T-268: a reader far behind gets every event."""
+    hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
+
+    async def go():
+        with hub.subscribe("otto") as slow:
+            for n in range(20):
+                hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, record=False)
+            return [(await slow.next(timeout=1))["data"]["n"] for _ in range(20)]
+
+    assert run(go()) == list(range(20))
+    assert hub.epoch == FIXED_EPOCH
+
+
+def test_a_bot_chat_client_reconnecting_from_a_seq_the_buffer_no_longer_holds_is_told_to_resync():
+    from cockpit.hub import StreamDropped
+    hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
+    for n in range(7):  # seq 1-7; the buffer keeps 5-7
+        hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT, record=False)
+
+    async def go():
+        with hub.subscribe("otto/bot-chat", after=4, bounded=True) as caught_up:
+            got = [(await caught_up.next(timeout=1))["seq"] for _ in range(3)]
+        with hub.subscribe("otto/bot-chat", after=3, bounded=True) as gap:
+            with pytest.raises(StreamDropped):
+                await gap.next(timeout=1)
+        return got
+
+    assert run(go()) == [5, 6, 7]
+    assert hub.epoch == FIXED_EPOCH
+
+
+def test_a_bot_chat_backlog_resyncs_only_that_stream_and_the_radio_epoch_stays(tmp_path):
+    """Round 3's case: 501 Bot Chat messages stored while no one listened, then a reconnect. The backlog
+    is more than the stream holds, so that stream gets ``stream.resync`` and ends. The Radio conversation's
+    stream, open throughout, keeps going, and a new one sees the same epoch, so a call in progress keeps the
+    turn it is waiting on."""
+    app, key, hub, bridge, link, sessions = _setup(tmp_path)
+
+    async def body(client):
+        radio = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+        epoch = radio.headers["X-Cockpit-Epoch"]
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        sessions["otto"].add({"role": "assistant", "text": "First."})
+        link.poke("otto")
+        events, _raw = await read_events(stream, 2, timeout=2)
+        stream.close()
+        for _ in range(100):
+            if "otto" not in bridge.bot_chats._watchers:
+                break
+            await asyncio.sleep(0.01)
+        for n in range(501):
+            sessions["otto"].add({"role": "assistant", "text": f"Backlog {n}."})
+        again = await client.get(f"/cockpit/v0/bots/otto/bot-chat/events?after={events[-1]['seq']}",
+                                 headers=auth(key))
+        resync, _raw = await read_events(again, 1, timeout=5)
+        ended = await asyncio.wait_for(again.content.read(), 2)
+        hub.publish("otto", contract.STATUS, {"state": "idle", "turn_id": None})
+        radio_events, _raw = await read_events(radio, 1, timeout=2)
+        later = await client.get("/cockpit/v0/bots/otto/events", headers=auth(key))
+        info = await (await client.get("/cockpit/v0", headers=auth(key))).json()
+        later.close()
+        radio.close()
+        return epoch, resync, ended, radio_events, later.headers["X-Cockpit-Epoch"], info["epoch"]
+
+    epoch, resync, ended, radio_events, later_epoch, info_epoch = _go(app, body, timeout=20)
+    assert [(e["type"], e["bot"], e["conversation"]) for e in resync] == [("stream.resync", "otto", "bot-chat")]
+    assert b"event:" not in ended  # the stream ended after it
+    assert [e["type"] for e in radio_events] == ["status"]
+    assert epoch == later_epoch == info_epoch == FIXED_EPOCH == hub.epoch
+
+
+def test_every_stream_a_new_watcher_serves_waits_for_its_first_snapshot(tmp_path, monkeypatch):
+    """Not only the first after a restart: a stream that starts a watcher again, while the gateway can't be
+    read, is a 503 rather than a stream that opens and stays silent."""
+    from cockpit import botchat
+    monkeypatch.setattr(botchat, "BASELINE_SECONDS", 0.2)
+    app, key, _hub, bridge, link, _sessions = _setup(tmp_path)
+
+    async def never(bot_id, ref):
+        await asyncio.sleep(0.05)  # fails only after the stream has asked whether it may open
+        raise LinkFailed("gateway draining")
+        yield  # pragma: no cover
+
+    async def body(client):
+        first = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        first_status = first.status
+        first.close()
+        for _ in range(100):
+            if "otto" not in bridge.bot_chats._watchers:
+                break
+            await asyncio.sleep(0.01)
+        link.watch = never
+        again = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        return first_status, again.status, (await again.json())["error"]["code"]
+
+    assert _go(app, body) == (200, 503, "bot_chat_unreachable")
+
+
+def test_a_send_whose_id_looks_like_a_row_id_hides_no_row(tmp_path):
+    """Burooj's sends are matched to their stored rows by ``client_message_id``, which only Radio's own rows
+    carry: a send with the id ``bc_109`` must not swallow the bot's row 109."""
+    app, key, _hub, bridge, link, sessions = _setup(tmp_path)
+    link.submit_delay = 0.3  # the row below is stored while the send is still pending
+
+    async def body(client):
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+
+        async def bot_writes():
+            await asyncio.sleep(0.1)
+            sessions["otto"].add({"role": "assistant", "text": "Row 109."})  # rows end at 108
+            link.poke("otto")
+
+        (status, _b), _ = await asyncio.gather(_send(client, key, "Hello.", "bc_109"), bot_writes())
+        events, _raw = await read_events(stream, 3, timeout=2)
+        return status, events
+
+    status, events = _go(app, body)
+    assert status == 202
+    assert [(e["type"], e["data"]["text"]) for e in events] == [
+        ("message.delta", "Row 109."), ("message.completed", "Row 109."), ("message.user", "Hello.")]
+    assert bridge.bot_chats._follows["otto"].pending == {}
+
+
+def test_a_send_stored_before_any_stream_opened_is_not_kept_pending(tmp_path):
+    """Its row is in the first snapshot a later stream's watcher reads: the mark goes with it."""
+    app, key, _hub, bridge, _link, _sessions = _setup(tmp_path)
+
+    async def body(client):
+        status, _b = await _send(client, key, "Before anyone listened.", "c_early")
+        pending_before = dict(bridge.bot_chats._follows["otto"].pending)
+        stream = await client.get("/cockpit/v0/bots/otto/bot-chat/events", headers=auth(key))
+        await asyncio.sleep(0.05)
+        stream.close()
+        return status, pending_before, dict(bridge.bot_chats._follows["otto"].pending)
+
+    assert _go(app, body) == (202, {"c_early": None}, {})
+
+
+def test_a_refusal_is_logged_with_its_traceback_and_no_content(tmp_path, caplog):
+    """A refusal names only the gateway's bounded reason, so its traceback is safe to log."""
+    app, key, _hub, _bridge, link, _sessions = _setup(tmp_path)
+    link.refuse = Refused("permission_denied")
+
+    async def body(client):
+        return await _send(client, key, "zebra-quartz-7731", "c_log")
+
+    with caplog.at_level(logging.DEBUG):
+        status, _b = _go(app, body)
+    assert status == 422
+    refusals = [r for r in caplog.records if "refused" in r.getMessage()]
+    assert refusals and all(r.exc_info for r in refusals)
+    formatted = [logging.Formatter().format(r) for r in caplog.records]
+    assert any("permission_denied" in f for f in formatted)
+    assert not [f for f in formatted if "zebra-quartz-7731" in f]
 
 
 def test_a_client_handed_a_full_replay_is_not_dropped_by_the_next_event():
-    """After a new epoch every client reconnects with ``after=0``: a full replay and then a live event must
-    not drop it again, or it would loop."""
+    """A client told to resync may reconnect with ``after=0``: a full replay and then a live event must not
+    drop it again, or it would loop."""
     hub = EventHub(replay_limit=3, clock=fixed_clock, epoch=FIXED_EPOCH)
     for n in range(3):
         hub.publish("otto", contract.STATUS, {"state": "idle", "n": n}, conversation=contract.BOT_CHAT, record=False)
 
     async def go():
-        with hub.subscribe("otto/bot-chat", after=0) as reader:
+        with hub.subscribe("otto/bot-chat", after=0, bounded=True) as reader:
             hub.publish("otto", contract.STATUS, {"state": "idle", "n": 3}, conversation=contract.BOT_CHAT,
                         record=False)
             return [(await reader.next(timeout=1))["data"]["n"] for _ in range(4)]

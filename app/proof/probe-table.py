@@ -71,7 +71,10 @@ def main(dirs):
             + f"; major faults median {statistics.median(r.get('major_faults', 0) for r in timed) if timed else 0:.0f}"
             # Gaps heard in a reply: logged from 2026-12-13 (Sonnet's review); older runs have none.
             + ("; underruns per reply: " + ", ".join(str(r.get("underruns")) for r in timed)
-               if any("underruns" in r for r in timed) else ""))
+               if any("underruns" in r for r in timed) else "")
+            # T-237: gaps counted from the chunks' arrival times, and how long they lasted (ms), per reply.
+            + ("; gaps per reply (count/ms): " + ", ".join(f"{r.get('gaps')}/{r.get('gap_ms')}" for r in timed)
+               if any("gaps" in r for r in timed) else ""))
 
 
 if __name__ == "__main__":

@@ -192,7 +192,8 @@ def page(messages: list[dict[str, Any]], before: Optional[int], limit: int) -> t
 class _Follow:
     """Where Radio stands in one bot's Bot Chat. It outlives the watcher, so a watcher started again (a
     client reconnecting with ``after``, a dropped link) publishes what was stored while none ran."""
-    ready: asyncio.Event = field(default_factory=asyncio.Event)  # set once ``known`` is
+    # Set once the running watcher has read the session; cleared when a watcher starts or loses the session.
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
     root_id: Optional[str] = None  # the Bot Chat ``known`` belongs to
     known: Optional[int] = None  # the newest row id published or left to history
     # Burooj's sends whose echo went out (or is going out) on the stream, by client_message_id, until the
@@ -306,9 +307,12 @@ class BotChats:
         once the watcher knows where the session stands; LinkFailed when it can't learn that in time."""
         key = contract.stream_key(bot_id, contract.BOT_CHAT)
         follow = self._follow_of(bot_id)
-        with self.hub.subscribe(key, after) as subscription:
+        with self.hub.subscribe(key, after, bounded=True) as subscription:
             if bot_id not in self._watchers:
                 follow.working = False
+                # Every stream that starts a watcher waits for that watcher's first look, not only the first
+                # stream after a restart. ``known`` is kept, so nothing stored meanwhile is lost.
+                follow.ready.clear()
                 self._watchers[bot_id] = asyncio.ensure_future(self._watch(bot_id))
             try:
                 try:
@@ -340,8 +344,15 @@ class BotChats:
             except asyncio.CancelledError:
                 raise
             except NoBotChat:
-                pass  # none yet: look again later, without a warning every time
+                self._follow_of(bot_id).ready.clear()
+                # none yet: look again later, without a warning every time
+            except Refused as exc:
+                self._follow_of(bot_id).ready.clear()
+                # Safe with its traceback: a refusal carries only the gateway's bounded reason code.
+                logger.warning("cockpit: Hermes Agent refused %s's Bot Chat (%s); trying again", bot_id, exc.reason,
+                               exc_info=exc)
             except Exception as exc:
+                self._follow_of(bot_id).ready.clear()
                 # No content: the type of failure only (the gateway's own errors carry no message text).
                 logger.warning("cockpit: lost %s's Bot Chat (%s); trying again", bot_id, type(exc).__name__)
             await asyncio.sleep(delay)
@@ -370,8 +381,10 @@ class BotChats:
                     follow.known = max((m["position"] for m in messages), default=0)
                 fresh = []
                 for m in messages:
-                    if m["message_id"] in follow.pending:
-                        del follow.pending[m["message_id"]]  # its echo is the stream's message.user
+                    # By ``client_message_id``, which only Radio's own rows carry: a row id (``bc_<n>``) can
+                    # never match a send, whatever id the phone chose.
+                    if m["client_message_id"] in follow.pending:
+                        del follow.pending[m["client_message_id"]]  # its echo is the stream's message.user
                     elif m["position"] > follow.known:
                         fresh.append(m)
                 follow.known = max([follow.known, *(m["position"] for m in messages)])
