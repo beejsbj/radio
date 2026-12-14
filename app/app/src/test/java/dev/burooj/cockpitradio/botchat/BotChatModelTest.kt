@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -116,6 +117,91 @@ class BotChatModelTest {
         assertEquals(listOf(null, null), backend.streamRequests)
         assertEquals(2, backend.historyReads)
         assertEquals(listOf("Librarian" to "From history."), lines())
+    }
+
+    @Test fun `a send accepted before the screen opened never shows as sending, even outside the newest page`() = runTest {
+        runBlocking { sends.queue("otto", "c_old", "Said long ago."); sends.markSent("otto", "c_old") }
+        started()
+        assertEquals(0, lines().count { it.second == "Said long ago." })
+        assertEquals(0, model.state.value.lines.count { it.delivery == BotChatLine.Delivery.Sending })
+    }
+
+    @Test fun `a forwarded send stored under a row id shows once, as stored`() = runTest {
+        runBlocking { sends.queue("otto", "c_fwd", "Forwarded words."); sends.markSent("otto", "c_fwd") }
+        backend.page = backend.page.copy(messages = backend.page.messages +
+            BotChatMessage("bc_200", null, Sender.Burooj, "Forwarded words.", 200, ""))
+        started()
+        assertEquals(listOf(BotChatLine.Delivery.Stored), model.state.value.lines.filter { it.text == "Forwarded words." }.map { it.delivery })
+    }
+
+    @Test fun `a send accepted while the screen is open shows without Sending until the session is read again`() = runTest {
+        started()
+        model.send("Hello there.", this)
+        runCurrent()
+        assertEquals(listOf(BotChatLine.Delivery.Stored), model.state.value.lines.filter { it.text == "Hello there." }.map { it.delivery })
+        // A history read after it was accepted is the session's word on it: the outbox's copy is no longer shown.
+        val old = backend.events
+        backend.events = Channel(Channel.UNLIMITED)
+        backend.events.trySend(BotChatEvent.Opened(0, "ep1", false))
+        old.close()
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(0, lines().count { it.second == "Hello there." })
+    }
+
+    @Test fun `a send the busy session's owner may have taken offers no retry, and its stored copy replaces it`() = runTest {
+        started()
+        backend.sendResults += BackendException.Http(422, "Hermes Agent refused this message (SESSION_OWNER_UNCONFIRMED); sending it again won't help.")
+        model.send("Ask Librarian about the map.", this)
+        runCurrent()
+        val forwarded = model.state.value.lines.last()
+        assertEquals(BotChatLine.Delivery.Forwarded, forwarded.delivery)
+        model.retry(forwarded.id, this)
+        runCurrent()
+        assertEquals("never sent a second time", 1, backend.sent.size)
+        // The owner stored it under an id of its own: the same words from Burooj, now in the session.
+        backend.events.trySend(message(9, "bc_300", Sender.Burooj, "Ask Librarian about the map.", 300))
+        runCurrent()
+        assertEquals(listOf(BotChatLine.Delivery.Stored), model.state.value.lines.filter { it.text == "Ask Librarian about the map." }.map { it.delivery })
+    }
+
+    @Test fun `a send is handed to the system as it is queued`() = runTest {
+        var scheduled = 0
+        val scheduling = BotChatModel("otto", backend, sends, BotChatOutbox(sends, backend), schedule = { scheduled++ }, newId = { "s${++ids}" })
+        backgroundScope.launch { scheduling.run() }
+        runCurrent()
+        scheduling.send("Hello.", this)
+        runCurrent()
+        assertEquals(1, scheduled)
+    }
+
+    @Test fun `a stream that drops before any event reconnects without after`() = runTest {
+        started()
+        val old = backend.events
+        backend.events = Channel(Channel.UNLIMITED)
+        old.close()
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(listOf(null, null), backend.streamRequests)
+    }
+
+    @Test fun `a second resync in a row waits before reconnecting`() = runTest {
+        started()
+        val first = backend.events
+        val second = Channel<BotChatEvent>(Channel.UNLIMITED)
+        backend.events = second
+        first.trySend(BotChatEvent.Resync(1))
+        first.close()
+        runCurrent()
+        assertEquals(2, backend.streamRequests.size)
+        backend.events = Channel(Channel.UNLIMITED)
+        second.trySend(BotChatEvent.Resync(2))
+        second.close()
+        runCurrent()
+        assertEquals("no tight loop", 2, backend.streamRequests.size)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(3, backend.streamRequests.size)
     }
 
     @Test fun `a dropped stream reconnects from the last event it saw`() = runTest {

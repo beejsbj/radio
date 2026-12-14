@@ -37,6 +37,9 @@ data class BotChatLine(
 
         /** Burooj's, refused for good: [reason], in the backend's words. */
         data class NotSent(val reason: String) : Delivery
+
+        /** Burooj's, passed to the busy session's owner, which didn't confirm it: it may have arrived. No retry. */
+        data object Forwarded : Delivery
     }
 }
 

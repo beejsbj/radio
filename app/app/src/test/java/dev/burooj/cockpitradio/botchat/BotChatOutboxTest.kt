@@ -58,6 +58,17 @@ class BotChatOutboxTest {
         assertEquals(BotChatSend.State.SENT, state("c1").state)
     }
 
+    @Test fun `a send the busy session's owner may have taken is marked forwarded and never sent again`() = runBlocking {
+        backend.sendResults += BackendException.Http(422, "Hermes Agent refused this message (SESSION_OWNER_UNCONFIRMED); sending it again won't help.")
+        sends.queue("otto", "c1", "Ask Librarian.")
+        outbox.drainAll()
+        assertEquals(BotChatSend.State.FORWARDED, state("c1").state)
+        sends.retry("otto", "c1")  // nothing to try again: it may already be in the session
+        outbox.drainAll()
+        assertEquals(1, backend.sent.size)
+        assertEquals(BotChatSend.State.FORWARDED, state("c1").state)
+    }
+
     @Test fun `sends wait in order, one bot's apart from another's`() = runBlocking {
         sends.queue("otto", "c1", "one")
         sends.queue("librarian", "c2", "two")

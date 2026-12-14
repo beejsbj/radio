@@ -104,4 +104,15 @@ class OutboxLeaseTest {
         scheduler.scheduleIfPending(store)
         assertTrue("something queued", scheduler.scheduled == 1)
     }
+
+    @Test fun `stopping the app schedules a delivery for a Bot Chat send waiting on its own`() = runTest {
+        val store = ConversationStore(JdbcSqlDatabase(null), UnconfinedTestDispatcher(testScheduler))
+        val botChats = dev.burooj.cockpitradio.botchat.BotChatSends(JdbcSqlDatabase(null), UnconfinedTestDispatcher(testScheduler))
+        val scheduler = CountingScheduler()
+        scheduler.scheduleIfPending(store, botChats)
+        assertEquals(0, scheduler.scheduled)
+        botChats.queue("otto", "bc-1", "Ask Librarian.")
+        scheduler.scheduleIfPending(store, botChats)
+        assertEquals("a Bot Chat send waits", 1, scheduler.scheduled)
+    }
 }

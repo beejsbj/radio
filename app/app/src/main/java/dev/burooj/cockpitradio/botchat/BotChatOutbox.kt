@@ -19,7 +19,11 @@ import java.time.Instant
 
 /** One of Burooj's Bot Chat messages on its way, or [notSentReason] when the backend refused it for good. */
 data class BotChatSend(val botId: String, val id: String, val text: String, val state: State, val notSentReason: String?, val queuedAt: String) {
-    enum class State { QUEUED, SENT, NOT_SENT }
+    /**
+     * FORWARDED: the gateway was mid-turn and passed it to the session's owner, which didn't confirm in time
+     * (`SESSION_OWNER_UNCONFIRMED`). It may have been taken, under an id of the owner's own, so it is never sent again.
+     */
+    enum class State { QUEUED, SENT, NOT_SENT, FORWARDED }
 }
 
 /**

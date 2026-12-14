@@ -15,6 +15,6 @@ fun interface OutboxScheduler {
 }
 
 /** Schedules a delivery only when something is waiting, so stopping the app with an empty queue costs nothing. */
-suspend fun OutboxScheduler.scheduleIfPending(store: ConversationStore) {
+suspend fun OutboxScheduler.scheduleIfPending(store: ConversationStore, botChats: dev.burooj.cockpitradio.botchat.BotChatSends? = null) {
     if (store.botsWithPending().isNotEmpty()) schedule()
 }

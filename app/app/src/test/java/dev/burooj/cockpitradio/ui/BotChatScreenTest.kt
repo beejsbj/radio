@@ -11,7 +11,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.burooj.cockpitradio.botchat.BotChatState
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,7 +62,26 @@ class BotChatScreenTest {
         // Visible, not squeezed to nothing beside a long reason (the first screenshots showed it so).
         compose.onNodeWithText("Try again").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
         compose.onNodeWithText("Try again").performClick()
+        // Passed to the busy session's owner: it may have arrived, so it says so and offers no retry.
+        compose.onNodeWithText("Passed on while Otto was busy. Radio can't confirm it arrived: check the chat.").assertExists()
+        compose.onAllNodesWithText("Try again").assertCountEquals(1)
         assertEquals(listOf("c_bad"), retried)
+    }
+
+    @Test fun `the other bot's name is readable in light and dark`() {
+        val schemes = mutableListOf<androidx.compose.material3.ColorScheme>()
+        compose.setContent {
+            RadioTheme(darkTheme = false) { schemes += androidx.compose.material3.MaterialTheme.colorScheme }
+            RadioTheme(darkTheme = true) { schemes += androidx.compose.material3.MaterialTheme.colorScheme }
+        }
+        compose.waitForIdle()
+        for (colors in schemes.distinct()) {
+            val label = otherBotLabelColor(colors).luminance()
+            val back = colors.background.luminance()
+            val ratio = (maxOf(label, back) + 0.05) / (minOf(label, back) + 0.05)
+            assertTrue("contrast $ratio on ${colors.background}", ratio >= 4.5)
+        }
+        assertEquals(2, schemes.distinct().size)
     }
 
     @Test fun `typing and sending hands the text to the Bot Chat`() {

@@ -19,6 +19,7 @@ object BotChatFixture {
                 BotChatLine("c_map", Sender.Burooj, "Ask Librarian about the map.", "", BotChatLine.Delivery.Sending),
                 BotChatLine("c_bad", Sender.Burooj, "And the globe?", "",
                     BotChatLine.Delivery.NotSent("Hermes Agent refused this message (invalid_params).")),
+                BotChatLine("c_fwd", Sender.Burooj, "And the compass?", "", BotChatLine.Delivery.Forwarded),
             ),
             working = true,
             loading = false,

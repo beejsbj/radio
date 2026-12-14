@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -189,7 +190,7 @@ private fun Line(bot: Bot, line: BotChatLine, onRetry: (String) -> Unit) {
                     if (look == Look.OTHER_BOT) "🤖 ${line.sender.name}" else line.sender.name,
                     Modifier.padding(start = 4.dp, bottom = 2.dp),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (look == Look.OTHER_BOT) colors.tertiary else colors.onSurfaceVariant,
+                    color = if (look == Look.OTHER_BOT) otherBotLabelColor(colors) else colors.onSurfaceVariant,
                 )
             }
             Box(
@@ -206,11 +207,15 @@ private fun Line(bot: Bot, line: BotChatLine, onRetry: (String) -> Unit) {
                     Status("Not sent: ${delivery.reason}", colors.error)
                     TextButton(onClick = { onRetry(line.id) }) { Text("Try again") }
                 }
+                BotChatLine.Delivery.Forwarded -> Unit
                 BotChatLine.Delivery.Stored -> Unit
             }
         }
     }
 }
+
+/** The other bot's name above its message. */
+internal fun otherBotLabelColor(colors: ColorScheme): Color = colors.tertiary
 
 @Composable
 private fun Status(text: String, color: Color) {
