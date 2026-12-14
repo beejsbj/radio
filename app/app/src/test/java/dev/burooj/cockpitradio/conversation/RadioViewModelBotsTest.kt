@@ -225,6 +225,25 @@ class RadioViewModelBotsTest {
         assertEquals("his real close marks it", 0, unread("otto"))
     }
 
+    @Test fun `when Otto's screen is the one that returns, Rose's close hands sync back to Otto and reads Rose`() {
+        val model = model()
+        runBlocking { store.apply(HistoryPage("rose", listOf(reply(1, "r1", "2026-12-14T09:00:00.000Z")), null)) }
+        // Otto, then Rose; the animation then brings Otto's own screen back, which does not open again.
+        model.open("otto")
+        model.open("rose")
+        runBlocking { store.apply(HistoryPage("rose", listOf(reply(2, "r2", "2026-12-14T09:01:00.000Z")), null)) }
+        assertEquals(1, unread("rose"))
+
+        model.close("rose") // Rose's screen finishes leaving
+        assertEquals("Otto's stream is followed again", setOf("otto"), backend.streaming)
+        assertEquals("otto", VisibleConversation.botId)
+        assertEquals("what arrived while Rose's was open was seen", 0, unread("rose"))
+
+        model.close("otto")
+        assertEquals(emptySet<String>(), backend.streaming)
+        assertEquals(null, VisibleConversation.botId)
+    }
+
     @Test fun `closing a conversation forgets its stream's status, so the next one opens clean`() {
         val model = model()
         model.open("otto")
