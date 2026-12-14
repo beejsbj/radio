@@ -44,6 +44,16 @@ Install the PR's APK, then:
 
 - A Bluetooth headset's call button over its call channel (HFP), the car's display, a watch, and Android's own "hold and answer" choice when a phone call rings all need the call registered with Telecom. Follow-up ticket; the research note lists the criteria.
 - Replies are now heard at the call volume, and on Bluetooth they go over the call channel (narrower sound than media), as a phone call's do. To undo just that, pass `VoiceFront.PLAYBACK` instead of `CallAudio.PLAYBACK` in `CallRuntime`.
-- The service's wiring (`begin` starting `CallAudio` and `CallButtons`, `onEnded` stopping them) is not under a unit test: a real `CallRuntime` needs a backend and a voice. The units are tested; the wiring is for the phone run.
-- The notification reads the bot's cached face from disk on the main thread (a small file). Its colour is the default one: the service doesn't hold the bot list.
+- The service's wiring is under test since round 2 (`CallServiceCallAudioTest`), through a call that is still looking up its voice, with the audio swapped for a fake. The one line not under test is `begin` passing `whenEnded { runtime.endedCall }` to the runtime: a real `CallRuntime` needs a backend and the speech models.
+- The notification's face is read once per bot, at a sample size near 128 px. Its colour is the default one, because the service doesn't hold the bot list.
 - After #48 (T-253) lands, the name-following there posts this notification again, so the face follows the bot too (the face comes from the running call's bot id).
+
+## Round 2 (PR #55 reviews: Sonnet 6334334281, Opus stand-in 6334778371)
+
+- **The face on the first notification** (Opus 1): the bot id and start time are now set before the service's first `startForeground`. `CallNotificationTest`'s service test asserts the person's icon, and it went red on the unfixed code (`round2/red-before-fix.txt`).
+- **The service gives the audio back on every stop** (Sonnet 1, Opus 5): the call's audio and headset button are claimed when a start is accepted, before the voice lookup. So a call that is still starting is a call to Android, and End, the service destroyed and a failed start all give them back. The runtime's end goes through `whenEnded`, then `callEnded` on the main thread, which gives the audio back before it takes the notification down. `CallServiceCallAudioTest` drives each of these through the service with `FakeCallAudio` (seam `CallService.callAudioDevices`) and checks a phone call's hold and resume (seam `CallService.afterPhoneCall`). Mutations: `round2/mutations.txt`.
+- **A failed setup doesn't leak communication mode** (Sonnet 2): `CallAudio.start` undoes its claim and rethrows; the service carries on without call audio.
+- **Radio's own mode request is always withdrawn** (Sonnet 3, Opus 3): `FakeCallAudio` now keeps Radio's request apart from a phone call's, as AudioService does.
+- **Late mode and device events do nothing after the call stops** (Sonnet 4, Opus 2), at both the `CallAudio` and the service level.
+- `CallButtons` uses `IntentCompat` (minSdk 31). `BotFaces` decodes with `inSampleSize` (`BotFaceSampleTest`). `CallNotificationTest` restores `voiceLookup`.
+- Not changed: play-pause still hangs up (decision 3, left to Burooj after the phone run). Another VoIP app taking the mode is noted on T-277.
