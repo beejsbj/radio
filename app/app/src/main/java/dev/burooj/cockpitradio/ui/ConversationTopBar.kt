@@ -151,14 +151,16 @@ private fun CallButton(bot: Bot, onCall: () -> Unit) {
 
 /**
  * Says the phone can't follow the bot (T-269 wave 2, the gap analysis's offline pill): a red dot and the
- * reason, floating at the top of the conversation, sliding in and out. What is stored stays readable under it.
+ * reason, floating at the top of the conversation, sliding in and out in step with the face's held [presence]. What is stored stays readable under it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun OfflinePill(stream: SyncStatus, modifier: Modifier = Modifier) {
-    val offline = !stream.connected && stream.problem != null
+fun OfflinePill(presence: BotPresence, stream: SyncStatus, modifier: Modifier = Modifier) {
     AnimatedVisibility(
-        visible = offline,
+        // The held presence, the one the face shows: a blip the face doesn't show isn't shown here, and a lasting drop
+        // shows in the same frame as the face's offline look (T-286).
+        // Waiting outranks Offline on the face, but a dropped connection still matters then: the answer can't reach the bot yet.
+        visible = presence == BotPresence.Offline || (presence == BotPresence.Waiting && !stream.connected && stream.problem != null),
         modifier = modifier,
         enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) + slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } +
             expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),

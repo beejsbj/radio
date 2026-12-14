@@ -331,7 +331,11 @@ private fun BotRow(
             // The bot's Bot Chat (T-268), its own conversation: a second stop beside the row's own.
             if (bot.botChat) {
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = onBotChat) { Text("Bot Chat") }
+                // Every row may offer one, so a screen reader hears whose it is.  (T-286)
+                TextButton(
+                    onClick = onBotChat,
+                    modifier = Modifier.semantics { contentDescription = "Bot Chat with ${bot.name}" },
+                ) { Text("Bot Chat") }
             }
         }
     }
