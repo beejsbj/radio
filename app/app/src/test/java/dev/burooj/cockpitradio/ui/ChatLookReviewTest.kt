@@ -61,11 +61,17 @@ class ChatLookReviewTest {
 
     @Test fun `a second copy restarts the check's 1_2 s`() {
         showCode()
+        // The state is read after every step: without those reads the old timer's clearing went unseen here,
+        // although a probe of b990089 showed it clearing 1.2 s after the first tap.
         compose.onNodeWithContentDescription("Copy code").performClick()
+        compose.onNodeWithContentDescription("Copied").assertExists()
         compose.mainClock.advanceTimeByFrame()
         compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Copied").assertExists()
         compose.onNodeWithContentDescription("Copied").performClick()
+        compose.onNodeWithContentDescription("Copied").assertExists()
         compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Copied").assertExists()
         compose.mainClock.advanceTimeBy(1_000) // 2 s after the first tap, 1 s after the second
         compose.onNodeWithContentDescription("Copied").assertExists()
         compose.mainClock.advanceTimeBy(COPIED_MS)
