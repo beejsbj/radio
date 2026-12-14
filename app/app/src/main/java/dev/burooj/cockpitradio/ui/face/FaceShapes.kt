@@ -10,6 +10,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -51,25 +52,37 @@ data class Detail(val x0: Float, val y0: Float, val cx: Float, val cy: Float, va
     }
 }
 
+/** A shape's geometry: its [outline], its [eyes] and the [details] cut into it. */
+class FaceGeometry(val outline: Outline, val eyes: EyeAnchor = EyeAnchor(), val details: List<Detail> = emptyList())
+
 /**
- * A face shape: its [outline], its [eyes], the [details] cut into it, and, for a spirit, a [glow] and a
- * [halo] around it and a slow [drift] up and down ([drift] body radii, [driftSpeed] times a second). A
- * [sharp] shape keeps hard edges and corners; the rest are drawn as smooth curves.
+ * A face shape: its geometry, and, for a spirit, a [glow] and a [halo] around it and a slow [drift] up and
+ * down ([drift] body radii, [driftSpeed] times a second). A [sharp] shape keeps hard edges and corners; the
+ * rest are drawn as smooth curves.
+ *
+ * The geometry is built the first time it is asked for (tracing a character's parts takes a few milliseconds),
+ * so listing the library costs nothing; [prewarmFaces] builds the rest off the main thread.
  */
 class FaceShape(
     val name: String,
     val label: String,
     val kind: FaceKind,
-    val outline: Outline,
-    val eyes: EyeAnchor = EyeAnchor(),
-    val details: List<Detail> = emptyList(),
     val glow: Boolean = false,
     val halo: Boolean = false,
     val drift: Float = 0f,
     val driftSpeed: Float = 0.25f,
     val sparks: Int = 0,
     val sharp: Boolean = false,
-)
+    geometry: () -> FaceGeometry,
+) {
+    private val built = lazy(geometry)
+    val outline: Outline get() = built.value.outline
+    val eyes: EyeAnchor get() = built.value.eyes
+    val details: List<Detail> get() = built.value.details
+
+    /** Whether the geometry has been built yet. */
+    val isBuilt: Boolean get() = built.isInitialized()
+}
 
 private val BASIC_LABELS = listOf(
     "ball" to "Ball", "blob" to "Blob", "pebble" to "Pebble", "squircle" to "Squircle", "tablet" to "Tablet",
@@ -103,9 +116,13 @@ private fun segmentDistance(x: Float, y: Float, ax: Float, ay: Float, bx: Float,
 
 /** A rounded stroke [r] thick on each side, through [points] (x, y, x, y, …): an ear, a tentacle, a pincer. */
 private fun stroke(r: Float, vararg points: Float) = Part { x, y ->
-    (0 until points.size / 2 - 1).any { i ->
-        segmentDistance(x, y, points[i * 2], points[i * 2 + 1], points[i * 2 + 2], points[i * 2 + 3]) <= r
+    var hit = false
+    var i = 0
+    while (!hit && i < points.size / 2 - 1) {
+        hit = segmentDistance(x, y, points[i * 2], points[i * 2 + 1], points[i * 2 + 2], points[i * 2 + 3]) <= r
+        i++
     }
+    hit
 }
 
 /** A polygon through [points] (x, y, x, y, …), grown by [r] so its corners round: a pointed ear, a petal. */
@@ -120,9 +137,12 @@ private fun corners(r: Float, vararg points: Float): Part {
             if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
             j = i
         }
-        inside || (0 until n).any { i ->
-            segmentDistance(x, y, points[i * 2], points[i * 2 + 1], points[((i + 1) % n) * 2], points[((i + 1) % n) * 2 + 1]) <= r
+        var i = 0
+        while (!inside && r > 0f && i < n) {
+            inside = segmentDistance(x, y, points[i * 2], points[i * 2 + 1], points[((i + 1) % n) * 2], points[((i + 1) % n) * 2 + 1]) <= r
+            i++
         }
+        inside
     }
 }
 
@@ -152,7 +172,10 @@ private fun reach(parts: List<Part>): FloatArray = FloatArray(BINS) { i ->
     val a = i.toFloat() / BINS * TAU
     val ca = cos(a)
     val sa = sin(a)
-    fun hit(r: Float) = parts.any { it.contains(r * ca, r * sa) }
+    fun hit(r: Float): Boolean {
+        for (k in parts.indices) if (parts[k].contains(r * ca, r * sa)) return true
+        return false
+    }
     var r = 1.3f
     while (r > 0 && !hit(r)) r -= 0.01f
     var lo = r
@@ -200,16 +223,21 @@ private fun reach(polygon: RoundedPolygon): FloatArray {
  * lines, drawn against the unscaled parts, scale with it.
  */
 private fun still(
-    name: String, label: String, kind: FaceKind, table: FloatArray,
+    name: String, label: String, kind: FaceKind, table: () -> FloatArray,
     eyes: EyeAnchor? = null, details: List<Detail> = emptyList(),
-): FaceShape {
-    val k = 1f / table.max()
-    for (i in table.indices) table[i] *= k
-    val outline = TableOutline(table)
+) = FaceShape(name, label, kind) {
+    val radii = table()
+    val k = 1f / radii.max()
+    for (i in radii.indices) radii[i] *= k
+    val outline = TableOutline(radii)
     val anchor = eyes?.let { EyeAnchor(it.x * k, it.y * k, it.scale * k) } ?: fitEyes(outline)
-    val lines = details.map { Detail(it.x0 * k, it.y0 * k, it.cx * k, it.cy * k, it.x1 * k, it.y1 * k, it.width * k) }
-    return FaceShape(name, label, kind, outline, anchor, lines)
+    FaceGeometry(outline, anchor, details.map { Detail(it.x0 * k, it.y0 * k, it.cx * k, it.cy * k, it.x1 * k, it.y1 * k, it.width * k) })
 }
+
+/** A character traced from its [parts]: see [still]. */
+private fun traced(
+    name: String, label: String, parts: List<Part>, eyes: EyeAnchor? = null, details: List<Detail> = emptyList(),
+) = still(name, label, FaceKind.Character, { reach(parts) }, eyes, details)
 
 /** [outline], scaled down if it reaches past the ball's edge (a squircle's corners, a drop's tip), so it fits the square. */
 private fun fitted(outline: Outline): Outline {
@@ -217,17 +245,21 @@ private fun fitted(outline: Outline): Outline {
     return if (widest <= 1f) outline else Outline { a, t -> outline.radius(a, t) / widest }
 }
 
-private val HULL by lazy { eyeHull() }
+/** The eye hull as x, y pairs in one array: read for every angle of every shape's eyes. */
+private val HULL: FloatArray by lazy { eyeHull().let { hull -> FloatArray(hull.size * 2) { i -> if (i % 2 == 0) hull[i / 2].first else hull[i / 2].second } } }
 
 /** The largest eyes (up to [cap]) at ([x], [y]) that stay clear of the [outline]'s edge in every presence. */
 private fun fitEyes(outline: Outline, x: Float = 0f, y: Float = 0f, cap: Float = 1f): EyeAnchor {
     val margin = 7f
     var scale = cap
     while (scale > 0.3f) {
-        val fits = HULL.all { (hx, hy) ->
-            val px = x * RADIUS + hx * scale
-            val py = y * RADIUS + hy * scale
-            hypot(px, py) + margin <= outline.radius(atan2(py, px), 0f) * RADIUS * 0.99f
+        var fits = true
+        var i = 0
+        while (fits && i < HULL.size) {
+            val px = x * RADIUS + HULL[i] * scale
+            val py = y * RADIUS + HULL[i + 1] * scale
+            fits = hypot(px, py) + margin <= outline.radius(atan2(py, px), 0f) * RADIUS * 0.99f
+            i += 2
         }
         if (fits) break
         scale -= 0.02f
@@ -242,13 +274,13 @@ private fun fitEyes(outline: Outline, x: Float = 0f, y: Float = 0f, cap: Float =
 private fun sharp(
     name: String, label: String, kind: FaceKind, parts: List<Part>,
     x: Float = 0f, y: Float = 0f, cap: Float = 0.9f, details: List<Detail> = emptyList(),
-): FaceShape {
+) = FaceShape(name, label, kind, sharp = true) {
     val table = reach(parts)
     val k = 1f / table.max()
     for (i in table.indices) table[i] *= k
     val outline = TableOutline(table)
     val lines = details.map { Detail(it.x0 * k, it.y0 * k, it.cx * k, it.cy * k, it.x1 * k, it.y1 * k, it.width * k) }
-    return FaceShape(name, label, kind, outline, fitEyes(outline, x * k, y * k, cap), lines, sharp = true)
+    FaceGeometry(outline, fitEyes(outline, x * k, y * k, cap), lines)
 }
 
 /** A straight-edged polygon through [points] (x, y, x, y, …). */
@@ -348,12 +380,12 @@ private fun mirror(points: FloatArray) = FloatArray(points.size) { i -> if (i % 
 
 private fun characters(): List<FaceShape> = listOf(
     // A chef's hat: a puffed crown over a tall band, and the face on the band.
-    still(
-        "toque", "Chef's hat", FaceKind.Character,
-        reach(listOf(
+    traced(
+        "toque", "Chef's hat",
+        listOf(
             circle(-0.5f, -0.42f, 0.36f), circle(0f, -0.6f, 0.4f), circle(0.5f, -0.42f, 0.36f), ellipse(0f, -0.32f, 0.72f, 0.3f),
             box(0f, 0.42f, 0.62f, 0.48f, 0.16f),
-        )),
+        ),
         EyeAnchor(0f, 0.44f, 0.7f),
         listOf(
             curve(-0.58f, 0f, 0f, 0.07f, 0.58f, 0f, 0.08f),
@@ -362,112 +394,143 @@ private fun characters(): List<FaceShape> = listOf(
         ),
     ),
     // An octopus: a round head, the face on it, and five tentacles curling out below.
-    still(
-        "octopus", "Octopus", FaceKind.Character,
-        reach(listOf(
+    traced(
+        "octopus", "Octopus",
+        listOf(
             ellipse(0f, -0.26f, 0.76f, 0.66f),
             stroke(0.14f, -0.56f, 0.12f, -0.8f, 0.5f, -0.98f, 0.6f),
             stroke(0.14f, -0.3f, 0.2f, -0.42f, 0.62f, -0.56f, 0.84f),
             stroke(0.14f, 0f, 0.22f, 0f, 0.6f, 0.08f, 0.88f),
             stroke(0.14f, 0.3f, 0.2f, 0.42f, 0.62f, 0.56f, 0.84f),
             stroke(0.14f, 0.56f, 0.12f, 0.8f, 0.5f, 0.98f, 0.6f),
-        )),
+        ),
         EyeAnchor(0f, -0.28f, 0.84f),
     ),
-    // A rose: a cupped bloom, three petals flaring up, and the inner petals' lines above the face.
-    still(
-        "rose", "Rose", FaceKind.Character,
-        reach(listOf(
-            ellipse(0f, 0.12f, 0.72f, 0.64f),
-            corners(0.12f, -0.66f, 0f, -0.8f, -0.56f, -0.3f, -0.36f),
-            corners(0.12f, 0.66f, 0f, 0.8f, -0.56f, 0.3f, -0.36f),
-            corners(0.14f, -0.34f, -0.3f, 0f, -0.8f, 0.34f, -0.3f),
-        )),
-        EyeAnchor(0f, 0.24f, 0.7f),
-        listOf(
-            curve(-0.5f, -0.36f, 0f, 0.02f, 0.5f, -0.36f, 0.075f),
-            curve(-0.14f, -0.44f, 0.06f, -0.7f, 0.2f, -0.44f, 0.07f),
-        ),
+    // A rose seen from above: five round petals, the bud's spiral at the top, and the face below it.
+    traced(
+        "rose", "Rose",
+        listOf(circle(0f, 0f, 0.6f)) + petals(5, 0.46f, 0.4f),
+        EyeAnchor(0f, 0.3f, 0.52f),
+        spiral(0f, -0.3f, 0.05f, 0.34f, -PI.toFloat() / 2, 1.6f, 0.065f),
     ),
     // A dog: a round head, floppy ears hanging at its sides, and a nose.
-    still(
-        "dog", "Dog", FaceKind.Character,
-        reach(listOf(
+    traced(
+        "dog", "Dog",
+        listOf(
             circle(0f, 0.04f, 0.72f),
             stroke(0.2f, -0.5f, -0.5f, -0.78f, -0.2f, -0.84f, 0.32f),
             stroke(0.2f, 0.5f, -0.5f, 0.78f, -0.2f, 0.84f, 0.32f),
-        )),
+        ),
         EyeAnchor(0f, 0.02f, 0.8f),
         listOf(dot(0f, 0.52f, 0.17f)),
     ),
     // A cat: a wide head and two pointed ears.
-    still(
-        "cat", "Cat", FaceKind.Character,
-        reach(listOf(ellipse(0f, 0.1f, 0.84f, 0.7f), corners(0.07f, *CAT_EAR), corners(0.07f, *mirror(CAT_EAR)))),
+    traced(
+        "cat", "Cat",
+        listOf(ellipse(0f, 0.1f, 0.84f, 0.7f), corners(0.07f, *CAT_EAR), corners(0.07f, *mirror(CAT_EAR))),
         EyeAnchor(0f, 0.12f, 0.8f),
     ),
     // A cat-dog: one head, a cat's pointed ear on one side and a dog's floppy ear on the other.
-    still(
-        "catdog", "Cat-dog", FaceKind.Character,
-        reach(listOf(
+    traced(
+        "catdog", "Cat-dog",
+        listOf(
             ellipse(0f, 0.08f, 0.8f, 0.7f),
             corners(0.07f, *CAT_EAR),
             stroke(0.2f, 0.5f, -0.48f, 0.8f, -0.18f, 0.86f, 0.34f),
-        )),
+        ),
         EyeAnchor(0f, 0.1f, 0.8f),
         listOf(dot(0f, 0.56f, 0.15f)),
     ),
-    // An owl: a tall body, ear tufts, a beak and folded wings.
-    still(
-        "owl", "Owl", FaceKind.Character,
-        reach(listOf(
-            ellipse(0f, 0.06f, 0.76f, 0.86f),
-            corners(0.06f, -0.58f, -0.5f, -0.66f, -0.96f, -0.24f, -0.72f),
-            corners(0.06f, 0.58f, -0.5f, 0.66f, -0.96f, 0.24f, -0.72f),
-        )),
-        EyeAnchor(0f, -0.12f, 0.8f),
+    // An owl: a round body, short ear tufts, round spectacles around the eyes, a small beak, and wings at its sides.
+    traced(
+        "owl", "Owl",
         listOf(
-            line(0f, 0.1f, 0f, 0.24f, 0.12f),
-            curve(-0.58f, 0.16f, -0.44f, 0.62f, -0.12f, 0.76f, 0.075f),
-            curve(0.58f, 0.16f, 0.44f, 0.62f, 0.12f, 0.76f, 0.075f),
+            ellipse(0f, 0.1f, 0.8f, 0.86f),
+            corners(0.05f, -0.58f, -0.42f, -0.72f, -0.86f, -0.34f, -0.62f),
+            corners(0.05f, 0.58f, -0.42f, 0.72f, -0.86f, 0.34f, -0.62f),
+        ),
+        EyeAnchor(0f, -0.1f, 0.66f),
+        ring(-0.22f, -0.14f, 0.29f, 0.055f, 5, -PI.toFloat() / 2) + ring(0.22f, -0.14f, 0.29f, 0.055f, 5, -PI.toFloat() / 2) + listOf(
+            line(-0.08f, 0.2f, 0f, 0.34f, 0.09f), line(0.08f, 0.2f, 0f, 0.34f, 0.09f),
+            curve(-0.74f, 0.1f, -0.82f, 0.5f, -0.52f, 0.82f, 0.07f), curve(0.74f, 0.1f, 0.82f, 0.5f, 0.52f, 0.82f, 0.07f),
         ),
     ),
     // A whistle: a round chamber, a mouthpiece, and a ring for the lanyard.
-    still(
-        "whistle", "Whistle", FaceKind.Character,
-        reach(listOf(circle(-0.08f, 0.16f, 0.72f), box(0.56f, -0.36f, 0.36f, 0.17f, 0.1f), circle(-0.62f, -0.62f, 0.2f))),
+    traced(
+        "whistle", "Whistle",
+        listOf(circle(-0.08f, 0.16f, 0.72f), box(0.56f, -0.36f, 0.36f, 0.17f, 0.1f), circle(-0.62f, -0.62f, 0.2f)),
         EyeAnchor(-0.08f, 0.18f, 0.78f),
         listOf(dot(-0.62f, -0.62f, 0.17f)),
     ),
-    // A coin with a rim, on a short stack.
-    still(
-        "coin", "Coins", FaceKind.Character,
-        reach(listOf(circle(0f, -0.1f, 0.8f), box(0.06f, 0.62f, 0.8f, 0.24f, 0.2f))),
-        EyeAnchor(0f, -0.08f, 0.7f),
-        rim(0f, -0.1f, 0.64f, 0.06f),
+    // Coins: one coin, rimmed, with the face on it, resting on a stack of three.
+    traced(
+        "coin", "Coins",
+        listOf(circle(-0.16f, -0.3f, 0.62f), box(0.12f, 0.36f, 0.84f, 0.12f, 0.1f), box(0.02f, 0.62f, 0.84f, 0.12f, 0.1f), box(0.16f, 0.88f, 0.84f, 0.1f, 0.08f)),
+        EyeAnchor(-0.16f, -0.28f, 0.62f),
+        ring(-0.16f, -0.3f, 0.5f, 0.055f, 6) + listOf(line(-0.7f, 0.49f, 0.94f, 0.49f, 0.06f), line(-0.8f, 0.75f, 0.9f, 0.75f, 0.06f)),
     ),
-    // A crab's claw: a round palm, the face on it, and two fingers that open to the side.
-    still(
-        "claw", "Claw", FaceKind.Character,
-        reach(listOf(
-            ellipse(-0.2f, 0.12f, 0.64f, 0.66f),
-            stroke(0.21f, -0.3f, -0.36f, 0.3f, -0.66f, 0.92f, -0.36f),
-            stroke(0.17f, 0.1f, 0.48f, 0.58f, 0.46f, 0.9f, 0.14f),
-        )),
-        EyeAnchor(-0.22f, 0.12f, 0.7f),
+    // A crab: a wide body with the face on it, two pincers raised and open, and legs at its sides. ("claw" by name.)
+    traced(
+        "claw", "Crab",
+        listOf(ellipse(0f, 0.3f, 0.86f, 0.5f)) + pincer(-PI.toFloat() / 2 - 0.6f) + pincer(-PI.toFloat() / 2 + 0.6f) + listOf(
+            stroke(0.065f, -0.74f, 0.38f, -1f, 0.5f), stroke(0.065f, -0.64f, 0.6f, -0.9f, 0.8f),
+            stroke(0.065f, 0.74f, 0.38f, 1f, 0.5f), stroke(0.065f, 0.64f, 0.6f, 0.9f, 0.8f),
+        ),
+        EyeAnchor(0f, 0.32f, 0.62f),
     ),
 )
 
-/** A ring cut into a shape: eight curves around ([cx], [cy]). */
-private fun rim(cx: Float, cy: Float, r: Float, width: Float): List<Detail> = (0 until 8).map { k ->
-    val a0 = k * TAU / 8
-    val a1 = (k + 1) * TAU / 8
+/** [count] round petals [distance] from the centre, each [radius] across, the first at the top. */
+private fun petals(count: Int, distance: Float, radius: Float): List<Part> = (0 until count).map { k ->
+    val a = -PI.toFloat() / 2 + k * TAU / count
+    circle(distance * cos(a), distance * sin(a), radius)
+}
+
+/**
+ * A pincer pointing out along [angle] from the centre: a round palm and two fingers that splay apart, so the
+ * notch between them opens away from the body (an outline traced from the centre shows only such a notch).
+ */
+private fun pincer(angle: Float): List<Part> {
+    fun at(r: Float, a: Float) = floatArrayOf(r * cos(a), r * sin(a))
+    val palm = at(0.62f, angle)
+    return listOf(circle(palm[0], palm[1], 0.27f)) + listOf(1f to 0.11f, -1f to 0.085f).map { (side, thick) ->
+        val knuckle = at(0.8f, angle + side * 0.11f)
+        val tip = at(1.06f, angle + side * 0.2f)
+        stroke(thick, palm[0], palm[1], knuckle[0], knuckle[1], tip[0], tip[1])
+    }
+}
+
+/** A spiral cut into a shape around ([cx], [cy]), from radius [r0] out to [r1] over [turns], in pieces of at most 75 degrees. */
+private fun spiral(cx: Float, cy: Float, r0: Float, r1: Float, start: Float, turns: Float, width: Float): List<Detail> {
+    val total = turns * TAU
+    val pieces = ceil(total / (PI.toFloat() / 2.4f)).toInt()
+    fun x(a: Float) = cx + (r0 + (r1 - r0) * (a - start) / total) * cos(a)
+    fun y(a: Float) = cy + (r0 + (r1 - r0) * (a - start) / total) * sin(a)
+    return (0 until pieces).map { k ->
+        val a0 = start + total * k / pieces
+        val a1 = start + total * (k + 1) / pieces
+        val am = (a0 + a1) / 2
+        // The control point that puts the curve through the spiral's midpoint.
+        Detail(x(a0), y(a0), 2 * x(am) - (x(a0) + x(a1)) / 2, 2 * y(am) - (y(a0) + y(a1)) / 2, x(a1), y(a1), width)
+    }
+}
+
+/** A ring cut into a shape: [pieces] curves around ([cx], [cy]), starting at [start]. */
+private fun ring(cx: Float, cy: Float, r: Float, width: Float, pieces: Int = 8, start: Float = 0f): List<Detail> = (0 until pieces).map { k ->
+    val a0 = start + k * TAU / pieces
+    val a1 = start + (k + 1) * TAU / pieces
     val am = (a0 + a1) / 2
-    val control = r / cos(TAU / 16)
+    val control = r / cos(TAU / (2 * pieces))
     Detail(cx + r * cos(a0), cy + r * sin(a0), cx + control * cos(am), cy + control * sin(am), cx + r * cos(a1), cy + r * sin(a1), width)
 }
 
 private fun lobe(angle: Float, toward: Float, power: Float) = ((1 + cos(angle - toward)) / 2).pow(power)
+
+/** A sharp peak at [toward], falling off over [width] radians: a flame's tip or tongue. */
+private fun cusp(angle: Float, toward: Float, width: Float): Float {
+    val d = ((angle - toward + PI.toFloat()) % TAU + TAU) % TAU - PI.toFloat()
+    return exp(-abs(d) / width)
+}
 
 /**
  * Spirits: original shapes in the spirit of light made visible, ribbons and wisps of it, a flame, a mote
@@ -475,49 +538,54 @@ private fun lobe(angle: Float, toward: Float, power: Float) = ((1 + cos(angle - 
  */
 private fun spirits(): List<FaceShape> = listOf(
     // A wisp: a soft drop of light whose tip leans and sways.
-    FaceShape(
-        "wisp", "Wisp", FaceKind.Spirit,
-        Outline { a, t ->
-            val tip = -PI.toFloat() / 2 - 0.5f + 0.22f * wave(t, 0.3f)
-            0.56f + 0.16f * lobe(a, tip, 3f) + 0.3f * lobe(a, tip, 24f) + 0.015f * wave(t, 0.7f, 3 * a)
-        },
-        EyeAnchor(0.04f, 0.14f, 0.62f), glow = true, drift = 0.03f, driftSpeed = 0.22f, sparks = 2,
-    ),
-    // A flame: three tongues that flicker.
-    FaceShape(
-        "flame", "Flame", FaceKind.Spirit,
-        Outline { a, t ->
-            val up = max(0f, -sin(a)).pow(1.3f)
-            val flick = 0.35f * wave(t, 0.9f) + 0.15f * wave(t, 2.3f)
-            0.62f + up * (0.1f + 0.3f * ((1 + cos(8 * (a + PI.toFloat() / 2) + flick)) / 2).pow(2))
-        },
-        EyeAnchor(0f, 0.14f, 0.66f), glow = true, sparks = 2,
-    ),
+    FaceShape("wisp", "Wisp", FaceKind.Spirit, glow = true, drift = 0.03f, driftSpeed = 0.22f, sparks = 2) {
+        FaceGeometry(
+            Outline { a, t ->
+                val tip = -PI.toFloat() / 2 - 0.5f + 0.22f * wave(t, 0.3f)
+                0.56f + 0.16f * lobe(a, tip, 3f) + 0.3f * lobe(a, tip, 24f) + 0.015f * wave(t, 0.7f, 3 * a)
+            },
+            EyeAnchor(0.04f, 0.14f, 0.62f),
+        )
+    },
+    // A flame: a round belly, a pointed tip that leans and sways, and two smaller tongues that flicker.
+    FaceShape("flame", "Flame", FaceKind.Spirit, glow = true, sparks = 2) {
+        FaceGeometry(
+            Outline { a, t ->
+                val up = -PI.toFloat() / 2
+                val lean = 0.16f + 0.07f * wave(t, 0.9f)
+                val left = 0.26f * (1 + 0.2f * wave(t, 1.7f))
+                val right = 0.21f * (1 + 0.2f * wave(t, 1.3f, 2f))
+                0.9f * (
+                    0.54f + 0.24f * ((1 + sin(a)) / 2).pow(0.7f) + 0.56f * cusp(a, up + lean, 0.24f) +
+                        left * cusp(a, up - 0.58f, 0.08f) + right * cusp(a, up + 0.66f, 0.08f)
+                    )
+            },
+            EyeAnchor(0f, 0.2f, 0.52f),
+        )
+    },
     // A mote: a small bright orb in a ring, bobbing.
-    FaceShape(
-        "mote", "Mote", FaceKind.Spirit,
-        Outline { a, t -> 0.64f + 0.018f * wave(t, 0.4f, 3 * a) },
-        EyeAnchor(0f, 0.02f, 0.68f), glow = true, halo = true, drift = 0.04f, driftSpeed = 0.28f, sparks = 3,
-    ),
+    FaceShape("mote", "Mote", FaceKind.Spirit, glow = true, halo = true, drift = 0.04f, driftSpeed = 0.28f, sparks = 3) {
+        FaceGeometry(Outline { a, t -> 0.64f + 0.018f * wave(t, 0.4f, 3 * a) }, EyeAnchor(0f, 0.02f, 0.68f))
+    },
     // A facet: a six-pointed form that turns, slowly, inside a ring.
-    FaceShape(
-        "prism", "Facet", FaceKind.Spirit,
-        Outline { a, t -> 0.66f + 0.2f * lobe(6 * a, 6 * t * 0.12f * TAU / 6, 2.4f) },
-        EyeAnchor(0f, 0.02f, 0.68f), halo = true,
-    ),
+    FaceShape("prism", "Facet", FaceKind.Spirit, halo = true) {
+        FaceGeometry(Outline { a, t -> 0.66f + 0.2f * lobe(6 * a, 6 * t * 0.12f * TAU / 6, 2.4f) }, EyeAnchor(0f, 0.02f, 0.68f))
+    },
     // A glint: a four-pointed flash of light in a ring, turning.
-    Outline { a, t -> 0.5f + 0.48f * abs(cos(2 * (a - t * 0.05f * TAU))).pow(6) }.let { glint ->
-        FaceShape("glint", "Glint", FaceKind.Spirit, glint, fitEyes(glint), glow = true, halo = true, sharp = true)
+    FaceShape("glint", "Glint", FaceKind.Spirit, glow = true, halo = true, sharp = true) {
+        val glint = Outline { a, t -> 0.5f + 0.48f * abs(cos(2 * (a - t * 0.05f * TAU))).pow(6) }
+        FaceGeometry(glint, fitEyes(glint))
     },
     // A swirl: five petals leaning one way, turning.
-    FaceShape(
-        "swirl", "Swirl", FaceKind.Spirit,
-        Outline { a, t ->
-            val u = (((a - t * 0.08f * TAU / 5) / TAU * 5) % 1f + 1f) % 1f
-            0.64f + 0.3f * sin(PI.toFloat() * u).pow(2) * (0.35f + 0.65f * u)
-        },
-        EyeAnchor(0f, 0.02f, 0.66f), glow = true, drift = 0.02f, sparks = 2,
-    ),
+    FaceShape("swirl", "Swirl", FaceKind.Spirit, glow = true, drift = 0.02f, sparks = 2) {
+        FaceGeometry(
+            Outline { a, t ->
+                val u = (((a - t * 0.08f * TAU / 5) / TAU * 5) % 1f + 1f) % 1f
+                0.64f + 0.3f * sin(PI.toFloat() * u).pow(2) * (0.35f + 0.65f * u)
+            },
+            EyeAnchor(0f, 0.02f, 0.66f),
+        )
+    },
 )
 
 /** Material 3 Expressive's own shapes, as extra basics. */
@@ -529,7 +597,7 @@ private fun materials(): List<FaceShape> = listOf(
     "pill" to ("Pill" to MaterialShapes.Pill),
     "burst" to ("Burst" to MaterialShapes.SoftBurst),
     "heart" to ("Heart" to MaterialShapes.Heart),
-).map { (name, shape) -> still(name, shape.first, FaceKind.Basic, reach(shape.second)) }
+).map { (name, shape) -> still(name, shape.first, FaceKind.Basic, { reach(shape.second) }) }
 
 /** Every face a bot can wear, in the picker's order. */
 val FACE_LIBRARY: List<FaceShape> = buildFaceLibrary()
@@ -537,8 +605,10 @@ val FACE_LIBRARY: List<FaceShape> = buildFaceLibrary()
 /** Builds every face, outlines and eyes included. */
 internal fun buildFaceLibrary(): List<FaceShape> = characters() + sharpCharacters() + spirits() + edges() +
     BASIC_LABELS.map { (name, label) ->
-        val outline = fitted(BASIC_OUTLINES.getValue(name))
-        FaceShape(name, label, FaceKind.Basic, outline, fitEyes(outline))
+        FaceShape(name, label, FaceKind.Basic) {
+            val outline = fitted(BASIC_OUTLINES.getValue(name))
+            FaceGeometry(outline, fitEyes(outline))
+        }
     } +
     materials()
 
@@ -549,3 +619,8 @@ fun faceShape(name: String): FaceShape = BY_NAME[name] ?: BY_NAME.getValue("ball
 
 /** Whether this version knows a shape called [name]. */
 fun isFaceShape(name: String): Boolean = name in BY_NAME
+
+/** Builds every face's geometry ahead of its first frame; call it off the main thread. */
+fun prewarmFaces() {
+    for (shape in FACE_LIBRARY) shape.outline
+}

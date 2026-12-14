@@ -55,6 +55,7 @@ import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.ui.OwnVoiceSection
+import dev.burooj.cockpitradio.ui.face.prewarmFaces
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.conversation.RadioViewModel
@@ -103,6 +104,8 @@ class MainActivity : ComponentActivity() {
         val vault = DeviceKeyVault(applicationContext)
         // Ask the push service for Radio's address again and tell the backend afresh (disk and binder work).
         lifecycleScope.launch(Dispatchers.IO) { PushSetup.onAppStart(applicationContext) }
+        // The faces' outlines take a few milliseconds each to trace: build them now, off the main thread.
+        lifecycleScope.launch(Dispatchers.Default) { prewarmFaces() }
         requestedBot.value = intent?.getStringExtra(EXTRA_BOT)
         // Only a fresh start takes the share: a rotation or recreation redelivers the same intent, and the
         // share it carried was already handed on (or dismissed).

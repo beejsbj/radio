@@ -65,6 +65,20 @@ class FaceShapesTest {
         assertTrue("building the library took ${runs.min()} ms at best, on this computer", runs.min() < 8.0)
     }
 
+    @Test fun `a face is traced when it is first drawn, not when the library is listed`() {
+        buildFaceLibrary().forEach { it.outline } // warm, as prewarmFaces leaves the phone
+        val library = buildFaceLibrary()
+        assertTrue("listing the library builds no outline", library.none { it.isBuilt })
+        val times = library.map { shape ->
+            val start = System.nanoTime()
+            shape.outline
+            shape.name to (System.nanoTime() - start) / 1_000_000.0
+        }
+        val worst = times.maxBy { it.second }
+        println("tracing every face: %.1f ms in all, the slowest %s at %.1f ms".format(times.sumOf { it.second }, worst.first, worst.second))
+        assertTrue("tracing ${worst.first} took ${worst.second} ms on this computer", worst.second < 8.0)
+    }
+
     @Test fun `every outline fits the face's square, at every moment`() {
         val limit = VIEW_HALF / RADIUS - 0.06f // room for the breath, the bob and a spirit's drift
         for (shape in FACE_LIBRARY) {
