@@ -14,3 +14,5 @@
 | The old test body, looped 50 times with no forcing, did not fail: the flake is rare, so the forced run is the reproduction | `before-old-test-loop-50.txt` |
 
 The 50-run loop and the forced red used temporary test classes that are not committed.
+
+**Full lane** (Mac lane, merged head 12cdd8a9 = this branch + origin/main at 2d6b7541, `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`): BUILD SUCCESSFUL. app 649 tests, call 161, speech 17; 0 failures, 0 skipped.
