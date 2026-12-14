@@ -6,10 +6,10 @@
 
 ## Fix
 
-The test takes the `Error` out of the collector itself with one `runTest {}` and asserts the collector held it. A second test, `then a test that runs right after it starts clean`, sorts straight after it (the class is `@FixMethodOrder(NAME_ASCENDING)`) and runs a `runTest {}`; it is the check that nothing was left.
+The test takes the `Error` out of the collector itself with one `runTest {}` and asserts the collector held exactly the one `Error` it threw. A second test, `zz the next test after the fatal one starts clean`, sorts last in the class (the class is `@FixMethodOrder(NAME_ASCENDING)`) and runs a `runTest {}`; it is the check that nothing was left.
 
 ## Proof
 
-- **Red before the fix:** with the drain missing, `then a test that runs right after it starts clean` failed with `kotlinx.coroutines.test.UncaughtExceptionsBeforeTest` (the fatal test first runs a `runTest {}` itself so the collector is on, as it is in a full run).
+- **Red before the fix:** with the drain missing, `zz the next test after the fatal one starts clean` failed with `kotlinx.coroutines.test.UncaughtExceptionsBeforeTest` (the fatal test first runs a `runTest {}` itself so the collector is on, as it is in a full run).
 - **The fatal-error test still proves the error escapes:** making the service's start job catch `Throwable` instead of `Exception` turned it red; restored after.
-- **Five full `:app:testDebugUnitTest` runs in a row on the Mac lane**, on the pre-port head: 612 tests, 0 failures each. At the ported head: app 649, call 161, speech 17, 0 failures; `CallServiceTest` 12 tests.
+- **Five full `:app:testDebugUnitTest` runs in a row on the Mac lane**, on the pre-port head: 612 tests, 0 failures each. The full lane from here is CI on the PR (687 app tests at `b1e695e`, green); the counts are on the PR's checks.

@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 // Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
 @Config(sdk = [34])
-// T-270: in name order, so that the test after the fatal-error one is always the one that checks it left nothing behind.
+// T-270: in name order, so the `zz ...` test at the end always runs after the fatal-error one and checks it left nothing behind.
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class CallServiceTest {
     // Calls is process-wide: a test that leaves a start or a call behind (an Error from a lookup skips every
@@ -218,10 +218,13 @@ class CallServiceTest {
         )
     }
 
-    // T-270: the Error the test above throws on purpose is reported to kotlinx-coroutines-test's collector as well
-    // as to the thread's handler, and the next `runTest` in the JVM (any test using a TestScope, or a Compose rule)
-    // used to fail with UncaughtExceptionsBeforeTest for it. "then" sorts after "an Error", so this runs right after it.
-    @Test fun `then a test that runs right after it starts clean`() {
+    // T-270: the Error the fatal test throws on purpose is reported to kotlinx-coroutines-test's collector as well as
+    // to the thread's handler, and a later `runTest` in the JVM (any test using a TestScope, or a Compose rule) used to
+    // fail with UncaughtExceptionsBeforeTest for it. This is the check that nothing is left behind if someone takes the
+    // drain out. Its name starts with "zz" on purpose: @FixMethodOrder(NAME_ASCENDING) then runs it last in this class,
+    // after the fatal test. Rename it to something that sorts before "an Error..." and the check silently stops
+    // running after the fatal test.
+    @Test fun `zz the next test after the fatal one starts clean`() {
         kotlinx.coroutines.test.runTest { }
     }
 }
