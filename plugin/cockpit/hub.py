@@ -15,7 +15,7 @@ from collections import defaultdict, deque
 import uuid
 from typing import Any, Callable, Optional
 
-from .contract import envelope, now_iso
+from .contract import envelope, now_iso, stream_key
 from .history import MessageLog
 
 logger = logging.getLogger(__name__)
@@ -41,12 +41,20 @@ class EventHub:
         logged and buffered. It must not block; an exception it raises is logged and ignored."""
         self._listeners.append(listener)
 
-    def publish(self, bot_id: str, event_type: str, data: dict[str, Any]) -> dict[str, Any]:
-        event = envelope(next(self._seq), event_type, bot_id, data, at=self._clock())
-        self.log.record(event)
-        self._replay[bot_id].append(event)
-        for queue in list(self._subscribers[bot_id]):
+    def publish(self, bot_id: str, event_type: str, data: dict[str, Any], *, conversation: Optional[str] = None,
+                record: bool = True, notify: bool = True) -> dict[str, Any]:
+        """``conversation`` names a conversation other than the bot's Radio one (T-268: a Bot Chat), whose
+        stream is kept apart. ``record=False`` keeps the event out of the history log and ``notify=False``
+        from the listeners (pushes): a Bot Chat's own messages live in its Hermes Agent session (ADR 0006)."""
+        key = stream_key(bot_id, conversation)
+        event = envelope(next(self._seq), event_type, bot_id, data, at=self._clock(), conversation=conversation)
+        if record:
+            self.log.record(event, key=key)
+        self._replay[key].append(event)
+        for queue in list(self._subscribers[key]):
             queue.put_nowait(event)
+        if not notify:
+            return event
         for listener in self._listeners:
             try:
                 listener(event)
@@ -54,16 +62,17 @@ class EventHub:
                 logger.exception("cockpit: an event listener failed")
         return event
 
-    def replay(self, bot_id: str, after: int = 0) -> list[dict[str, Any]]:
-        return [e for e in self._replay[bot_id] if e["seq"] > after]
+    def replay(self, key: str, after: int = 0) -> list[dict[str, Any]]:
+        """``key`` is a bot's id, or a ``contract.stream_key`` for another of its conversations."""
+        return [e for e in self._replay[key] if e["seq"] > after]
 
-    def subscribe(self, bot_id: str, after: Optional[int] = None) -> "Subscription":
+    def subscribe(self, key: str, after: Optional[int] = None) -> "Subscription":
         """Buffered events after ``after`` (none when ``after`` is None), then live ones.
         Close the subscription when done (it is also a context manager)."""
-        return Subscription(self, bot_id, after)
+        return Subscription(self, key, after)
 
-    def subscriber_count(self, bot_id: str) -> int:
-        return len(self._subscribers[bot_id])
+    def subscriber_count(self, key: str) -> int:
+        return len(self._subscribers[key])
 
 
 class Subscription:
