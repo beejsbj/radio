@@ -163,7 +163,7 @@ class WakeListeningTest {
     @Test
     fun `a capture that ended by itself leaves the listener not listening, and a later update may open a new one`() {
         val captures = mutableListOf<WakeCapture>()
-        val listener = WakeListener({ WakeCapture { }.also { captures += it } }) { true }
+        val listener = WakeListener({ object : WakeCapture { override fun close() = Unit }.also { captures += it } }) { true }
         listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
         assertTrue(listener.listening)
 
@@ -178,7 +178,7 @@ class WakeListeningTest {
     @Test
     fun `a stop reported by a capture that is no longer the open one is ignored`() {
         val captures = mutableListOf<WakeCapture>()
-        val listener = WakeListener({ WakeCapture { }.also { captures += it } }) { true }
+        val listener = WakeListener({ object : WakeCapture { override fun close() = Unit }.also { captures += it } }) { true }
         val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
         listener.update(headset)
         listener.update(headset.copy(headsetOrCar = false))

@@ -613,9 +613,10 @@ class CallEngine(private val callId: String) {
      * being said or waiting to end (either way of talking), a turn sent or held for the judge, and a reply playing.
      */
     private fun idleEnd(at: Long): List<CallAction> {
-        val underWay = sentTurns.isNotEmpty() || held.isNotEmpty() || playing != null ||
-            gateOpen && !settings.handsFree || windowOpenedAt != null || heard.isNotEmpty() ||
-            settings.handsFree && handsFree.inProgress
+        // A hands-free call's gate and window are open all call long; what is under way there is Burooj speaking, or
+        // words heard that haven't been sent. Push-to-talk: the key held, the turn being recognised, words not yet sent.
+        val turnUnderWay = if (settings.handsFree) handsFree.inProgress else gateOpen || windowOpenedAt != null || heard.isNotEmpty()
+        val underWay = sentTurns.isNotEmpty() || held.isNotEmpty() || playing != null || turnUnderWay
         if (underWay) {
             // Whatever is going on counts as the call being used: the quiet starts again when it is over.
             lastActiveAt = at
