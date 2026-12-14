@@ -126,6 +126,9 @@ object SpeechModels {
     /** Every call's shared store. */
     val store = SpeechModelStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), platform)
 
+    /** How the phone is online now, for a download's metered-network ask (T-216's voice model too). */
+    fun network(context: Context): ModelNetwork = platform.network(context)
+
     fun ready(context: Context, engine: VoiceEngine = VoiceEngine.Default): Boolean =
         ModelManager.areModelsReady(context, ttsModel = engine.model, enableSmartTurn = SMART_TURN, enableEnhancer = ENHANCER)
 }
