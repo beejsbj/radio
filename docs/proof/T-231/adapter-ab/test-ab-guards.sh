@@ -22,11 +22,28 @@ if ! command -v sha256sum >/dev/null; then printf '#!/bin/sh\nexec shasum -a 256
 export PATH="$work/bin:$PATH"
 sha() { sha256sum "$1" | cut -c1-64; }
 
+# a cp that can corrupt what it writes: FAKE_CP_CORRUPT=swap (the adapter copied over the live graph) or restore (anything copied from ab-orig)
+mkdir -p "$work/cpbin"
+cat > "$work/cpbin/cp" <<'CP'
+#!/bin/sh
+/bin/cp "$@" || exit $?
+for last; do :; done
+case "${FAKE_CP_CORRUPT:-}:$1" in
+  swap:*/adapter_ref.onnx|restore:*ab-orig*) echo corrupted >> "$last" ;;
+esac
+CP
+chmod +x "$work/cpbin/cp"
 cat > "$work/fake-adb" <<'ADB'
 #!/usr/bin/env bash
 root=$FAKE_ROOT; tmpd=$root/tmp
+# FAKE_ADB_FAIL_NTH=n: the nth `shell` call fails with no output (a dropped adb call)
+if [[ $1 == shell && -n ${FAKE_ADB_FAIL_NTH:-} ]]; then
+  n=$(( $(cat "$root/adb-calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$root/adb-calls"
+  [[ $n == "$FAKE_ADB_FAIL_NTH" ]] && exit 1
+fi
+[[ -n ${FAKE_CP_CORRUPT:-} ]] && export PATH="$FAKE_CPBIN:$PATH"
 case $1 in
-  push) shift; dst=${2/\/data\/local\/tmp/$tmpd}; mkdir -p "$(dirname "$dst")"; cp "$1" "$dst" ;;
+  push) shift; dst=${2/\/data\/local\/tmp/$tmpd}; mkdir -p "$(dirname "$dst")"; /bin/cp "$1" "$dst" ;;
   shell) shift; cmd="$*"; cmd=${cmd//\/data\/local\/tmp/$tmpd}
          if [[ $cmd == run-as\ * ]]; then rest=${cmd#run-as }; rest=${rest#* }; (cd "$root/app" && eval "$rest")
          else (cd "$root" && eval "$cmd"); fi ;;
@@ -42,13 +59,16 @@ while read -r -u 3 kind rest; do
   [[ -z $kind || $kind == \#* ]] && continue
   case $kind in
     finally) undo+=("${rest#adb }") ;;
-    adb) "$ADB" shell $rest ;;
+    # the real probe prints each plan command before running it (step "adb shell $rest"), and each undo
+    adb) printf '\n== now  adb shell %s\n' "$rest"; "$ADB" shell $rest ;;
     restart-call) restarts=$((restarts + 1)); [[ ${FAKE_EXIT_AT_RESTART:-} == "$restarts" ]] && { echo "probe: a call is already running: stopping"; exit 4; } ;;
-    run) tag=${rest%% *}; echo "run $tag: live graph $(sha "$live")" >> "$FAKE_ROOT/live-at-run.txt"
+    run) tag=${rest%% *}
+         [[ ${FAKE_RM_STAGE:-} == "$tag" ]] && rm -rf "$FAKE_ROOT/tmp/t231-ab"   # an app that cannot read the staged files
+         echo "run $tag: live graph $(sha "$live")" >> "$FAKE_ROOT/live-at-run.txt"
          [[ ${FAKE_CORRUPT_ORIG_AT_RUN:-} == "$tag" ]] && echo junk >> "$FAKE_ROOT/app/files/ab-orig/kokoro-e2e-realtime.onnx" ;;
   esac
 done 3< "$plan"
-for u in "${undo[@]}"; do "$ADB" shell $u; done
+for u in "${undo[@]}"; do printf '\n== now  undo: adb shell %s\n' "$u"; "$ADB" shell $u; done
 PROBE
 chmod +x "$work/fake-adb" "$work/fake-probe"
 
@@ -64,7 +84,7 @@ new_world() {
 }
 # run ab-run.sh against the current fake phone; extra args and FAKE_* variables pass through; output in $root/out.txt
 run_ab() {
-  FAKE_ROOT=$root ADB=$work/fake-adb PROBE=$work/fake-probe ORIG_SHA256=${PIN_OVERRIDE:-$pin} ADAPTER_DIR=$adir PKG=fake.pkg \
+  FAKE_ROOT=$root FAKE_CPBIN=$work/cpbin ADB=$work/fake-adb PROBE=$work/fake-probe ORIG_SHA256=${PIN_OVERRIDE:-$pin} ADAPTER_DIR=$adir PKG=fake.pkg \
     "$ab/ab-run.sh" "$@" > "$root/out.txt" 2>&1
   rc=$?
 }
@@ -97,7 +117,7 @@ check "an early probe exit: the original is back and nothing is left behind" bas
 # 4. the saved original is damaged mid-run: no swap into B2, and a restore that cannot be verified says so (exit 9)
 new_world; FAKE_CORRUPT_ORIG_AT_RUN=B1 run_ab "$root/out"
 check "a damaged saved original: RESTORE FAILED, exit 9" bash -c "[[ $rc -eq 9 ]] && grep -q 'RESTORE FAILED' $root/out.txt"
-check "a damaged saved original: the second swap refused itself (one AB_SWAPPED_OK, not two)" bash -c "[[ \$(grep -c AB_SWAPPED_OK $root/out.txt) -eq 1 ]]"
+check "a damaged saved original: the second swap refused itself (one AB_SWAPPED_OK line, not two)" bash -c "[[ \$(tr -d '\\r' < $root/out/ab-run.log | grep -cx AB_SWAPPED_OK) -eq 1 ]]"
 check "a damaged saved original is kept, not deleted" test -e "$root/app/files/ab-orig/kokoro-e2e-realtime.onnx"
 
 # 5. a killed run left the adapter live and ab-orig behind; running again must not copy the adapter over the original
@@ -119,5 +139,38 @@ check "--restore with a damaged copy fails (exit 9) and leaves the graph as it w
 # 7. the adapter files do not match their hashes: stop before the phone is touched
 new_world; echo tampered >> "$adir/adapter_ref.onnx.data"; run_ab "$root/out"
 check "tampered adapter files are refused (exit 2) before the phone is touched" bash -c "[[ $rc -eq 2 ]] && [[ ! -e $root/app/files/ab-orig ]]"
+
+# 8. the marker count is whole lines: the real probe prints every plan command, and each swap command contains its own marker text.
+#    Both swaps refused (the staged files unreadable) must not read as a good run (case 1 is the good run, with the same echoing probe)
+new_world; FAKE_RM_STAGE=A1 run_ab "$root/out"
+check "both swaps refused: exit 8, never 0" test $rc -eq 8
+check "both swaps refused: the original was live at all four runs, and is live after" bash -c "[[ \$(grep -c 'live graph $pin' $root/live-at-run.txt) -eq 4 ]] && [[ \$(cat $root/$live_file) == THE-PHONES-OWN-GRAPH ]]"
+
+# 9. --restore on a phone that is as found: exit 0, no alarm, and no advice to delete anything
+new_world; run_ab --restore
+check "--restore on an unchanged phone exits 0 and says it is as found" bash -c "[[ $rc -eq 0 ]] && grep -q 'as found' $root/out.txt"
+check "--restore on an unchanged phone: the graph untouched" bash -c "[[ \$(cat $root/$live_file) == THE-PHONES-OWN-GRAPH ]]"
+new_world; cp "$adir/adapter_ref.onnx" "$root/$live_file"; run_ab --restore       # no saved copy, and the live graph is not the pin
+check "--restore with no saved copy and a foreign graph exits 9, says what is there, leaves it alone" \
+  bash -c "[[ $rc -eq 9 ]] && grep -q 'RESTORE FAILED' $root/out.txt && [[ \$(cat $root/$live_file) == THE-ADAPTER-GRAPH ]]"
+check "no message advises deleting a model" bash -c "! grep -qi 'delete' $root/out.txt"
+
+# 10. the phone-side hash check after a copy: a cp that writes wrong bytes must be caught
+new_world; FAKE_CP_CORRUPT=restore run_ab "$root/out"
+check "a restore whose copy comes out wrong is reported (RESTORE FAILED, exit 9)" bash -c "[[ $rc -eq 9 ]] && grep -q 'RESTORE FAILED' $root/out.txt"
+new_world; FAKE_CP_CORRUPT=swap run_ab "$root/out"
+check "a swap whose copy comes out wrong gives no AB_SWAPPED_OK (exit 8), and the original is put back" \
+  bash -c "$(declare -f sha live_is_original no_adapter_left); root=$root; live_file=$live_file; pin=$pin; PATH=$PATH; [[ $rc -eq 8 ]] && [[ \$(tr -d '\r' < $root/out/ab-run.log | grep -cx AB_SWAPPED_OK) -eq 0 ]] && live_is_original && no_adapter_left"
+
+# 11. a killed run's state (the original saved, the adapter live) and a dropped adb call on the first check: the saved original must survive
+new_world
+mkdir -p "$root/app/files/ab-orig"; cp "$root/$live_file" "$root/app/files/ab-orig/"
+cp "$adir/adapter_ref.onnx" "$root/$live_file"; cp "$adir/adapter_ref.onnx.data" "$root/app/files/models/"
+FAKE_ADB_FAIL_NTH=1 run_ab "$root/out"
+check "a dropped adb call on the saved-original check refuses (exit 3) and leaves everything" \
+  bash -c "[[ $rc -eq 3 ]] && [[ \$(cat $root/app/files/ab-orig/kokoro-e2e-realtime.onnx) == THE-PHONES-OWN-GRAPH ]] && [[ \$(cat $root/$live_file) == THE-ADAPTER-GRAPH ]]"
+
+# 12. the plan reads one PID when the app has several
+check "the maps check takes the first PID (pidof -s)" bash -c "ARM_SHA256=x $ab/ab-plan.sh | grep -c '/proc/.(pidof -s' | grep -qx 2"
 
 (( fails == 0 )) && echo "all guards hold" || { echo "$fails failed"; exit 1; }

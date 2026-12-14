@@ -30,7 +30,7 @@ replies=${REPLIES:-10}
 hash_is() { printf 'test "$(sha256sum %s | cut -c1-64)" = %s' "$1" "$2"; }
 swap="$(hash_is $orig "$pin") && cp $stage/$arm.onnx.data $dir/$arm.onnx.data && cp $stage/$arm.onnx $live && $(hash_is $live "$armsha") && echo AB_SWAPPED_OK"
 restore="$(hash_is $orig "$pin") && cp $orig $live && rm -f $dir/$arm.onnx.data && $(hash_is $live "$pin") && echo AB_RESTORED_OK"
-maps="grep -c $arm /proc/\$(pidof $pkg)/maps"
+maps="grep -c $arm /proc/\$(pidof -s $pkg)/maps"
 
 # The restore comes first: the probe reads `finally` lines as it meets them. (The wrapper restores again, because the probe
 # skips these lines when it exits early; see the README.)
@@ -43,7 +43,7 @@ run A1 --ei replies $replies
 adb run-as $pkg sh -c '$swap'
 restart-call
 run B1 --ei replies $replies
-# a count above 0 says the adapter's weights file is mapped; 0 is not proof it was not used (ORT may read it instead)
+# a count above 0 says the adapter's weights file is mapped (the first process of the app, pidof -s); 0 is not proof it was not used (ORT may read it instead)
 adb run-as $pkg sh -c '$maps'
 adb run-as $pkg sh -c '$restore'
 restart-call
