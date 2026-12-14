@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.burooj.cockpitradio.backend.Bot
@@ -64,7 +67,7 @@ fun FacePicker(bot: Bot, selected: String, chosen: Boolean, onPick: (String) -> 
     Column(modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
         Text("Face for ${bot.name}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(
-            "Long-press ${bot.name}'s face to change it again.",
+            "To change it again, tap ${bot.name}'s face in your conversation, or long-press ${bot.name} in the list.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -73,9 +76,10 @@ fun FacePicker(bot: Bot, selected: String, chosen: Boolean, onPick: (String) -> 
                 title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
+                // Headings, so TalkBack can jump between the sections.
+                modifier = Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() },
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FACE_LIBRARY.filter { it.kind == kind }.forEach { FaceOption(bot, it, it.name == selected, onPick) }
             }
         }
