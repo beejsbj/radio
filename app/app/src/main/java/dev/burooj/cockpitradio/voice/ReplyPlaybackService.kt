@@ -35,17 +35,27 @@ class ReplyPlaybackService : Service() {
     private var player: ReplyPlayer? = null
     private var watchingCalls = false
 
+    /** The start Android last handed this service; a stop for an older one is ignored, so a start that arrives as it stops is not cut off. */
+    private var lastStartId = 0
+
+    /** The names of the bots whose replies this service was started for, so a failure names the right one. */
+    private val names = java.util.concurrent.ConcurrentHashMap<String, String>() // written on Main, read when a problem is reported (any thread)
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started with startForegroundService, so it goes foreground first, whatever the intent says.
         val botId = intent?.getStringExtra(EXTRA_BOT).orEmpty()
         val name = intent?.getStringExtra(EXTRA_NAME) ?: botId.replaceFirstChar { it.uppercase() }
+        lastStartId = startId
+        if (botId.isNotEmpty()) names[botId] = name
         goForeground(name)
         val messageId = intent?.getStringExtra(EXTRA_MESSAGE_ID)
         val text = intent?.getStringExtra(EXTRA_TEXT)
         if (intent?.action != ACTION_PLAY || botId.isEmpty() || messageId == null || text.isNullOrBlank()) {
-            stopNow()
+            // A start with nothing to play (stale or broken). It must not end a reply that is playing; the player's idle
+            // callback stops the service later, with this start's id (recorded above), which is the latest, so Android honours it.
+            if (player?.isIdle != false) stopNow()
             return START_NOT_STICKY
         }
         // A call has the audio: an older notification's tap must not speak over it either.
@@ -61,7 +71,10 @@ class ReplyPlaybackService : Service() {
             { id -> lookupVoice(backend, id, engine) },
             engine,
             { stopNow() },
-            { why -> tellCouldntSpeak(name, why) },
+            { why ->
+                val failed = player?.currentBotId ?: botId
+                tellCouldntSpeak(names[failed] ?: failed.replaceFirstChar { it.uppercase() }, why)
+            },
         ).also { player = it }
         speaker.play(botId, messageId, text)
         Log.i(TAG, "Playing a voice reply from $botId")
@@ -108,7 +121,8 @@ class ReplyPlaybackService : Service() {
 
     private fun stopNow() {
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // With the id of the start last handled: if another start has arrived since, Android ignores this stop and delivers that one.
+        stopSelf(lastStartId)
     }
 
     private fun goForeground(name: String) {
