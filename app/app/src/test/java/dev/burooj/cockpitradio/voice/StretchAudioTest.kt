@@ -12,6 +12,12 @@ class StretchAudioTest {
         audio.append(frame, count)
     }
 
+    /** The pause between stretches: half a second, all of which the next stretch's lead-in takes. */
+    private fun gap(audio: StretchAudio) = audio.append(FloatArray(StretchAudio.LEAD_SAMPLES), StretchAudio.LEAD_SAMPLES)
+
+    /** A stretch's own samples, after its lead-in. */
+    private fun own(taken: StretchAudio.Stretch) = taken.audio!!.copyOfRange(StretchAudio.LEAD_SAMPLES, taken.audio!!.size)
+
     @Test fun `a stretch holds half a second from before speech began, and ends at the pause`() {
         val audio = StretchAudio()
         frames(audio, 0, 20_000) // 1.25 s before the detector hears speech
@@ -43,12 +49,13 @@ class StretchAudioTest {
         audio.begin(0, heard = true)
         frames(audio, 0, 1_000)
         audio.end(100, 0)
+        gap(audio)
         audio.begin(200, heard = true)
         frames(audio, 5_000, 500)
         assertArrayEquals("the first transcript gets the first stretch", FloatArray(1_000) { it.toFloat() }, audio.take()!!.audio, 0f)
         frames(audio, 5_500, 500)
         audio.end(300, 0)
-        assertArrayEquals("the second gets the second, whole", FloatArray(1_000) { 5_000f + it }, audio.take()!!.audio, 0f)
+        assertArrayEquals("the second gets the second, whole", FloatArray(1_000) { 5_000f + it }, own(audio.take()!!), 0f)
     }
 
     // PR #45 round 2 (Sonnet F2).
@@ -67,11 +74,12 @@ class StretchAudioTest {
         audio.begin(0, heard = false)
         frames(audio, 0, 1_000)
         audio.end(100, 0)
+        gap(audio)
         audio.begin(200, heard = true)
         frames(audio, 1_000, 1_000)
         audio.end(300, 0)
         assertNull(audio.take()!!.audio)
-        assertEquals(1_000, audio.take()!!.audio!!.size)
+        assertEquals(1_000, own(audio.take()!!).size)
     }
 
     @Test fun `stretches from before the gate opened again keep their places without their audio`() {
@@ -84,13 +92,14 @@ class StretchAudioTest {
         audio.reset()
         frames(audio, 1_500, 500)
         audio.end(300, 0)
+        gap(audio)
         audio.begin(400, heard = true)
         frames(audio, 2_000, 1_000)
         audio.end(500, 0)
 
         assertNull("finished before", audio.take()!!.audio)
         assertNull("under way when it opened", audio.take()!!.audio)
-        assertEquals("the stretch after", 1_000, audio.take()!!.audio!!.size)
+        assertArrayEquals("the stretch after", FloatArray(1_000) { 2_000f + it }, own(audio.take()!!), 0f)
     }
 
     @Test fun `a transcript while its stretch is still open takes that stretch, unjudged`() {

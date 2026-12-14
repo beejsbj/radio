@@ -64,6 +64,8 @@ fun OwnVoiceSection() {
                         "In hands-free calls only your own voice is sent, and after a quiet spell a bot's name opens the conversation again."
                 is OwnVoiceStore.State.Stale ->
                     "Radio's voice model has changed since you enrolled, so your voice isn't checked. Enrol again."
+                OwnVoiceStore.State.Damaged ->
+                    "Voice print damaged, enrol again. Until you do, your voice isn't checked."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

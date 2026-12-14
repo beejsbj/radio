@@ -66,7 +66,7 @@ class EnrolmentTest {
         java.io.File(dir, "voice-print.json").writeText("{\"model\": \"ReDimNet")
 
         val store = OwnVoiceStore(dir)
-        assertEquals("Damaged", store.state()::class.simpleName)
+        assertEquals(OwnVoiceStore.State.Damaged, store.state())
         assertNull(store.usable())
     }
 

@@ -144,12 +144,16 @@ class OwnVoiceStore(private val dir: File, private val currentModel: String = Sp
         data class Enrolled(val profile: OwnVoiceProfile) : State
         /** Made by another model: never compared, so the gate is off until he enrols again. */
         data class Stale(val profile: OwnVoiceProfile) : State
+        /** There, but it won't read: the gate is off until he enrols again, and the Feel page says so
+         *  rather than "Not enrolled" (PR #45 round 2, Hydrogen 6, Sonnet F4). */
+        data object Damaged : State
     }
 
     private val file get() = File(dir, FILE)
 
     fun state(): State {
-        val profile = read() ?: return State.None
+        if (!file.exists()) return State.None
+        val profile = read() ?: return State.Damaged
         return if (profile.model == currentModel) State.Enrolled(profile) else State.Stale(profile)
     }
 
@@ -173,9 +177,9 @@ class OwnVoiceStore(private val dir: File, private val currentModel: String = Sp
     }
 
     private fun read(): OwnVoiceProfile? = try {
-        file.takeIf { it.exists() }?.readText()?.let { json.decodeFromString(OwnVoiceProfile.serializer(), it) }
+        json.decodeFromString(OwnVoiceProfile.serializer(), file.readText())
     } catch (e: Exception) {
-        // A damaged print is no print: he is asked to enrol again.
+        // A damaged print is never used: he is asked to enrol again.
         null
     }
 

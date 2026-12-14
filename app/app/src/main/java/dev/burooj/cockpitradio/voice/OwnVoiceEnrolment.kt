@@ -76,6 +76,8 @@ class OwnVoiceEnrolment(
     fun allowDownload() = download()
 
     private fun download() {
+        // A second tap while it downloads starts nothing (PR #45 round 2, Hydrogen 4).
+        if (job?.isActive == true) return
         _step.value = Step.Downloading(0)
         job = scope.launch(Dispatchers.IO) {
             try {
