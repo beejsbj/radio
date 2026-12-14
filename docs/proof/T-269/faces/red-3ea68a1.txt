@@ -1,0 +1,11 @@
+Red run for the faces redraw, at 3ea68a1 (the rose test, before the rose changed).
+Mac lane: :app:testDebugUnitTest --tests dev.burooj.cockpitradio.ui.face.FaceShapesTest
+
+8 tests completed, 1 failed
+
+FaceShapesTest: 8 tests, 1 failed
+    FAILED > the rose stands on its stem, unlike the flower
+        java.lang.AssertionError: straight down (0.7755171) is the furthest reach (1.0)
+    out: tracing every face: 36.2 ms in all, the slowest claw at 3.3 ms | buildFaceLibrary: 0.1 ms, 0.1 ms, 0.1 ms
+
+Green at 8ce4703: FaceShapesTest 8/8, and 35/35 across FaceCost, FaceRedraw, CalmFaceRedraw, FaceShapes, FaceScreenshot, FaceChoices, ShellScreenshot and BotListSemantics.

@@ -54,6 +54,17 @@ class FaceShapesTest {
         assertEquals("coin", defaultFaceShape(bot("Bookkeeper")))
     }
 
+    @Test fun `the rose stands on its stem, unlike the flower`() {
+        // A blossom seen from above (the basic Flower, and the rose before this) is round all the way about.
+        // A rose on its stem reaches furthest straight down, and its bloom's top stays well short of that.
+        val rose = FACE_LIBRARY.first { it.name == "rose" }.outline
+        val down = rose.radius(TAU / 4, 0f)
+        val furthest = (0 until 360).maxOf { rose.radius(it / 360f * TAU, 0f) }
+        assertTrue("straight down ($down) is the furthest reach ($furthest)", down >= furthest - 0.01f)
+        val top = rose.radius(-TAU / 4, 0f)
+        assertTrue("the bloom's top ($top) is well short of the stem ($down)", top < down * 0.9f)
+    }
+
     @Test fun `building the face library costs less than a frame`() {
         buildFaceLibrary() // warm: classes loaded, as on the phone after the first screen
         val runs = (0 until 3).map {
