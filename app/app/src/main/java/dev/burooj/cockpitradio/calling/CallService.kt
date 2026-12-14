@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.IBinder
 import android.os.PowerManager
@@ -69,6 +70,11 @@ class CallService : Service() {
     private var held = false
     /** When the call began, for the notification's timer. */
     private var startedAt = System.currentTimeMillis()
+    /** The face on the notification, decoded once per bot rather than at every post (PR #55 review). */
+    private var face: Bitmap? = null
+    private var faceOf: String? = null
+    /** Debug proofs: keeps the CPU awake for a file input (see [begin]). */
+    private var proofWake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -145,12 +151,17 @@ class CallService : Service() {
             return
         }
         val botName = name ?: botId.replaceFirstChar { it.uppercase() }
+        if (!starting) {
+            // Before the first notification, so it has the bot's face and the timer starts now (PR #55 review).
+            startingBotId = botId
+            startedAt = System.currentTimeMillis()
+        }
         goForeground(botName)
         if (starting) return
         setStarting(true)
         startingName = botName
-        startingBotId = botId
-        startedAt = System.currentTimeMillis()
+        // A call to Android from the moment it starts, before the voice lookup (T-273).
+        callAsACall()
         val vault = DeviceKeyVault(applicationContext)
         // Debug proofs only: files in the app's own private files, never anything else.
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
@@ -182,7 +193,7 @@ class CallService : Service() {
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof) {
         val proofFiles = proof.files
         // A file input has no microphone to keep the CPU awake while the screen is off.
-        val proofWake = proofFiles?.let {
+        proofWake = proofFiles?.let {
             getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cockpitradio:turn-proof")
                 .apply { acquire(30 * 60 * 1000L) }
@@ -192,14 +203,7 @@ class CallService : Service() {
             applicationContext,
             backend,
             CallBot(botId, botName, voice),
-            onEnded = {
-                // Called on the call's own queue; the audio and the button are the main thread's.
-                Handler(mainLooper).post(::callOver)
-                proofWake?.takeIf { it.isHeld }?.release()
-                Calls.ended(runtime.endedCall)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            },
+            onEnded = whenEnded { runtime.endedCall },
             engine,
             settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
@@ -207,21 +211,57 @@ class CallService : Service() {
             feedbackInDryRun = proof.feedback,
         )
         Calls.started(runtime)
-        callAsACall(runtime)
         setStarting(false)
         startingName = null
         runtime.start()
     }
 
-    /** The call is a call to Android too (T-273): call audio, held by a phone call, and the headset's button. */
-    private fun callAsACall(runtime: CallRuntime) {
-        audio = CallAudio(PlatformCallAudio(this)) { phoneCall ->
+    /**
+     * The call is a call to Android too (T-273): call audio, held by a phone call, and the headset's
+     * button, which ends the call as End does. If the audio can't be set up, the call goes on without it.
+     */
+    private fun callAsACall() {
+        if (audio != null) return
+        val callAudio = CallAudio(callAudioDevices(this)) { phoneCall ->
             held = phoneCall
             Log.i(TAG, if (phoneCall) "held for a phone call" else "back from the phone call")
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(runtime.state.value.botName))
-            if (!phoneCall) runtime.resumeAfterHold()
-        }.also { it.start() }
-        buttons = CallButtons(this) { runtime.end() }
+            val name = Calls.current.value?.state?.value?.botName ?: startingName
+            if (name != null) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(name))
+            if (!phoneCall) afterPhoneCall()
+        }
+        audio = callAudio
+        try {
+            callAudio.start()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "the call's audio couldn't be set up; the call goes on without it", e)
+            audio = null
+        }
+        buttons = CallButtons(this) { Calls.current.value?.end() ?: stopNow() }
+    }
+
+    /**
+     * The call has ended ([CallRuntime]'s onEnded, posted to the main thread): give the audio back first,
+     * so nothing it reports later can post the call notification, then take the notification down and stop.
+     * Not if another call has started meanwhile: that one owns the service now.
+     */
+    /**
+     * What a call's runtime calls when it has ended, on its own queue: the last call becomes [ended]'s,
+     * and the rest is the main thread's ([callEnded]), as the audio, the button and the notification are.
+     */
+    @VisibleForTesting
+    internal fun whenEnded(ended: () -> EndedCall?): () -> Unit = {
+        Calls.ended(ended())
+        Handler(mainLooper).post(::callEnded)
+    }
+
+    @VisibleForTesting
+    internal fun callEnded() {
+        proofWake?.takeIf { it.isHeld }?.release()
+        proofWake = null
+        if (Calls.current.value != null) return
+        callOver()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     /** Give the audio back and let go of the headset's button. Main thread; more than once is harmless. */
@@ -261,8 +301,11 @@ class CallService : Service() {
     /** The ongoing-call notification for [botName], with its face: the bot the running call is with, or the one it is starting with. */
     private fun notification(botName: String): Notification {
         val botId = Calls.current.value?.state?.value?.botId ?: startingBotId
-        // A cached picture, or the bot's initial; a small file read.
-        val face = botId?.let { BotFaces(this).face(it, null, size = 128) }
+        if (botId != faceOf) {
+            // A cached picture, or the bot's initial: read once per bot.
+            face = botId?.let { BotFaces(this).face(it, null, size = 128) }
+            faceOf = botId
+        }
         return CallNotification.build(this, botName, face, held, startedAt)
     }
 
@@ -290,6 +333,14 @@ class CallService : Service() {
         /** How an adb or proof start finds the bot's voice; a test swaps it for one it can hold still. */
         @VisibleForTesting
         internal var voiceLookup: suspend (Backend, String, VoiceEngine) -> String = ::lookupVoice
+
+        /** The phone's audio as a call sees it; a test swaps in one it can read (PR #55 review). */
+        @VisibleForTesting
+        internal var callAudioDevices: (Context) -> CallAudioDevices = ::PlatformCallAudio
+
+        /** What a call does when the phone call that held it ends; a test swaps it to count. */
+        @VisibleForTesting
+        internal var afterPhoneCall: () -> Unit = { Calls.current.value?.resumeAfterHold() }
         private const val NOTIFICATION_ID = 21
         private const val TAG = "RadioCallService"
 

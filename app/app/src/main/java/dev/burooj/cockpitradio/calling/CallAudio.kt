@@ -38,37 +38,54 @@ interface CallAudioDevices {
  * - A phone call (ringing, or answered) holds it: Radio leaves the audio alone and says so through
  *   [onHold]. When the phone call ends, or is turned down, it takes communication mode and its route
  *   back, and says that too.
- * When the call ends, the route is cleared and the mode goes back to normal, unless a phone call has it.
+ * When the call ends, the route is cleared and Radio withdraws its mode request. AudioService keeps one
+ * request per app, so this never takes a phone call's mode away, and it must happen even while a phone
+ * call has the mode, or Radio's request would stay behind. A setup that fails half-way does the same.
+ * A mode or device change Android reports after the call stopped (they arrive as posts) does nothing.
  *
  * Replies follow the route only if they play as voice communication: [PLAYBACK].
  * Main thread only.
  */
 class CallAudio(private val audio: CallAudioDevices, private val onHold: (Boolean) -> Unit) {
     private var watching: List<AutoCloseable> = emptyList()
+    private var started = false
+    /** Whether Radio has asked for communication mode in this call, and so must withdraw it. */
+    private var claimed = false
     private var held = false
 
     fun start() {
-        if (watching.isNotEmpty()) return
-        held = audio.mode in PHONE_MODES
-        if (held) onHold(true) else claim()
-        watching = listOf(audio.watchMode(::modeChanged), audio.watchOutputs { if (!held) routeBest() })
+        if (started) return
+        started = true
+        try {
+            held = audio.mode in PHONE_MODES
+            if (held) onHold(true) else claim()
+            watching += audio.watchMode(::modeChanged)
+            watching += audio.watchOutputs { if (started && !held) routeBest() }
+        } catch (e: RuntimeException) {
+            stop()
+            throw e
+        }
     }
 
     fun stop() {
-        if (watching.isEmpty()) return
+        if (!started) return
+        started = false
         watching.forEach { it.close() }
         watching = emptyList()
         audio.clearRoute()
-        if (audio.mode == AudioManager.MODE_IN_COMMUNICATION) audio.mode = AudioManager.MODE_NORMAL
+        if (claimed) audio.mode = AudioManager.MODE_NORMAL
+        claimed = false
         held = false
     }
 
     private fun claim() {
+        claimed = true
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         routeBest()
     }
 
     private fun modeChanged(mode: Int) {
+        if (!started) return
         when {
             mode in PHONE_MODES -> if (!held) {
                 held = true

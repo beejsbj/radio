@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.view.KeyEvent
+import androidx.core.content.IntentCompat
 
 /**
  * A headset's button during a call (T-273): a press of the hook button, or of play-pause, hangs up,
@@ -21,7 +22,7 @@ class CallButtons(context: Context, private val hangUp: () -> Unit) : AutoClosea
     internal val callback = object : MediaSession.Callback() {
         override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
             if (closed) return false
-            val key = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+            val key = IntentCompat.getParcelableExtra(mediaButtonIntent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
             if (key.keyCode !in HANG_UP_KEYS) return false
             // One press is a down, its repeats while held, and an up: it hangs up once.
             if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) hangUp()

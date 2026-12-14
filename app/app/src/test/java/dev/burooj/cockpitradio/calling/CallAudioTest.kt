@@ -11,6 +11,7 @@ import android.media.AudioManager.MODE_NORMAL
 import android.media.AudioManager.MODE_RINGTONE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -18,31 +19,7 @@ import org.junit.Test
  * else the loudspeaker), is taken back after a phone call, and is restored when the call ends.
  */
 class CallAudioTest {
-    /** The slice of AudioManager a call uses, held in memory. Mode changes are reported as Android does. */
-    private class FakeAudio : CallAudioDevices {
-        val modeWatchers = mutableListOf<(Int) -> Unit>()
-        val outputWatchers = mutableListOf<() -> Unit>()
-        var routed: CallOutput? = null
-        var outputs = listOf(CallOutput(1, TYPE_BUILTIN_EARPIECE), CallOutput(2, TYPE_BUILTIN_SPEAKER))
-        override var mode: Int = MODE_NORMAL
-            set(value) { field = value; modeWatchers.toList().forEach { it(value) } }
-        override val communicationDevices get() = outputs
-        override fun route(to: CallOutput): Boolean = (to in outputs).also { if (it) routed = to }
-        override fun clearRoute() { routed = null }
-        override fun watchMode(listener: (Int) -> Unit) = AutoCloseable { modeWatchers -= listener }.also { modeWatchers += listener }
-        override fun watchOutputs(listener: () -> Unit) = AutoCloseable { outputWatchers -= listener }.also { outputWatchers += listener }
-
-        /** Something outside Radio (Telephony) changes the mode. */
-        fun phone(mode: Int) { this.mode = mode }
-        fun connect(output: CallOutput) { outputs = outputs + output; outputWatchers.toList().forEach { it() } }
-        fun disconnect(output: CallOutput) {
-            outputs = outputs - output
-            if (routed == output) routed = null
-            outputWatchers.toList().forEach { it() }
-        }
-    }
-
-    private val audio = FakeAudio()
+    private val audio = FakeCallAudio()
     private val holds = mutableListOf<Boolean>()
     private val call = CallAudio(audio) { holds += it }
 
@@ -126,13 +103,50 @@ class CallAudioTest {
         assertEquals(buds, audio.routed)
     }
 
-    @Test fun `a call ending during a phone call leaves the phone call's mode alone`() {
+    // PR #55 review (Sonnet 3, Opus 3): AudioService keeps a mode request per app. Radio's own must go even
+    // while a phone call has the mode, or it stays on AudioService's stack after the call.
+    @Test fun `a call ending during a phone call withdraws Radio's own request and leaves the phone call's mode alone`() {
         call.start()
         audio.phone(MODE_IN_CALL)
 
         call.stop()
 
-        assertEquals(MODE_IN_CALL, audio.mode)
+        assertEquals("Radio's request is gone", MODE_NORMAL, audio.radioRequest)
+        assertEquals("the phone call keeps its mode", MODE_IN_CALL, audio.mode)
+    }
+
+    // PR #55 review (Sonnet 2): a setup that fails after Radio claimed communication mode must give it back.
+    @Test fun `a setup that fails half-way gives communication mode back`() {
+        audio.failWatchingOutputs = true
+
+        val failed = runCatching { call.start() }
+
+        assertTrue("the failure is not hidden", failed.isFailure)
+        assertEquals(MODE_NORMAL, audio.radioRequest)
+        assertNull(audio.routed)
+        assertEquals("nothing left listening", 0, audio.modeWatchers.size)
+    }
+
+    // PR #55 review (Sonnet 4, Opus 2): Android delivers mode and device changes as posts; one queued
+    // before the call stopped still arrives after it.
+    @Test fun `a phone call reported after the call stopped holds nothing`() {
+        call.start()
+        call.stop()
+
+        audio.everModeWatchers.forEach { it(MODE_RINGTONE) }
+
+        assertEquals(emptyList<Boolean>(), holds)
+    }
+
+    @Test fun `a headset reported after the call stopped is not routed to`() {
+        call.start()
+        call.stop()
+        audio.outputs += CallOutput(5, TYPE_BLE_HEADSET)
+
+        audio.everOutputWatchers.forEach { it() }
+
+        assertNull(audio.routed)
+        assertEquals(MODE_NORMAL, audio.radioRequest)
     }
 
     @Test fun `stopping twice, or before starting, is harmless`() {

@@ -100,7 +100,10 @@ class CallNotificationTest {
 
             val n = shadowOf(service).lastForegroundNotification
             assertEquals(Notification.CallStyle::class.java.name, n.extras.getString(Notification.EXTRA_TEMPLATE))
-            assertEquals("Otto", n.extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)?.name)
+            val person = n.extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
+            assertEquals("Otto", person?.name)
+            // PR #55 review (Opus 1): the first notification is built before anything else re-posts it.
+            assertNotNull("the bot's face on the first notification", person?.icon)
             assertTrue(
                 "type phoneCall",
                 service.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL != 0,
@@ -108,6 +111,7 @@ class CallNotificationTest {
             controller.withIntent(Intent().setAction(CallService.ACTION_END)).startCommand(0, 2)
         } finally {
             lookup.cancel()
+            CallService.voiceLookup = ::lookupVoice
         }
     }
 }
