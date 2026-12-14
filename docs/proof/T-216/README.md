@@ -28,6 +28,16 @@ Round 2 (PR #45 reviews) closed four more ways out:
 | Another voice's "send now", "hold on" or "that felt off" acts when the spotter's hit comes after its segment (Sonnet F1, Hydrogen 3) | Closed. The gate remembers the spans of the stretches it dropped; a hit inside one, or up to the spotter's 2 s lag after it, does nothing, unless a stretch began since, 0.6 s or more before the hit. In doubt it does nothing. This covers T-261's `lastHeard` path too: a late hit is checked before it can be pinned on Burooj's earlier stretch. |
 | A damaged voice print reads as "Not enrolled" (Hydrogen 6, Sonnet F4) | Shown: "Voice print damaged, enrol again." The check is off until he does, as for a stale print. |
 
+Round 3 found that pairing by order alone could still fail open, and closed it:
+
+| Way out | Here |
+| --- | --- |
+| A stretch whose transcript never comes (or comes twice) puts every later transcript on the stretch before its own; if that one was Burooj's, the TV's words passed (Sonnet F2, Hydrogen 1's probe) | Closed. The recogniser's events carry no index (`jni_bridge.cpp`'s `dispatch_event` sends type, text, audio, confidence and timings only), so pairing stays by order, but a transcript is judged on its own stretch **and every stretch still waiting**: Burooj's only if all of them are. A slip costs one of his lines, never someone else's sent. A stretch that has waited 10 s is let go, which ends a slip within seconds (transcripts came 0.35–1.6 s after their pause in `docs/proof/smoke-v18`). |
+| The waiting stretches were unbounded, and kept across the gate shutting (Hydrogen 1) | Bounded: at most 4 keep their audio (4 × 1.9 MB at worst), 16 keep a place. When the gate shuts (`releaseMic`) or opens, they drop their audio and a stretch still open ends there, so the next is captured afresh; when the call ends (`close`), nothing is kept. |
+| An open stretch's transcript took the last pause as its end: a backwards span the gate couldn't hold hits against (Hydrogen 2) | Closed twice: the pause is spent with its transcript, a span without a stretch runs to now, and the gate stores a backwards span as the range it covers. |
+| A second stretch starting before the first one's segment: the first one's "someone else" verdict ended it, so another voice's "send now" sent Burooj's turn early and "hold on" held it, and Burooj carrying on had his turn split (Sonnet 1, Hydrogen 3) | Closed for the gate's verdict: a dropped stretch no longer ends a newer one still under way, and "hold on" from before both is kept. Not changed: Burooj's own segment arriving while a newer stretch is under way still ends it, as before T-216. |
+| A stretch too long to check was dropped without a word (Sonnet F3) | The call screen says "That was too long to check without a pause, so it wasn't sent"; the log gives its length only. The 30 s cap stays. |
+
 ## Criteria
 
 | Criterion | Proof | Result |
@@ -59,6 +69,8 @@ Round 2, red first (`round2/`):
 - `red-before-fix.txt`: the new tests against round 1's code, with #35 merged in: in `:call`, "send now" and "hold on" from another voice acted when their hits came after its segment (the turn went at 5.1 s instead of 5.4 s, and "hold on" held it); in `:app`, the interleaved stretches were judged on each other's audio, a 31 s stretch passed on its first 30 s, a transcript with no ended stretch was judged on the open one. The printer test failed there only because the hands-free models loaded first and failed on the JVM; `mutations.txt` shows it failing on the leak itself.
 - `after-fixes-5ab-red.txt`: the fixes in, and the two small ones' tests still red (two downloads from a double tap; a damaged print read as none).
 - `"that felt off"` from another voice was already safe in the timings tested here (T-261's own guards); the test stays as a guard.
+
+Round 3, red first (`round3/red-before-fix.txt`): the new tests against round 2's code with main merged. In `:call`, 5 failed (another voice's "send now" in a second stretch sent the turn early, "hold on" held it, Burooj's carrying on split his turn, "hold on" was lost through two other voices, a backwards span let a hit through); in `:app`, 7 (twice the TV's words passed as Burooj's, the span ran backwards, the queue kept 12 stretches' audio, a stretch open at the gate's shutting blocked the next, a long stretch said nothing, a slip never healed).
 
 Final runs on the head commit: `tests-final.txt` (`:app:testDebugUnitTest :call:test :speech:test`) and `assemble-debug.txt`.
 
@@ -99,6 +111,7 @@ The threshold (`OwnVoiceCheck.THRESHOLD`, 0.40) and the short-audio floor (0.5 s
 - The enrolment screen has no Compose test.
 - The threshold is untuned (above).
 - A second voice inside one of Burooj's stretches, with no pause between them, is judged as a mix (gap 4).
-- That the recogniser gives exactly one transcript per stretch, in order, is read from how the hands-free turn rules use it, not from speech-core's source (not in this repository). If it ever skipped one, each later transcript would take the stretch before its own; nothing here detects that.
+- That the recogniser gives one transcript per stretch, in order, is assumed, not proven (speech-core's source isn't in this repository). Since round 3 a slip fails closed rather than open, except for one case: a transcript more than 10 s late, after its stretch was let go, would be judged on the stretches after it. A phone count of SpeechEnded against TranscriptionCompleted over a call with short noises would settle how often slips happen.
+- With two stretches waiting, a transcript of Burooj's is lost if the other one is someone else's (both judged; it fails closed).
 - A spotter hit from Burooj in the first 0.6 s of a stretch that starts within 2 s of another voice's is dropped (in doubt, it's someone else's).
 - The plugin's judge is asked the same question as before (`addressed_to_bot`); it isn't told the gate is open, which a later prompt change might use.

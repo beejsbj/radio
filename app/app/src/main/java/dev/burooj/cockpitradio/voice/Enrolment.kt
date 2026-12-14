@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.voice
 
 import android.content.Context
+import dev.burooj.cockpitradio.call.OwnVoice
 import audio.soniqo.speech.ModelManager
 import audio.soniqo.speech.SpeakerEmbedder
 import audio.soniqo.speech.SpeakerEmbedderConfig
@@ -131,25 +132,42 @@ object Enrolment {
  * only. A stretch is captured from when the detector hears speech begin ([begin]), with
  * [LEAD_SAMPLES] of what came before so the first syllable is judged too, to when it hears the pause
  * ([end]), less the detector's own trailing silence. Its transcript comes later, and the next stretch
- * can begin before it does, so finished stretches wait in order and each transcript [take]s the
- * oldest: the recogniser transcribes one stretch after another, one transcript for each.
+ * can begin before it does, so finished stretches wait in line, and each transcript [take]s the oldest.
  *
- * It fails closed: a stretch whose audio isn't all here has none. That is one longer than
- * [maxSamples], since the part not kept could be anyone's (PR #45, Sonnet F2: the recogniser's
- * pipeline sets no cap on a stretch's length); one that began while the gate was shut; and any from
- * before a [reset]. Each still waits in its place, so the transcripts after it keep to their own
- * stretches. A transcript with no finished stretch waiting gets none.
+ * The recogniser's events carry no index, so that pairing is by order alone, and a transcript that
+ * never comes (or comes twice) would put the rest out of step. So a transcript is not judged on one
+ * stretch: [take] also gives every stretch still waiting, and the voice check passes it only if
+ * all of them are Burooj's (PR #45 round 3). Out of step, it fails closed: a line of his is lost, and
+ * never someone else's sent. A stretch that has waited [STALE_MS] for its transcript is let go, which
+ * ends any such slip within seconds: transcripts come within about 2 s of their pause.
+ *
+ * A stretch whose audio isn't all here has none, and can't pass: one longer than [maxSamples]
+ * (PR #45, Sonnet F2: the recogniser's pipeline sets no cap on a stretch's length); one that began
+ * while the gate was shut; any from before the gate shut ([shut]). Each still waits in its place.
+ * At most [MAX_WAITING] waiting stretches keep their audio; older ones keep their place without it.
  */
 internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
     /** One finished stretch: its call-clock span, and its audio, null when it can't be judged. */
-    class Stretch(val startedAt: Long, val endedAt: Long, val audio: FloatArray?)
+    class Stretch(val startedAt: Long, val endedAt: Long, audio: FloatArray?, val tooLong: Boolean = false) {
+        @Volatile var audio: FloatArray? = audio
+            internal set
+
+        /** Its own voice, once checked. Only the turn model's thread reads or writes it. */
+        var voice: OwnVoice? = null
+    }
+
+    /** What a transcript that just came in is judged on: its own stretch, if one has finished, and
+     *  every other stretch still waiting for its transcript. */
+    class Pairing(val own: Stretch?, val waiting: List<Stretch>)
 
     private val lead = FloatArray(LEAD_SAMPLES)
     private var leadTotal = 0L
     private val capture = FloatArray(maxSamples)
     private var count = 0
     private var whole = false
+    private var tooLong = false
     private var startedAt: Long? = null
+    private var latest = Long.MIN_VALUE
     private val finished = ArrayDeque<Stretch>()
 
     @Synchronized
@@ -158,7 +176,10 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
             val take = minOf(n, maxSamples - count)
             if (take > 0) System.arraycopy(frame, 0, capture, count, take)
             count += maxOf(take, 0)
-            if (take < n) whole = false
+            if (take < n) {
+                whole = false
+                tooLong = true
+            }
         }
         for (i in 0 until n) lead[((leadTotal + i) % LEAD_SAMPLES).toInt()] = frame[i]
         leadTotal += n
@@ -169,11 +190,13 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
      *  captured this is the same stretch, as one transcript will come for it. */
     @Synchronized
     fun begin(at: Long, heard: Boolean) {
+        seen(at)
         if (startedAt != null) return
         val have = minOf(leadTotal, LEAD_SAMPLES.toLong()).toInt()
         for (i in 0 until have) capture[i] = lead[((leadTotal - have + i) % LEAD_SAMPLES).toInt()]
         count = have
         whole = heard
+        tooLong = false
         startedAt = at
     }
 
@@ -181,41 +204,73 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
      *  stretch is over, and waits for its transcript. */
     @Synchronized
     fun end(at: Long, silenceSamples: Int) {
+        seen(at)
         val from = startedAt ?: return
-        startedAt = null
         val audio = if (whole) capture.copyOf(maxOf(0, count - silenceSamples)) else null
+        finish(Stretch(from, maxOf(from, at), audio, tooLong))
+    }
+
+    /**
+     * What the transcript that just came in at [now] is judged on, taking its own stretch (the
+     * oldest waiting) out of line. With none finished, a stretch still open is that transcript's:
+     * it is taken unjudged, and its pause then makes no stretch of its own.
+     */
+    @Synchronized
+    fun take(now: Long = latest): Pairing {
+        seen(now)
+        finished.removeAll { now - it.endedAt > STALE_MS }
+        val own = finished.removeFirstOrNull()
+        if (own == null && startedAt != null) drop()
+        return Pairing(own, finished.toList())
+    }
+
+    /** The gate shut, or opened again: what was heard before can't be judged. Transcripts may still
+     *  come for those stretches, so they keep their places, without their audio; one still open
+     *  ends here (Hydrogen 1: the stretch after it is captured afresh). */
+    @Synchronized
+    fun shut() {
+        startedAt?.let { from -> finish(Stretch(from, maxOf(from, latest), null)) }
+        finished.forEach { it.audio = null }
+    }
+
+    /** The call is over: nothing is kept. */
+    @Synchronized
+    fun clear() {
+        finished.forEach { it.audio = null }
+        finished.clear()
+        drop()
+        lead.fill(0f)
+    }
+
+    private fun finish(stretch: Stretch) {
+        drop()
+        finished.addLast(stretch)
+        // Bounded however long the transcripts take: the oldest let go of their audio, then their place.
+        finished.filter { it.audio != null }.dropLast(MAX_WAITING).forEach { it.audio = null }
+        while (finished.size > MAX_PLACES) finished.removeFirst()
+    }
+
+    private fun drop() {
         capture.fill(0f, 0, count)
         count = 0
-        finished.addLast(Stretch(from, at, audio))
+        startedAt = null
     }
 
-    /** The finished stretch the transcript that just came in is for, once; null when there is none.
-     *  A transcript while a stretch is still open and none has finished is that stretch's, and
-     *  takes it, unjudged: the stretch's pause then makes no stretch of its own. */
-    @Synchronized
-    fun take(): Stretch? {
-        finished.removeFirstOrNull()?.let { return it }
-        if (startedAt != null) {
-            capture.fill(0f, 0, count)
-            count = 0
-            startedAt = null
-        }
-        return null
-    }
-
-    /** The gate opens again: what was heard before it isn't judged. Transcripts may still come for
-     *  those stretches, so they keep their places, without their audio. */
-    @Synchronized
-    fun reset() {
-        for (i in finished.indices) finished[i].let { old ->
-            old.audio?.fill(0f)
-            finished[i] = Stretch(old.startedAt, old.endedAt, null)
-        }
-        whole = false
+    private fun seen(at: Long) {
+        if (at > latest) latest = at
     }
 
     companion object {
         const val LEAD_SAMPLES = AudioInput.SAMPLE_RATE / 2
         const val MAX_SAMPLES = 30 * AudioInput.SAMPLE_RATE
+
+        /** Waiting stretches that keep their audio: at most this many times 30 s of it in memory. */
+        const val MAX_WAITING = 4
+
+        /** Waiting stretches kept at all. */
+        const val MAX_PLACES = 16
+
+        /** How long a stretch waits for its transcript before it is let go. */
+        const val STALE_MS = 10_000L
     }
 }

@@ -424,6 +424,9 @@ class VoiceFront(
                         synchronized(segments) { segments += Triple(speechStartedAt ?: now, now, text) }
                     }
                     speechStartedAt = null
+                    // This stretch's pause is spent: a later transcript for a stretch still open
+                    // mustn't take it as its end (PR #45 round 3, Hydrogen 2).
+                    pausedAt = null
                 }
                 is SpeechEvent.Error -> Log.w(TAG, "pipeline: ${event.message}")
                 else -> Unit
@@ -439,16 +442,44 @@ class VoiceFront(
      * nothing to check.
      */
     private fun reportChecked(from: Long, to: Long, text: String) {
-        val own = stretch.take()
-        val audio = own?.audio
+        val now = clock()
+        val pairing = stretch.take(now)
+        val own = pairing.own
         val pause = pendingJudgement
         pendingJudgement = null
+        // Its own stretch's span; without one, from when speech began to now, never backwards.
+        val start = own?.startedAt ?: minOf(from, now)
+        val end = maxOf(start, own?.endedAt ?: now)
         scope.launch(turnModelThread) {
-            val voice = if (text.isEmpty() || audio == null) OwnVoice.Unjudged else checkVoice(audio)
-            audio?.fill(0f)
-            if (gateOpen && !closing) listener.onSegment(own?.startedAt ?: from, own?.endedAt ?: to, text, voice)
+            val voice = if (text.isEmpty() || own == null) OwnVoice.Unjudged else voiceOf(listOf(own) + pairing.waiting)
+            if (own?.tooLong == true && text.isNotEmpty()) tooLong(own)
+            own?.audio?.fill(0f)
+            if (gateOpen && !closing) listener.onSegment(start, end, text, voice)
             pause?.let { (at, turn) -> judge(at, turn) }
         }
+    }
+
+    /**
+     * The voice of a transcript that could be its own stretch's or, if the pairing ever slipped, any
+     * other stretch still waiting for one (PR #45 round 3): Burooj's only if every one of them is,
+     * someone else's if any is. Each stretch is checked once, when first needed.
+     */
+    private fun voiceOf(stretches: List<StretchAudio.Stretch>): OwnVoice {
+        val voices = stretches.map { s ->
+            s.voice ?: (s.audio?.let { checkVoice(it) } ?: OwnVoice.Unjudged).also { s.voice = it }
+        }
+        return when {
+            OwnVoice.SomeoneElse in voices -> OwnVoice.SomeoneElse
+            voices.all { it == OwnVoice.Burooj } -> OwnVoice.Burooj
+            else -> OwnVoice.Unjudged
+        }
+    }
+
+    /** A stretch ran past the audio kept for it, so it wasn't checked and isn't sent: say so, and
+     *  log its length only (Sonnet F3). */
+    private fun tooLong(stretch: StretchAudio.Stretch) {
+        Log.i(TAG, "own voice Unjudged: stretch too long to check (${stretch.endedAt - stretch.startedAt} ms)")
+        if (!closing) listener.onProblem("That was too long to check without a pause, so it wasn't sent. Pause now and then.")
     }
 
     /** Hands-free: a pause began at [at]. Keep the turn so far for the turn model, which runs
@@ -503,7 +534,7 @@ class VoiceFront(
         pausedAt = null
         pendingJudgement = null
         turnAudio.reset()
-        stretch.reset()
+        stretch.shut()
         withPipeline { spotter?.let { s -> runCatching { s.reset() } } }
         if (input != null) {
             gateOpen = true
@@ -615,6 +646,8 @@ class VoiceFront(
         micJob = null
         gateOpen = false
         input?.stop()
+        // What was being said can't all be checked now (PR #45 round 3, Hydrogen 1).
+        stretch.shut()
         cleanup.launch {
             runCatching { r?.stop() }
             if (withTimeoutOrNull(MIC_STOP_TIMEOUT_MS) { mic?.join() } != null) {
@@ -833,6 +866,7 @@ class VoiceFront(
         }
         gateOpen = false
         playingId.set(null)
+        stretch.clear()
         stopPrimer()
         withPipeline { runCatching { it.cancelSynthesis() } }
         runCatching { track?.pause(); track?.flush() }
