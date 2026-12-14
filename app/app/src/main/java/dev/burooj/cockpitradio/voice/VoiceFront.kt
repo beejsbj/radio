@@ -521,8 +521,12 @@ class VoiceFront(
         return true
     }
 
-    /** Stop the microphone and free it, without flushing the recogniser (hands-free). */
-    private fun releaseMic() {
+    /**
+     * Stop the microphone and free it, without flushing the recogniser (hands-free). With [dropTurn] (the screen paused,
+     * the recogniser stays loaded) the turn it had half-heard is dropped too, once the microphone has stopped feeding
+     * it, so half a word can't join the next recording.
+     */
+    private fun releaseMic(dropTurn: Boolean = false) {
         val r = record
         val fx = effects
         val mic = micJob
@@ -533,25 +537,34 @@ class VoiceFront(
         input?.stop()
         cleanup.launch {
             runCatching { r?.stop() }
-            if (withTimeoutOrNull(MIC_STOP_TIMEOUT_MS) { mic?.join() } != null) {
+            val stopped = withTimeoutOrNull(MIC_STOP_TIMEOUT_MS) { mic?.join(); input?.awaitStopped(); true } == true
+            if (stopped) {
                 fx.forEach { runCatching { it.release() } }
                 r?.release()
             } else {
                 Log.w(TAG, "microphone loop didn't stop; leaving its recorder unreleased")
             }
+            // Not if the gate has opened again meanwhile: a new microphone is feeding the recogniser by now.
+            if (dropTurn && stopped && !gateOpen) dropTurnInFlight()
         }
+    }
+
+    /** Throw away the turn the recogniser has half-heard, without freeing the models. */
+    private fun dropTurnInFlight() {
+        withPipeline { runCatching { it.cancelCurrentTurn() } }
     }
 
     /**
      * Shut the gate: stop the microphone, flush the recogniser with silence so it closes the open
      * utterance, wait for the last transcript, then report the turn. Reports the end of the turn
-     * even when the gate wasn't open or something fails.
+     * even when the gate wasn't open or something fails. Hands-free, [dropTurn] also drops the turn the recogniser has
+     * half-heard (for a pause that keeps the models loaded; a call's gate leaves its turns to the engine).
      * Approach adapted from soniqo speech-android's OverlayBubbleService (Apache-2.0).
      */
-    fun closeGate() {
+    fun closeGate(dropTurn: Boolean = false) {
         if (handsFree) {
             // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
-            if (gateOpen) releaseMic()
+            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { if (!gateOpen) dropTurnInFlight() }
             return
         }
         if (!gateOpen) {

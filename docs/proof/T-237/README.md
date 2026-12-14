@@ -79,3 +79,7 @@ Round 4 final run (head merged with main at 5140f33): `:app:testDebugUnitTest :c
 Tests: `test-locked-speech-probe.sh` on the Mac (bash 3.2) and on bjslab (bash 5.2) via `cockpit resources run`.
 
 Round 5 final run (merged with main at c97d1e1): `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest` on the Mac lane: app 588, call 150, speech 15; 0 failures. `assembleDebug` (own run): BUILD SUCCESSFUL. `test-locked-speech-probe.sh`: all passed on bash 3.2 (Mac) and bash 5.2 (bjslab, via `cockpit resources run`); against the round-4 probe (478c8d4) 13 checks failed on both shells (the Android 15 record, the late call, the long dump). Phone: `not run: no ADB (phone off Wi-Fi)`.
+
+## Restart-call's second look (Haiku 2 on PR #36, follow-up)
+
+`restart-call` ends the probe's own call, waits 4 s and starts another. A call of Burooj's that began in that gap would have been started over, then hung up by the end of the run. The step now marks its own call ended (so the end of the run has none to hang up), looks again (`check_no_call_running`), and stops with "a Radio call is already running" if it finds one, leaving it alone. If the probe's own call is slow to go, that stops the run too: the safe side. `test-locked-speech-probe.sh` "a call that began while restarting": only the first START_CALL, only the probe's own END_CALL, volume put back, and the "already running" line. Red on 8ca3513's probe: 3 of 4 checks failed (2 starts, 2 ends, no message). Phone: `not run: no ADB (phone off Wi-Fi)`.
