@@ -35,6 +35,11 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: plugin/test.sh
+      # plugin/test.sh installs pytest, aiohttp and pyyaml when they are missing, but not cryptography,
+      # which bjslab's system Python happens to carry. Pinned to Hermes Agent's venv (50.0.1, 2026-12-14).
+      # shortcut: belongs in plugin/test.sh's own install line; move it there and drop this step.
+      - name: Install cryptography
+        run: uv pip install --system cryptography==50.0.1
       # The tests marked requires_hermes (adapter, attachments, private data, voice guard) need Hermes
       # Agent importable, which only bjslab has: they skip here and still run there through
       # `cockpit resources run --profile local-small -- plugin/test.sh`. HERMES_AGENT_DIR points
