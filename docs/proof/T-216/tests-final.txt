@@ -23,8 +23,8 @@ Daemon will be stopped at the end of the build
 > Task :app:parseDebugLocalResources
 > Task :app:checkDebugAarMetadata
 > Task :app:mapDebugSourceSetPaths
-> Task :app:generateDebugRFile
 > Task :speech:generateDebugRFile
+> Task :app:generateDebugRFile
 > Task :app:compileDebugNavigationResources
 > Task :app:createDebugCompatibleScreenManifests
 > Task :app:extractDeepLinksDebug
@@ -36,25 +36,25 @@ Daemon will be stopped at the end of the build
 > Task :app:javaPreCompileDebugUnitTest
 > Task :app:generateDebugAssets UP-TO-DATE
 > Task :speech:generateDebugAssets UP-TO-DATE
+> Task :speech:mergeDebugAssets
 
 > Task :speech:processDebugManifest
 /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/speech/src/main/AndroidManifest.xml:16:9-20:61 Warning:
 	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:16 to replace other declarations but no other declaration present
 
-> Task :speech:mergeDebugAssets
+> Task :app:mergeDebugAssets
 
 > Task :app:processDebugMainManifest
 /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/debug/AndroidManifest.xml Warning:
 	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at AndroidManifest.xml:0 to replace other declarations but no other declaration present
 
 > Task :app:processDebugManifest
-> Task :app:mergeDebugAssets
 
 > Task :app:mergeDebugUnitTestManifest
-/Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest2180979284328334889.xml:83:9-88:48 Warning:
-	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest2180979284328334889.xml:83 to replace other declarations but no other declaration present
-/Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest2180979284328334889.xml Warning:
-	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest2180979284328334889.xml:0 to replace other declarations but no other declaration present
+/Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest15603160318196039952.xml:83:9-88:48 Warning:
+	service#dev.burooj.cockpitradio.calling.CallService@android:exported was tagged at tempFile2ProcessTestManifest15603160318196039952.xml:83 to replace other declarations but no other declaration present
+/Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest15603160318196039952.xml Warning:
+	service#androidx.work.impl.foreground.SystemForegroundService@android:foregroundServiceType was tagged at tempFile2ProcessTestManifest15603160318196039952.xml:0 to replace other declarations but no other declaration present
 
 > Task :app:processDebugUnitTestManifest
 > Task :call:processTestResources NO-SOURCE
@@ -92,8 +92,11 @@ w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:279:9 Name contains character(s) that can cause problems on Windows: "
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:289:9 Name contains character(s) that can cause problems on Windows: "
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:301:9 Name contains character(s) that can cause problems on Windows: "
-w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:319:9 Name contains character(s) that can cause problems on Windows: "
-w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:367:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:342:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:350:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:370:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:402:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/OwnVoiceGateTimelineTest.kt:450:9 Name contains character(s) that can cause problems on Windows: "
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:42:9 Name contains character(s) that can cause problems on Windows: "
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:65:9 Name contains character(s) that can cause problems on Windows: "
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/call/src/test/kotlin/dev/burooj/cockpitradio/call/SwitchingBotsTimelineTest.kt:195:9 Name contains character(s) that can cause problems on Windows: "
@@ -113,8 +116,8 @@ w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c
 
 > Task :app:compileDebugJavaWithJavac
 > Task :app:compressDebugJavaRes
-> Task :app:bundleDebugClassesToRuntimeJar
 > Task :app:bundleDebugClassesToCompileJar
+> Task :app:bundleDebugClassesToRuntimeJar
 
 > Task :app:compileDebugUnitTestKotlin
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/backend/FakeBackendTest.kt:21:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
@@ -149,9 +152,6 @@ w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/ui/VoiceMessageScreenTest.kt:41:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/ui/VoiceMessageStopHushTest.kt:44:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/update/UpdaterTest.kt:423:74 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'File?'.
-w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/voice/StretchAudioTest.kt:19:116 Unnecessary non-null assertion (!!) on a non-null receiver of type 'FloatArray'.
-w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/voice/StretchAudioTest.kt:33:42 Unnecessary non-null assertion (!!) on a non-null receiver of type 'FloatArray'.
-w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/voice/StretchAudioTest.kt:34:42 Unnecessary non-null assertion (!!) on a non-null receiver of type 'FloatArray'.
 w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/app/src/test/java/dev/burooj/cockpitradio/voice/VoiceChoiceTest.kt:52:39 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'File?'.
 
 > Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
@@ -168,7 +168,7 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 1m 57s
+BUILD SUCCESSFUL in 1m 38s
 59 actionable tasks: 59 executed
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
-[radio-mac-gradle] exit 0, elapsed 118s
+[radio-mac-gradle] exit 0, elapsed 98s

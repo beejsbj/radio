@@ -1,4 +1,4 @@
-[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] waiting for the Mac build lock (up to 90 min)...
 [radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: assembleDebug
 To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
 Daemon will be stopped at the end of the build 
@@ -44,8 +44,8 @@ Daemon will be stopped at the end of the build
 > Task :app:checkDebugDuplicateClasses UP-TO-DATE
 > Task :app:desugarDebugFileDependencies UP-TO-DATE
 > Task :app:mergeExtDexDebug UP-TO-DATE
-> Task :speech:bundleLibRuntimeToDirDebug UP-TO-DATE
 > Task :speech:writeDebugAarMetadata UP-TO-DATE
+> Task :speech:bundleLibRuntimeToDirDebug
 > Task :app:checkDebugAarMetadata UP-TO-DATE
 > Task :app:mapDebugSourceSetPaths UP-TO-DATE
 > Task :app:compileDebugNavigationResources UP-TO-DATE
@@ -72,21 +72,21 @@ Daemon will be stopped at the end of the build
 > Task :app:validateSigningDebug UP-TO-DATE
 > Task :app:writeDebugAppMetadata UP-TO-DATE
 > Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :app:mergeLibDexDebug
 > Task :speech:checkDebugAarMetadata UP-TO-DATE
 > Task :speech:stripDebugDebugSymbols UP-TO-DATE
 > Task :speech:copyDebugJniLibsProjectAndLocalJars UP-TO-DATE
-> Task :speech:extractDebugAnnotations UP-TO-DATE
+> Task :speech:extractDebugAnnotations
 > Task :speech:extractDeepLinksForAarDebug UP-TO-DATE
-> Task :app:mergeLibDexDebug
 > Task :speech:mergeDebugGeneratedProguardFiles UP-TO-DATE
 > Task :speech:mergeDebugConsumerProguardFiles UP-TO-DATE
 > Task :speech:prepareDebugArtProfile UP-TO-DATE
 > Task :speech:prepareLintJarForPublish UP-TO-DATE
 > Task :speech:mergeDebugJavaResource UP-TO-DATE
-> Task :speech:syncDebugLibJars UP-TO-DATE
-> Task :speech:bundleDebugAar UP-TO-DATE
-> Task :speech:assembleDebug UP-TO-DATE
 > Task :app:mergeProjectDexDebug
+> Task :speech:syncDebugLibJars
+> Task :speech:bundleDebugAar
+> Task :speech:assembleDebug
 > Task :app:packageDebug
 > Task :app:createDebugApkListingFileRedirect
 > Task :app:assembleDebug
@@ -99,7 +99,7 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 13s
-74 actionable tasks: 7 executed, 67 up-to-date
+BUILD SUCCESSFUL in 14s
+74 actionable tasks: 11 executed, 63 up-to-date
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
-[radio-mac-gradle] exit 0, elapsed 13s
+[radio-mac-gradle] exit 0, elapsed 14s
