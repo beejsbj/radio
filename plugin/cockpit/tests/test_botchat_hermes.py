@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import re
 from contextlib import asynccontextmanager, contextmanager
@@ -65,14 +66,17 @@ def test_no_two_sessions_can_hold_the_title_bot_chat():
     assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_title_unique ON sessions(title)" in inspect.getsource(_schema)
 
 
-def test_the_gateways_passing_refusals_are_the_ones_radio_retries():
-    """Each reason Radio treats as "not now" is one the gateway sends."""
-    from cockpit.botchat_link import TRANSIENT_REASONS
+REFUSALS = json.loads((Path(__file__).parent / "gateway_refusals.json").read_text("utf-8"))
+
+
+def test_each_refusal_frame_radio_is_tested_against_is_still_one_the_gateway_writes():
+    """The frames in ``gateway_refusals.json`` were copied from Hermes Agent's source: each line they came
+    from must still be there, or the fixture no longer says what the gateway sends."""
     import gateway
-    root = Path(gateway.__file__).parent
-    source = "\n".join(p.read_text("utf-8", errors="replace") for p in root.rglob("*.py") if "tests" not in p.parts)
-    sent = {r for r in TRANSIENT_REASONS if f"'{r}'" in source or f'"{r}"' in source}
-    assert {"draining", "busy", "session_busy", "unavailable", "restart_wait"} <= sent
+    root = Path(gateway.__file__).parent.parent
+    sources = [REFUSALS["route"]] + [f["source"] for f in REFUSALS["frames"] if f["source"]]
+    gone = [(s["file"], s["line"]) for s in sources if s["line"] not in (root / s["file"]).read_text("utf-8")]
+    assert gone == []
 
 
 def test_the_session_store_finds_a_bot_chat_by_its_exact_title_as_the_link_asks():
@@ -242,22 +246,90 @@ def test_the_link_follows_the_session_partials_mark_it_working_and_a_completion_
     _only_resume_by_id_and_submit(client.calls)
 
 
-@pytest.mark.parametrize("reason,for_good", [("permission_denied", True), ("invalid_params", True),
-                                             ("admission_conflict", True), ("draining", False),
-                                             ("session_busy", False)])
-def test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good(reason, for_good):
-    """The real ``GatewayRPCError``: its reason is ``str(exc)`` and its ``code`` the JSON-RPC number."""
-    from hermes_cli.gateway_client import GatewayRPCError
-    from cockpit.botchat import LinkFailed, Ref, Refused
+class FrameSocket:
+    """A gateway socket that answers ``session.resume`` and refuses ``prompt.submit`` with ``error``, the
+    way the gateway writes the frame: the real ``GatewayClient`` reads it."""
 
-    class RefusingClient(FakeClient):
-        async def rpc(self, method, **params):
-            raise GatewayRPCError(reason, -32000, {"detail": "the text of whatever was sent"})
+    def __init__(self, error):
+        from websockets.protocol import State
+        self.state = State.OPEN
+        self._error = error
+        self._in: asyncio.Queue = asyncio.Queue()
+
+    async def send(self, raw):
+        request = json.loads(raw)
+        if request["method"] == "prompt.submit":
+            answer = {"error": self._error}
+        else:
+            answer = {"result": _snapshot([])}
+        self._in.put_nowait(json.dumps({"jsonrpc": "2.0", "id": request["id"], **answer}))
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        return await self._in.get()
+
+
+@pytest.mark.parametrize("frame", REFUSALS["frames"], ids=[f["name"] for f in REFUSALS["frames"]])
+def test_a_gateway_refusal_is_retried_unless_it_is_known_to_be_for_good(frame):
+    """Real refusal frames, through Hermes Agent's own client and ``rpc_error``: only a short list of reasons
+    is for good. Anything else, a reason Radio has never seen included, may pass, so the app sends again."""
+    from hermes_cli.gateway_client import GatewayClient
+    from cockpit.botchat import LinkFailed, Ref, Refused
+    from cockpit.botchat_link import HermesBotChatLink
+
+    async def go():
+        async with GatewayClient(FrameSocket(frame["error"])) as client:
+            link = _link(client)
+            await link.submit("otto", Ref("sess_tip", "sess_root"), "secret words", "cockpit:c1")
 
     with pytest.raises(LinkFailed) as raised:
-        run(_link(RefusingClient([])).submit("otto", Ref("sess_tip", "r"), "secret words", "cockpit:c1"))
-    assert str(raised.value) == reason
-    assert isinstance(raised.value, Refused) is for_good
+        run(go())
+    refused = raised.value
+    assert isinstance(refused, Refused) is (frame["expect"] != "not_now")
+    if frame["expect"] == "conflict":
+        assert refused.reason == "admission_conflict"
+    # Only the bounded reason code travels: never the frame's free text or its detail.
+    assert re.fullmatch(r"[A-Za-z0-9_]{1,80}", str(refused))
+    assert "secret words" not in str(refused) and "still starting" not in str(refused)
+
+
+def test_a_gateway_refusing_the_socket_itself_is_a_passing_failure(monkeypatch, tmp_path):
+    """A restart's after-turn wait (or a drain) refuses the handshake with an HTTP status: a send or a
+    history read then is a 503 the app retries, not a 500."""
+    from hermes_cli import gateway_client, gateway_runtime
+    from websockets.asyncio import client as ws_client
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+    from cockpit.botchat import LinkFailed, Ref, Refused
+    from cockpit.botchat_link import HermesBotChatLink
+
+    class Discovery:
+        state, endpoint = "ready", object()
+
+    class Refusing:
+        async def __aenter__(self):
+            raise InvalidStatus(Response(403, "Forbidden", Headers()))
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(gateway_runtime, "discover_gateway_endpoint", lambda home, timeout: Discovery())
+    monkeypatch.setattr(gateway_client, "_session_ticket", lambda home, endpoint, **kw: "ticket")
+    monkeypatch.setattr(gateway_client, "gateway_ws_target", lambda endpoint, ticket: ("ws://127.0.0.1:9", []))
+    monkeypatch.setattr(ws_client, "connect", lambda *a, **kw: Refusing())
+
+    async def homes():
+        return {"otto": tmp_path}
+
+    link = HermesBotChatLink(homes)
+    for call in (link.transcript("otto", Ref("sess_tip", "r")),
+                 link.submit("otto", Ref("sess_tip", "r"), "secret words", "cockpit:c1")):
+        with pytest.raises(LinkFailed) as raised:
+            run(call)
+        assert str(raised.value) == "InvalidStatus" and not isinstance(raised.value, Refused)
 
 
 def test_a_lost_answer_is_a_passing_failure_named_by_its_type():

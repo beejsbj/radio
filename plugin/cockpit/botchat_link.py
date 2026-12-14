@@ -41,13 +41,23 @@ REQUIRED: dict[str, tuple[str, ...]] = {
                                   "gateway_ws_target", "gateway_owner_keepalive", "GATEWAY_WS_PROTOCOL",
                                   "DEFAULT_MAX_FRAME_BYTES"),
     "websockets.asyncio.client": ("connect",),
+    "websockets.exceptions": ("WebSocketException",),
 }
 
-# The gateway's refusals that say "not now" rather than "never": it is draining for a restart, or busy.
-# Every other refusal it sends (``invalid_params``, ``permission_denied``, ``not_found``,
-# ``admission_conflict``, ...) is for good, and a client must not retry it (``Refused``).
-TRANSIENT_REASONS = frozenset({"draining", "restart_wait", "busy", "session_busy", "unavailable",
-                               "request_failed", "timeout"})
+# The gateway's refusals that are for good: the same request gets the same answer, so a client must not send it
+# again (``Refused``). Every other refusal, a reason this list has never heard of included, may pass
+# (``runtime_draining`` on every restart or update, ``storage_unavailable``, ``queue_full``, ``stale_*``,
+# ``session_busy``, ...) and is a LinkFailed the app retries with the same id, which the gateway admits once.
+# Retrying one of these costs a refusal; giving up on a passing one loses Burooj's message.
+# ``tests/gateway_refusals.json`` holds the gateway's own frames for each, and the tests run them through the link.
+PERMANENT_REASONS = frozenset({
+    "invalid_params",  # the request itself is malformed
+    "permission_denied",  # this client may not do it
+    "profile_mismatch",  # the socket is another profile's
+    "unknown_method",  # a gateway older than the verb
+    "admission_conflict",  # the same submission id with other text: the server answers 409
+    "SESSION_OWNER_UNCONFIRMED",  # may already be queued: Hermes Agent says check the chat, don't resend blindly
+})
 
 # Events that only say the bot is still writing: they mark it working, and need no fresh transcript.
 _PARTIAL = frozenset({"message.delta", "reasoning.delta", "thinking.delta", "tool.progress"})
@@ -115,6 +125,7 @@ class HermesBotChatLink:
                                                gateway_ws_target)
         from hermes_cli.gateway_runtime import discover_gateway_endpoint
         from websockets.asyncio.client import connect
+        from websockets.exceptions import WebSocketException
 
         home = (await self._home(bot_id)).resolve()
         try:
@@ -122,9 +133,10 @@ class HermesBotChatLink:
             if discovery.state != "ready" or discovery.endpoint is None:
                 raise LinkFailed(f"gateway {discovery.state}")
             # Like ``outside_restart_wait()``: a restart's after-turn wait refuses this socket rather than admit
-            # it, so an open Radio stream never holds a restart (or an update) behind it. A socket already
-            # open when the wait begins is cut by the gateway, and the watcher's retries are refused until the
-            # new gateway is up.
+            # it. Defensive: the restart's idle check counts running work, never attached viewers, so a Radio
+            # stream did not hold a restart before this either. Its cost: Bot Chat can't be read or sent to
+            # during the wait (a 503 the app retries). A socket already open when the wait begins is cut by the
+            # gateway at its next message, and the watcher's retries are refused until the new gateway is up.
             ticket = await asyncio.to_thread(_session_ticket, home, discovery.endpoint, refuse_restart_wait=True)
             url, protocols = gateway_ws_target(discovery.endpoint, ticket)
         except LinkFailed:
@@ -140,12 +152,14 @@ class HermesBotChatLink:
                     yield client
         except LinkFailed:
             raise
-        except (GatewayClientError, OSError, TimeoutError) as exc:
+        except (GatewayClientError, WebSocketException, OSError, TimeoutError) as exc:
+            # ``WebSocketException`` covers a refused handshake (``InvalidStatus``: a restart's after-turn wait or a
+            # drain refuses the socket), which is a passing failure like the rest.
             raise LinkFailed(type(exc).__name__) from exc
 
     @staticmethod
     async def _rpc(client: Any, method: str, **params: Any) -> dict[str, Any]:
-        """One RPC. A refusal is Refused (for good) or LinkFailed (not now), naming only the gateway's bounded
+        """One RPC. A refusal is Refused (for good, ``PERMANENT_REASONS``) or LinkFailed (anything else), naming only the gateway's bounded
         reason code (``str(GatewayRPCError)``; its ``code`` is the JSON-RPC number). A lost answer is a
         LinkFailed naming the failure's type."""
         from hermes_cli.gateway_client import GatewayRPCError
@@ -154,7 +168,7 @@ class HermesBotChatLink:
             result = await client.rpc(method, **params)
         except GatewayRPCError as exc:
             reason = str(exc) or "request_failed"
-            raise (LinkFailed(reason) if reason in TRANSIENT_REASONS else Refused(reason)) from exc
+            raise (Refused(reason) if reason in PERMANENT_REASONS else LinkFailed(reason)) from exc
         except Exception as exc:
             raise LinkFailed(type(exc).__name__) from exc
         return result if isinstance(result, dict) else {}
