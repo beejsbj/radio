@@ -104,3 +104,33 @@ The new test, run against the botchat.py from before the fix:
 ```
 FAILED cockpit/tests/test_botchat.py::test_a_message_stored_while_the_link_was_down_still_reaches_a_client_listening_all_along
 ```
+
+## Round 2 (review of f946222): the new tests on the pre-fix code
+
+The round-2 test files copied onto the merge of `origin/main` (before any fix), with only a bare `Refused` type added to `botchat.py` so they import. `plugin/test.sh -k botchat` on the Mac, Hermes Agent 1432f26: 23 failed. The new tests that pass there are guards (a lost answer stays a retryable 503; `draining` stays a 503) and drift pins on Hermes Agent itself.
+
+```
+test_botchat.py::test_a_message_stored_just_after_the_client_read_history_still_reaches_the_stream
+test_botchat.py::test_a_client_reconnecting_with_after_gets_what_was_stored_while_no_one_listened
+test_botchat.py::test_a_stream_whose_watcher_cannot_read_the_session_is_a_503_before_it_starts
+test_botchat.py::test_a_send_the_watcher_sees_before_the_gateway_answers_is_echoed_once
+test_botchat.py::test_a_send_whose_answer_was_lost_after_the_row_was_stored_is_accepted_once
+test_botchat.py::test_a_send_that_failed_unseen_is_published_when_its_row_turns_up
+test_botchat.py::test_the_stream_follows_a_bot_chat_hermes_agent_replaced_mid_follow[replaced]
+test_botchat.py::test_the_stream_follows_a_bot_chat_hermes_agent_replaced_mid_follow[renamed aside, then a new one]
+test_botchat.py::test_a_refusal_for_good_is_a_4xx_and_only_a_passing_one_is_a_503[refusal0-422-bot_chat_refused]
+test_botchat.py::test_a_refusal_for_good_is_a_4xx_and_only_a_passing_one_is_a_503[refusal1-422-bot_chat_refused]
+test_botchat.py::test_a_refusal_for_good_is_a_4xx_and_only_a_passing_one_is_a_503[refusal2-409-idempotency_key_conflict]
+test_botchat.py::test_closing_bot_chats_stops_every_watcher_and_waits_for_it
+test_botchat.py::test_a_failed_lookup_logs_no_traceback
+test_botchat.py::test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes
+test_botchat_hermes.py::test_the_gateways_passing_refusals_are_the_ones_radio_retries
+test_botchat_hermes.py::test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good[permission_denied-True]
+test_botchat_hermes.py::test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good[invalid_params-True]
+test_botchat_hermes.py::test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good[admission_conflict-True]
+test_botchat_hermes.py::test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good[draining-False]
+test_botchat_hermes.py::test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good[session_busy-False]
+test_botchat_hermes.py::test_the_link_asks_the_gateway_to_refuse_it_during_a_restarts_wait
+test_botchat_hermes.py::test_the_watch_ends_when_the_bot_chat_is_no_longer_the_one_it_follows[after a change]
+test_botchat_hermes.py::test_the_watch_ends_when_the_bot_chat_is_no_longer_the_one_it_follows[on a quiet poll]
+```

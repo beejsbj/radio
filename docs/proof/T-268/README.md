@@ -14,18 +14,21 @@ Burooj's decision (2026-12-14, about 15:00Z): the plugin attaches to each bot's 
 | # | Criterion | Proof | Result | Red evidence (`red.md`) |
 |---|---|---|---|---|
 | 1 | The bot list shows each bot's Bot Chat; none for a bot without one; the plugin never makes one | `test_the_bot_list_says_which_bots_have_a_bot_chat_and_radio_makes_none`, `test_a_bot_without_a_bot_chat_and_an_unknown_bot_are_404s`, `test_finding_a_bot_chat_reads_the_row_titled_bot_chat_and_resolves_its_tip`; fixtures `bot-chat-bots.json`, `bots.json` | passed (Mac, bjslab) | `c1-lists-every-bot`; on main: `KeyError: 'bot_chat'` |
-| 1 | …on the live install | read-only lookup on bjslab with `find_in_store` over `profiles_to_serve`, titles only, no message read | **9 profiles, 8 with a Bot Chat, `accountant` without**, matching the research note | n/a |
+| 1 | …on the live install | read-only lookup on bjslab with `find_in_store` over `profiles_to_serve`, titles only, no message read | **N of M served profiles have a Bot Chat, and the one without is the bot criterion 1 names**, matching the research note (the counts are on T-268, not in this public repo) | n/a |
 | 2 | History and live events come from the session, each message labelled with its sender (Burooj, the bot, another bot, a notice) | `test_history_comes_from_the_session_with_each_message_labelled_by_who_sent_it`, `test_history_pages_by_position`, `test_the_stream_carries_new_messages_in_the_session_once_each_labelled`, `test_a_message_stored_while_the_link_was_down_still_reaches_a_client_listening_all_along`, `test_the_watcher_stops_when_nobody_listens`; fixtures `bot-chat-history.json`, `stream-bot-chat.sse` | passed | `c2-other-bot-unlabelled`; the reconnect test against the pre-fix watcher; on main: routes 404 |
 | 3 | Burooj's message goes in exactly once, with T-267's dedupe; the title is unchanged; the session is the real Bot Chat | `test_five_copies_of_a_message_reach_the_bot_chat_once[one after another / all at once]` (5 sends: one submit, one row, one 202 and four `duplicate`, title still "Bot Chat", nothing created), `test_a_send_the_gateway_dropped_is_tried_again_under_the_same_submission_id`, `test_the_same_id_with_other_text_is_a_conflict_and_ids_are_kept_apart_from_the_radio_conversation`, `test_the_link_submits_once_with_the_gateways_idempotency_key_on_a_socket_that_resumed_the_session` | passed | `c3-no-duplicate-check`, `c3-no-claim`; on main: 404s |
 | 5 | Every internal the plugin uses is pinned; when one is missing Bot Chat is hidden, not a crash | `test_this_hermes_agent_has_every_internal_the_bot_chat_link_uses` and the six shape pins in `test_botchat_hermes.py` (dial, store, verbs, `submission_id` on the stored row, `message_agent`'s signature, machinery kinds, event names); `test_a_hermes_agent_missing_an_internal_hides_bot_chat_and_nothing_fails[a name renamed / a module moved]`; `test_a_backend_that_cannot_reach_bot_chats_lists_none_and_answers_no_bot_chat` | passed on two Hermes Agent versions: the Mac's 1432f26 and bjslab's 750c82d | `c5-hidden-check-off`, `c5-drift-machinery`, `c5-never-hides` (this one survived the first run, which is why the "a module moved" case was added; it fails now) |
-| 6 | No message content in logs; Bot Chat only behind the device key | `test_no_bot_chat_text_reaches_the_logs` (a marker string in history, a send, a failed send and a live message: in no log record at any level), `test_every_bot_chat_route_needs_the_device_key`, `test_a_gateway_refusal_is_a_link_failure_that_names_only_its_code` | passed | `c6-text-in-log` |
+| 6 | No message content in logs; Bot Chat only behind the device key | `test_no_bot_chat_text_reaches_the_logs` (a marker string in history, a send, a failed send and a live message: in no log record at any level), `test_every_bot_chat_route_needs_the_device_key`, `test_a_gateway_refusal_names_only_its_reason_and_says_whether_it_is_for_good`, `test_a_failed_lookup_logs_no_traceback` (whole records, tracebacks included) | passed | `c6-text-in-log`; round 2: the traceback test on the pre-fix code |
 | 6 | …deploy check, status codes only | **not run**: deploying is the merge agent's. Recipe below. | not run | |
+| 2 | **Round 2:** nothing missed when the stream opens or reconnects, one echo per send, a replaced Bot Chat followed | `test_a_message_stored_just_after_the_client_read_history_still_reaches_the_stream`, `test_a_client_reconnecting_with_after_gets_what_was_stored_while_no_one_listened`, `test_a_stream_whose_watcher_cannot_read_the_session_is_a_503_before_it_starts`, `test_a_send_the_watcher_sees_before_the_gateway_answers_is_echoed_once`, `test_a_send_whose_answer_was_lost_after_the_row_was_stored_is_accepted_once`, `test_a_send_that_failed_unseen_is_published_when_its_row_turns_up`, `test_the_stream_follows_a_bot_chat_hermes_agent_replaced_mid_follow[replaced / renamed aside, then a new one]`, `test_the_watch_ends_when_the_bot_chat_is_no_longer_the_one_it_follows[after a change / on a quiet poll]`, `test_a_reader_a_whole_buffer_behind_is_dropped_and_the_epoch_changes`, `test_closing_bot_chats_stops_every_watcher_and_waits_for_it` | passed | each fails on the pre-fix code (`red.md`, round 2) |
+| 3 | **Round 2:** a refusal for good is never a 503 an outbox retries | `test_a_refusal_for_good_is_a_4xx_and_only_a_passing_one_is_a_503` (422 `bot_chat_refused`, 409 for `admission_conflict`, 503 only for `draining`/busy/unreachable), `test_the_gateways_passing_refusals_are_the_ones_radio_retries`; fixture `bot-chat-message-refused.json` | passed | round 2 |
+| — | **Round 2:** an open stream never holds a gateway restart | `test_the_link_asks_the_gateway_to_refuse_it_during_a_restarts_wait` (the fake dial: every ticket asks `refuse_restart_wait=True`), drift pin on `_session_ticket`'s parameter | passed against the fake only: **the gateway's behaviour in a live restart wait is not verified** | round 2 |
 | — | Hermes Agent core untouched | `git -C ~/.hermes/hermes-agent status --short` on bjslab after the live lookup: 0 lines | passed | |
 
 ## Where it ran
 
 - Mac: `plugin/test.sh`, Hermes Agent 1432f26 (Hermes-free and Hermes-backed tests).
-- bjslab: a scratch clone (`git bundle` + `scp`, `/mnt/server-ssd/BJsWorkspace/scratch/t268-impl-…`, deleted afterwards), `cockpit resources run --profile local-small -- plugin/test.sh`, Hermes Agent 750c82d.
+- bjslab: a scratch clone (`git bundle` + `scp` into a throwaway directory, deleted afterwards), `cockpit resources run --profile local-small -- plugin/test.sh`, Hermes Agent 750c82d.
 - The live check read only session ids and titles. No POST went to the live gateway, nothing was sent into a Bot Chat, and no session was created.
 
 ## Deploy check (merge agent, status codes and counts only)
@@ -34,11 +37,11 @@ After the plugin is deployed, with a throwaway key:
 
 ```sh
 cd ~/.hermes/plugins && python3 -m cockpit.keys --store ~/.hermes/plugin-data/cockpit/devices.json issue t268-check --key-file /tmp/t268.key
-B=http://<bjslab tailnet address>:8643/cockpit/v0; H="Authorization: Bearer $(cat /tmp/t268.key)"
+B="$COCKPIT_URL/cockpit/v0"; H="Authorization: Bearer $(cat /tmp/t268.key)"
 curl -s -o /dev/null -w '%{http_code}\n' $B/bots/otto/bot-chat/history              # 401: no key
 curl -s -o /dev/null -w '%{http_code}\n' -H "$H" $B/bots/otto/bot-chat/history      # 200
 curl -s -o /dev/null -w '%{http_code}\n' -H "$H" $B/bots/accountant/bot-chat/history # 404 (no_bot_chat)
-curl -s -H "$H" $B/bots | python3 -c 'import json,sys; print(sum(b.get("bot_chat") is True for b in json.load(sys.stdin)["bots"]))'  # 8
+curl -s -H "$H" $B/bots | python3 -c 'import json,sys; print(sum(b.get("bot_chat") is True for b in json.load(sys.stdin)["bots"]))'  # every served bot but the accountant
 grep -c "Bot Chat is hidden" ~/.hermes/logs/gateway.log                              # 0
 python3 -m cockpit.keys --store ~/.hermes/plugin-data/cockpit/devices.json revoke t268-check; rm /tmp/t268.key
 ```
@@ -55,6 +58,8 @@ Never POST to `bot-chat/messages` here: that starts a billed turn, and only Buro
 This starts three billed turns (Otto, the Librarian, Otto's relay), on each bot's own provider.
 
 ## Not verified
+
+- **Round 2, restart:** that a live gateway, in a restart's after-turn wait, refuses the link's ticket and cuts its open socket. The link asks for it exactly as `outside_restart_wait()` does (a test checks the ask); the gateway side is read, not run (`gateway/run_api.py`, the ticket's `refuse_restart_wait`). Also read, not run: an attached viewer is not live work (`gateway/run_active_work_verb.py`), so it never stops `restart-gateway.sh` finding the gateway idle.
 
 - **Against a live gateway:** `session.resume`, `prompt.submit` and the event stream were exercised only through a fake client that keeps the gateway's shapes (pinned by the drift tests). Whether the plugin's ticket is accepted for a resume of a Bot Chat, and whether a bot's own gateway is reachable from inside the default gateway's process this way, rests on Hermes Agent's own `bots/live_delivery.py` doing the same from the same process (proven by T-204). The first deploy check above is the first live read.
 - Whether the gateway's events name the session by its stored id (the link filters on it, as `hermes_cli/gateway_chat_view.py` does). If they don't, the watcher still sees every change on its 30-second poll.
