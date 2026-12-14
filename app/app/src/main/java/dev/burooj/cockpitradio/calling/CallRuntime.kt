@@ -58,7 +58,8 @@ sealed interface CallPhase {
     /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
     data class Preparing(val percent: Int) : CallPhase
     /** The models must download on a metered network: about [megabytes] MB. Waits for a tap. */
-    data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean) : CallPhase
+    /** Waiting for a yes to download; [paused] when a download already under way stopped because the network turned metered. */
+    data class NeedsDownloadConsent(val megabytes: Long, val mobile: Boolean, val paused: Boolean = false) : CallPhase
     /** The speech models couldn't be fetched or loaded (the problem says why): this call has no voice. */
     data object VoiceFailed : CallPhase
     /** The voice is ready but the bot's stream hasn't opened yet. */
@@ -142,14 +143,9 @@ class CallRuntime(
         // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
         override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
 
-        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean {
-            val answer = CompletableDeferred<Boolean>()
-            serially {
-                downloadConsent = answer
-                preparing = CallPhase.NeedsDownloadConsent((bytes + 999_999) / 1_000_000, mobile)
-            }
-            return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
-        }
+        override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean): Boolean = askDownload(bytes, mobile, paused = false)
+
+        override suspend fun onDownloadPaused(bytes: Long, mobile: Boolean): Boolean = askDownload(bytes, mobile, paused = true)
 
         override fun onReady() = serially {
             voiceReady = true
@@ -228,6 +224,16 @@ class CallRuntime(
     fun end() = post { CallEvent.EndRequested(now()) }
 
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
+    /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
+    private suspend fun askDownload(bytes: Long, mobile: Boolean, paused: Boolean): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        serially {
+            downloadConsent = answer
+            preparing = CallPhase.NeedsDownloadConsent((bytes + 999_999) / 1_000_000, mobile, paused)
+        }
+        return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
+    }
+
     private fun serially(block: () -> Unit) {
         scope.launch(serial) {
             block()

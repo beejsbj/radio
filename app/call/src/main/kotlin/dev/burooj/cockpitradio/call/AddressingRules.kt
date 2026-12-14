@@ -7,17 +7,23 @@ package dev.burooj.cockpitradio.call
  * A bot is spoken to when its name is used the way you call to someone:
  *  - it opens a sentence, after at most a greeting or a filler ("Rose, what's for dinner", "okay
  *    Rose what's for dinner"), and is followed by a comma, by the end of the sentence, or by words
- *    that start an ask ("Rose what's...", "Rose can you...", "Rose remind me...");
+ *    that start an ask ("Rose what's...", "Rose can you...", "Rose remind me...") or a question
+ *    with no comma ("Rose is it going to rain", "Rose will you call my mum");
  *  - it closes a sentence after a comma ("what's for dinner, Rose?"), or is set off by commas
- *    inside one ("can you, Coach, look at my run");
- *  - it follows "hey", "hi" or "hello" anywhere.
+ *    inside one and followed by an ask ("can you, Coach, look at my run", "Dad, Rose, what's for
+ *    dinner"); set off with no ask after it, it is an item in a list ("Lunch with Ben, Rose, at noon");
+ *  - it follows "hey", "hi" or "hello" with no pause between, when the greeting opens the line
+ *    (after at most fillers), whatever comes next ("Hey Rose said Otto is late", "hi Rose is here").
  * A name only mentioned is not ("tell Rose's sister I'm late", "Rose is coming over", "ask Rose
  * later", "cook the rice"), and neither is talk about someone that happens to look like a call
  * (the PR #25 review):
  *  - words inside double quotes are someone else's speech: `He said, "Rose, what's for dinner?"`;
  *  - a name straight followed by a word saying something about it, with no comma: "Hey, Rose said
- *    she'd be late", "hi Rose is here";
- *  - a name after a relation word: "I'm meeting my sister, Rose, at six", "my friend Rose";
+ *    she'd be late", or a greeting someone else said: "I said hi Rose is here";
+ *  - a name after a relation word, with a determiner ("my", "a", "the"), up to four words before it:
+ *    "I'm meeting my sister, Rose, at six", "a friend of mine, Rose,"; or followed by a short
+ *    appositive naming one: "Rose, my wife, is out". A relation word that opens the line is someone
+ *    called, not described: "Dad, Rose, what's for dinner" is for Rose;
  *  - a name that is also a common verb ("Cook", "Coach") opening a sentence with no comma must be
  *    followed by a question word to count: "Cook what can I make" calls, "Cook any leftover rice"
  *    does not.
@@ -90,20 +96,29 @@ object AddressingRules {
                 if (last.possessive) continue
                 val before = sentence.getOrNull(at - 1)
                 val next = sentence.getOrNull(at + name.size)
+                val asks = next != null && (next.word in ASK_OPENERS || asksQuestion(sentence, at + name.size))
                 val calls = when {
-                    // About someone, not to them: "my sister, Rose, ...", "my friend Rose".
-                    before != null && before.word in RELATIONS -> false
-                    // "Hey, Rose said she'd be late": the name is the subject of what follows.
-                    next != null && !last.pauseAfter && next.word in ABOUT_WORDS -> false
-                    // "hey Rose", "hi Otto" anywhere.
-                    before != null && before.word in GREETINGS -> true
+                    // "hey Rose", "hi Otto" opening the line, even when a word about the name follows:
+                    // "Hey Rose said Otto is late", "Hi Rose, my sister is visiting". "Hey, Rose said
+                    // she'd be late" (a pause after the greeting) is the name as the subject, below,
+                    // and so is a greeting that someone else said: "I said hi Rose is here".
+                    before != null && before.word in GREETINGS && !before.pauseAfter && at - 1 < start -> true
+                    // About someone, not to them: "my sister, Rose, ...", "a friend of mine, Rose,",
+                    // "Rose, my wife, is out".
+                    isAboutSomeone(sentence, at, name.size) -> false
+                    // "Rose said she'd be late": the name is the subject of what follows, unless that
+                    // is a question ("Rose is it going to rain").
+                    next != null && !last.pauseAfter && next.word in ABOUT_WORDS && !asksQuestion(sentence, at + name.size) -> false
                     // The name opens the sentence, after at most fillers, and then a pause, nothing,
                     // or an ask: "Rose, what's...", "Rose.", "rose what's for dinner".
                     // A name that is also a verb ("Cook any leftover rice") needs a question after it.
                     at == start -> next == null || last.pauseAfter ||
-                        next.word in (if (name.size == 1 && name[0] in COMMON_VERBS) QUESTION_OPENERS else ASK_OPENERS)
-                    // Set off by commas mid-sentence: "can you, Coach, look at my run".
-                    before != null && before.pauseAfter && last.pauseAfter -> true
+                        (if (name.size == 1 && name[0] in COMMON_VERBS) {
+                            next.word in QUESTION_OPENERS || asksQuestion(sentence, at + name.size)
+                        } else asks)
+                    // Set off by commas mid-sentence, then an ask: "can you, Coach, look at my run",
+                    // "Dad, Rose, what's for dinner". Not a list ("Lunch with Ben, Rose, at noon").
+                    before != null && before.pauseAfter && last.pauseAfter -> asks
                     // It closes the sentence after a comma: "what's for dinner, Rose".
                     before != null && before.pauseAfter && next == null -> true
                     else -> false
@@ -114,6 +129,36 @@ object AddressingRules {
         return called.maxByOrNull { it.first }?.second
     }
 
+    /** Whether the name at [at] (of [size] words) is someone Burooj is talking about: a relation word
+     *  with a determiner ("my sister", "a friend") within the four words before it, or a short
+     *  appositive with one after it ("Rose, my wife, is out"). A relation word that opens the line
+     *  ("Dad, Rose, what's for dinner") is a call to that person, not a description. */
+    private fun isAboutSomeone(sentence: List<Word>, at: Int, size: Int): Boolean {
+        // "a bot called Rose", "the one named Rose": these two words are in RELATIONS, and mean it
+        // with or without a determiner before them.
+        if (sentence.getOrNull(at - 1)?.word.let { it == "called" || it == "named" }) return true
+        for (i in maxOf(1, at - 4) until at) {
+            if (sentence[i].word in RELATIONS && !sentence[i].possessive && sentence[i - 1].word in DETERMINERS) return true
+        }
+        val after = at + size
+        if (!sentence[after - 1].pauseAfter || sentence.getOrNull(after)?.word !in DETERMINERS) return false
+        val appositive = sentence.drop(after).take(4)
+        val closes = appositive.indexOfFirst { it.pauseAfter }
+        return closes >= 0 && appositive.take(closes + 1).any { it.word in RELATIONS && !it.possessive }
+    }
+
+    /** Whether the words from [at] are the start of a question, with no comma before it: "is it
+     *  going to rain", "will you call my mum". Said after a name that is also a statement opener.
+     *  "is there" asks only with something asked after it ("is there any bread"); "is there
+     *  already", "is there on Thursdays" say where someone is. */
+    private fun asksQuestion(sentence: List<Word>, at: Int): Boolean {
+        if (sentence.getOrNull(at)?.word !in QUESTION_AUXILIARIES) return false
+        val subject = sentence.getOrNull(at + 1)?.word
+        if (subject != "there") return subject in QUESTION_SUBJECTS
+        val existential = sentence.getOrNull(at + 2)?.word
+        return existential in EXISTENTIALS && !(existential == "a" && sentence.getOrNull(at + 3)?.word in AMOUNTS)
+    }
+
     private fun startsWith(words: List<String>, at: Int, name: List<String>): Boolean =
         at >= 0 && at + name.size <= words.size && name.indices.all { words[at + it] == name[it] }
 
@@ -122,7 +167,7 @@ object AddressingRules {
 
     private val GREETINGS = setOf("hey", "hi", "hello", "yo", "oi")
 
-    private val FILLERS = GREETINGS + setOf("okay", "ok", "oh", "so", "um", "uh", "er", "erm", "and", "right", "well", "alright", "actually", "now", "thanks", "thank", "you")
+    private val FILLERS = GREETINGS + setOf("then", "okay", "ok", "oh", "so", "um", "uh", "er", "erm", "and", "right", "well", "alright", "actually", "now", "thanks", "thank", "you")
 
     /** Words that open a question, the only ask that may follow a verb-like name with no comma. */
     private val QUESTION_OPENERS = setOf(
@@ -144,6 +189,32 @@ object AddressingRules {
         "loves", "hates", "knows", "knew", "sent", "left", "just", "always", "never", "isnt", "wasnt",
     )
 
+    /** Words before a relation word that make it describe someone: "my sister", "a friend". */
+    private val DETERMINERS = setOf("my", "our", "your", "his", "her", "their", "a", "an", "the", "this", "that", "one")
+
+    /** An about-word that, followed by a [QUESTION_SUBJECTS] word, opens a question: "is it", "will you".
+     *  Not "does" or "isn't": "Rose does the cooking" and "Rose isn't there tonight" are statements. */
+    private val QUESTION_AUXILIARIES = setOf("is", "will")
+
+    /** Words that, after [QUESTION_AUXILIARIES], make a question rather than a statement about the name.
+     *  "the" and "that" are left out: "Rose is the dog fed yet" asks and "Rose is the best cook"
+     *  doesn't, and nothing in the line tells them apart. The reviewers' labelled lines of that shape
+     *  split evenly, and the rules false-switched every statement among them (PR #41). A missed
+     *  question only means Burooj says the name again; a false switch sends his words to the wrong
+     *  bot. */
+    private val QUESTION_SUBJECTS = setOf(
+        "it", "this", "we", "you", "i", "he", "she", "they", "anyone", "anybody", "everyone",
+    )
+
+    /** What may follow "is there" for it to ask: "is there any bread", "is there enough flour". Not
+     *  "no" ("Rose is there no matter what"), nor "a" in an amount ([AMOUNTS]: "Rose is there a lot"). */
+    private val EXISTENTIALS = setOf(
+        "any", "anything", "anyone", "anybody", "enough", "some", "something", "a", "an", "another", "much", "many",
+    )
+
+    /** "a lot", "a bit"...: "a" that measures how much, not "is there a bus". */
+    private val AMOUNTS = setOf("lot", "bit", "couple", "few", "little")
+
     /** Words that make the name after them someone Burooj is talking about. */
     private val RELATIONS = setOf(
         "sister", "brother", "mum", "mom", "mother", "dad", "father", "son", "daughter", "wife",
@@ -160,5 +231,8 @@ object AddressingRules {
         "i", "i'm", "im", "i've", "i'd", "we", "we're", "let's", "lets", "let",
         "tell", "remind", "set", "add", "find", "check", "play", "read", "show", "give", "make", "put",
         "help", "start", "stop", "book", "order", "send", "note", "write", "look", "pull", "open", "any", "you",
+        // a bare imperative: "Klaw, scrap that", "Rose bring the car round"
+        "scrap", "cancel", "forget", "ignore", "never", "take", "bring", "call", "get", "pass", "turn", "go", "ask",
+        "run", "schedule", "update", "delete", "remove", "move", "change", "search", "pick", "keep", "text", "save",
     )
 }
