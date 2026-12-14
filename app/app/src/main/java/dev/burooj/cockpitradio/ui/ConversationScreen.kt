@@ -250,7 +250,7 @@ fun ConversationContent(
         }
         // The empty and offline states (T-269 wave 2): designed, never a blank screen.
         // Only once the stored copy is read: an empty list before that is not yet an empty conversation.
-        if (loaded && messages.isEmpty() && !hasOlder) EmptyConversation(bot, Modifier.align(Alignment.Center))
+        if (loaded && messages.isEmpty() && !hasOlder) EmptyConversation(bot, Modifier.align(Alignment.Center), offline = !stream.connected && stream.problem != null)
         OfflinePill(stream, Modifier.align(Alignment.TopCenter))
         }
     }
