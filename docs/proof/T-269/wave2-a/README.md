@@ -40,9 +40,10 @@ The new tests were written with the code and run green first; red was then shown
 
 ## Full lane
 
-On head `b0db89b` (this branch with `origin/main` and builder C's branch merged), on the Mac lane:
+On head `c3ac2cc` (this branch with builder C's branch, #49's final head `96a0bad` and `origin/main` at `b821b74` merged), on the Mac lane:
 
-- `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`: BUILD SUCCESSFUL; 654 app tests, 161 call tests and 17 speech tests, with 0 failures and 0 skipped. `:call:test` and `:speech:testDebugUnitTest` were up to date from the previous full run, which ran them green.
+- `:app:testDebugUnitTest :call:test :speech:testDebugUnitTest`: BUILD SUCCESSFUL; 673 app tests, 161 call tests and 17 speech tests, with 0 failures and 0 skipped. The app tests ran fresh. `:call:test` and `:speech:testDebugUnitTest` were up to date from an earlier full run, which ran them green; no merge since touched those modules' inputs, since Gradle would otherwise have rerun them.
+- Earlier heads were green too: `b0db89b` (654 app tests) and `5584627`.
 - `assembleDebug`, as its own run: BUILD SUCCESSFUL.
 
 One earlier full run (before C's merge) had `ChatLookTest` fail with `UncaughtExceptionsBeforeTest`. The exception was the known leak from `CallServiceTest` ("an Error from a start's voice lookup is not swallowed"), not this branch's code; `ChatLookTest` alone was green, and the next full run was green.
