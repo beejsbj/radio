@@ -7,7 +7,7 @@ reads one fixed layout: `encoder.onnx`, `decoder.onnx`, `joiner.onnx` and a `con
 describing them. This script turns sherpa-onnx's files into that layout without touching a
 weight: it renames the graph inputs and outputs, pins the batch size to 1, and writes the
 config from the model's own metadata. It also writes `keywords.json`, the token ids of
-Radio's command phrases from the model's own BPE vocabulary.
+Radio's command phrases and wake phrases (wake-phrases.json) from the model's own BPE vocabulary.
 
 Usage (needs `onnx` and `sentencepiece`):
     python -I build_bundle.py SHERPA_MODEL_DIR OUT_DIR
@@ -25,9 +25,27 @@ import sentencepiece as spm
 STEM = "epoch-12-avg-2-chunk-16-left-64"
 CHUNK = 16  # decode chunk of 16 encoder frames (32 feature frames + 13 of right context)
 
-# Radio's command phrases (spec user story 17), and the Feel marker (story 66, T-214). Wake phrases
-# arrive with T-220.
+# Radio's command phrases (spec user story 17), and the Feel marker (story 66, T-214). The call's
+# spotter listens for these.
 PHRASES = ["SEND NOW", "HOLD ON", "RADIO THAT FELT OFF"]
+
+# The wake phrases (spec user stories 1 to 3, T-220) are data, in wake-phrases.json beside this script:
+# each bot answers to "hey <name>" unless it lists its own phrases. The wake listener's spotter hears
+# these, with no call open; the call's spotter ignores them.
+WAKE_FILE = Path(__file__).with_name("wake-phrases.json")
+
+
+def wake_phrases(path=WAKE_FILE):
+    """[(phrase, bot id, bot name)] from wake-phrases.json, lowercase, each phrase once."""
+    seen, out = set(), []
+    for bot in json.loads(Path(path).read_text())["bots"]:
+        for phrase in bot.get("phrases") or [f"hey {bot['name']}"]:
+            phrase = " ".join(phrase.lower().split())
+            if phrase in seen:
+                raise SystemExit(f"wake phrase {phrase!r} listed twice")
+            seen.add(phrase)
+            out.append((phrase, bot["id"], bot["name"]))
+    return out
 
 
 def pin_batch(value_info):
@@ -123,7 +141,14 @@ def main(src, out):
     sp = spm.SentencePieceProcessor(model_file=str(src / "bpe.model"))
     if sp.get_piece_size() != vocab:
         raise SystemExit(f"bpe has {sp.get_piece_size()} pieces, the decoder {vocab}")
-    keywords = [{"phrase": p.lower(), "pieces": sp.encode(p, out_type=str), "tokens": sp.encode(p)} for p in PHRASES]
+    keywords = [{"kind": "command", "phrase": p.lower(), "pieces": sp.encode(p, out_type=str), "tokens": sp.encode(p)} for p in PHRASES]
+    for phrase, bot_id, bot_name in wake_phrases():
+        # The model's vocabulary is upper case, as the command phrases above are.
+        keywords.append({"kind": "wake", "phrase": phrase, "bot": bot_id, "name": bot_name,
+                         "pieces": sp.encode(phrase.upper(), out_type=str), "tokens": sp.encode(phrase.upper())})
+    tokens = [tuple(k["tokens"]) for k in keywords]
+    if len(set(tokens)) != len(tokens):
+        raise SystemExit("two phrases have the same tokens; the spotter needs each token sequence once")
     (out / "keywords.json").write_text(json.dumps(keywords, indent=2) + "\n")
     for name in ("tokens.txt",):
         shutil.copy(src / name, out / name)

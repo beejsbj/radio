@@ -31,9 +31,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 
 /**
@@ -46,6 +49,11 @@ import java.io.File
  * Start a call from a shell (how the phone proofs do it):
  * `adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService
  *  -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto`
+ *
+ * Every way in goes through here (T-220): the call button, a wake phrase, the side key (Radio as the
+ * default assistant), the quick-settings tile and the lock-screen button. [EXTRA_SOURCE] says which, for
+ * the log only. From the moment a start is accepted until the call ends, [Calls.active] is true, so the
+ * in-app updater holds its install for a call that is still looking up its bot's voice too.
  *
  * A call runs with the Feel settings (T-214): hands-free or push-to-talk, how turns end, and the
  * voice engine. From a shell, `--ez hands_free` and `--es engine` override them for one call. Debug builds
@@ -63,11 +71,12 @@ class CallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val call = Calls.current.value
         val feel = FeelStore.get(this).current
+        if (intent?.action == ACTION_START) Log.i(TAG, "call requested from ${intent.getStringExtra(EXTRA_SOURCE) ?: "the app"}")
         // Started with startForegroundService, so it goes foreground first in every case, then
         // stops at once when there is no call for the intent to act on.
         when (intent?.action) {
             ACTION_START -> start(
-                intent.getStringExtra(EXTRA_BOT) ?: "otto",
+                intent.getStringExtra(EXTRA_BOT) ?: DEFAULT_BOT,
                 intent.getStringExtra(EXTRA_NAME),
                 VoiceEngine.fromId(intent.getStringExtra(EXTRA_ENGINE)) ?: feel.voiceEngine,
                 intent.getStringExtra(EXTRA_VOICE),
@@ -95,6 +104,7 @@ class CallService : Service() {
     override fun onDestroy() {
         scope.cancel()
         Calls.current.value?.end()
+        Calls.startAbandoned()
         super.onDestroy()
     }
 
@@ -103,6 +113,7 @@ class CallService : Service() {
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
         starting = false
+        Calls.startAbandoned()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -124,6 +135,7 @@ class CallService : Service() {
         goForeground(botName)
         if (starting) return
         starting = true
+        Calls.startAccepted()
         val vault = DeviceKeyVault(applicationContext)
         // Debug proofs only: files in the app's own private files, never anything else.
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
@@ -233,6 +245,12 @@ class CallService : Service() {
         const val EXTRA_HANDS_FREE = "hands_free"
         const val EXTRA_PROOF_AUDIO = "proof_audio"
 
+        /** Which way in started the call (T-220): a [Source] id. For the log; it changes nothing. */
+        const val EXTRA_SOURCE = "source"
+
+        /** The bot a call opens with when the way in names none (the tile, the side key): Otto, the default bot. */
+        const val DEFAULT_BOT = "otto"
+
         /** Debug proofs: `--ez proof_feedback true` sends a proof call's Feel feedback to the intake (T-214). */
         const val EXTRA_PROOF_FEEDBACK = "proof_feedback"
 
@@ -249,15 +267,18 @@ class CallService : Service() {
         private const val TAG = "RadioCallService"
 
         /** The intent that starts a call; [voice] null leaves the voice for the service to look up. */
-        internal fun startIntent(context: Context, botId: String, botName: String, voice: String?, engine: VoiceEngine? = null): Intent =
+        internal fun startIntent(
+            context: Context, botId: String, botName: String, voice: String?, engine: VoiceEngine? = null, source: Source? = null,
+        ): Intent =
             Intent(context, CallService::class.java).setAction(ACTION_START)
                 .putExtra(EXTRA_BOT, botId).putExtra(EXTRA_NAME, botName)
+                .apply { if (source != null) putExtra(EXTRA_SOURCE, source.id) }
                 .apply { if (voice != null) putExtra(EXTRA_VOICE, voice) }
                 // The voice was looked up for this engine: the call must speak with the same one.
                 .apply { if (engine != null) putExtra(EXTRA_ENGINE, engine.id) }
 
-        fun start(context: Context, botId: String, botName: String, voice: String? = null, engine: VoiceEngine? = null) =
-            send(context, startIntent(context, botId, botName, voice, engine))
+        fun start(context: Context, botId: String, botName: String, voice: String? = null, engine: VoiceEngine? = null, source: Source? = null) =
+            send(context, startIntent(context, botId, botName, voice, engine, source))
 
         fun talk(context: Context) = send(context, Intent(context, CallService::class.java).setAction(ACTION_TALK))
 
@@ -267,10 +288,37 @@ class CallService : Service() {
     }
 }
 
+/** The ways a call starts (T-220), as the log names them. */
+enum class Source(val id: String) {
+    Button("call button"),
+    WakePhrase("a wake phrase"),
+    Assistant("the assistant key"),
+    Tile("the tile"),
+    Notification("the notification button"),
+}
+
 /** The call that is running, if any, and the last one to end, until Burooj says how it felt (T-214). */
 object Calls {
     private val _current = MutableStateFlow<CallRuntime?>(null)
     val current: StateFlow<CallRuntime?> = _current.asStateFlow()
+
+    // A start the service has accepted, until its call is up (or the start is given up on).
+    private val _starting = MutableStateFlow(false)
+
+    /**
+     * Whether a call is running or being started. A call starts by looking up its bot's voice, which can
+     * take seconds, and the in-app updater must hold its install for those seconds too: installing replaces
+     * the process, and a call started by a wake phrase, the side key or the tile is in it already.
+     */
+    val active: Flow<Boolean> = combine(_current, _starting) { call, starting -> call != null || starting }.distinctUntilChanged()
+
+    internal fun startAccepted() {
+        _starting.value = true
+    }
+
+    internal fun startAbandoned() {
+        _starting.value = false
+    }
 
     private val _lastEnded = MutableStateFlow<EndedCall?>(null)
     val lastEnded: StateFlow<EndedCall?> = _lastEnded.asStateFlow()
@@ -278,6 +326,7 @@ object Calls {
     internal fun started(runtime: CallRuntime) {
         _lastEnded.value = null
         _current.value = runtime
+        _starting.value = false
     }
 
     internal fun ended(call: EndedCall? = null) {

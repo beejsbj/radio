@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.update
 
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.calling.Calls
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -465,6 +466,29 @@ class UpdaterTest {
 
         assertEquals(1, r.installer.installed.size)
         assertEquals(UpdateState.Updated("0.1.12+4ea73ca"), r.updater.state.value)
+    }
+
+    @Test fun `a call still starting from a wake phrase, the side key or the tile holds the install too`() = runTest {
+        // The service accepted the start; the call isn't running yet (it is looking up its bot's voice).
+        Calls.startAccepted()
+        try {
+            val r = rig(source = FakeSource(build(12), apkBytes), callActive = Calls.active)
+            r.updater.check(manual = true)
+            advanceUntilIdle()
+
+            r.updater.install()
+            advanceUntilIdle()
+
+            assertEquals(UpdateState.WaitingForCall(build(12)), r.updater.state.value)
+            assertTrue(r.installer.installed.isEmpty())
+
+            Calls.startAbandoned()
+            advanceUntilIdle()
+
+            assertEquals(1, r.installer.installed.size)
+        } finally {
+            Calls.startAbandoned()
+        }
     }
 
     @Test fun `a call that starts during the download holds the install too`() = runTest {

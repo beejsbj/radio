@@ -7,7 +7,9 @@ import android.net.Uri
 import android.provider.Settings
 import android.net.Network
 import android.os.Bundle
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,12 +36,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.attachments.ShareIntents
 import dev.burooj.cockpitradio.attachments.SharedContent
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.calling.AssistantRole
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.calling.EndedCall
 import dev.burooj.cockpitradio.calling.FeedbackSender
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
+import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.wake.WakeStarter
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.ui.FeltPrompt
 import dev.burooj.cockpitradio.conversation.BotsState
@@ -111,6 +116,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Radio is in front, the one moment Android lets a microphone service start (T-220): put the wake
+        // service in line with the Feel switch, and the quick-start notification back.
+        WakeStarter.sync(this, inFront = true)
     }
 
     override fun onStop() {
@@ -268,7 +280,25 @@ private fun Radio(
         )
     } else if (showFeel) {
         BackHandler { showFeel = false }
-        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false })
+        // Wake listening needs the microphone, which Radio only asked for at the first call.
+        val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            WakeStarter.sync(context, inFront = true)
+        }
+        // Radio as the default assistant (T-220) is Burooj's choice, made in Android's settings: read it back on return.
+        var assistantHeld by remember { mutableStateOf(AssistantRole.isHeld(context)) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { assistantHeld = AssistantRole.isHeld(context) }
+        FeelScreen(
+            settings = feel,
+            onChange = { change ->
+                feelStore.update(change)
+                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (feelStore.current.wakeListening != WakeListening.Off && !hasMic) askMic.launch(Manifest.permission.RECORD_AUDIO)
+                else WakeStarter.sync(context, inFront = true)
+            },
+            onBack = { showFeel = false },
+            assistantHeld = assistantHeld,
+            onChooseAssistant = { AssistantRole.openChooser(context) },
+        )
     } else if (showSetup) {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()

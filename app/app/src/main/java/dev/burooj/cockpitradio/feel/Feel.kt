@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
+import dev.burooj.cockpitradio.call.WakeListening
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * call starts with the ones stored when it starts; changing one applies from the next call.
  *
  * Today: whether a call is [handsFree] or push-to-talk, how a hands-free turn ends ([endOfTurn],
- * with [pauseMs] for the pause slider), and the [voiceEngine] replies are spoken with. Later
+ * with [pauseMs] for the pause slider), the [voiceEngine] replies are spoken with, and when Radio
+ * listens for wake phrases ([wakeListening], T-220; it applies at once, not from the next call). Later
  * tickets add theirs (the gate, the mode, barge-in, cues): a field here, its key in [FeelStore], its
  * contract name in [feelSettingsForFeedback], and a switch in [FeelPage].
  */
@@ -23,6 +25,7 @@ data class FeelSettings(
     val endOfTurn: EndOfTurnMethod = EndOfTurnMethod.TurnModel,
     val pauseMs: Long = CallSettings().pauseMs,
     val voiceEngine: VoiceEngine = VoiceEngine.Default,
+    val wakeListening: WakeListening = WakeListening.WithHeadset,
 ) {
     /** What the call engine runs with. */
     fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs)
@@ -58,6 +61,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putString(END_OF_TURN, next.endOfTurn.name)
             .putLong(PAUSE_MS, next.pauseMs)
             .putString(VOICE_ENGINE, next.voiceEngine.id)
+            .putString(WAKE_LISTENING, next.wakeListening.name)
             .apply()
         _settings.value = next
     }
@@ -69,6 +73,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             endOfTurn = EndOfTurnMethod.entries.firstOrNull { it.name == prefs.getString(END_OF_TURN, null) } ?: defaults.endOfTurn,
             pauseMs = prefs.getLong(PAUSE_MS, defaults.pauseMs).coerceIn(FeelPage.PAUSE_RANGE_MS),
             voiceEngine = VoiceEngine.fromId(prefs.getString(VOICE_ENGINE, null)) ?: defaults.voiceEngine,
+            wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
         )
     }
 
@@ -78,6 +83,7 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val END_OF_TURN = "end_of_turn"
         private const val PAUSE_MS = "pause_ms"
         private const val VOICE_ENGINE = "voice_engine"
+        private const val WAKE_LISTENING = "wake_listening"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -158,6 +164,25 @@ object FeelPage {
                     read = { it.pauseMs },
                     write = { s, v -> s.copy(pauseMs = v) },
                     shown = { it.handsFree && it.endOfTurn == EndOfTurnMethod.Pause },
+                ),
+            ),
+        ),
+        FeelSection(
+            "Starting calls",
+            listOf(
+                FeelChoice(
+                    key = "wake_listening",
+                    title = "Wake phrases",
+                    help = "\"Hey Otto\", \"Hey Radio\" and the other names start a call. Heard on the phone only: no audio leaves it or is kept. " +
+                        "By default Radio listens only while a headset or the car is connected, and does not touch the microphone otherwise. " +
+                        "Always on listens all day, with Android's microphone indicator on and a cost in battery. Applies at once.",
+                    options = listOf(
+                        WakeListening.WithHeadset to "With a headset or the car",
+                        WakeListening.Always to "Always on",
+                        WakeListening.Off to "Off",
+                    ),
+                    read = { it.wakeListening },
+                    write = { s, v -> s.copy(wakeListening = v) },
                 ),
             ),
         ),

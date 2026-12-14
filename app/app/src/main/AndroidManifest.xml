@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Wake phrases (T-220): the wake service is a foreground service of type microphone, and the
+         quick-start notification is put back after a restart or an update. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The in-app updater (T-235): install an APK through PackageInstaller (Burooj allows "Install
          unknown apps" for Radio once), and, as the installer of record, do it with no confirmation
          screen where Android allows. -->
@@ -96,5 +99,53 @@
             android:name=".calling.CallService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
+
+        <!-- Radio as Android's default assistant, and the way in for the tile (T-220). The assistant role asks
+             for an activity that handles ASSIST (or a voice interaction service, which is far more); the side
+             key sends ASSIST, a Bluetooth headset or a car's voice button sends VOICE_COMMAND. Exported, as an
+             assist action must be. Draws nothing: it starts a call and finishes. -->
+        <activity
+            android:name=".calling.StartCallActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.CockpitRadio.Translucent">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- The quick-settings tile (T-220). -->
+        <service
+            android:name=".calling.CallTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_call"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Wake phrases (T-220): listens only as the Feel switch and the headset say. Not exported. -->
+        <service
+            android:name=".wake.WakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <receiver
+            android:name=".wake.QuickStartReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

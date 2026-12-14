@@ -1,0 +1,84 @@
+package dev.burooj.cockpitradio.wake
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import dev.burooj.cockpitradio.MainActivity
+import dev.burooj.cockpitradio.R
+import dev.burooj.cockpitradio.calling.CallService
+import dev.burooj.cockpitradio.calling.Source
+
+/**
+ * The lock-screen way in (T-220; spec user story 6): a quiet notification, public on the lock screen,
+ * with one button, "Start call", that starts a call with the default bot. Pressing it is a notification
+ * interaction, which Android lets start a microphone service from the background, so it works with Radio
+ * closed. Whether Android asks for the phone to be unlocked first is Android's call (the action does
+ * not set `setAuthenticationRequired`); a secure lock screen normally does.
+ *
+ * It is the same notification as [WakeService]'s: while that service runs it carries the service's
+ * status ("Listening for wake phrases"), and otherwise it is posted plain. One id, so one notification.
+ * Android lets Burooj hide it (long-press, or the "Quick start" channel in settings) without breaking
+ * anything else.
+ */
+object QuickStart {
+    private const val CHANNEL = "quick_start"
+    const val NOTIFICATION_ID = 22
+
+    fun notification(context: Context, status: String): Notification {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(CHANNEL) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Quick start", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "A button on the lock screen and in the shade that starts a call."
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setShowBadge(false)
+                },
+            )
+        }
+        val start = PendingIntent.getForegroundService(
+            context, 2,
+            CallService.startIntent(context, CallService.DEFAULT_BOT, "Otto", voice = null, source = Source.Notification),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val open = PendingIntent.getActivity(
+            context, 3, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_call)
+            .setContentTitle("Cockpit Radio")
+            .setContentText(status)
+            .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(open)
+            .addAction(0, "Start call", start)
+            .build()
+    }
+
+    /** Post the plain notification, when notifications are allowed. For when [WakeService] isn't there to hold it. */
+    fun post(context: Context) {
+        val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (allowed) context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context, "Ready"))
+    }
+
+    fun remove(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+}
+
+/** After a restart or an update, put the quick-start button back (a service can't be started from here). */
+class QuickStartReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        QuickStart.post(context)
+    }
+}
