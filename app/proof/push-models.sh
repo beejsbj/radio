@@ -5,7 +5,7 @@
 # unless the phone is locked and no call is running.
 set -uo pipefail
 src=${1:?models dir}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 pkg=dev.burooj.cockpitradio
 stage=/data/local/tmp/radio-models
 adb=(adb -s "$serial")

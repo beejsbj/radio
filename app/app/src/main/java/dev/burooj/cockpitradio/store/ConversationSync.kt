@@ -44,6 +44,11 @@ class ConversationSync(
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
+    /** The followed conversation has closed: its status goes with it, so the next one doesn't open showing it. */
+    fun forget() {
+        _status.value = SyncStatus()
+    }
+
     /**
      * Follows [botId] until cancelled: connects, catches up, merges the stream, and reconnects with
      * backoff when the connection drops. Offline is not an error here; the store keeps serving.

@@ -14,7 +14,7 @@ set -euo pipefail
 
 apk=${1:?usage: install-on-phone.sh APK [KEYFILE]}
 keyfile=${2:-}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 activity=$package/.MainActivity
 adb=(adb -s "$serial")

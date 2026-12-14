@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import dev.burooj.cockpitradio.store.BotSummary
 import dev.burooj.cockpitradio.update.UpdateState
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -83,6 +85,13 @@ fun BotListScreen(
 ) {
     val state by model.bots.collectAsStateWithLifecycle()
     val summaries by model.summaries.collectAsStateWithLifecycle()
+    // The time labels roll over ("Yesterday" at midnight) without waiting for something else to recompose.
+    val now by produceState(ZonedDateTime.now()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = ZonedDateTime.now()
+        }
+    }
     BotListContent(
         state = state,
         summaries = summaries,
@@ -94,6 +103,7 @@ fun BotListScreen(
         showSetupHint = showSetupHint,
         onSetup = onSetup,
         onFeel = onFeel,
+        now = now,
     )
 }
 
@@ -173,7 +183,7 @@ fun BotListContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (state.offline) {
-                            item(key = "offline") { CenteredOfflineNotice("Offline · showing saved bots", Modifier.padding(bottom = 12.dp)) }
+                            item(key = "offline") { CenteredOfflineNotice("Offline · showing saved bots", Modifier.padding(bottom = 12.dp), onRetry = onRetry) }
                         }
                         if (showSetupHint) {
                             item(key = "setup-hint") { SetupHint(onSetup, Modifier.padding(bottom = 14.dp)) }
@@ -242,22 +252,26 @@ private fun BotRow(
     onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier,
 ) {
     val unread = summary.unread > 0
-    val accent = MaterialTheme.colorScheme.withAccent(botColor(bot)).primary
+    val scheme = MaterialTheme.colorScheme
+    // Toned against the row's own surface, once per bot colour rather than on every recomposition.
+    val accented = remember(scheme, bot.id, bot.color) { scheme.withAccent(botColor(bot)) }
+    val accent = accented.primary
+    val presence = rowPresence(summary, offline)
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {
-            contentDescription = rowDescription(bot, summary)
-        },
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
+            // One node for TalkBack: the tap, the long press and what the row says are the same stop.
             Modifier
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Change face")
+                .semantics { contentDescription = rowDescription(bot, summary, presence) }
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .animateContentSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BotFace(bot, size = 52, presence = rowPresence(summary, offline))
+            BotFace(bot, size = 52, presence = presence, decorative = true)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -295,8 +309,8 @@ private fun BotRow(
                         modifier = Modifier.weight(1f),
                     )
                     when {
-                        summary.needsYou -> Tag("Needs you", accent, MaterialTheme.colorScheme.withAccent(botColor(bot)).onPrimary, Modifier.padding(start = 8.dp))
-                        unread -> UnreadBadge(summary.unread, accent, MaterialTheme.colorScheme.withAccent(botColor(bot)).onPrimary, Modifier.padding(start = 8.dp))
+                        summary.needsYou -> Tag("Needs you", accent, accented.onPrimary, Modifier.padding(start = 8.dp))
+                        unread -> UnreadBadge(summary.unread, accent, accented.onPrimary, Modifier.padding(start = 8.dp))
                     }
                 }
             }
@@ -315,8 +329,10 @@ private fun lastLineText(bot: Bot, summary: BotSummary) = buildAnnotatedString {
     append(line)
 }
 
-private fun rowDescription(bot: Bot, summary: BotSummary): String = buildString {
+private fun rowDescription(bot: Bot, summary: BotSummary, presence: BotPresence): String = buildString {
     append(bot.name)
+    // "Needs you" already says the bot is waiting.
+    if (presence != BotPresence.Waiting) append(", ${presence.label.lowercase().removeSuffix("…")}")
     if (summary.needsYou) append(", needs you")
     if (summary.unread > 0) append(", ${summary.unread} unread")
 }

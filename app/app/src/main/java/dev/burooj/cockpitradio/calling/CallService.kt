@@ -35,6 +35,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +65,8 @@ class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var starting = false
     private var startJob: Job? = null
+    /** Keeps the notification on the bot the running call is with (T-253). */
+    private var follow: NotificationFollow? = null
     /** Who the call being started is with, for the notification while there is no call yet. */
     private var startingName: String? = null
 
@@ -117,6 +123,8 @@ class CallService : Service() {
         // An End that comes while the call is still looking up its bot's voice stops that start too,
         // so no call begins in a service that is already stopping.
         startJob?.cancel()
+        follow?.end { }
+        follow = null
         setStarting(false)
         startingName = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -185,8 +193,10 @@ class CallService : Service() {
             onEnded = {
                 proofWake?.takeIf { it.isHeld }?.release()
                 Calls.ended(runtime.endedCall)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                // This runs off the main thread: the notification stops being re-posted first (waiting for
+                // a post in flight), so a late switch can't bring it back after it is removed.
+                val stop = { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+                follow?.end(stop) ?: stop()
             },
             engine,
             settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
@@ -195,6 +205,11 @@ class CallService : Service() {
             feedbackInDryRun = proof.feedback,
         )
         Calls.started(runtime)
+        // A switch moves the call to another bot (the call screen follows); the notification does too.
+        // Posted again under the same id, so the foreground service and its types are left alone.
+        follow = NotificationFollow(scope, runtime.state.map { it.botName }) { name ->
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(name))
+        }
         setStarting(false)
         startingName = null
         runtime.start()
@@ -334,5 +349,31 @@ object Calls {
     /** Burooj tapped how [call] felt, or passed: don't ask about it again. */
     fun feltAnswered(call: EndedCall) {
         _lastEnded.compareAndSet(call, null)
+    }
+}
+
+/**
+ * Keeps the call's notification naming the bot the call is with (T-253): [show] is called with each name
+ * after the one the call began with, so a switch ("Rose, what's for dinner") and a switch back both show.
+ */
+internal fun CoroutineScope.followCallBot(names: Flow<String>, show: (String) -> Unit): Job =
+    launch { names.distinctUntilChanged().drop(1).collect(show) }
+
+/**
+ * The notification's follower, with an end that is safe from any thread (PR #48 round 2): a call ends on
+ * a background thread while a switch posts from the main one, and cancelling the job alone can leave a
+ * post in flight that lands after the notification was removed. Each post and [end]'s close take the same
+ * lock, so [end] waits for a post that is running and no post starts after it; [stop] (removing the
+ * notification) runs only after that.
+ */
+internal class NotificationFollow(scope: CoroutineScope, names: Flow<String>, private val post: (String) -> Unit) {
+    private val lock = Any()
+    private var open = true
+    private val job = scope.followCallBot(names) { name -> synchronized(lock) { if (open) post(name) } }
+
+    fun end(stop: () -> Unit) {
+        synchronized(lock) { open = false }
+        job.cancel()
+        stop()
     }
 }

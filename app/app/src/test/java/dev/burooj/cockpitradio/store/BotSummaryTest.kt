@@ -107,4 +107,13 @@ class BotSummaryTest {
         store.apply(ConversationEvent.ApprovalResolved(seq = 2, botId = "otto", approvalId = "a1", choice = "once", outcome = "answered", at = "2026-12-14T09:00:03.000Z"))
         assertFalse(store.summaries().first().getValue("otto").needsYou)
     }
+
+    @Test fun `a conversation counts as synced only once a catch-up has answered, even an empty one`() = runTest {
+        val store = store()
+        assertFalse(store.conversation("rose").first().synced)
+
+        store.apply(HistoryPage("rose", emptyList(), null), SyncState(atStart = true))
+
+        assertTrue(store.conversation("rose").first().synced)
+    }
 }

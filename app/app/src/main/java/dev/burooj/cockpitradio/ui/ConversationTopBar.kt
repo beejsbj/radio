@@ -35,6 +35,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,6 +76,7 @@ fun ConversationTopBar(
                     BotFace(
                         bot, size = 40, presence = presence,
                         modifier = Modifier
+                            .testTag("top-bar-face")
                             .clip(CircleShape)
                             .combinedClickable(onClick = {}, onLongClick = { picking = true }, onLongClickLabel = "Change face"),
                     )
@@ -118,8 +120,10 @@ fun ConversationTopBar(
 internal fun conversationStatus(bot: Bot, presence: BotPresence, stream: SyncStatus): Pair<String, Boolean> = when {
     presence == BotPresence.Waiting -> presence.label to true
     presence == BotPresence.Thinking || presence == BotPresence.Working || presence == BotPresence.Replying -> presence.label to true
-    stream.problem != null -> stream.problem to false
-    !stream.connected -> "Catching up…" to false
+    // The face's own state, held with it, so the two never disagree.
+    presence == BotPresence.Offline -> (stream.problem ?: presence.label) to false
+    presence == BotPresence.Failed -> presence.label to false
+    !stream.connected && stream.problem == null -> "Catching up…" to false
     bot.isDefault -> "Default bot" to false
     else -> (bot.description ?: "Ready") to false
 }

@@ -247,8 +247,8 @@ fun installFailure(status: Int, message: String?): UpdateFailure? {
     val detail = message?.takeIf { it.isNotBlank() }?.let { " Android says: $it" } ?: ""
     return when (status) {
         PackageInstaller.STATUS_SUCCESS -> null
-        PackageInstaller.STATUS_FAILURE_ABORTED ->
-            UpdateFailure.InstallRefused("The update was cancelled, so Radio is still the old version.$detail")
+        // Declined at Android's prompt, or at Play Protect's scan screen ("Don't install app"): not a timeout, not a fault.
+        PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateFailure.Declined()
         PackageInstaller.STATUS_FAILURE_BLOCKED ->
             UpdateFailure.InstallRefused("Android blocked the update. Check that \"Install unknown apps\" is allowed for Radio in Settings.$detail")
         PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->

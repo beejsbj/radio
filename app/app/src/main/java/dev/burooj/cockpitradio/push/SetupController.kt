@@ -20,9 +20,13 @@ class SetupController(
     private val links = SettingsLinks(context)
 
     private fun open(link: SettingsLinks.Link) {
-        if (!links.open(link)) {
-            Toast.makeText(context, "This phone has no such screen. Look for: ${link.fallback}", Toast.LENGTH_LONG).show()
+        val opening = links.open(link)
+        val words = when (opening) {
+            SettingsLinks.Opening.Opened -> null
+            SettingsLinks.Opening.OwnSettings -> links.hint(link, opening)
+            SettingsLinks.Opening.Failed -> "This phone has no such screen. Look for: ${link.fallback}"
         }
+        if (words != null) Toast.makeText(context, words, Toast.LENGTH_LONG).show()
     }
 
     override fun allowNotifications() = requestPermission()

@@ -6,7 +6,7 @@
 #   RAW_OUT=stream.sse plugin/proof/ask-bot.sh ...   # also keep the raw event stream (no key in it)
 set -euo pipefail
 key_file="${1:?key file}"; bot="${2:?bot}"; text="${3:?text}"
-base="${4:-http://<bjslab tailnet address>:8643/cockpit/v0}"
+base="${4:-$("$(dirname "$0")/../../tools/local-config.sh" cockpit.backendUrl)}"
 auth() { printf 'Authorization: Bearer %s\n' "$(cat "$key_file")"; }  # via a pipe, never argv
 out="$(mktemp)"; trap 'rm -f "$out"; kill "$curl_pid" 2>/dev/null || true' EXIT
 curl -sN -m 180 -H @<(auth) "$base/bots/$bot/events" > "$out" &

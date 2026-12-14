@@ -66,7 +66,7 @@ fun SharePickerScreen(content: SharedContent, bots: BotsState, onPick: (Bot) -> 
                         items(bots.bots, key = { it.id }) { bot ->
                             ListItem(
                                 modifier = Modifier.clickable { onPick(bot) },
-                                leadingContent = { BotFace(bot) },
+                                leadingContent = { BotFace(bot, decorative = true) },
                                 headlineContent = { Text(bot.name) },
                             )
                             HorizontalDivider()

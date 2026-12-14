@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,14 +61,29 @@ private fun FacedState(
     }
 }
 
-/** A conversation with nothing in it yet: the bot, waiting to be greeted. */
+/** A conversation with nothing in it yet: the bot, waiting to be greeted. Its face shows [presence], as the header's does. */
 @Composable
-fun EmptyConversation(bot: Bot, modifier: Modifier = Modifier) {
+fun EmptyConversation(bot: Bot, modifier: Modifier = Modifier, presence: BotPresence = BotPresence.Idle) {
     FacedState(
-        face = { BotFace(bot, size = 96) },
+        face = { BotFace(bot, size = 96, presence = presence, decorative = true, modifier = Modifier.testTag("empty-face")) },
         heading = "Say hello to ${bot.name}",
         body = bot.description?.takeIf { it.isNotBlank() } ?: "Type below, or call ${bot.name} to talk it through.",
         modifier = modifier.testTag("empty-conversation"),
+    )
+}
+
+/**
+ * A conversation this phone has never caught up on: nothing to show yet, and not "say hello" either, since the
+ * bot may have plenty of history on bjslab. Offline, it says when it will load.
+ */
+@Composable
+fun CatchingUp(bot: Bot, modifier: Modifier = Modifier, presence: BotPresence = BotPresence.Idle) {
+    val offline = presence == BotPresence.Offline
+    FacedState(
+        face = { BotFace(bot, size = 96, presence = presence, decorative = true, modifier = Modifier.testTag("empty-face")) },
+        heading = if (offline) "Nothing from ${bot.name} on this phone yet" else "Catching up with ${bot.name}…",
+        body = if (offline) "It loads as soon as Radio can reach bjslab." else null,
+        modifier = modifier.testTag("catching-up"),
     )
 }
 
@@ -91,7 +107,7 @@ fun ShellLoading(text: String, modifier: Modifier = Modifier) {
 fun ShellProblem(heading: String, body: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         FacedState(
-            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Failed) },
+            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Failed, decorative = true) },
             heading = heading,
             body = body,
             action = { Button(onClick = onRetry, shapes = ButtonDefaults.shapes()) { Text("Try again") } },
@@ -104,31 +120,36 @@ fun ShellProblem(heading: String, body: String, onRetry: () -> Unit, modifier: M
 fun EmptyBots(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         FacedState(
-            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Offline) },
+            face = { BotFace(RadioItself, size = 96, presence = BotPresence.Offline, decorative = true) },
             heading = "No bots yet",
             body = "Bots show up here once the cockpit plugin on bjslab lists them for Radio.",
         )
     }
 }
 
-/** A floating pill with a red dot: the phone is showing what it stored because it can't reach the backend. */
+/**
+ * A floating pill with a red dot: the phone is showing what it stored because it can't reach the backend.
+ * With [onRetry] it says "Try again" and a tap asks the backend at once.
+ */
 @Composable
-fun OfflineNotice(text: String, modifier: Modifier = Modifier) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        shadowElevation = 3.dp,
-        modifier = modifier.testTag("offline-pill"),
-    ) {
+fun OfflineNotice(text: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    val content: @Composable () -> Unit = {
         Row(
             Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(OfflineRed))
-            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (onRetry != null) Text("Try again", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
         }
+    }
+    val color = MaterialTheme.colorScheme.inverseSurface
+    val onColor = MaterialTheme.colorScheme.inverseOnSurface
+    if (onRetry == null) {
+        Surface(shape = CircleShape, color = color, contentColor = onColor, shadowElevation = 3.dp, modifier = modifier.testTag("offline-pill"), content = content)
+    } else {
+        Surface(onClick = onRetry, shape = CircleShape, color = color, contentColor = onColor, shadowElevation = 3.dp, modifier = modifier.testTag("offline-pill"), content = content)
     }
 }
 
@@ -137,6 +158,6 @@ private val OfflineRed = Color(0xFFFF4D5E)
 
 /** [OfflineNotice] centred across the width, with room above it. */
 @Composable
-fun CenteredOfflineNotice(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { OfflineNotice(text) }
+fun CenteredOfflineNotice(text: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    Box(modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { OfflineNotice(text, onRetry = onRetry) }
 }
