@@ -11,40 +11,65 @@ import dev.burooj.cockpitradio.conversation.CardState
  * what allowing does are OpenBot ideas, built here from the clean-room description alone (ADR 0003).
  */
 object CardText {
-    /** A shell's `-c` wrapper around the real command: `bash -lc '…'`, `/bin/sh -c "…"`, `zsh -c …`. */
-    private val WRAPPER = Regex("""^\s*(?:/usr)?(?:/bin/)?(?:ba|z|da)?sh\s+(?:-[a-zA-Z]*c[a-zA-Z]*)\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
-
-    /** A home folder at the start of a path: `/home/admin`, `/Users/burooj`, `/root`. */
-    private val HOME = Regex("""(^|[\s'"=:(])(?:/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+|/root)(?=/|$|[\s'")])""")
+    /**
+     * The one wrapper dropped: exactly `bash -c '…'` or `sh -c '…'` (or `/bin/…`, `/usr/bin/…`), one
+     * single-quoted string and nothing after it. Inside single quotes nothing is expanded, so what's left
+     * is exactly what the shell runs. `-l` (a login shell changes `PATH`), other shells, double quotes, an
+     * unquoted body (only its first word is the command), an env prefix or a chain after it all stay as
+     * written. Burooj approves on this text (review of #64, round 2).
+     */
+    private val WRAPPER = Regex("""^(?:/usr)?(?:/bin/)?(?:ba)?sh\s+-c\s+'([^']+)'$""")
 
     /**
-     * [command] as Burooj reads it: without a shell's `-c` wrapper, and with `~` for a home folder.
-     * Anything it can't read for certain stays as written.
+     * [command] as Burooj reads it: without an exact `bash -c '…'` wrapper, and with `~` for [home], the bot's
+     * own home, when it's known (today it isn't), as a whole path outside quotes. Anything else stays as written.
      */
     fun cleanCommand(command: String, home: String? = null): String {
-        var text = command.trim()
-        WRAPPER.matchEntire(text)?.let { match ->
-            val inner = match.groupValues[1].trim()
-            val quote = inner.firstOrNull()
-            text = when {
-                (quote == '\'' || quote == '"') && inner.length >= 2 && inner.last() == quote &&
-                    inner.substring(1, inner.length - 1).indexOf(quote) < 0 -> inner.substring(1, inner.length - 1)
-                quote != '\'' && quote != '"' -> inner
-                else -> text
+        val text = command.trim()
+        val inner = WRAPPER.matchEntire(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: text
+        return if (home.isNullOrEmpty() || home == "/") inner else tilde(inner, home.trimEnd('/'))
+    }
+
+    /** [home] as `~` where the shell would expand `~` to it: a word's start, outside quotes, ending the path segment. */
+    private fun tilde(text: String, home: String): String {
+        val out = StringBuilder()
+        var quote: Char? = null
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val wordStart = i == 0 || text[i - 1].isWhitespace()
+            val end = i + home.length
+            if (quote == null && wordStart && text.startsWith(home, i) &&
+                (end == text.length || text[end] == '/' || text[end].isWhitespace() || text[end] in ";&|)")
+            ) {
+                out.append('~')
+                i = end
+                continue
             }
+            if (c == '\\' && quote != '\'' && i + 1 < text.length) { // an escaped character never opens or closes a quote
+                out.append(c).append(text[i + 1])
+                i += 2
+                continue
+            }
+            when {
+                quote == null && (c == '\'' || c == '"') -> quote = c
+                quote == c -> quote = null
+            }
+            out.append(c)
+            i++
         }
-        return HOME.replace(text) { "${it.groupValues[1]}~" }
+        return out.toString()
     }
 
     /**
      * Hermes Agent's approval prompt without what the card already shows: its first line ("… needs your
-     * OK"), which the card's title says, and the fenced block that only repeats [command].
+     * OK"), which the card's title says when there is a [command], and the fenced block that only repeats it.
      */
     fun approvalBody(text: String, command: String?): String {
         var body = text.trim()
         val firstBreak = body.indexOf("\n\n")
         val first = if (firstBreak < 0) body else body.substring(0, firstBreak)
-        if (!first.contains('\n') && first.contains("your OK", ignoreCase = true)) body = if (firstBreak < 0) "" else body.substring(firstBreak + 2)
+        if (command != null && !first.contains('\n') && first.contains("your OK", ignoreCase = true)) body = if (firstBreak < 0) "" else body.substring(firstBreak + 2)
         if (command != null) {
             val fence = Regex("""```[^\n]*\n(.*?)\n?```\n?""", RegexOption.DOT_MATCHES_ALL)
             fence.find(body)?.takeIf { it.groupValues[1].trim() == command.trim() }?.let { body = body.removeRange(it.range) }

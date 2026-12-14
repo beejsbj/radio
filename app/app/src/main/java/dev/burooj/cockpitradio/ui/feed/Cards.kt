@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,7 +84,7 @@ private fun Receipt(text: String, about: String?, positive: Boolean, onOpen: () 
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 32.dp)
+            .heightIn(min = 48.dp) // a full touch target (review of #64)
             .clickable(role = Role.Button, onClickLabel = "Show card", onClick = onOpen)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -124,7 +126,8 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
     val command = card.command?.let(CardText::cleanCommand)
     var reopened by rememberSaveable(message.id) { mutableStateOf(false) }
     if (receipt != null && !reopened) {
-        Receipt(receipt, command, CardText.positive(card), onOpen = { reopened = true }, monospaceAbout = true)
+        // The command exactly as it ran, never the cleaned form: this is the record of what Burooj allowed.
+        Receipt(receipt, card.command?.trim(), CardText.positive(card), onOpen = { reopened = true }, monospaceAbout = true)
         return
     }
     // "Always" changes what Hermes Agent asks from then on, so it takes a second, deliberate tap.
@@ -147,10 +150,12 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
                 R.drawable.ic_shield,
             )
             if (command != null) {
+                val written = card.command!!.trim()
+                var asWritten by rememberSaveable(message.id) { mutableStateOf(false) }
                 Surface(shape = RoundedCornerShape(12.dp), color = scheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
                     SelectionContainer {
                         Text(
-                            command,
+                            if (asWritten) written else command,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
@@ -159,6 +164,20 @@ fun ApprovalCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
                             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
+                }
+                // What runs is always a tap away when the card shows it without its wrapper (review of #64).
+                if (command != written) {
+                    Text(
+                        if (asWritten) "Show without the shell" else "Show as written",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button) { asWritten = !asWritten }
+                            .wrapContentHeight(Alignment.CenterVertically)
+                            .padding(horizontal = 4.dp),
+                    )
                 }
             }
             val body = CardText.approvalBody(message.text, card.command)
@@ -307,7 +326,7 @@ fun QuestionCard(bot: Bot, message: ChatMessage, onAnswer: (String, String) -> U
     }
 }
 
-/** One answer as a chip: a toggle, 44 dp tall, with a tick once chosen. */
+/** One answer as a chip: a toggle, 48 dp tall (a full touch target), with a tick once chosen. */
 @Composable
 private fun AnswerChip(label: String, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -319,9 +338,9 @@ private fun AnswerChip(label: String, checked: Boolean, enabled: Boolean, onChec
         color = if (checked) scheme.secondaryContainer else scheme.surfaceContainerHigh,
         contentColor = if (checked) scheme.onSecondaryContainer else scheme.onSurface,
         border = if (checked) null else BorderStroke(1.dp, scheme.outlineVariant),
-        modifier = Modifier.heightIn(min = 44.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (checked) Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(16.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, fontSize = 15.sp)
         }

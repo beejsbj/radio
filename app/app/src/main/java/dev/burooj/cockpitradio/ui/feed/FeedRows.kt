@@ -158,7 +158,7 @@ fun WorkLogRow(log: WorkLog, modifier: Modifier = Modifier) {
     ) {
         Row(
             Modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 48.dp) // a full touch target (review of #64)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(role = Role.Button, onClickLabel = if (open) "Hide steps" else "Show steps") { open = !open }
                 .semantics { stateDescription = if (open) "Steps shown" else "Steps hidden" }

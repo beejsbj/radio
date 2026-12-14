@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -439,21 +441,30 @@ private fun Messages(
             exit = slideOutVertically(tween(JUMP_MS)) { it } + fadeOut(tween(JUMP_MS)),
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
         ) {
-            Surface(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    following = true
-                    scope.launch { if (items > 0) listState.animateToEnd(items - 1) }
-                },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 3.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.size(44.dp).semantics { contentDescription = "Jump to latest" },
+            // A 48 dp target around the 44 dp button (review of #64).
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        following = true
+                        scope.launch { if (items > 0) listState.animateToEnd(items - 1) }
+                    }
+                    .semantics { contentDescription = "Jump to latest" },
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_arrow_downward), contentDescription = null, modifier = Modifier.size(20.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shadowElevation = 3.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_arrow_downward), contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }

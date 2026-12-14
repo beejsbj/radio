@@ -54,6 +54,7 @@ class CardTextTest {
         // A tilde in quotes isn't expanded, so a quoted path stays.
         same("echo '/home/example/x'", home)
         same("""echo "/home/example/x"""", home)
+        same("""echo "a\" /home/example/x"""", home)
     }
 
     @Test fun `the approval body drops what the card already shows`() {
