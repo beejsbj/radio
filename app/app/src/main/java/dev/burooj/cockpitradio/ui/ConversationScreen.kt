@@ -1,6 +1,12 @@
+// Adapted from T3 Code (https://github.com/pingdotgg/t3code) at ef54fc1:
+//   apps/mobile/src/features/threads/ThreadFeed.tsx (Burooj's message, lines 2623-2905; the bot's reply,
+//     2914-2986; the entrance, 437)
+//   apps/mobile/src/features/threads/thread-work-log.tsx and work-log-layout.tsx (the tool row's sizes)
+// MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,7 +29,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +74,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
@@ -74,7 +82,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.R
@@ -335,15 +345,27 @@ private fun Messages(
     LaunchedEffect(hasOlder, placed, atTop, oldest) {
         if (hasOlder && placed && atTop) onLoadOlder()
     }
+    // Only rows that arrive while the screen is open fade in, as T3 Code's fresh rows do (T-269): not what
+    // the phone already held when it opened, and not older pages loaded above.
+    val arrivals = rememberArrivals(messages)
     Box(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("messages"),
             state = listState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(messages, key = { it.id }, contentType = { it.kind }) { message ->
-                Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+            itemsIndexed(messages, key = { _, it -> it.id }, contentType = { _, it -> it.kind }) { index, message ->
+                Box(
+                    Modifier
+                        .animateItem(
+                            fadeInSpec = if (message.id in arrivals) tween(ENTRANCE_MS) else null,
+                            placementSpec = null,
+                            fadeOutSpec = null,
+                        )
+                        .padding(bottom = gapAfter(message, messages.getOrNull(index + 1))),
+                ) {
+                    Item(bot, message, waitingForSignal, onAnswer, onAnswerChoices, onRetry)
+                }
             }
         }
         if (loadingOlder) {
@@ -357,6 +379,59 @@ private fun Messages(
                 Text("Loading earlier messages…", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
+    }
+}
+
+/** T3 Code's entrance: a new row fades in over 220 ms. */
+private const val ENTRANCE_MS = 220
+
+/**
+ * The ids of the messages that arrived while this list was open: added after its first non-empty showing,
+ * and below the oldest message it showed then. Everything the phone held when the screen opened, and every
+ * older page loaded above it later, is history, and doesn't animate.
+ */
+@Composable
+private fun rememberArrivals(messages: List<ChatMessage>): Set<String> {
+    val state = remember { ArrivalState() }
+    return remember(messages) { state.update(messages) }
+}
+
+internal class ArrivalState {
+    private var known: Set<String>? = null
+    private var oldestKnown: String? = null
+    private val arrivals = mutableSetOf<String>()
+
+    fun update(messages: List<ChatMessage>): Set<String> {
+        val ids = messages.map { it.id }
+        val first = known
+        if (first == null) {
+            if (ids.isNotEmpty()) {
+                known = ids.toSet()
+                oldestKnown = ids.first()
+            }
+            return emptySet()
+        }
+        val floor = ids.indexOf(oldestKnown)
+        ids.forEachIndexed { i, id -> if (id !in first && floor >= 0 && i > floor) arrivals += id }
+        return arrivals.toSet()
+    }
+}
+
+/**
+ * The space under a row: T3 Code's turn rhythm in place of a flat gap. A bot's reply that ends its turn
+ * (Burooj speaks next, or nothing follows) gets 18 dp, any other reply 4 dp; Burooj's message sits 7 dp
+ * above what answers it, 4 dp above his own next one.
+ */
+private fun gapAfter(message: ChatMessage, next: ChatMessage?): Dp {
+    val burooj = message.author == Author.Burooj
+    val nextBurooj = next?.author == Author.Burooj
+    return when {
+        message.author == Author.Notice -> 10.dp
+        message.kind == MessageKind.Tool -> 4.dp
+        message.kind == MessageKind.Approval || message.kind == MessageKind.Question -> 12.dp
+        burooj -> if (nextBurooj) 4.dp else 7.dp
+        !message.streaming && (next == null || nextBurooj) -> 18.dp
+        else -> 4.dp
     }
 }
 
@@ -395,17 +470,24 @@ private fun Item(
     }
 }
 
-/** Burooj's typed message: right-aligned, on the accent colour. */
+/**
+ * Whether Burooj's bubble is on the accent colour. T-269 took T3 Code's neutral bubble (a provisional
+ * pick, PICK.md); `true` puts it back on `primary`.
+ */
+private const val MY_BUBBLE_ON_ACCENT = false
+
+/** Burooj's typed message: right-aligned in T3 Code's quiet bubble, radius 20, at most 85% of the width. */
 @Composable
 private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (message.text.isNotEmpty() || message.attachments.isEmpty()) Surface(
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 8.dp),
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.widthIn(max = 320.dp).padding(start = 48.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = if (MY_BUBBLE_ON_ACCENT) scheme.primary else scheme.surfaceContainerHigh,
+            contentColor = if (MY_BUBBLE_ON_ACCENT) scheme.onPrimary else scheme.onSurface,
+            modifier = Modifier.maxWidthFraction(0.85f),
         ) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                 // A message he recorded (T-224) is its transcript: the words, marked as spoken. No audio is kept.
                 if (message.kind == MessageKind.VoiceMessage) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
                     Icon(painterResource(R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(14.dp))
@@ -433,56 +515,57 @@ private fun MyBubble(message: ChatMessage, waitingForSignal: Boolean, onRetry: (
     }
 }
 
-/** A bot's reply, in Markdown, on a card. */
+/** At most [fraction] of the width offered, as T3 Code's bubble's `maxWidth: "85%"`. */
+private fun Modifier.maxWidthFraction(fraction: Float) = layout { measurable, constraints ->
+    val cap = if (constraints.hasBoundedWidth) (constraints.maxWidth * fraction).toInt() else constraints.maxWidth
+    val placeable = measurable.measure(constraints.copy(minWidth = minOf(constraints.minWidth, cap), maxWidth = cap))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/** A bot's reply: its Markdown as plain full-width text, no card, as T3 Code draws an answer. */
 @Composable
 private fun BotReply(message: ChatMessage) {
-    Column(Modifier.fillMaxWidth()) {
-    Surface(
-        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 26.dp, bottomStart = 26.dp, bottomEnd = 26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Markdown(
-            message.text,
-            Modifier.padding(horizontal = 18.dp, vertical = 14.dp).animateContentSize(),
-            streaming = message.streaming,
-        )
-    }
-    // A reply to a voice message (T-224) can be played; a typed message's reply never has this.
-    if (message.kind == MessageKind.VoiceReply) VoiceReplyPlay(message)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Markdown(message.text, Modifier.animateContentSize(), streaming = message.streaming)
+        // A reply to a voice message (T-224) can be played; a typed message's reply never has this.
+        if (message.kind == MessageKind.VoiceReply) VoiceReplyPlay(message)
     }
 }
 
-/** The "working" line: what the bot is doing with a tool, with the expressive loading shape while it runs. */
+/**
+ * The "working" line: what the bot is doing with a tool, at T3 Code's quiet work-row size (at least 28 dp
+ * tall, a 14 dp mark in a 21 dp slot, text 14/19), with the expressive loading shape while it runs.
+ * shortcut: one row per tool; slice 2 folds a turn's tools into one "Worked for" row.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ToolLine(bot: Bot, message: ChatMessage) {
+    val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.padding(horizontal = 4.dp),
+        Modifier.heightIn(min = 28.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(21.dp), contentAlignment = Alignment.CenterStart) {
             if (message.streaming) {
-                LoadingIndicator(Modifier.size(24.dp), color = MaterialTheme.colorScheme.tertiary)
+                LoadingIndicator(Modifier.size(14.dp), color = scheme.tertiary)
             } else {
-                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+                Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(6.dp).background(scheme.outline, CircleShape))
+                }
             }
         }
-        val scheme = MaterialTheme.colorScheme
         Text(
             androidx.compose.ui.text.buildAnnotatedString {
                 if (message.streaming) {
-                    pushStyle(androidx.compose.ui.text.SpanStyle(color = scheme.primary, fontWeight = FontWeight.SemiBold))
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = scheme.onSurface, fontWeight = FontWeight.Medium))
                     append("Working… ")
                     pop()
                 }
                 append("${bot.name} ")
                 append(message.text)
             },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (message.streaming) scheme.onSurface else scheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+            color = scheme.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
