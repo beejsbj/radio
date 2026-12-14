@@ -139,6 +139,19 @@ class BotChatModelTest {
         shown.cancel()
     }
 
+    @Test fun `a quick stop and start ends connected, not reconnecting`() = runTest {
+        backend.closeDelayMs = 100
+        val before = backgroundScope.launch { model.follow() }
+        backend.events.trySend(BotChatEvent.Opened(0, "ep1", false))
+        runCurrent()
+        before.cancel()  // stopped; its stream takes a moment to close
+        backend.events = Channel<BotChatEvent>(Channel.UNLIMITED).also { it.trySend(BotChatEvent.Opened(0, "ep1", false)) }
+        backgroundScope.launch { model.follow() }  // and started again at once
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(true, model.state.value.connected)
+    }
+
     @Test fun `a refusal for good shows why, and trying again sends it under the same id`() = runTest {
         started()
         backend.sendResults += BackendException.Http(422, "Hermes Agent refused this message (invalid_params).")

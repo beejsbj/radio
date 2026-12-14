@@ -9,7 +9,10 @@ import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.HistoryPage
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.backend.StreamCursor
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
@@ -24,6 +27,8 @@ class BotChatTestBackend : Backend {
     val streamRequests = mutableListOf<StreamCursor?>()
     /** Streams being read right now: one while a screen follows, none once it stops. */
     var openStreams = 0
+    /** How long a stream takes to close once cancelled, as a real connection's teardown does. */
+    var closeDelayMs = 0L
     var historyReads = 0
 
     override suspend fun botChatHistory(botId: String, before: Long?, limit: Int): BotChatPage {
@@ -38,6 +43,7 @@ class BotChatTestBackend : Backend {
         try {
             for (event in stream) emit(event)
         } finally {
+            if (closeDelayMs > 0) withContext(NonCancellable) { delay(closeDelayMs) }
             openStreams--
         }
     }
