@@ -46,12 +46,18 @@ class FaceCostTest {
     private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
     private fun allocated(): Long = threads.getThreadAllocatedBytes(Thread.currentThread().id)
 
-    /** Bytes allocated per call of [frame], over [count] calls after a warm-up (few enough that no JIT removes them). */
+    /**
+     * Bytes allocated per call of [frame], over [count] calls after a warm-up (few enough that no JIT removes them).
+     * The best of three rounds: a one-off (a class loaded, a method compiled) lands in one round, a cost per frame
+     * in all three.
+     */
     private fun bytesPerFrame(count: Int = 300, frame: () -> Unit): Long {
         repeat(30) { frame() }
-        val before = allocated()
-        repeat(count) { frame() }
-        return (allocated() - before) / count
+        return (1..3).minOf {
+            val before = allocated()
+            repeat(count) { frame() }
+            (allocated() - before) / count
+        }
     }
 
     // Shapes with lines cut in (the hat, the owl, the coins, the rose), a glowing ringed spirit, a flame, and a morph.
@@ -73,12 +79,14 @@ class FaceCostTest {
         val canvas = Canvas(bitmap)
         val scope = CanvasDrawScope()
         val fill = Color(0xFF1084FE)
+        // Made once: a Density is an object, and making one per frame here cost 24 bytes with no face drawn at all.
+        val density = Density(2f)
         val worst = shapes.map { name ->
             val face = FaceCharacter(name, "idle")
             val paths = FacePaths()
             name to bytesPerFrame {
                 face.step(0.016f)
-                scope.draw(Density(2f), LayoutDirection.Ltr, canvas, Size(192f, 192f)) { drawFace(face.frame, paths, fill) }
+                scope.draw(density, LayoutDirection.Ltr, canvas, Size(192f, 192f)) { drawFace(face.frame, paths, fill) }
             }
         }
         assertTrue("bytes per frame: $worst", worst.all { it.second < 16 })
