@@ -3,7 +3,7 @@
 - **Source:** https://github.com/soniqo/speech-android, tag `v0.0.29`, commit `63a49400d825070b6e26ba4bd4b5e13aba98e407` (2026-12-04).
 - **License:** Apache-2.0 (`LICENSE` here). Attribution and bundled components: `NOTICE`.
 - **Copied:** `sdk/src/main` (Kotlin SDK, manifest, JNI bridge source) and `sdk/consumer-rules.pro`, unchanged. The copy is commit `9992b38` on this branch. Not copied: the demo apps, the SDK's tests, and the `speech-core` submodule (`cc2a5a438ea1fbc2cbd14164eed635d6a3835b74`).
-- **Changed here:** two divergences in `src/`, below. `build.gradle.kts` and `src/test` are ours.
+- **Changed here:** three divergences in `src/`, below. `build.gradle.kts` and `src/test` are ours.
 
 ## Divergences from upstream
 
@@ -16,6 +16,10 @@
 Upstream fetches `Supertonic-3-LiteRT` from `main`, lists none of its files in `EXPECTED_SIZES` or `MIN_SIZES`, and checks no hash. Here `ModelFile` has an optional `sha256`, and the Supertonic files carry `SUPERTONIC_REVISION` (commit `5bca7922d0fe6dc4f0bcf523b222c6ae78308e5a`, the head on 2026-12-13, last changed 2026-08-30) and `SUPERTONIC_SHA256` (the Hugging Face LFS hashes for the six graphs, each confirmed by hashing the downloaded file, and hashes computed from the downloaded JSON files). `downloadMissingModels` checks a file's hash as it finishes with the existing `verifyModelChecksums`, which deletes a mismatch and fails the download. `EXPECTED_SIZES` and `MIN_SIZES` gain all 18 Supertonic files, so the metered-network prompt for a Supertonic call says about 555 MB (Supertonic's own folder also holds the 155 MB speech-recognition models) instead of 159 MB. `src/test/kotlin/audio/soniqo/speech/SupertonicDownloadTest.kt` covers it. Each changed spot is marked "Cockpit Radio change". Carry it forward on every update, and re-pin when moving to a newer Supertonic export (list the commit's files at `https://huggingface.co/api/models/soniqo/Supertonic-3-LiteRT/tree/<commit>`; a file's `lfs.oid` is its SHA-256).
 
 Not changed: a Supertonic file already on the phone is not hashed again. Only files fetched by this build are checked; the readiness check still uses the size floors.
+
+### 3. The speaker-embedding model is hash-checked (T-216)
+
+The own-voice gate uses upstream's `SpeakerEmbedder` (ReDimNet2-B6, MIT, 51.2 MB), which upstream already pins to commit `e911e3f063899805f3d94ee5d1db53fff8e9f3e8` but does not hash. Here its two files carry `REDIMNET_SHA256`: the graph's Hugging Face LFS hash, and the licence file's hash computed from the file at that commit. A mismatch deletes the file and fails the download, as for Supertonic. `src/test/kotlin/audio/soniqo/speech/SpeakerEmbeddingDownloadTest.kt` covers it. The changed spot is marked "Cockpit Radio change".
 
 ## How it builds
 

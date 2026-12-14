@@ -1,0 +1,58 @@
+[radio-mac-gradle] waiting for the Mac build lock (up to 30 min)...
+[radio-mac-gradle] lock held; building /Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c: :speech:testDebugUnitTest --tests audio.soniqo.speech.SpeakerEmbeddingDownloadTest
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :speech:preBuild UP-TO-DATE
+> Task :speech:preDebugBuild UP-TO-DATE
+> Task :speech:generateDebugResources
+> Task :speech:packageDebugResources
+> Task :speech:processDebugNavigationResources
+> Task :speech:preDebugUnitTestBuild UP-TO-DATE
+> Task :speech:javaPreCompileDebug
+> Task :speech:javaPreCompileDebugUnitTest
+> Task :speech:parseDebugLocalResources
+> Task :speech:generateDebugRFile
+> Task :speech:generateDebugUnitTestStubRFile
+
+> Task :speech:compileDebugKotlin
+w: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/speech/src/main/kotlin/audio/soniqo/speech/service/SpeechTextToSpeechService.kt:199:64 'static field KEY_FEATURE_EMBEDDED_SYNTHESIS: String' is deprecated. Deprecated in Java.
+
+> Task :speech:compileDebugJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugJavaRes
+> Task :speech:bundleLibRuntimeToJarDebug
+> Task :speech:bundleLibCompileToJarDebug
+> Task :speech:compileDebugUnitTestKotlin
+> Task :speech:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :speech:compressDebugUnitTestJavaRes
+> Task :speech:extractDebugUnitTestJavaRes
+
+> Task :speech:testDebugUnitTest FAILED
+
+SpeakerEmbeddingDownloadTest > a graph that doesn't match its hash fails the download and is deleted FAILED
+    java.lang.AssertionError at SpeakerEmbeddingDownloadTest.kt:67
+
+SpeakerEmbeddingDownloadTest > both files are pinned to one commit and carry their published SHA-256 FAILED
+    java.lang.AssertionError at SpeakerEmbeddingDownloadTest.kt:55
+
+2 tests completed, 2 failed
+
+[Incubating] Problems report is available at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':speech:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///Users/burooj/.t3/worktrees/cockpit-radio/t3-1e61b31f-8340f885c426089c/app/speech/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.6.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 19s
+16 actionable tasks: 16 executed
+[radio-mac-gradle] exit 1, elapsed 19s
