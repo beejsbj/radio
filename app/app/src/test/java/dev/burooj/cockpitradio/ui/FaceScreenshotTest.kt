@@ -107,6 +107,31 @@ class FaceScreenshotTest {
         shootBoth("characters") { Grid(FACE_LIBRARY.filter { it.kind != FaceKind.Basic }) }
     }
 
+    @Test fun `the faces redrawn after the review, at the list's size and large`() {
+        // The Opus review of #2: the rose, the owl, the coins, the claw (now a crab) and the flame, and the glowing
+        // spirits, whose light was too faint on a light page.
+        val names = listOf("rose", "owl", "coin", "claw", "flame", "wisp", "mote", "glint", "swirl")
+        shootBoth("redrawn") {
+            FlowRow(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                names.forEachIndexed { i, name ->
+                    val shape = FACE_LIBRARY.first { it.name == name }
+                    val bot = Bot(shape.name, shape.label, null, colors[i % colors.size], null, false)
+                    Column(Modifier.width(284.dp)) {
+                        Text(shape.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BotFace(bot, size = 48, presence = BotPresence.Idle, shape = name)
+                            BotFace(bot, size = 144, presence = BotPresence.Idle, shape = name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun `the basic shapes, idle, replying and offline, small and large`() {
         shootBoth("basics") { Grid(FACE_LIBRARY.filter { it.kind == FaceKind.Basic }) }
     }
