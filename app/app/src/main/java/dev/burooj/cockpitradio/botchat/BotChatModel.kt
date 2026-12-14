@@ -115,7 +115,10 @@ class BotChatModel(
     private suspend fun follow() {
         var cursor: StreamCursor? = null
         var wait = FIRST_RETRY_MS
+        // Told to resync: the next stream opens from nothing, and its history read starts afresh.
+        var afresh = false
         while (true) {
+            var endedOnResync = false
             try {
                 backend.botChatEvents(botId, cursor).collect { event ->
                     when (event) {
@@ -124,7 +127,8 @@ class BotChatModel(
                             _state.update { it.copy(connected = true) }
                             wait = FIRST_RETRY_MS
                             // Opened, then read: what was stored before the stream opened comes from history.
-                            loadNewest(fresh = event.restarted)
+                            loadNewest(fresh = event.restarted || afresh)
+                            afresh = false
                         }
                         is BotChatEvent.Message -> {
                             cursor = cursor?.copy(seq = event.seq)
@@ -141,7 +145,13 @@ class BotChatModel(
                             _state.update { it.copy(working = event.working) }
                         }
                         is BotChatEvent.Other -> cursor = cursor?.copy(seq = event.seq)
-                        is BotChatEvent.Resync -> cursor = cursor?.copy(seq = event.seq)
+                        is BotChatEvent.Resync -> {
+                            // The backend can't replay what this stream missed: forget the cursor, and read
+                            // history afresh once the next stream opens.
+                            cursor = null
+                            afresh = true
+                            endedOnResync = true
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -155,6 +165,9 @@ class BotChatModel(
                 // A broken connection the client didn't wrap: reconnect from the cursor.
             }
             _state.update { it.copy(connected = false) }
+            // A resync is the backend's answer, not a failure: reconnect at once (once; a failing reconnect
+            // backs off as usual).
+            if (endedOnResync) continue
             delay(wait)
             wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
         }

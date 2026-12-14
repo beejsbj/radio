@@ -95,6 +95,7 @@ object BotChatCodec {
             "message.delta" -> BotChatEvent.Message(seq, message(d, botId, fromBurooj = false, position), d.string("log_id"), complete = false)
             "message.completed" -> BotChatEvent.Message(seq, message(d, botId, fromBurooj = false, position), d.string("log_id"), complete = true)
             "status" -> BotChatEvent.Working(seq, d.string("state") == "working")
+            "stream.resync" -> BotChatEvent.Resync(seq)
             else -> BotChatEvent.Other(seq)
         }
     }
