@@ -155,13 +155,61 @@ class BotChatRebuildTest {
         compose.onAllNodesWithText("🤖", substring = true, useUnmergedTree = true).assertCountEquals(0)
     }
 
-    @Test fun `criterion 2 - this bot's own lines carry no name or face, as a conversation's replies`() {
+    // Round 2 (review B1): a header on every change of speaker, this bot's lines included, so a line is never read as the
+    // words of the bot above it. Consecutive lines from one bot share one.
+
+    private fun header(id: String) = hasAnyAncestor(hasTestTag("speaker-$id"))
+
+    @Test fun `round 2 - Otto speaking right after another bot has his own header`() {
+        show(BotChatFixture.turns())
+        // "Then I will remind you on Thursday." is Otto's, under his own face and name, not the Librarian's.
+        compose.onNodeWithTag("speaker-t3", useUnmergedTree = true).assertExists()
+        compose.onNode(header("t3") and hasText("Otto"), useUnmergedTree = true).assertExists()
+        compose.onNode(header("t2") and hasText("Librarian"), useUnmergedTree = true).assertExists()
+        compose.onNode(header("t6") and hasText("Otto"), useUnmergedTree = true).assertExists() // "Thanks, both." after Klaw
+        compose.onNodeWithTag("speaker-face-t3", useUnmergedTree = true).assertWidthIsEqualTo(24.dp)
+    }
+
+    @Test fun `round 2 - consecutive lines from one bot share one header`() {
+        show(BotChatFixture.turns())
+        compose.onNodeWithTag("speaker-t4", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithTag("speaker-t5", useUnmergedTree = true).assertCountEquals(0) // Klaw's second line
+        compose.onAllNodesWithTag("speaker-face-t5", useUnmergedTree = true).assertCountEquals(0)
+        // Burooj's own line carries no header, and a line of his between two of one bot's brings its header back.
+        compose.onAllNodesWithTag("speaker-t1", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun `round 2 - in the fixture Otto's replies after Burooj and the Librarian are each headed once`() {
         show()
-        compose.onAllNodesWithTag("speaker-bc_102", useUnmergedTree = true).assertCountEquals(0)
-        compose.onAllNodesWithTag("speaker-bc_108", useUnmergedTree = true).assertCountEquals(0)
-        // One other bot spoke, so one face.
-        compose.onAllNodesWithTag("speaker-face-bc_103", useUnmergedTree = true).assertCountEquals(1)
-        compose.onAllNodesWithText("Otto", useUnmergedTree = true).assertCountEquals(0)
+        for (id in listOf("bc_102", "bc_103", "bc_108")) compose.onNodeWithTag("speaker-$id", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("Otto", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithText("Librarian", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    private fun nameColour(id: String, name: String): androidx.compose.ui.graphics.Color {
+        val node = compose.onNode(header(id) and hasText(name), useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.runOnUiThread { node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) }
+        return layouts.first().layoutInput.style.color
+    }
+
+    private fun accentOf(id: String, name: String) =
+        scheme!!.withAccent(botColor(Bot(id, name, null, null, null, false))).primary
+
+    @Test fun `round 2 - each bot's name is in its own accent, readable on the page, in light`() = accents(dark = false)
+
+    @Test fun `round 2 - each bot's name is in its own accent, readable on the page, in dark`() = accents(dark = true)
+
+    private fun accents(dark: Boolean) {
+        show(BotChatFixture.turns(), dark = dark)
+        val librarian = nameColour("t2", "Librarian")
+        val klaw = nameColour("t4", "Klaw")
+        assertEquals("Librarian's name is its accent (the colour its face uses)", accentOf("librarian", "Librarian"), librarian)
+        assertEquals("Klaw's name is its accent", accentOf("klaw", "Klaw"), klaw)
+        assertTrue("two bots, two colours", librarian != klaw)
+        for (c in listOf(librarian, klaw, nameColour("t3", "Otto"))) {
+            assertTrue("$c reads on the page: ${contrast(c, scheme!!.background)}", contrast(c, scheme!!.background) >= 4.5f)
+        }
     }
 
     // ---- Criterion 3: follow the end only while Burooj is there, and jump to latest --------------------------------

@@ -6,10 +6,12 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import dev.burooj.cockpitradio.backend.Sender
 import dev.burooj.cockpitradio.botchat.BotChatLine
+import dev.burooj.cockpitradio.botchat.BotChatState
 import org.junit.Rule
 import org.junit.Test
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,8 +25,7 @@ import java.io.File
 
 /**
  * T-268's picture, redrawn for T-290 on the conversation's parts: Otto's Bot Chat from the plugin's fixture (synthetic),
- * light and dark, saved under build/screenshots/T-290/ and committed under docs/proof/T-268/ (the one that
- * T-268's proof names) and docs/proof/T-290/after/.
+ * light and dark, saved under build/screenshots/T-290/ and committed under docs/proof/T-290/after/ (T-268's own pictures stay as they were).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -41,18 +42,23 @@ class BotChatScreenshotTest {
         ) + base.lines.drop(6))
     }
 
-    private fun shoot(dark: Boolean, name: String) {
+    private fun shoot(dark: Boolean, name: String, shown: BotChatState = state()) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             RadioTheme(darkTheme = dark) {
-                BotChatContent(BotChatFixture.otto, state(), onSend = {}, onRetry = {}, onBack = {})
+                BotChatContent(BotChatFixture.otto, shown, onSend = {}, onRetry = {}, onBack = {})
             }
         }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
-        compose.onAllNodesWithText("Librarian", useUnmergedTree = true).assertCountEquals(2) // two replies, each with its face and name
-        // What the picture must show: the refused message's Retry, visible beside nothing that squeezes it.
-        compose.onNodeWithText("Retry").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
+        if (shown.lines.any { it.id == "t3" }) {
+            // The turns picture: Otto's line right after the Librarian's is under Otto's own face and name.
+            compose.onNodeWithTag("speaker-t3", useUnmergedTree = true).assertExists()
+        } else {
+            compose.onAllNodesWithText("Librarian", useUnmergedTree = true).assertCountEquals(2) // two replies, each with its face and name
+            // What the picture must show: the refused message's Retry, visible beside nothing that squeezes it.
+            compose.onNodeWithText("Retry").assertIsDisplayed().assertWidthIsAtLeast(40.dp)
+        }
         val dir = File("build/screenshots/T-290").apply { mkdirs() }
         val file = File(dir, "$name.png")
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -62,4 +68,9 @@ class BotChatScreenshotTest {
     @Test fun light() = shoot(dark = false, name = "bot-chat-light")
 
     @Test fun dark() = shoot(dark = true, name = "bot-chat-dark")
+
+    /** Review B1: bots taking turns, Otto speaking right after another bot and one bot speaking twice. */
+    @Test fun `turns light`() = shoot(dark = false, name = "bot-chat-turns-light", shown = BotChatFixture.turns())
+
+    @Test fun `turns dark`() = shoot(dark = true, name = "bot-chat-turns-dark", shown = BotChatFixture.turns())
 }

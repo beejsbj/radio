@@ -51,8 +51,8 @@ class BotChatScreenTest {
         // The Librarian's message, delivered into Otto's Bot Chat by message_agent, carries its name (and its face, T-290).
         compose.onNodeWithText("Librarian").assertExists()
         compose.onNodeWithText("The atlas is due Friday.").assertExists()
-        // Otto's own messages are plain replies, as in his conversation; Burooj's carry no label either.
-        compose.onAllNodesWithText("Otto", useUnmergedTree = true).assertCountEquals(0)
+        // Every change of speaker is headed, Otto's two turns too (T-290 round 2); Burooj's carry no label.
+        compose.onAllNodesWithText("Otto", useUnmergedTree = true).assertCountEquals(2)
         compose.onNodeWithText("Ask Librarian when the atlas is due.").assertExists()
         compose.onAllNodesWithText("Burooj").assertCountEquals(0)
         compose.onNodeWithText("Hermes Agent: Background job finished.").assertExists()
@@ -113,22 +113,6 @@ class BotChatScreenTest {
         compose.waitForIdle()
         assertEquals(1, backend.openStreams)
         assertEquals(dev.burooj.cockpitradio.backend.StreamCursor("ep1", 5), backend.streamRequests.last())
-    }
-
-    @Test fun `the other bot's name is readable in light and dark`() {
-        val schemes = mutableListOf<androidx.compose.material3.ColorScheme>()
-        compose.setContent {
-            RadioTheme(darkTheme = false) { schemes += androidx.compose.material3.MaterialTheme.colorScheme }
-            RadioTheme(darkTheme = true) { schemes += androidx.compose.material3.MaterialTheme.colorScheme }
-        }
-        compose.waitForIdle()
-        for (colors in schemes.distinct()) {
-            val label = otherBotLabelColor(colors).luminance()
-            val back = colors.background.luminance()
-            val ratio = (maxOf(label, back) + 0.05) / (minOf(label, back) + 0.05)
-            assertTrue("contrast $ratio on ${colors.background}", ratio >= 4.5)
-        }
-        assertEquals(2, schemes.distinct().size)
     }
 
     @Test fun `typing and sending hands the text to the Bot Chat`() {
