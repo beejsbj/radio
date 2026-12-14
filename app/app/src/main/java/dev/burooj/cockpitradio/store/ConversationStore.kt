@@ -46,7 +46,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** What a screen shows for one bot: its messages in order, and whether older ones can still be fetched. */
-data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val synced: Boolean = true)
+/** [synced]: a catch-up has answered for this bot at least once, so an empty [messages] means nothing was said. */
+data class Conversation(val messages: List<ChatMessage> = emptyList(), val hasOlder: Boolean = false, val synced: Boolean = false)
 
 /** A message Burooj sent that the backend hasn't accepted yet. */
 data class PendingSend(
@@ -382,7 +383,7 @@ class ConversationStore private constructor(
             )
         }
         val state = readState(botId)
-        Conversation(messages, hasOlder = state.watermark != null && !state.atStart)
+        Conversation(messages, hasOlder = state.watermark != null && !state.atStart, synced = state.watermark != null || state.atStart)
     }
 
     private fun loadAttachments(botId: String): Map<String, List<MessageAttachment>> =

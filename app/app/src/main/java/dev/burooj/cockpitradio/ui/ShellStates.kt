@@ -61,14 +61,29 @@ private fun FacedState(
     }
 }
 
-/** A conversation with nothing in it yet: the bot, waiting to be greeted; grey, like the header's face, when [offline]. */
+/** A conversation with nothing in it yet: the bot, waiting to be greeted. Its face shows [presence], as the header's does. */
 @Composable
-fun EmptyConversation(bot: Bot, modifier: Modifier = Modifier, offline: Boolean = false) {
+fun EmptyConversation(bot: Bot, modifier: Modifier = Modifier, presence: BotPresence = BotPresence.Idle) {
     FacedState(
-        face = { BotFace(bot, size = 96, presence = if (offline) BotPresence.Offline else BotPresence.Idle, decorative = true) },
+        face = { BotFace(bot, size = 96, presence = presence, decorative = true, modifier = Modifier.testTag("empty-face")) },
         heading = "Say hello to ${bot.name}",
         body = bot.description?.takeIf { it.isNotBlank() } ?: "Type below, or call ${bot.name} to talk it through.",
         modifier = modifier.testTag("empty-conversation"),
+    )
+}
+
+/**
+ * A conversation this phone has never caught up on: nothing to show yet, and not "say hello" either, since the
+ * bot may have plenty of history on bjslab. Offline, it says when it will load.
+ */
+@Composable
+fun CatchingUp(bot: Bot, modifier: Modifier = Modifier, presence: BotPresence = BotPresence.Idle) {
+    val offline = presence == BotPresence.Offline
+    FacedState(
+        face = { BotFace(bot, size = 96, presence = presence, decorative = true, modifier = Modifier.testTag("empty-face")) },
+        heading = if (offline) "Nothing from ${bot.name} on this phone yet" else "Catching up with ${bot.name}…",
+        body = if (offline) "It loads as soon as Radio can reach bjslab." else null,
+        modifier = modifier.testTag("catching-up"),
     )
 }
 

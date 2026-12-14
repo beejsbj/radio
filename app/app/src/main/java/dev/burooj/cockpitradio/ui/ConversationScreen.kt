@@ -167,6 +167,7 @@ fun ConversationScreen(model: RadioViewModel, botId: String, onCall: (Bot) -> Un
             onAnswerChoices = { cardId, choices -> model.answerChoices(botId, cardId, choices) },
             hasOlder = conversation.hasOlder,
             loaded = stored != null,
+            synced = conversation.synced,
             loadingOlder = loadingOlder,
             onLoadOlder = { model.loadOlder(botId) },
             draft = draft,
@@ -217,13 +218,15 @@ fun ConversationContent(
     voice: VoiceMessages = VoiceMessages.None,
     /** False until the phone's stored copy has been read: what shows first after that is history, not new. */
     loaded: Boolean = true,
-    /** Red-first stub (Opus review of #53). */
+    /** False until a catch-up has answered for this bot once: before that, empty is not yet "nothing said". */
     synced: Boolean = true,
 ) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
+    // Held once for the whole screen: the face, the status line and the empty state say the same thing.
+    val presence = rememberHeldPresence(presenceOf(stream, messages))
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
-        topBar = { ConversationTopBar(bot, presenceOf(stream, messages), stream, voice, onBack = onBack, onCall = onCall) },
+        topBar = { ConversationTopBar(bot, presence, stream, voice, onBack = onBack, onCall = onCall) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
         Column(Modifier.fillMaxSize().imePadding()) {
@@ -251,8 +254,12 @@ fun ConversationContent(
             )
         }
         // The empty and offline states (T-269 wave 2): designed, never a blank screen.
-        // Only once the stored copy is read: an empty list before that is not yet an empty conversation.
-        if (loaded && messages.isEmpty() && !hasOlder) EmptyConversation(bot, Modifier.align(Alignment.Center), offline = !stream.connected && stream.problem != null)
+        // Only once the stored copy is read and a catch-up has answered: an empty list before that is not yet an
+        // empty conversation (a bot this phone has never synced may have a long history on bjslab).
+        if (loaded && messages.isEmpty() && !hasOlder) {
+            if (synced) EmptyConversation(bot, Modifier.align(Alignment.Center), presence = presence)
+            else CatchingUp(bot, Modifier.align(Alignment.Center), presence = presence)
+        }
         OfflinePill(stream, Modifier.align(Alignment.TopCenter))
         }
     }
