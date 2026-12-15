@@ -123,17 +123,18 @@ class WaitTimelineTest {
         call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
         call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        // Marks more than 5 s apart: closer ones are the same mark heard twice (FeltOff.SAME_MARK_MS).
         call.at(6_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = true)) }
-        call.burooj.says("Radio, that felt off", fromMs = 6_600, toMs = 7_400)
-        call.at(7_000) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-        call.at(9_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Not bad at all. Busy route today?")) }
-        call.at(9_001) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = false)) }
-        call.burooj.says("Radio, that felt off", fromMs = 12_100, toMs = 12_900)
-        call.at(12_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.burooj.says("Radio, that felt off", fromMs = 9_100, toMs = 9_900)
+        call.at(9_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.at(12_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Not bad at all. Busy route today?")) }
+        call.at(13_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = false)) }
+        call.burooj.says("Radio, that felt off", fromMs = 16_000, toMs = 16_800)
+        call.at(16_400) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
 
-        call.run(untilMs = 20_000)
+        call.run(untilMs = 25_000)
 
-        assertEquals(listOf(3_900L, 7_000L, 12_500L), call.marks.map { it.at })
+        assertEquals(listOf(3_900L, 9_500L, 16_400L), call.marks.map { it.at })
         assertEquals(listOf(MarkMoment.Waiting, MarkMoment.Playing, MarkMoment.Listening), call.marks.map { it.during })
         assertEquals(List(3) { "call-1-live-1" }, call.marks.map { it.turnId })
         assertEquals(List(3) { CallMode.Live }, call.marks.map { it.mode })
