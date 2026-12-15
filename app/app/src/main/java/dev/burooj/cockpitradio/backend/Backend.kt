@@ -160,6 +160,12 @@ interface Backend {
     suspend fun liveTool(name: String, arguments: String): String = throw LiveUnavailable(LiveUnavailableReason.Off)
 
     /**
+     * Live mode (T-226): what [botId]'s memory holds, read only and capped (`GET /bots/{bot}/summary`), for the live
+     * voice when the call moves to that bot. Null when this backend keeps none. A backend without live mode has none.
+     */
+    suspend fun memorySummary(botId: String): String? = null
+
+    /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
      * older than position [before], oldest first. Fails with [BackendException.NoBotChat] when the bot has none.
      */

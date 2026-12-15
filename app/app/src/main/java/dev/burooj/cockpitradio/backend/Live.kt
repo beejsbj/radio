@@ -63,6 +63,19 @@ object LiveCodec {
         }
     }.getOrNull()
 
+    /** `GET /bots/{bot}/summary`: the summary text, empty when the bot's memory is. */
+    fun decodeSummary(body: String): String =
+        (json.parseToJsonElement(body).jsonObject["summary"] as? JsonPrimitive)?.contentOrNull ?: error("no summary")
+
+    /**
+     * What the live voice is told, silently, when the call moves to [botName] (T-226): who the call is with now,
+     * and what that bot knows. Its prompt carried only the first bot's summary.
+     */
+    fun switchedTo(botName: String, summary: String?): String = buildString {
+        append("The call is now with $botName. Asks and changes go to $botName from here on.")
+        if (!summary.isNullOrBlank()) append("\n\nWhat $botName knows:\n${summary.trim()}")
+    }
+
     fun encodeCredentialRequest(botId: String): String = buildJsonObject { put("bot", botId) }.toString()
 
     /** A read tool's call: the live voice's arguments, as a JSON object (anything else is no arguments). */

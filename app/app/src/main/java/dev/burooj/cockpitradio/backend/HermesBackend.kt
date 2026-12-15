@@ -304,6 +304,14 @@ class HermesBackend(
         exchange(call, null) { it }
     }
 
+    override suspend fun memorySummary(botId: String): String? = withContext(Dispatchers.IO) {
+        try {
+            exchange(request("bots", botId, "summary").get().build(), botId) { LiveCodec.decodeSummary(it) }
+        } catch (e: BackendException.Http) {
+            if (e.status == 404) null else throw e // this backend keeps no summary for it
+        }
+    }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)

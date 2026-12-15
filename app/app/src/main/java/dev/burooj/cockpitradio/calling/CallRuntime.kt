@@ -6,6 +6,7 @@ import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.LiveLine
+import dev.burooj.cockpitradio.backend.LiveCodec
 import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.backend.LiveUnavailableReason
 import dev.burooj.cockpitradio.call.CallAction
@@ -322,6 +323,27 @@ class CallRuntime(
         }
     }
 
+    /**
+     * The call moved to [to] in live mode (T-226): the live voice is told silently who the call is with now, with that
+     * bot's memory summary, since its prompt carried only the first bot's. Without a summary, it still hears who.
+     * Logs counts only.
+     */
+    private fun tellLiveVoiceOfSwitch(to: CallBot) {
+        sends.launch {
+            val summary = try {
+                backend.memorySummary(to.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "live: no summary for the switch (${e::class.simpleName})")
+                null
+            }
+            val text = LiveCodec.switchedTo(to.name, summary)
+            Log.i(TAG, "live: switch context chars=${text.length}")
+            serially { live?.context(text, spoken = false) }
+        }
+    }
+
     /** Start the call in [mode]; with [refused], live mode is lost from the start. */
     private fun begin(mode: CallMode, refused: LiveRefusal?) {
         _state.update { it.copy(mode = mode) }
@@ -537,6 +559,7 @@ class CallRuntime(
                 Log.i(TAG, "the call moves to ${action.bot.id}")
                 _state.update { it.copy(botId = action.bot.id, botName = action.bot.name) }
                 if (!dryRun) follow(action.bot.id)
+                if (live != null) tellLiveVoiceOfSwitch(action.bot)
             }
             CallAction.StopPlayback -> {
                 voice.stopPlayback()

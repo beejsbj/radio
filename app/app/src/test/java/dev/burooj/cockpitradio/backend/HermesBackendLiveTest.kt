@@ -116,4 +116,48 @@ class HermesBackendLiveTest {
             assertEquals(LiveUnavailableReason.Off, e.reason)
         }
     }
+    // T-226: the live voice's read tools, and a bot's summary after a switch.
+
+    @Test fun `a read tool's call goes to the plugin with its arguments, and its answer comes back whole`() = runTest {
+        respond(200, Fixtures.read("live-tool.json"))
+
+        val output = backend.liveTool("todays_plan", """{"date":"2026-12-15"}""")
+
+        assertEquals(Fixtures.read("live-tool.json"), output)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/cockpit/v0/live/tools/todays_plan", request.url.encodedPath)
+        assertEquals("""{"arguments":{"date":"2026-12-15"}}""", request.body!!.utf8())
+    }
+
+    @Test fun `arguments that aren't an object are sent as none`() = runTest {
+        respond(200, Fixtures.read("live-tool.json"))
+        backend.liveTool("current_time", "not json")
+        assertEquals("""{"arguments":{}}""", server.takeRequest().body!!.utf8())
+    }
+
+    @Test fun `a tool that fails is an error the runtime turns into "couldn't look"`() = runTest {
+        respond(503, """{"error":{"code":"tool_unavailable","message":"weather couldn't be read just now."}}""")
+        try {
+            backend.liveTool("weather", "{}")
+            fail("expected a failure")
+        } catch (e: BackendException) {
+            // CallRuntime.liveTool gives the live voice {"error":"tool_failed"} for any failure.
+        }
+    }
+
+    @Test fun `a bot's memory summary is read for the live voice, and none is null`() = runTest {
+        respond(200, Fixtures.read("bot-summary.json"))
+        respond(404, """{"error":{"code":"not_found","message":"This backend keeps no bot summaries."}}""")
+
+        assertTrue(backend.memorySummary("hermes")!!.startsWith("Notes:\n- Custodian of Cockpit."))
+        assertEquals("/cockpit/v0/bots/hermes/summary", server.takeRequest().url.encodedPath)
+        assertEquals(null, backend.memorySummary("rose"))
+    }
+
+    @Test fun `after a switch the live voice hears who the call is with, and what that bot knows`() {
+        assertEquals("The call is now with Rose. Asks and changes go to Rose from here on.\n\nWhat Rose knows:\n- Likes tea.",
+            LiveCodec.switchedTo("Rose", "- Likes tea.\n"))
+        assertEquals("The call is now with Rose. Asks and changes go to Rose from here on.", LiveCodec.switchedTo("Rose", null))
+    }
 }

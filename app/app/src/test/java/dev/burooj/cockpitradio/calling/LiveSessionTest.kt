@@ -36,6 +36,7 @@ class LiveSessionTest {
         override fun onSpeaking(started: Boolean) { heard.put(if (started) "speaking" else "quiet") }
         override fun onSaid(text: String) { heard.put("said: $text") }
         override fun onRefused(reason: LiveRefusal) { heard.put("refused: ${reason.name.lowercase()}") }
+        override fun onToolCall(callId: String, name: String, arguments: String) { heard.put("tool: $name $arguments") }
     }
     private val logs = CopyOnWriteArrayList<String>()
     private lateinit var session: LiveSession
@@ -226,6 +227,76 @@ class LiveSessionTest {
 
         assertTrue(logs.isNotEmpty())
         assertFalse(logs.any { "secret" in it || "noted" in it || "test-credential" in it })
+    }
+
+    // T-226: the live voice's read tools, and the call's context.
+
+    private fun sent(): String = provider.received.poll(5, TimeUnit.SECONDS) ?: error("nothing sent")
+
+    private fun toolCall(callId: String, name: String) {
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"$callId","name":"$name","arguments":"{}"}""")
+    }
+
+    @Test fun `a reply that calls a tool waits for its output, then carries on as one reply`() {
+        session.open()
+        session.say("what's the weather")
+        sent(); sent()
+
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me look."}""")
+        toolCall("c1", "weather")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(listOf("speaking", "tool: weather {}"), List(2) { next() })
+        // Nothing more goes until the output is back: the reply isn't over, so the engine hears no stop.
+        assertEquals(null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+        assertEquals(null, heard.poll(100, TimeUnit.MILLISECONDS))
+
+        session.toolResult("c1", """{"result":{"sky":"snow"}}""")
+        assertTrue(sent().contains(""""type":"function_call_output""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+        reply("It's snowing.", byteArrayOf(3, 4))
+
+        // One reply for the one turn: its words are both parts, and the voice stops once.
+        assertEquals(listOf("said: Let me look. It's snowing.", "quiet"), List(2) { next() })
+        assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
+    }
+
+    @Test fun `a stop drops the tool calls a reply waited on`() {
+        session.open()
+        session.say("what's on today")
+        sent(); sent()
+        toolCall("c1", "calendar")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals("tool: calendar {}", next())
+
+        session.stop()
+        sent() // the cancel
+        session.toolResult("c1", """{"result":{"events":[]}}""")
+
+        assertEquals("nothing carries the cut reply on", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `silent context is known at once, even before the session opens, and asks for no reply`() {
+        session.context("Otto is working: search.", spoken = false)
+        session.open()
+        assertTrue(sent().contains("Otto is working: search."))
+        session.context("The call is now with Rose.", spoken = false)
+        assertTrue(sent().contains("The call is now with Rose."))
+        assertEquals("no reply asked for", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `spoken context waits for the reply under way, then asks for its own`() {
+        session.open()
+        session.say("how's it going")
+        sent(); sent()
+        session.context("Otto has finished, and says: added.", spoken = true)
+        assertEquals("not while the live voice answers", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+
+        reply("Good, thanks.", byteArrayOf(1))
+        assertTrue(sent().contains("Otto has finished, and says: added."))
+        assertEquals("""{"type":"response.create"}""", sent())
+        // The session never logs what the context said.
+        assertFalse(logs.any { it.contains("added") || it.contains("Otto") })
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
