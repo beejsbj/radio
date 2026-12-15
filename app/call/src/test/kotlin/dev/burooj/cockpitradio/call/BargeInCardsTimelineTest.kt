@@ -168,4 +168,48 @@ class BargeInCardsTimelineTest {
         val (cards) = cardsAlone()
         assertEquals(emptyList<CallAction>(), cards.heard(2_200, "yes", spokenFrom = 1_500))
     }
+
+    // T-355 (CodeRabbit on #42; Opus's round-4 items 1 and 2): the hold after a stop.
+
+    @Test
+    fun `a turn that crosses the hold's end renews it`() {
+        // Item 4: the stop's hold ends at 14.25 s; his turn runs from 13 s to 16 s.
+        val call = call(startedLocked = false).apply { secondCard() }
+        call.burooj.says("stop", fromMs = 3_000, toMs = 3_300)
+        call.burooj.says("what's on my list today and tomorrow", fromMs = 13_000, toMs = 16_000)
+        call.ticks(untilMs = 60_000)
+
+        call.run(untilMs = 60_000)
+
+        val sent = call.backend.received.single().at
+        val read = call.speaker.spoken.single { it.text == second }.at
+        assertTrue("read at $read, after his turn at $sent and the hold", read >= sent + SpokenApprovals.STOP_HOLD_MS)
+    }
+
+    @Test
+    fun `a stopped card that is only told holds the next one too`() {
+        // Item 5: in a call started locked, cards are only told; stopping one still holds the next.
+        val call = call(startedLocked = true).apply { secondCard() }
+        call.burooj.says("stop", fromMs = 3_000, toMs = 3_300)
+
+        call.run(untilMs = 40_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        val read = call.speaker.spoken.single { it.text == "Otto wants to add 'buy milk' to tududi. Approve it on the phone." }.at
+        assertTrue("the second card told at $read, the stop at $cut", read >= cut + SpokenApprovals.STOP_HOLD_MS)
+    }
+
+    @Test
+    fun `a talkative call still reads the card a minute after the stop`() {
+        // Item 6: each turn of his renews the hold, but not past 60 s from the stop.
+        val call = call(startedLocked = false).apply { secondCard() }
+        call.burooj.says("stop", fromMs = 3_000, toMs = 3_300)
+        for (from in 8_000L..96_000L step 8_000L) call.burooj.says("what's on my list", fromMs = from, toMs = from + 1_200)
+        call.ticks(untilMs = 120_000)
+
+        call.run(untilMs = 120_000)
+
+        val read = call.speaker.spoken.first { it.text == second }.at
+        assertTrue("read at $read, the stop at 4.25 s", read in 64_250L..72_000L)
+    }
 }

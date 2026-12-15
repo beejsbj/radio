@@ -116,6 +116,37 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             spotted = null
             return decide(event.at)
         }
+        absorb(event, duringCue)
+        return decide(event.at)
+    }
+
+    /**
+     * What Burooj asked for after a stop phrase that cut a reply ([text], said from [startedAt] to [endedAt]; T-217):
+     * his turn, as if said with no reply playing. Admitted apart from whatever stretch is under way now (T-355): a
+     * newer stretch keeps its own start, its speaking state, its command heard so far, and whether it is ignored for
+     * having begun over a reply. If he is still speaking, the turn waits for that stretch's end.
+     */
+    fun admit(at: Long, startedAt: Long, endedAt: Long, text: String): Step {
+        val newer = stretchStartedAt.takeIf { speaking && it > endedAt }
+        val spottedNewer = spotted.takeIf { newer != null }
+        // The newer stretch's command is its own: it doesn't act on the stop's words too (PR #56 round 1, Opus 4).
+        if (newer != null) spotted = null
+        if (!speaking) holdingBefore = holding
+        absorb(CallEvent.SpeechSegment(at, startedAt, endedAt, text), duringCue = false)
+        // A command in the stop's words acts on the words before the newer stretch only: "send now" sends them now, and
+        // the newer stretch keeps its own pause and command rules (PR #56 round 2, CodeRabbit).
+        val sent = if (newer != null && sendNow) finish() else null
+        if (newer != null) {
+            speaking = true
+            stretchStartedAt = newer
+            spotted = spottedNewer
+        }
+        return sent ?: decide(at)
+    }
+
+    /** [event]'s words join the turn being said, and its pause is the turn's latest. Never touches the ignore of a
+     *  stretch begun over a reply: that is [segment]'s, for that stretch's own words. */
+    private fun absorb(event: CallEvent.SpeechSegment, duringCue: Boolean) {
         if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
@@ -158,7 +189,6 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         }
         // The spotter heard a command the transcript missed.
         if (spottedHere != null && alone == null && trailing != spottedHere) act(spottedHere)
-        return decide(event.at)
     }
 
     /**
@@ -252,6 +282,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     /** Burooj is saying something, or has said part of a turn that is still waiting to be sent (T-220: the idle end waits for it). */
     val inProgress: Boolean get() = speaking || wordsPending
+
+    /** When the stretch he is saying now began, or null between stretches. */
+    val stretchSince: Long? get() = stretchStartedAt.takeIf { speaking }
 
     /** Words of the turn heard and not yet sent (T-293: with the own-voice gate, these passed its voice check). */
     val wordsPending: Boolean get() = heard.isNotEmpty() || unconfirmed != null
@@ -351,7 +384,11 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         val text = heard.joinToString(" ")
         val quiet = !ownSpeech
         val endedAt = heardEndedAt
+        // A stretch begun over a reply and still under way stays ignored: its ignore is its own, not the turn's
+        // (T-355: a stop's words sent as a turn mustn't make the next reply's backchannel a turn).
+        val ignoring = ignoringStretch
         reset()
+        ignoringStretch = ignoring
         return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
     }
 
