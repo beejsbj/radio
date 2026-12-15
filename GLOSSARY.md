@@ -77,7 +77,7 @@ Something Burooj says to someone in the room during a call, such as "yeah, just 
 _Avoid_: side remark, interjection, room line (in prose; the code's tests say "a line to the room")
 
 **Admission**:
-How the gate lets through a line of Burooj's that doesn't call a bot by name while the judge is on. Isolated, the default, waits for the judge's verdict, so an aside never starts work; Fast sends it at once and takes it back if the judge says it was for the room, which can't undo a tool the bot already ran. A line that calls the bot by name ("Otto, …", "hey Otto …") goes at once either way; one that only mentions him ("tell Otto I said hi") does not count. A line the judge couldn't place (it failed, was too slow, or is off and the call asks for names) is held, and Radio asks "Who was that for?": a bot's name within 10 s sends it.
+How the gate lets through a line of Burooj's that doesn't call a bot by name while the judge is on. Isolated, the default, waits for the judge's verdict, so an aside never starts work; Fast sends it at once and takes it back if the judge says it was for the room, which can't undo a tool the bot already ran. A line that calls the bot by name ("Otto, …", "hey Otto …") goes at once either way; one that only mentions him ("tell Otto I said hi") does not count. A line the judge couldn't place (it failed or was too slow once the call knows it is on, or it is off and the call asks for names) is held, and Radio asks "Who was that for?": a bot's name, alone or after "for", within 10 s of that line's hold sends it.
 _Avoid_: send mode, gating mode
 
 **Own-voice check**:

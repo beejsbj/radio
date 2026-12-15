@@ -5,7 +5,8 @@ the ask-back and the timelines below; lane B built the settings, the judge's pro
 - **Judge on:** `Admission.Isolated`, the default, waits for the verdict; `Admission.Fast` is T-298's take-back.
 - **Judge failed or too slow:** under `Isolated`, an unnamed line is held, and Radio asks "Who was that for?".
 - **Judge off (the default):** `WithoutJudge.Open`, the default, is today's behaviour, with no hold. The ask-back is
-  the behaviour of the stricter settings Burooj opts into: `NameOnly` always, `NameWhileBusy` while the bot works.
+  the behaviour of the stricter settings, which the app can't select yet (T-350): `NameOnly` always, `NameWhileBusy`
+  while the bot works.
 
 Where this README says "the guard", read: `Isolated` with the chain on, and `NameOnly` with it off. Where it says
 "the guard off", read: `Fast` with `Open`, which is T-298's call. Lane A's `asideGuard` flag is gone.
@@ -19,9 +20,11 @@ With a voice enrolled, a line reaches a bot only with **authority**:
 - it calls the bot by name, which the phone hears by itself (a clear local address); or
 - the judge's chain said it was for a bot.
 
-The phone's rules answering alone (the chain off, which is the default, failing, or slower than 4 s) give an unnamed line
-none. It is held on the phone, Radio asks "Who was that for?" once, and the gate closes. A bot's name and nothing more
-within 10 s sends the held lines to that bot, in order. A new named request, or the 10 s, lets them go. Hermes Agent
+Under the guard, the phone's rules answering alone (the chain off with `NameOnly`, or a chain known to be on that fails
+or is slower than 4 s) give an unnamed line none. With the default `WithoutJudge.Open`, the chain off holds nothing; and
+before the call knows whether the chain is on, a failure holds nothing either (#48 round 1). A held line stays on the
+phone, Radio asks "Who was that for?" once, and the gate closes. A bot's name, alone or after "for", within 10 s of a
+line's own hold sends it to that bot, in order, at most the newest three. A new named request, or the 10 s, lets them go. Hermes Agent
 can't run a turn on trial, so admission is deferred (T-309: "If the backend cannot isolate speculative work, defer its
 admission"). T-298's fast send of an unnamed line while the judge watches is off under the guard.
 
