@@ -9,8 +9,13 @@ package dev.burooj.cockpitradio.call
  * detail", "the long version" ask for [JudgeAnswer.ReplyLength.Long]; "the short version", "briefly", "in one sentence"
  * for [JudgeAnswer.ReplyLength.Short]. A phrase uses up its words, so "in one sentence" is never read again as "one
  * sentence". A turn that holds both asks for a short explanation, so it is short: "briefly explain how
- * the backup works", "explain it in one sentence", "keep it short and explain why it failed". Only a correction between
- * them lets the later ask win: "the short version, no wait, explain it fully" is long ([CORRECTIONS]).
+ * the backup works", "explain it in one sentence", "keep it short and explain why it failed". Two exceptions:
+ *  - A correction between them lets the later ask win: "the short version, no wait, explain it fully" is long
+ *    ([CORRECTIONS]).
+ *  - Brevity on one part of the ask and a way of asking for depth on another is long: "explain the plan in detail
+ *    and briefly mention the risks" ([partly]). The long note lets the bot be brief where he said so; the short one
+ *    would cut the part he wanted in depth. A limit with no words of its own limits the whole turn: "keep it short,
+ *    and explain the second part in detail" is short.
  * The turn is read clause by clause (split at commas, colons, dashes and full stops):
  *  - An ask he turns down counts only when a refusal governs it. A refusal governs the first ask it reaches with only
  *    joining words between ("don't explain", "no need to go into detail", "don't give me the long version"), and from
@@ -53,7 +58,7 @@ object ReplyLengthRules {
         "say more", "expand on", "go deeper", "elaborate", "break it down",
     ).map(::words)
 
-    /** Asking for depth in a way of answering, not a verb. */
+    /** Asking for depth in a way of answering, not a verb: on a part of its own it scopes that part ([partly]). */
     private val LONG_WAYS = listOf(
         "in detail", "into detail", "in depth", "detailed", "more detail", "more details", "step by step",
         "your reasoning", "the reasoning", "more depth",
@@ -80,6 +85,9 @@ object ReplyLengthRules {
      *  "don't explain it in detail just give me the gist". Before the first ask it governs, "just" joins instead: "not
      *  just the gist". */
     private val REACH_ENDS = setOf("but", "just")
+
+    /** Words that start another part of the ask: "explain the plan in detail and briefly mention the risks". */
+    private val PART_BREAKS = setOf("and", "then")
 
     /** Words that may stand between a reporting verb and the ask it reports: "Sam asked me to explain it". */
     private val REPORT_JOINING = setOf(
@@ -168,8 +176,40 @@ object ReplyLengthRules {
             kinds.isEmpty() -> JudgeAnswer.ReplyLength.Usual
             Kind.Short !in kinds -> JudgeAnswer.ReplyLength.Long
             Kind.Long !in kinds -> JudgeAnswer.ReplyLength.Short
-            // Both kinds in one turn: a short explanation.
+            // Both kinds in one turn: a short explanation, unless the brevity is only for one part.
+            partly(kept, clauses, asks) -> JudgeAnswer.ReplyLength.Long
             else -> JudgeAnswer.ReplyLength.Short
+        }
+    }
+
+    /**
+     * Both kinds were kept, but the brevity is for one part of the ask and the depth for another: every short ask is in
+     * a part ([PART_BREAKS], or a clause) with words of its own, and a way of asking for depth ([LONG_WAYS], or a length
+     * by name) is in a part with no brevity. "explain the first part briefly and then the second part in detail" is
+     * long. Not "keep it short, and explain the second part in detail" nor "briefly, explain it in detail" (the limit
+     * has no words of its own, so it is on the whole turn), nor "explain the backup and restore briefly" (the depth is
+     * only the verb).
+     */
+    private fun partly(kept: List<Pair<Ask, Kind>>, clauses: List<Clause>, asks: List<Ask>): Boolean {
+        val flat = clauses.flatMap { it.words }
+        val part = IntArray(flat.size)
+        var p = 0
+        for (clause in clauses) {
+            p++
+            for (w in clause.words.indices) {
+                if (clause.words[w] in PART_BREAKS) p++
+                part[clause.start + w] = p
+            }
+        }
+        val asked = BooleanArray(flat.size)
+        for (ask in asks) for (k in ask.at until ask.at + ask.phrase.size) asked[k] = true
+        fun ownWords(p: Int) = flat.indices.any { k ->
+            part[k] == p && !asked[k] && flat[k] !in JOINING && flat[k] !in PART_BREAKS
+        }
+        val short = kept.filter { it.second == Kind.Short }.map { it.first }
+        if (short.any { !ownWords(part[it.at]) }) return false
+        return kept.any { (ask, wants) ->
+            wants == Kind.Long && ask.phrase !in LONG_VERBS && short.none { part[it.at] == part[ask.at] }
         }
     }
 

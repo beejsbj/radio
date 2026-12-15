@@ -74,7 +74,18 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "give me a sentence or two on it" to short,
             "explain it briefly" to short,
             "explain it but keep it short" to short,
-            "explain the first part briefly and then the second part in detail" to short,
+            "explain it in detail but briefly" to short,
+            "explain it in detail and briefly" to short,
+            // ...unless the brevity is for one part and a way of asking for depth for another (round 4). Not when the
+            // brevity has no words of its own in its part (it limits the whole turn), or the depth is only the verb.
+            "explain the first part briefly and then the second part in detail" to long,
+            "explain the plan in detail and briefly mention the risks" to long,
+            "explain part one briefly, then part two in depth" to long,
+            "explain part one briefly then part two in depth" to long,
+            "explain the plan in detail and give me the risks in one sentence" to long,
+            "briefly, explain the plan in detail" to short,
+            "explain the backup and restore briefly" to short,
+            "keep it short, and explain the second part in detail" to short,
             // ...unless he corrects himself between them: then the later ask wins.
             "tell me the long version, no wait, the short version" to short,
             "the short version, no wait, explain it fully" to long,
