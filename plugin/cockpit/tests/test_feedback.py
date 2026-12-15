@@ -236,6 +236,9 @@ def test_a_record_from_a_t214_app_is_still_taken_and_given_nothing_it_did_not_sa
     {"stall_ms": "1500"},
     {"locked": "yes"},
     {"route": "Bluetooth Headset"},
+    # T-351: `$` also matches before a final newline; a name with one would be stored and grouped apart.
+    {"route": "bluetooth\n"},
+    {"cues": [{"cue": "working\n", "asked_at_ms": 2550, "sounded_at_ms": 2590}]},
     {"missing": {"answer": "fast"}},
     {"missing": {"lunch": "no_answer"}},
     {"cues": [{"cue": "heard_you", "asked_at_ms": 2550, "sounded_at_ms": 2590, "volume": 3}]},
@@ -255,7 +258,8 @@ def test_a_turn_with_a_bad_t310_field_is_refused(tmp_path, change):
     assert _files(store.root) == []
 
 
-@pytest.mark.parametrize("change", [{"during": "napping"}, {"mode": "duplex"}, {"turn_id": "no spaces allowed"}])
+@pytest.mark.parametrize("change", [{"during": "napping"}, {"mode": "duplex"}, {"turn_id": "no spaces allowed"},
+                                    {"route": "speaker\n"}])
 def test_a_marker_with_a_bad_moment_is_refused(tmp_path, change):
     app, key, store = _setup(tmp_path)
 

@@ -199,6 +199,8 @@ class VoiceFrontGapTest {
     private class ScriptedPipeline(private val now: AtomicLong) : SpeechPipeline {
         /** (the time the chunk arrives, its size in bytes), in order. */
         @Volatile var chunks: List<Pair<Long, Int>> = emptyList()
+        /** When synthesis throws, after its last chunk, if it does (T-351). */
+        @Volatile var throwsAt: Long? = null
 
         override val events: SharedFlow<SpeechEvent> = MutableSharedFlow()
         override val state = PipelineState.Idle
@@ -218,6 +220,7 @@ class VoiceFrontGapTest {
                 now.set(start + at)
                 onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = ByteArray(bytes)), i == chunks.lastIndex)
             }
+            throwsAt?.let { now.set(start + it); throw IllegalStateException("synthesis failed") }
         }
     }
 
@@ -321,6 +324,19 @@ class VoiceFrontGapTest {
         stopsInside(write = 1, atMs = 200)
 
         assertEquals(Triple("u1", false, Stalls(0, 0)), stopped.first())
+    }
+
+    // T-351 (Codex, CodeRabbit on #43): a stall under way when the reply ends counts as far as it went, also when
+    // the reply ends because synthesis threw, not only when it is stopped.
+    @Test fun `a reply whose synthesis throws in a stall reports the stall up to the failure`() {
+        // One 500 ms chunk; synthesis throws at 1,300 ms, 800 ms after the queue ran dry.
+        pipeline.chunks = listOf(0L to 24_000)
+        pipeline.throwsAt = 1_300
+
+        speak()
+
+        assertTrue(playbackEnded.await(10, TimeUnit.SECONDS))
+        assertEquals(Triple("u1", false, Stalls(1, 800)), stopped.single())
     }
 
     /** Speak, and stop the reply at [atMs] after its start: inside write number [write], or (null) in the drain. */

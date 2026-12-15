@@ -135,6 +135,23 @@ class WaitTimelineTest {
         assertNull(timing.stalls)
     }
 
+    // T-351: the runtime posts a failed send as a completed turn with no backend turn id; the bot never ran it.
+    @Test
+    fun `a turn the phone couldn't send has no bot done time, since the bot never had it`() {
+        val call = pushToTalkCall()
+        call.backend.refuses("otto")
+        call.burooj.says("what's the weather", fromMs = 1_300, toMs = 2_400)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(2_600) { CallEvent.TalkReleased(it) }
+
+        call.run(untilMs = 10_000)
+
+        val timing = call.timings.single()
+        assertNull("the send failed on the phone: that is not the bot finishing", timing.botDoneAt)
+        assertNull(timing.botStartedAt)
+        assertEquals(MissingCause.NoAnswer, timing.missing[Measure.BotDone])
+    }
+
     @Test
     fun `a reply cut short in a stall is recorded as stopped, with the stall heard so far`() {
         val call = pushToTalkCall()
