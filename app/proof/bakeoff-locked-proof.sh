@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # T-212: run the voice bake-off on the S23+ while it is locked, and bring the results back.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
 #     app/proof/bakeoff-locked-proof.sh APK SAMPLE_SPEC OUT_DIR [ROUNDS [REPLIES]]
 #
 # Run it on bjslab under the phone lock, as one script, so no other worker installs over the app
-# while it runs. APK is the debug build; SAMPLE_SPEC comes from app/proof/make-sample-spec.py;
+# while it runs. `-o` keeps the lock's fd out of what the run starts, so nothing it leaves behind holds the lock. APK is the debug build; SAMPLE_SPEC comes from app/proof/make-sample-spec.py;
 # OUT_DIR receives results.json, the WAV samples and the log. It never wakes or unlocks the phone,
 # keeps media volume at 0 while it runs, and plays nothing: audio is rendered to buffers and files inside the app.
 #
@@ -15,16 +15,20 @@
 #
 # Exit codes: 0 done and brought back; 6 the wait hit its cap (BAKEOFF_MAX_WAIT_S, default 3600 s); 8 done, but the
 # results didn't come back; 130 stopped by Ctrl-C, TERM or HUP; 1, 3, 4 and 7 stopped before the benchmark started.
-# A stop leaves no process behind: before T-347 an orphaned `tee` and `sleep` kept the phone lock held after the script
-# was gone. In the wait the stop is immediate; a TERM or HUP sent to the script alone during any other adb call takes
-# effect when that call ends.
+# Every adb call has a time limit: BAKEOFF_ADB_CAP_S (default 10 s); BAKEOFF_PULL_CAP_S (120 s) for the results;
+# BAKEOFF_INSTALL_CAP_S (300 s) for the install. A limit fires within its time plus 1 s; then that adb and everything
+# it started get TERM, and KILL 1 s later. So a stalled adb can't hold the run, or the lock, past its limit, and the
+# wait ends at its cap even when a status poll never answers.
+# Ctrl-C, TERM or HUP stops the run within a second, or at the end of the adb call under way (its limit at most), and
+# leaves no process behind: whatever adb the run had started is stopped first. Before T-347 an orphaned `tee` and
+# `sleep` kept the phone lock held after the script was gone. A run started with `&` and no job control begins with
+# SIGINT ignored, and then only TERM and HUP stop it.
 # On every exit after it has changed the phone (done, the cap, a stop), it stops the benchmark service, puts the media
 # volume back to what it found and checks it is back, and brings the results so far back to OUT_DIR, so the next run
-# under the lock starts on a quiet phone. Each of those adb calls has a time limit (BAKEOFF_ADB_CAP_S, default 10 s;
-# BAKEOFF_PULL_CAP_S, default 120 s, for the results); when one fires, that adb and everything it started are stopped
-# (TERM, then KILL), so a hung adb can't keep the lock held. Results that didn't come back stay on the phone: the log
-# says where and gives the command to fetch them, OUT_DIR/PULL-CUT-OFF marks what did arrive as incomplete, and the
-# next run moves them aside instead of clearing them.
+# under the lock starts on a quiet phone. Results that didn't come back stay on the phone: the log says where and
+# gives the command to fetch them, and OUT_DIR/PULL-CUT-OFF marks what did arrive as incomplete. The next run keeps
+# them, moved aside to files/bench-kept-<time>, and gives the command again: it clears only a folder whose results came
+# back. Kept folders stay until someone removes them.
 # A closed terminal or SSH session doesn't stop the cleanup: the run ignores SIGPIPE, keeps the log file whole, and a
 # HUP to the whole group runs the same cleanup as Ctrl-C. Only a SIGKILL skips it: then the volume stays at 0 and the
 # benchmark runs to its end; run `adb shell cmd media_session volume --stream 3 --set N` by hand.
@@ -38,41 +42,72 @@ replies=${5:-10}
 serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.voice.VoiceBenchmarkService
-adb=(adb -s "$serial")
+adb_cap=${BAKEOFF_ADB_CAP_S:-10}
+pull_cap=${BAKEOFF_PULL_CAP_S:-120}
+install_cap=${BAKEOFF_INSTALL_CAP_S:-300}
+# Every adb call is bounded (phone-checks.sh); adb_long is for the two that take their own, longer limits.
+adb=(bounded "$adb_cap" adb -s "$serial")
+adb_long=(adb -s "$serial")
 # shellcheck source=app/proof/phone-checks.sh
 source "$(dirname "$0")/phone-checks.sh"
 mkdir -p "$out"
+# What bounded is running now, one file per process (bounded writes them), for a stop to end.
+BOUNDED_DIR=$(mktemp -d "${TMPDIR:-/tmp}/bakeoff-bounded.XXXXXX") || exit 1
+# An adb server this run starts outlives it, holding every file the run had open: under flock without -o, the lock's
+# fd among them, for good. So the server is started first, with every file but stdin, stdout and stderr closed.
+# shellcheck disable=SC2329
+start_server() { local fd; for fd in $(seq 3 254); do eval "exec $fd>&-"; done 2>/dev/null; exec adb start-server; }
+bounded "$adb_cap" start_server >/dev/null 2>&1
 
 # The log: everything below goes to the log file, and to the terminal while someone reads it, through a tee this
 # script owns and ends. SIGPIPE is ignored, so a terminal or SSH session that goes away can't kill the run before its
 # cleanup (exit 141, volume left at 0); the forwarder drops the terminal's copy then, and tee, which writes the file,
-# never sees the error. `$!` names the pipeline's last element: the forwarder, which ends when tee does.
+# never sees the error. tee and the forwarder are started apart, through two FIFOs, so each has a pid of its own.
 log="$out/bakeoff-proof.log"
 trap '' PIPE
 exec 3>&1
 fifo=$(mktemp -u "${TMPDIR:-/tmp}/bakeoff-log.XXXXXX")
-mkfifo "$fifo" || exit 1
-tee "$log" <"$fifo" | { cat >&3 2>/dev/null || cat >/dev/null; } &
-log_pid=$!
+mkfifo "$fifo" "$fifo.term" || exit 1
+{ cat >&3 2>/dev/null || cat >/dev/null; } <"$fifo.term" &
+fwd_pid=$!
+tee "$log" <"$fifo" >"$fifo.term" &
+tee_pid=$!
 exec >"$fifo" 2>&1
-rm -f "$fifo"
+rm -f "$fifo" "$fifo.term"
 nap_pid=""
 found_volume=""
 bench_started=0
 fetch_tried=0
 in_cleanup=0
 stopped_by=""
-adb_cap=${BAKEOFF_ADB_CAP_S:-10}
-pull_cap=${BAKEOFF_PULL_CAP_S:-120}
 
 # shellcheck disable=SC2329  # end_log, say, finish and stop run from the traps below
-# End the log: close our end of the pipe so tee sees its end, and wait for it (at most 5 s; then it is stopped).
+# End the log: close our end of the FIFO so tee sees its end, give it at most 5 s, then stop it and the forwarder.
+# Never `wait` on them: tee ends only when every writer has closed the FIFO.
 end_log() {
   exec >/dev/null 2>&1
   local tenths=50
-  while kill -0 "$log_pid" 2>/dev/null && ((tenths-- > 0)); do sleep 0.1; done
-  kill "$log_pid" 2>/dev/null
-  wait "$log_pid" 2>/dev/null
+  while kill -0 "$tee_pid" 2>/dev/null && ((tenths-- > 0)); do sleep 0.1; done
+  # shellcheck disable=SC2046  # one word per pid
+  kill $(process_tree "$tee_pid") $(process_tree "$fwd_pid") 2>/dev/null
+}
+# Stop what the run started and is still running, but the log's tee and forwarder: whatever bounded runs, and every
+# other child of the script (a stalled pull, a $(...) waiting on one). TERM, then KILL after 1 s. A stop can come in
+# the middle of a bounded call, and what it runs ignores INT (a script's background job does), or holds the log's FIFO.
+# shellcheck disable=SC2329
+stop_work() {
+  local p f tree="" grace=10
+  for f in "$BOUNDED_DIR"/*; do [ -e "$f" ] && kill -0 "${f##*/}" 2>/dev/null && tree="$tree $(process_tree "${f##*/}")"; done
+  for p in $(pgrep -P $$); do
+    [[ $p == "$tee_pid" || $p == "$fwd_pid" ]] || tree="$tree $(process_tree "$p")"
+  done
+  [[ -n ${tree// /} ]] || return 0
+  # shellcheck disable=SC2086  # one word per pid
+  kill -TERM $tree 2>/dev/null
+  # shellcheck disable=SC2086
+  while kill -0 $tree 2>/dev/null && ((grace-- > 0)); do sleep 0.1; done
+  # shellcheck disable=SC2086
+  kill -KILL $tree 2>/dev/null
 }
 # A line for the log file and the terminal: in the run, through tee; in the cleanup, to each. The terminal's copy is
 # written by a subshell that points its own stdout at it: when nobody reads it any more, bash 3.2's echo keeps a
@@ -82,7 +117,9 @@ say() { echo "$*"; if (( in_cleanup )); then (exec >&3; echo "$*") 2>/dev/null; 
 # shellcheck disable=SC2329
 benchmark_listed() { [[ $("${adb[@]}" shell dumpsys activity services "$package" | grep -c VoiceBenchmarkService) != 0 ]]; }
 # shellcheck disable=SC2329
-bring_back() { "${adb[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"; }
+bring_back() { "${adb_long[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"; }
+# The command that fetches a folder of Radio's on the phone into OUT_DIR, for the log.
+fetch_command() { echo "adb -s $serial exec-out run-as $package tar cf - -C $1 . | tar xf - -C $out"; }
 # Gone from the phone's list of services within 5 s of the stop.
 # shellcheck disable=SC2329
 benchmark_gone() { local tries=5; while benchmark_listed; do ((tries-- > 0)) || return 1; sleep 1; done; }
@@ -92,14 +129,14 @@ benchmark_gone() { local tries=5; while benchmark_listed; do ((tries-- > 0)) || 
 fetch_results() {
   fetch_tried=1
   if bounded "$pull_cap" bring_back; then
-    bounded "$adb_cap" "${adb[@]}" shell "run-as $package touch files/bench/.pulled" >/dev/null 2>&1
+    "${adb[@]}" shell "run-as $package touch files/bench/.pulled" >/dev/null 2>&1
     rm -f "$out/PULL-CUT-OFF"
     say "results brought back to $out"
   else
     # What did arrive may end in a cut file: the marker says so, beside it.
     echo "this pull was cut off at $pull_cap s; the whole results are on the phone in files/bench" >"$out/PULL-CUT-OFF"
-    say "could not bring the results back over adb within $pull_cap s: they stay on the phone in files/bench, and the" \
-      "next run keeps them. To fetch them: adb exec-out run-as $package tar cf - -C files/bench . | tar xf - -C $out"
+    say "could not bring the results back over adb within $pull_cap s: they stay on the phone in files/bench until the" \
+      "next run, which moves them aside and says where. To fetch them: $(fetch_command files/bench)"
     return 1
   fi
 }
@@ -109,17 +146,18 @@ fetch_results() {
 finish() {
   # Not '': an ignored signal stays ignored in every child, and bounded's TERM must reach the adb it stops.
   trap : INT TERM HUP
+  stop_work
   end_log
   exec >>"$log" 2>&1
   in_cleanup=1
   [[ -n $stopped_by ]] && say "stopped by $stopped_by"
   if (( bench_started )); then
-    if bounded "$adb_cap" "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1; then say "benchmark service stopped"
+    if "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1; then say "benchmark service stopped"
     else say "could not stop the benchmark service over adb: check the phone"; fi
   fi
   if [[ -n $found_volume ]]; then
-    bounded "$adb_cap" "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
-    local now; now=$(bounded "$adb_cap" volume)
+    "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
+    local now; now=$(volume)
     if [[ $now == "volume is $found_volume" ]]; then say "media volume put back to $found_volume ($now)"
     else say "media volume is NOT back to $found_volume (${now:-unreadable}): check the phone"; fi
   fi
@@ -132,6 +170,7 @@ finish() {
     esac
   fi
   (( bench_started && ! fetch_tried )) && fetch_results
+  rm -rf "$BOUNDED_DIR"
 }
 # shellcheck disable=SC2329
 stop() {
@@ -176,17 +215,20 @@ echo "found media volume $found_volume; it goes back at the end"
 volume
 
 step "install, clear the last run, hand over the sample list"
-"${adb[@]}" install -r "$apk" || exit 1
-# The last run's results are cleared only once they came back; otherwise they move aside.
+bounded "$install_cap" "${adb_long[@]}" install -r "$apk" || exit 1
+# The last run's folder is cleared only if its results came back (.pulled). A run that started the benchmark (.started)
+# and whose results didn't come back left it to be kept: it moves aside. results.json can't say: the benchmark writes it
+# only after its last round.
 aside=files/bench-kept-$(date -u +%Y%m%dT%H%M%SZ)
-kept=$("${adb[@]}" shell "run-as $package sh -c 'if [ -e files/bench/results.json ] && [ ! -e files/bench/.pulled ]; then mv files/bench $aside && echo $aside; else rm -rf files/bench; fi; mkdir -p files/bench'" | tr -d '\r') || exit 1
-[[ -n $kept ]] && echo "the last run's results never came back: kept on the phone in $kept"
+kept=$("${adb[@]}" shell "run-as $package sh -c 'if [ -e files/bench/.started ] && [ ! -e files/bench/.pulled ]; then mv files/bench $aside && echo $aside; else rm -rf files/bench; fi; mkdir -p files/bench'" | tr -d '\r') || exit 1
+[[ -n $kept ]] && echo "the last run's results never came back: kept on the phone in $kept. To fetch them: $(fetch_command "$kept")"
 "${adb[@]}" push "$spec" /data/local/tmp/radio-samples.json >/dev/null
 "${adb[@]}" shell "run-as $package cp /data/local/tmp/radio-samples.json files/bench/samples.json" || exit 1
 "${adb[@]}" shell rm -f /data/local/tmp/radio-samples.json
 
 step "start the benchmark by intent (phone stays locked)"
 "${adb[@]}" logcat -c
+"${adb[@]}" shell "run-as $package touch files/bench/.started" || exit 1
 bench_started=1
 "${adb[@]}" shell am start-foreground-service -n "$service" -a dev.burooj.cockpitradio.action.RUN_BENCHMARK --ei rounds "$rounds" --ei replies "$replies"
 nap 5

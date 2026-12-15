@@ -70,18 +70,20 @@ done; }'
   "${adb[@]}" shell "logcat -d -v time -s $* AndroidRuntime | ${filter//PKG/$pkg}"
 }
 
-# Runs a command (or a shell function) for at most $1 seconds; then stops it and everything it started (TERM, then
-# KILL after 1 s), and returns 124. For a cleanup's adb calls: an adb that hangs must not keep the phone lock held, and
-# a child left running holds the lock's fd. macOS has no `timeout`. The caller must not ignore TERM: children inherit
-# an ignored signal.
+# Runs a command (or a shell function) for at most $1 seconds (it fires within that plus 1 s: SECONDS counts whole
+# seconds); then stops it and everything it started (TERM, then KILL after 1 s), and returns 124. An adb that hangs
+# must not keep the phone lock held, and a child left running holds the lock's fd. macOS has no `timeout`. The caller
+# must not ignore TERM: children inherit an ignored signal. With BOUNDED_DIR set, the command's pid is a file there
+# while it runs, for a caller's stop to end it (the command ignores INT: it runs in the background).
 process_tree() { local p; for p in $(pgrep -P "$1"); do process_tree "$p"; done; echo "$1"; }
 bounded() { # seconds, then the command
-  local tenths=$(($1 * 10)) pid tree grace=10
+  local deadline=$((SECONDS + $1 + 1)) pid tree grace=10 status
   shift
   "$@" &
   pid=$!
+  [ -n "${BOUNDED_DIR:-}" ] && : >"$BOUNDED_DIR/$pid"
   while kill -0 "$pid" 2>/dev/null; do
-    if ((tenths-- <= 0)); then
+    if ((SECONDS >= deadline)); then
       tree=$(process_tree "$pid") # before the TERM: a child whose parent dies moves to pid 1
       # shellcheck disable=SC2086  # one word per pid
       kill -TERM $tree 2>/dev/null
@@ -90,9 +92,13 @@ bounded() { # seconds, then the command
       # shellcheck disable=SC2086
       kill -KILL $tree 2>/dev/null
       { wait "$pid"; } 2>/dev/null
+      [ -n "${BOUNDED_DIR:-}" ] && rm -f "$BOUNDED_DIR/$pid"
       return 124
     fi
     sleep 0.1
   done
   wait "$pid"
+  status=$?
+  [ -n "${BOUNDED_DIR:-}" ] && rm -f "$BOUNDED_DIR/$pid"
+  return "$status"
 }
