@@ -29,7 +29,7 @@ sealed interface CallAction {
         val bot: CallBot,
         val text: String,
         val clientTurnId: String,
-        val replyLength: JudgeAnswer.ReplyLength = JudgeAnswer.ReplyLength.Usual,
+        val replyLength: JudgeAnswer.ReplyLength,
     ) : CallAction
 
     /**
