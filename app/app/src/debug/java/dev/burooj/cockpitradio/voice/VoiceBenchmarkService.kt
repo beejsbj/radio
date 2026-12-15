@@ -20,10 +20,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,7 +43,7 @@ import org.json.JSONObject
  * Each round loads each engine's pipeline afresh, speaks one throw-away line, then speaks the ten
  * replies once, so engines alternate through the run and neither always benefits from a cooler or
  * warmer phone. Results land in `files/bench/`: `results.json` (every sample), `status.txt` while
- * it runs, and `done` at the end. If `files/bench/samples.json` exists (see
+ * it runs, `done` at the end, and `ended` once the worker has stopped writing, however it ended. If `files/bench/samples.json` exists (see
  * app/proof/make-sample-spec.py), the samples are rendered to WAV files in `files/bench/samples/` after the
  * timing. `app/proof/bakeoff-locked-proof.sh` runs all of it while the phone is locked.
  */
@@ -73,6 +76,9 @@ class VoiceBenchmarkService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "radio:bench").apply { acquire(60 * 60 * 1000L) }
             try {
                 run(engines, rounds, replyCount)
+            } catch (e: CancellationException) {
+                status("stopped")
+                throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "benchmark failed", e)
                 status("failed: ${e.javaClass.simpleName}: ${e.message}")
@@ -80,6 +86,9 @@ class VoiceBenchmarkService : Service() {
             } finally {
                 lock.release()
                 running = false
+                // The worker writes nothing after this: the bake-off marks a copy fetched only once it is here
+                // (T-364). A stop cancels the scope, which ends the run at its next check, not mid-synthesis.
+                File(benchDir(), "ended").writeText("${System.currentTimeMillis()}\n")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -158,8 +167,10 @@ class VoiceBenchmarkService : Service() {
                     File(benchDir(), "loads.jsonl").appendText(load.toString() + "\n")
                     Log.i(TAG, "load $load")
                     replies.forEachIndexed { index, text ->
+                        currentCoroutineContext().ensureActive()
                         status("round $round/$rounds ${engine.id}: reply ${index + 1}/${replies.size}")
                         val heard = speak(pipeline, text, "", keepAudio = false)
+                        currentCoroutineContext().ensureActive()
                         val sample = JSONObject()
                             .put("engine", engine.id).put("round", round).put("reply", index + 1)
                             .put("first_audio_ms", heard.firstMs).put("total_ms", heard.totalMs)
@@ -203,7 +214,9 @@ class VoiceBenchmarkService : Service() {
                 for (i in 0 until list.length()) {
                     val item = list.getJSONObject(i)
                     if (item.getString("engine") != engine.id) continue
+                    currentCoroutineContext().ensureActive()
                     val heard = speak(pipeline, item.getString("text"), item.getString("voice"), keepAudio = true)
+                    currentCoroutineContext().ensureActive()
                     File(out, "${engine.id}-${item.getString("bot")}-${item.getString("voice")}.wav").writeBytes(wav(heard.pcm, heard.sampleRate))
                     status("samples: ${engine.id} ${item.getString("bot")}")
                 }
