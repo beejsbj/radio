@@ -493,7 +493,7 @@ class CallRuntime(
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
     private fun serially(block: () -> Unit) {
         // Past the end, only a take-back's watch still hears events (T-354): on the scope that outlives the call.
-        (if (ended && engine.watching) sends else scope).launch(serial) {
+        (if (ended && !dryRun && engine.watching) sends else scope).launch(serial) {
             block()
             refresh()
         }
@@ -645,9 +645,7 @@ class CallRuntime(
         // The end of the turn, for the Feel page's timings (T-214) and T-213's proof.
         Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length}")
         voice.turnEnded(at, action.text)
-        // shortcut: no test drives this return; it is read, not run (PR #50). A dry run's turn reaches no bot only
-        // because of it. Upgrade to a test that sends a turn through a dry-run call when a CallRuntime harness exists.
-        // A dry run still asks the judge (AskJudge above), which sends the heard text when the judge chain is on.
+        // A dry run still asks the judge during the call, sending the heard text when the judge chain is on.
         if (dryRun) {
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
             proofReply?.let { reply ->
@@ -743,10 +741,12 @@ class CallRuntime(
         }
     }
 
-    /** Launch [block] on the call's scope; once the call has ended, on [sends] instead, which outlives it, and as one of
-     *  [afterEndJobs]. Serial queue only. */
-    private fun launchPastTheEnd(block: suspend CoroutineScope.() -> Unit): Job =
-        if (!ended) scope.launch(block = block) else sends.launch(block = block).also { afterEndJobs += it }
+    /** Only the watch's questions and timer outlive the call on [sends]. A dry run sent no turns to
+     *  stop, so it needs neither an extra judge request nor a timer after End. Serial queue only. */
+    private fun launchPastTheEnd(block: suspend CoroutineScope.() -> Unit) {
+        if (!ended) scope.launch(block = block)
+        else if (!dryRun) afterEndJobs += sends.launch(block = block)
+    }
 
     /** The watch is done (a stop sent, nothing pending, or its limit): its follows, timer and questions end now, whatever
      *  the stream or the judge is doing, so nothing keeps this runtime or its transcript. */
