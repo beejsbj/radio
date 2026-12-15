@@ -82,6 +82,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.R
@@ -190,8 +195,8 @@ internal fun CallContent(
                             if (room >= MIN_FACE) Faces(state, bot, hermes, live, size = room)
                         }
                         Spacer(Modifier.height(8.dp))
-                        // At most half the pane, so large text ends in an ellipsis rather than cut off (TalkBack hears it whole).
-                        WhoAndHow(state, bot, hermes, live, Modifier.heightIn(max = height / 2))
+                        // Measured before the face, which takes what is left; WhoAndHow itself never cuts a glyph (T-296).
+                        WhoAndHow(state, bot, hermes, live)
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(0.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -213,7 +218,7 @@ internal fun CallContent(
                         StatusChips(state)
                         if (short) {
                             Spacer(Modifier.height(12.dp))
-                            Row(Modifier.heightIn(max = height * 0.3f), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.heightIn(max = height * 0.5f), verticalAlignment = Alignment.CenterVertically) {
                                 Faces(state, bot, hermes, live, size = COMPACT_FACE)
                                 Spacer(Modifier.width(12.dp))
                                 WhoAndHow(state, bot, hermes, live, Modifier.weight(1f), TextAlign.Start)
@@ -256,28 +261,74 @@ private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boo
     }
 }
 
-/** Whose call it is and what it is doing: the name, the status line TalkBack says as it changes, and any problem. */
+/**
+ * Whose call it is and what it is doing: the name, the status line TalkBack says as it changes, and any problem.
+ *
+ * Where large text leaves too little room (T-296), each line fits, ends in an ellipsis at a line's end, or gives way
+ * whole; a glyph is never cut. The room goes first to one line of the status, then to the problem, then to the name,
+ * then to the rest of the status. A long bot name is shortened in the status line, so the words that say what the
+ * call is doing stay on the screen; TalkBack hears the whole line.
+ */
 @Composable
-private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) = Column(
-    modifier,
-    horizontalAlignment = if (align == TextAlign.Start) Alignment.Start else Alignment.CenterHorizontally,
-) {
-    // One line: the status line says the name too, and a long one must not push the state off the screen.
-    Text(if (live) hermes.name else bot.name, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(
-        if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = if (live) hermes.name else bot.name),
-        style = MaterialTheme.typography.titleMedium,
-        textAlign = align,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        overflow = TextOverflow.Ellipsis,
-        // Said by TalkBack as it changes: the call's state is the one thing worth hearing without looking. The faces
-        // are pictures (T-294), so this is the one voice that says it.
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    )
-    state.problem?.let {
-        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = align, overflow = TextOverflow.Ellipsis)
+private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) {
+    val type = MaterialTheme.typography
+    val voice = if (live) hermes.name else bot.name
+    val status = if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = voice)
+    val shown = if (state.held) HELD_LINE else statusLine(state.phase, shortName(bot.name), state.handsFree, voice = shortName(voice))
+    val problem = state.problem
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val width = constraints.maxWidth
+        fun laid(text: String, style: TextStyle) = measurer.measure(text, style, constraints = Constraints(maxWidth = width))
+        val statusLaid = laid(shown, type.titleMedium)
+        val problemLaid = problem?.let { laid(it, type.bodyMedium) }
+        val nameLaid = laid(voice, type.headlineMedium)
+        // Whole lines only: how many of [laid]'s lines fit in [room] px, and what they take.
+        var room = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE
+        fun fit(laid: TextLayoutResult, most: Int = laid.lineCount, from: Int = 0): Int =
+            (from until minOf(most, laid.lineCount)).lastOrNull { laid.getLineBottom(it) - (if (from == 0) 0f else laid.getLineBottom(from - 1)) <= room }?.plus(1) ?: from
+        fun spend(laid: TextLayoutResult, lines: Int, from: Int = 0) {
+            if (lines > from) room -= (laid.getLineBottom(lines - 1) - (if (from == 0) 0f else laid.getLineBottom(from - 1))).toInt() + 1
+        }
+        val statusFirst = fit(statusLaid, most = 1).also { spend(statusLaid, it) }
+        val problemLines = problemLaid?.let { fit(it).also { n -> spend(it, n) } } ?: 0
+        val nameLines = fit(nameLaid, most = 1).also { spend(nameLaid, it) }
+        val statusLines = if (statusFirst == 0) 0 else fit(statusLaid, from = 1)
+        Column(horizontalAlignment = if (align == TextAlign.Start) Alignment.Start else Alignment.CenterHorizontally) {
+            // One line: the status line says the name too, and a long one must not push the state off the screen.
+            if (nameLines > 0) Text(voice, style = type.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                shown,
+                style = type.titleMedium,
+                textAlign = align,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = statusLines.coerceAtLeast(1),
+                overflow = TextOverflow.Ellipsis,
+                // Said by TalkBack as it changes: the call's state is the one thing worth hearing without looking. The
+                // faces are pictures (T-294), so this is the one voice that says it, whole even where a name is shortened,
+                // and kept (without room to show it) where nothing fits.
+                modifier = Modifier
+                    .then(if (statusLines == 0) Modifier.height(0.dp) else Modifier)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        if (shown != status) contentDescription = status
+                    },
+            )
+            if (problem != null && problemLines > 0) {
+                Text(problem, style = type.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = align, maxLines = problemLines, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
+
+/** A bot's name as the status line says it: whole when short, else its first word ("Bartholomew is speaking"). */
+internal fun shortName(name: String): String = when {
+    name.length <= SHORT_NAME -> name
+    name.substringBefore(' ').length <= SHORT_NAME -> name.substringBefore(' ')
+    else -> name.take(SHORT_NAME - 1).trimEnd() + "…"
+}
+
+private const val SHORT_NAME = 14
 
 /** The talk control, or while the models wait on Burooj's yes, the download's. */
 @Composable
