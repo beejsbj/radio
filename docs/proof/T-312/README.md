@@ -10,7 +10,7 @@ the ask-back and the timelines below; lane B built the settings, the judge's pro
 Where this README says "the guard", read: `Isolated` with the chain on, and `NameOnly` with it off. Where it says
 "the guard off", read: `Fast` with `Open`, which is T-298's call. Lane A's `asideGuard` flag is gone.
 
-Stacked on T-298 (PR #34) and its T-301 stop wiring. Synthetic speech, synthetic bots and harmless fakes only: no paid
+Built on T-298 (PR #34, now on main) and its T-301 stop wiring. Synthetic speech, synthetic bots and harmless fakes only: no paid
 turns, no phone, no real voice.
 
 ## What changed
@@ -51,6 +51,12 @@ guard-off twins and two pins that T-216 and T-298 already held: work under way w
 the guard disabled, `AsideBoundaryTest`'s guarded case fails too.
 
 Each line of the guard was removed in turn (`mutations.txt`). Every removal turns at least one timeline red.
+
+That was lane A's code before the merge. The merged design was mutated again, one rule at a time
+(`mutations-merged.txt`): 28 rules in all, the engine's and the app's. The first batch caught 22. Of the 6 that
+survived, 5 were real gaps and got a test each: a name in the middle of a line, `Fast` with `NameOnly` (2 rules),
+the claim's own clock, and "Otto, yes". The sixth was caught by the app's `CallJudgeTest` once run there. The second
+batch caught all 6.
 
 ## Changed on purpose
 
