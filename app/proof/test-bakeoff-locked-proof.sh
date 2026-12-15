@@ -36,6 +36,7 @@ if [ -n "${FAKE_HANG:-}" ] && [[ "$*" =~ $FAKE_HANG ]]; then
     else trap 'echo "TERM: $*" >>"$FAKE_DIR/signals"; exit 143' TERM # a TERM it can act on, as adb's own cleanup
     fi
     [ -z "${FAKE_ESCAPE:-}" ] || (sleep "4343.${FAKE_SLEEP#*.}" &) # a child that leaves the tree, holding the output
+    : >"$FAKE_DIR/hanging"
     sleep "$FAKE_SLEEP" & wait $!
   fi
 fi
@@ -51,7 +52,11 @@ case "$*" in
   "install "*) echo installed >>"${FAKE_LOG:-/dev/null}" ;;
   *"dumpsys window"*|*"dumpsys power"*|*"dumpsys connectivity"*|*"dumpsys battery"*) stand_in_phone "$@" ;;
   *"media_session volume --stream 3 --get"*) echo "volume is $(cat "$FAKE_DIR/volume")" ;;
-  *"media_session volume --stream 3 --set"*) echo "${@: -1}" >"$FAKE_DIR/volume" ;;
+  # FAKE_VOLUME_FLAKY=1: the first set after the stop doesn't take, as a set the phone dropped.
+  *"media_session volume --stream 3 --set"*)
+    if [ -n "${FAKE_VOLUME_FLAKY:-}" ] && grep -q 'am stopservice' "$FAKE_DIR/calls" && [ ! -e "$FAKE_DIR/flaked" ]; then
+      : >"$FAKE_DIR/flaked"
+    else echo "${@: -1}" >"$FAKE_DIR/volume"; fi ;;
   *"logcat -d"*) stand_in_phone "$@" ;;
   *"files/bench/status.txt"*) printf '12345 %s\nsamples.json\n' "${FAKE_BENCH_STATUS:-running round 1}" ;;
   "shell run-as $pkg cp /data/"*) : ;;
@@ -59,7 +64,11 @@ case "$*" in
   "exec-out run-as $pkg "*) (cd "$FAKE_DIR/app" && "${@:4}") ;;
   *"am start-foreground-service"*)
     mkdir -p "$FAKE_DIR/app/files/bench" && echo '{"sample": 1}' >"$FAKE_DIR/app/files/bench/samples.jsonl"
-    [ "${FAKE_BENCH_STATUS:-}" = done ] && echo '{"rounds": 1}' >"$FAKE_DIR/app/files/bench/results.json" ;;
+    [ "${FAKE_BENCH_STATUS:-}" = done ] && echo '{"rounds": 1}' >"$FAKE_DIR/app/files/bench/results.json" &&
+      : >"$FAKE_DIR/app/files/bench/ended" ;;
+  # The stop ends the benchmark's worker, which then writes files/bench/ended; with FAKE_WORKER_LINGERS=1 it goes on
+  # writing (blocking synthesis that a cancelled scope doesn't interrupt).
+  *"am stopservice"*) [ -n "${FAKE_WORKER_LINGERS:-}" ] || { [ -d "$FAKE_DIR/app/files/bench" ] && : >"$FAKE_DIR/app/files/bench/ended"; } ;;
   # The benchmark's service is listed until it is stopped.
   *"dumpsys activity services"*) grep -q 'am stopservice' "$FAKE_DIR/calls" || echo "  * ServiceRecord{1 u0 dev.burooj.cockpitradio/.voice.VoiceBenchmarkService}" ;;
   *) : ;;
@@ -76,7 +85,10 @@ touch "$work/app.apk" "$work/spec.json"
 source "$here/stand-in-phone.sh"
 
 # A fresh phone for each run: media volume 7, no commands yet, nothing given back.
-fresh() { echo 7 >"$FAKE_DIR/volume"; : >"$FAKE_DIR/calls"; : >"$FAKE_DIR/signals"; : >"$STAND_IN_EGRESS"; rm -rf "$FAKE_DIR/app/files"; mkdir -p "$FAKE_DIR/app/files"; }
+fresh() {
+  echo 7 >"$FAKE_DIR/volume"; : >"$FAKE_DIR/calls"; : >"$FAKE_DIR/signals"; : >"$STAND_IN_EGRESS"
+  rm -f "$FAKE_DIR/hanging" "$FAKE_DIR/flaked"; rm -rf "$FAKE_DIR/app/files"; mkdir -p "$FAKE_DIR/app/files"
+}
 # The phone as the run left it: the volume it found, and the benchmark stopped.
 left_quiet() { # name
   check "$1: the media volume is back to what was found" 7 "$(cat "$FAKE_DIR/volume")"
@@ -205,7 +217,7 @@ pkill -g "$pid" 2>/dev/null
 # in its wait.
 # hung_signal ("TERM", "HUP -", "INT -": a trailing "-" sends it to the group) is sent once the run's log shows
 # hung_after (default: the wait).
-hung_hup=""; hung_signal=""; hung_after="waiting for it to finish"
+hung_hup=""; hung_signal=""; hung_after="waiting for it to finish"; hung_again=""
 hung_run() { # seconds-allowed out-dir [env...]
   local allowed=$1 dir=$2 pid start=$SECONDS sig
   shift 2
@@ -217,6 +229,12 @@ hung_run() { # seconds-allowed out-dir [env...]
     sleep 1
     sig=${hung_signal% -}
     if [ "$sig" != "$hung_signal" ]; then kill -"$sig" -- "-$pid"; else kill -"$sig" "$pid"; fi
+  fi
+  if [ -n "$hung_again" ]; then # a second signal, once an adb call hangs
+    for _ in $(seq 1 200); do [ -e "$FAKE_DIR/hanging" ] && break; sleep 0.1; done
+    sleep 0.5
+    sig=${hung_again% -}
+    if [ "$sig" != "$hung_again" ]; then kill -"$sig" -- "-$pid"; else kill -"$sig" "$pid"; fi
   fi
   while kill -0 "$pid" 2>/dev/null && (( SECONDS - start < allowed )); do sleep 0.2; done
   sleep 0.5
@@ -326,6 +344,9 @@ for how in "TERM" "HUP -" "INT -"; do
   check "$how during a stalled pull: the log says it stopped" yes "$(grep -q "stopped by ${how% -}" "$work/out16/bakeoff-proof.log" && echo yes || echo no)"
   left_quiet "$how during a stalled pull"
   nothing_left "$how during a stalled pull"
+  # T-364: the pull the stop cut is marked as cut, and the log says where the results are and how to fetch them.
+  check "$how during a stalled pull: what arrived is marked as cut off" yes "$([ -e "$work/out16/PULL-CUT-OFF" ] && echo yes || echo no)"
+  check "$how during a stalled pull: says how to fetch them" yes "$(grep -q "To fetch them: adb -s fake exec-out run-as dev.burooj.cockpitradio tar cf - -C files/bench " "$work/out16/bakeoff-proof.log" && echo yes || echo no)"
 done
 
 # 17. The adb server a run starts outlives the run; it must not hold the phone lock (it would keep it held for good).
@@ -346,5 +367,60 @@ check "a pull's child outside the tree holds the log: the cleanup ends at once" 
 check "a pull's child outside the tree holds the log: the log says it stopped" yes "$(grep -q "stopped by TERM" "$work/out18/bakeoff-proof.log" && echo yes || echo no)"
 left_quiet "a pull's child outside the tree holds the log"
 pkill -f "sleep 4343.${FAKE_SLEEP#*.}" 2>/dev/null
+
+# T-364 1. A second Ctrl-C while the cleanup's volume read-back is stalled: the read's adb must not outlive the run.
+fresh
+INT_OK=$(bash -c 'trap "echo trapped" INT; kill -INT $$; sleep 1')
+if [ "$INT_OK" != trapped ]; then
+  echo "SKIP a second Ctrl-C in the cleanup: SIGINT is ignored in this shell (started with & and no job control)"
+else
+  hung_signal="INT -" hung_again="INT -" hung_run 40 "$work/out19" "${caps[@]}" FAKE_HANG='volume --stream 3 --get' \
+    FAKE_HANG_AFTER_STOP=1
+  check "a second Ctrl-C in the cleanup: exit 130" 130 "$hung_status"
+  nothing_left "a second Ctrl-C in the cleanup"
+fi
+
+# T-364 2. The stop doesn't end the benchmark's worker at once: what comes back isn't marked fetched until the worker
+# has ended, and the next run keeps the folder.
+fresh
+hung_hup=1 hung_run 40 "$work/out20" "${caps[@]}" BAKEOFF_STOP_WAIT_S=2 FAKE_WORKER_LINGERS=1
+check "a worker that outlives the stop: exit 130" 130 "$hung_status"
+check "a worker that outlives the stop: the results so far came back" yes "$([ -s "$work/out20/samples.jsonl" ] && echo yes || echo no)"
+check "a worker that outlives the stop: not marked fetched" no "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+check "a worker that outlives the stop: the log says so" yes "$(grep -q "not marked fetched" "$work/out20/bakeoff-proof.log" && echo yes || echo no)"
+FAKE_BENCH_STATUS="done" bash "$script" "$work/app.apk" "$work/spec.json" "$work/out20b" >/dev/null 2>&1
+check "a worker that outlived the stop: the next run keeps its folder" yes "$(ls "$FAKE_DIR/app/files" | grep -q '^bench-kept-' && echo yes || echo no)"
+# The stop itself hangs: the worker may still be writing, so nothing is marked fetched either.
+fresh
+hung_hup=1 hung_run 40 "$work/out21" "${caps[@]}" BAKEOFF_STOP_WAIT_S=2 FAKE_HANG='am stopservice'
+check "a stop that hangs mid-benchmark: exit 130" 130 "$hung_status"
+check "a stop that hangs mid-benchmark: not marked fetched" no "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+nothing_left "a stop that hangs mid-benchmark"
+# A worker that ends at the stop: marked fetched, as before.
+fresh
+hung_hup=1 hung_run 40 "$work/out22" "${caps[@]}" BAKEOFF_STOP_WAIT_S=2
+check "a worker that ends at the stop: marked fetched" yes "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+
+# T-364 5. The phone drops the cleanup's first volume set: it tries once more.
+fresh
+hung_hup=1 hung_run 40 "$work/out23" "${caps[@]}" FAKE_VOLUME_FLAKY=1
+check "a dropped volume set: exit 130" 130 "$hung_status"
+check "a dropped volume set: the volume is back after a second try" 7 "$(cat "$FAKE_DIR/volume")"
+check "a dropped volume set: the log says the second try worked" yes "$(grep -q "media volume put back to 7 on a second try" "$work/out23/bakeoff-proof.log" && echo yes || echo no)"
+
+# T-364 6. The last run's results can't be moved aside: the run stops before it starts the benchmark, and writes
+# nothing into the old folder.
+fresh
+mkdir -p "$FAKE_DIR/app/files/bench" && : >"$FAKE_DIR/app/files/bench/.started" && echo old >"$FAKE_DIR/app/files/bench/samples.jsonl"
+chmod 555 "$FAKE_DIR/app/files"
+bash "$script" "$work/app.apk" "$work/spec.json" "$work/out24" >"$work/out24.log" 2>&1
+status=$?
+chmod 755 "$FAKE_DIR/app/files"
+check "a keep that can't move: exit 1" 1 "$status"
+check "a keep that can't move: says so" yes "$(grep -q "could not move the last run's results aside" "$work/out24.log" && echo yes || echo no)"
+check "a keep that can't move: the benchmark never started" 0 "$(grep -c 'am start-foreground-service' "$FAKE_DIR/calls")"
+check "a keep that can't move: the old folder is untouched" old "$(cat "$FAKE_DIR/app/files/bench/samples.jsonl")"
+left_quiet_volume() { check "$1: the media volume is back to what was found" 7 "$(cat "$FAKE_DIR/volume")"; }
+left_quiet_volume "a keep that can't move"
 
 if [ "$failed" -eq 0 ]; then echo "all passed"; else echo "$failed failed"; exit 1; fi
