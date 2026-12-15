@@ -123,6 +123,8 @@ class CallRuntime(
     feedbackInDryRun: Boolean = false,
     /** Burooj's voice print, when he has enrolled (T-216): a hands-free call then runs the own-voice gate. */
     private val ownVoice: OwnVoiceProfile? = null,
+    /** Debug proofs only: in a [dryRun], the bot answers every turn with this, a second later (T-217's barge-in proofs). */
+    private val proofReply: String? = null,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -482,6 +484,12 @@ class CallRuntime(
         voice.turnEnded(at, action.text)
         if (dryRun) {
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
+            proofReply?.let { reply ->
+                scope.launch {
+                    delay(PROOF_REPLY_DELAY_MS)
+                    for (run in proofReplyEvents(action.bot.id, action.clientTurnId, reply)) post { CallEvent.Run(now(), run) }
+                }
+            }
             return
         }
         sends.launch {
@@ -593,6 +601,19 @@ class CallRuntime(
         /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
          *  question carries what Burooj said). */
         fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
+
+        /** How long a proof call's bot takes to answer (T-217's barge-in proofs). */
+        const val PROOF_REPLY_DELAY_MS = 1_000L
+
+        /** A proof call's bot answering [clientTurnId] with [reply], as the backend's stream would: no bot run. */
+        fun proofReplyEvents(botId: String, clientTurnId: String, reply: String): List<RunEvent> {
+            val turnId = "proof-$clientTurnId"
+            return listOf(
+                RunEvent.TurnStarted(botId, turnId, clientTurnId),
+                RunEvent.BotMessage(botId, turnId, "$turnId-message", reply, complete = true),
+                RunEvent.TurnCompleted(botId, turnId, clientTurnId, "success"),
+            )
+        }
 
         /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
          *  the same words at another time too. */
