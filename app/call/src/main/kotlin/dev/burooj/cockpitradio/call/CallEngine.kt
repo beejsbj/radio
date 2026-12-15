@@ -1190,15 +1190,14 @@ class CallEngine(private val callId: String) {
                     turn.started = true
                     turn.lastHeardAt = event.at
                     earlyMessages.remove(run.turnId)?.let { replies[client] = it }
-                    // A request corrected before its run had an id: its stop goes now (T-313).
-                    // Even after the timeout, issue the first stop and exclude its late cards.
-                    // The original run's completion must still settle an uncertain outcome.
-                    corrections.of(client)?.takeIf { it.turnId == null && it.bot.id == run.botId }?.let { correction ->
-                        correction.turnId = run.turnId
-                        return cards.replaced(event.at, turn.bot.id, run.turnId) + CallAction.StopBotTurn(turn.bot, run.turnId)
-                    }
                 } else if (client != null && verdicts.watching(client)) {
                     untrackedStarts[client] = run.turnId
+                }
+                // Even after NoAnswer, issue the first stop and exclude the run's late cards.
+                // Only the original run's completion can then settle an uncertain outcome.
+                client?.let { corrections.of(it) }?.takeIf { it.turnId == null && it.bot.id == run.botId }?.let { correction ->
+                    correction.turnId = run.turnId
+                    return cards.replaced(event.at, run.botId, run.turnId) + CallAction.StopBotTurn(correction.bot, run.turnId)
                 }
                 emptyList()
             }
@@ -1256,7 +1255,14 @@ class CallEngine(private val callId: String) {
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
-        run.turnId?.let { earlyMessages.remove(it) }
+        val early = run.turnId?.let { earlyMessages.remove(it) }
+        // NoAnswer ends the ordinary wait (and lets the call go idle). A pending correction
+        // still knows the exact bot and run, even when its final message arrived after that.
+        val late = run.turnId?.let { corrections.byTurn(run.botId, it) }?.takeIf { it.target !in sentTurns }
+        if (late != null) {
+            val report = if (run.outcome == "success") early ?: Corrections.FINISHED else stopReport(run.outcome)
+            return finishCorrection(at, late, report)
+        }
         val client = run.clientTurnId?.takeIf { it in sentTurns } ?: run.turnId?.let { backendTurns[it] }
             ?: return emptyList()
         if (sentTurns[client]?.bot?.id != run.botId) return emptyList()
@@ -1267,14 +1273,14 @@ class CallEngine(private val callId: String) {
         val correction = corrections.of(client) ?: return completed(at, run, client)
         // The run a correction is stopping ended: before the stop's answer, that settles it; after "not known", its reply
         // is what happened, and only now does the replacement go (T-313).
-        if (run.outcome != "success") {
-            val cancelled = run.outcome == "cancelled" || run.outcome == "interrupted"
-            return finishCorrection(at, correction, if (cancelled) Corrections.STOPPED else Corrections.FAILED)
-        }
+        if (run.outcome != "success") return finishCorrection(at, correction, stopReport(run.outcome))
         if (correction.outcome == null) return resolve(at, correction, TurnStopOutcome.AlreadyFinished)
         corrections.done(correction)
         return completed(at, run, client) + sendReplacement(at, correction)
     }
+
+    private fun stopReport(outcome: String): String =
+        if (outcome == "cancelled" || outcome == "interrupted") Corrections.STOPPED else Corrections.FAILED
 
     private fun completed(at: Long, run: RunEvent.TurnCompleted, client: String): List<CallAction> {
         val reply = replies[client]

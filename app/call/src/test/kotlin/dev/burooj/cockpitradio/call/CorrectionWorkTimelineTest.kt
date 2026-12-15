@@ -427,4 +427,37 @@ class CorrectionWorkTimelineTest {
         assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
         assertTrue(unknown in call.spoken())
     }
+
+    @Test fun `a completion after the quiet timeout settles only its own correction`() {
+        val call = call()
+        call.backend.stopUnavailable = true
+        call.emailSam(effectAfterMs = 200_000)
+        call.backend.answers("otto", "Sending it to Alex as well.")
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(184_000) { CallEvent.Tick(it) }
+        call.at(185_000) { CallEvent.Run(it, RunEvent.TurnCompleted("rose", "t_1", null, "success")) }
+        call.says("try again", pressAt = 190_000)
+        call.at(205_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+        call.says("what's on my list", pressAt = 215_000)
+        call.run(untilMs = 225_000)
+
+        assertEquals(1, call.actions.count { it.value is CallAction.NoAnswer && it.at == 184_000L })
+        assertEquals(listOf("email Sam the report", "actually, send it to Alex instead", "what's on my list"), call.sent())
+        assertEquals(203_270L, call.backend.received[1].at)
+        assertTrue("Sent the report to Sam." in call.spoken())
+        assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+    }
+
+    @Test fun `a start after the quiet timeout still identifies the job to stop`() {
+        val call = call()
+        call.backend.answers("otto", "The run ended.", afterMs = 200_000, messageFirst = true)
+        call.says("email Sam the report", pressAt = 1_000)
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(184_000) { CallEvent.Tick(it) }
+        call.run(untilMs = 220_000)
+
+        assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+        assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
+        assertEquals(202_270L, call.backend.received[1].at)
+    }
 }
