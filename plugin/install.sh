@@ -38,9 +38,10 @@ fi
 commit="$(git -C "$repo" rev-parse HEAD)"
 
 mkdir -p "$dest"
-rsync -a --delete --exclude tests --exclude __pycache__ --exclude '*.pyc' \
+# INSTALLED_FROM is excluded, so --delete leaves it as it was: it is written last (T-319), once every step
+# below has succeeded. The deploy checks and the undo runbook read it as proof of a good install.
+rsync -a --delete --exclude tests --exclude __pycache__ --exclude '*.pyc' --exclude INSTALLED_FROM \
   "$repo/plugin/cockpit/" "$dest/"
-printf '%s\n' "$commit" > "$dest/INSTALLED_FROM"
 # T-257: the plugin's data (conversations, device keys, attachments, feedback, the published app) is for the
 # gateway's user alone. Existing folders go to 700 and files to 600; nothing else about them changes. Here,
 # the moment the new code is in place and before any step below that can stop the install. A failure is
@@ -78,4 +79,5 @@ fi
 if [ "$display_status" -ne 0 ] || [ "$tighten_status" -ne 0 ]; then
   exit $((display_status != 0 ? display_status : tighten_status))
 fi
+printf '%s\n' "$commit" > "$dest/INSTALLED_FROM"
 echo "installed cockpit plugin from $commit into $dest (listen $host:$port); restart the gateway to load it"
