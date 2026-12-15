@@ -250,6 +250,7 @@ enum class LiveRefusal { Credit, Quota, Key, Network }
  *   must call a bot by name.
  * - [admission] and [withoutJudge] (T-312): with an enrolled voice, how a line that calls no bot by name is admitted,
  *   with the judge on and with it off. See [Admission] and [WithoutJudge].
+ * - [bargeIn] (T-217): what Burooj's speech over a reply does in a hands-free call.
  */
 data class CallSettings(
     val cues: Boolean = true,
@@ -263,6 +264,7 @@ data class CallSettings(
     val admission: Admission = Admission.Isolated,
     /** What the gate does with a line that names no bot when the call has no judge (T-312). */
     val withoutJudge: WithoutJudge = WithoutJudge.Open,
+    val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
 )
 
 /**
@@ -284,3 +286,10 @@ enum class Admission { Isolated, Fast }
 enum class WithoutJudge { Open, NameOnly, NameWhileBusy }
 
 enum class EndOfTurnMethod { TurnModel, Pause }
+
+/**
+ * Barge-in styles (T-217; the Feel page's switch). [DuckThenJudge]: the reply ducks the moment Burooj speaks, then
+ * the judge decides: "stop" cuts it and listens, "mm-hm" or another voice restores it. [StopAtOnce]: any speech over a
+ * reply cuts it, with no judge (the TV too). [Off]: speech over a reply is ignored, as before T-217.
+ */
+enum class BargeInStyle { DuckThenJudge, StopAtOnce, Off }
