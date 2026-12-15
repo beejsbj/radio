@@ -3,8 +3,12 @@
   "at_ms": 51750,
   "bot": "otto",
   "call_id": "c_0a1b2c3d4e5f",
+  "during": "waiting",
   "kind": "marker",
+  "locked": true,
+  "mode": "direct",
   "record_id": "fb_mark_0001",
+  "route": "bluetooth",
   "settings": {
     "end_of_turn": "turn_model",
     "hands_free": true,
@@ -32,5 +36,6 @@
       "speaker": "burooj",
       "text": "and remind me the locker code is 7 3 9 1 zebra"
     }
-  ]
+  ],
+  "turn_id": "c_0a1b2c3d4e5f-turn-4"
 }

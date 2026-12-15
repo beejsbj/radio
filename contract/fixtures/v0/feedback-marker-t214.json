@@ -1,0 +1,36 @@
+{
+  "at": "2026-12-13T21:03:10.000Z",
+  "at_ms": 51750,
+  "bot": "otto",
+  "call_id": "c_0a1b2c3d4e5f",
+  "kind": "marker",
+  "record_id": "fb_mark_0001",
+  "settings": {
+    "end_of_turn": "turn_model",
+    "hands_free": true,
+    "hold_on_max_ms": 30000,
+    "pause_ms": 1200,
+    "turn_model_max_pause_ms": 3000,
+    "voice_engine": "kokoro"
+  },
+  "transcript": [
+    {
+      "at_ms": 41900,
+      "bot": null,
+      "speaker": "burooj",
+      "text": "what's the weather"
+    },
+    {
+      "at_ms": 42920,
+      "bot": "otto",
+      "speaker": "bot",
+      "text": "It's sunny all day."
+    },
+    {
+      "at_ms": 51750,
+      "bot": null,
+      "speaker": "burooj",
+      "text": "and remind me the locker code is 7 3 9 1 zebra"
+    }
+  ]
+}

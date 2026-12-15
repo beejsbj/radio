@@ -38,22 +38,49 @@ SETTINGS = {"hands_free": True, "end_of_turn": "turn_model", "pause_ms": 1200, "
 # What the app sends: the contract fixtures pin these exact bodies.
 TAP = {"kind": "tap", "record_id": "fb_tap_0001", "call_id": "c_0a1b2c3d4e5f", "bot": "otto",
        "at": "2026-12-13T21:04:05.000Z", "felt": "off", "settings": SETTINGS}
-MARKER = {"kind": "marker", "record_id": "fb_mark_0001", "call_id": "c_0a1b2c3d4e5f", "bot": "otto",
-          "at": "2026-12-13T21:03:10.000Z", "at_ms": 51750, "settings": SETTINGS,
-          "transcript": [
-              {"at_ms": 41900, "speaker": "burooj", "bot": None, "text": "what's the weather"},
-              {"at_ms": 42920, "speaker": "bot", "bot": "otto", "text": "It's sunny all day."},
-              {"at_ms": 51750, "speaker": "burooj", "bot": None, "text": "and remind me " + SECRET_WORDS},
-          ]}
-TIMINGS = {"kind": "timings", "record_id": "fb_time_0001", "call_id": "c_0a1b2c3d4e5f", "bot": "rose",
-           "at": "2026-12-13T21:04:00.000Z", "settings": SETTINGS,
-           "turns": [
+# As a T-214 app sends them (contract/fixtures/v0/*-t214.json): still taken as they are (T-310).
+MARKER_T214 = {"kind": "marker", "record_id": "fb_mark_0001", "call_id": "c_0a1b2c3d4e5f", "bot": "otto",
+               "at": "2026-12-13T21:03:10.000Z", "at_ms": 51750, "settings": SETTINGS,
+               "transcript": [
+                   {"at_ms": 41900, "speaker": "burooj", "bot": None, "text": "what's the weather"},
+                   {"at_ms": 42920, "speaker": "bot", "bot": "otto", "text": "It's sunny all day."},
+                   {"at_ms": 51750, "speaker": "burooj", "bot": None, "text": "and remind me " + SECRET_WORDS},
+               ]}
+TIMINGS_T214 = {"kind": "timings", "record_id": "fb_time_0001", "call_id": "c_0a1b2c3d4e5f", "bot": "rose",
+                "at": "2026-12-13T21:04:00.000Z", "settings": SETTINGS,
+                "turns": [
                {"turn_id": "c_0a1b2c3d4e5f-turn-1", "bot": "otto", "speech_ended_at_ms": 2000, "turn_ended_at_ms": 2550,
                 "sent_at_ms": 2550, "first_audio_at_ms": 4070, "end_of_turn_ms": 550, "first_audio_ms": 2070,
                 "outcome": "spoken"},
                {"turn_id": "c_0a1b2c3d4e5f-turn-2", "bot": "rose", "speech_ended_at_ms": 9200, "turn_ended_at_ms": 9750,
                 "sent_at_ms": 10150, "first_audio_at_ms": None, "end_of_turn_ms": 550, "first_audio_ms": None,
                 "outcome": "no_answer"},
+           ]}
+
+# As the app sends them since T-310: a marker says which turn, and a turn what Burooj heard while he
+# waited. TIMINGS is one call through the app's real engine (CallFeedbackTest, the delayed reply): a
+# cue, spoken progress, a 6 s wait for the answer and a 1.5 s stall; then a turn the bot never answered.
+MARKER = {**MARKER_T214, "turn_id": "c_0a1b2c3d4e5f-turn-4", "during": "waiting", "mode": "direct",
+          "route": "bluetooth", "locked": True}
+TIMINGS = {"kind": "timings", "record_id": "fb_time_0001", "call_id": "c_0a1b2c3d4e5f", "bot": "otto",
+           "at": "2026-12-13T21:04:00.250Z", "settings": SETTINGS,
+           "turns": [
+               {"turn_id": "c_0a1b2c3d4e5f-turn-1", "bot": "otto", "speech_ended_at_ms": 2000, "turn_ended_at_ms": 2550,
+                "sent_at_ms": 2550, "first_audio_at_ms": 8870, "end_of_turn_ms": 550, "first_audio_ms": 6870,
+                "outcome": "spoken", "bot_started_at_ms": 2630, "bot_done_at_ms": 8570, "speak_at_ms": 8570,
+                "wait_from": "speech_end",
+                "cues": [{"cue": "heard_you", "asked_at_ms": 2550, "sounded_at_ms": 2590},
+                         {"cue": "working", "asked_at_ms": 4000, "sounded_at_ms": 4040},
+                         {"cue": "done", "asked_at_ms": 8570, "sounded_at_ms": 8610}],
+                "playback_ended_at_ms": 13870, "playback_end": "finished", "stalls": 1, "stall_ms": 1500,
+                "route": "bluetooth", "locked": True, "missing": {}},
+               {"turn_id": "c_0a1b2c3d4e5f-turn-2", "bot": "otto", "speech_ended_at_ms": 16000, "turn_ended_at_ms": 16550,
+                "sent_at_ms": 16550, "first_audio_at_ms": None, "end_of_turn_ms": 550, "first_audio_ms": None,
+                "outcome": "no_answer", "bot_started_at_ms": 16630, "bot_done_at_ms": 19630, "speak_at_ms": None,
+                "wait_from": None, "cues": [{"cue": "heard_you", "asked_at_ms": 16550, "sounded_at_ms": 16590}],
+                "playback_ended_at_ms": None, "playback_end": None, "stalls": None, "stall_ms": None,
+                "route": "bluetooth", "locked": True,
+                "missing": {"speak": "no_answer", "answer": "no_answer", "playback_end": "no_answer", "stalls": "no_answer"}},
            ]}
 
 
@@ -164,7 +191,77 @@ def test_a_calls_timings_are_stored(tmp_path):
     [stored] = _files(store.root)
     turns = json.loads(stored.read_text("utf-8"))["turns"]
     assert [(t["end_of_turn_ms"], t["first_audio_ms"], t["outcome"]) for t in turns] == [
-        (550, 2070, "spoken"), (550, None, "no_answer")]
+        (550, 6870, "spoken"), (550, None, "no_answer")]
+    # T-310: what Burooj heard while he waited is kept as sent, a missing value with its cause.
+    assert turns[0]["cues"] == TIMINGS["turns"][0]["cues"]
+    assert (turns[0]["stalls"], turns[0]["stall_ms"], turns[0]["playback_end"]) == (1, 1500, "finished")
+    assert turns[1]["first_audio_at_ms"] is None and turns[1]["missing"]["answer"] == "no_answer"
+    assert turns[1]["stalls"] is None, "a missing stall count is stored as missing, never as 0"
+
+
+def test_a_marker_says_which_turn_and_moment_it_is_about(tmp_path):
+    app, key, store = _setup(tmp_path)
+
+    status, _body = run(_post(app, key, body=MARKER))
+
+    assert status == 201
+    [stored] = _files(store.root)
+    record = json.loads(stored.read_text("utf-8"))
+    assert {k: record[k] for k in ("turn_id", "during", "mode", "route", "locked")} == {
+        "turn_id": "c_0a1b2c3d4e5f-turn-4", "during": "waiting", "mode": "direct", "route": "bluetooth", "locked": True}
+
+
+@pytest.mark.parametrize("fixture, body", [("feedback-timings-t214.json", TIMINGS_T214),
+                                           ("feedback-marker-t214.json", MARKER_T214)])
+def test_a_record_from_a_t214_app_is_still_taken_and_given_nothing_it_did_not_say(tmp_path, fixture, body):
+    check_fixture(fixture, body)
+    app, key, store = _setup(tmp_path)
+
+    status, _body = run(_post(app, key, body=body))
+
+    assert status == 201
+    [stored] = _files(store.root)
+    record = json.loads(stored.read_text("utf-8"))
+    added = set(record) - set(body) - {"contract", "device", "received_at"}
+    assert not added, f"the intake invented {added}"
+    for turn, sent in zip(record.get("turns", []), body.get("turns", [])):
+        assert set(turn) == set(sent), "a T-214 turn was given fields it never had"
+
+
+@pytest.mark.parametrize("change", [
+    {"wait_from": "the_cue"},
+    {"playback_end": "paused"},
+    {"stalls": -1},
+    {"stalls": True},
+    {"stall_ms": "1500"},
+    {"locked": "yes"},
+    {"route": "Bluetooth Headset"},
+    {"missing": {"answer": "fast"}},
+    {"missing": {"lunch": "no_answer"}},
+    {"cues": [{"cue": "heard_you", "asked_at_ms": 2550, "sounded_at_ms": 2590, "volume": 3}]},
+    {"cues": [{"cue": "Heard you.", "asked_at_ms": 2550, "sounded_at_ms": 2590}]},
+    {"cues": [{"asked_at_ms": 2550, "sounded_at_ms": 2590}]},
+    {"cues": "heard_you"},
+    {"surprise": 1},
+])
+def test_a_turn_with_a_bad_t310_field_is_refused(tmp_path, change):
+    app, key, store = _setup(tmp_path)
+    body = json.loads(json.dumps(TIMINGS))
+    body["turns"][0].update(change)
+
+    status, answer = run(_post(app, key, body=body))
+
+    assert (status, answer["error"]["code"]) == (400, "bad_request")
+    assert _files(store.root) == []
+
+
+@pytest.mark.parametrize("change", [{"during": "napping"}, {"mode": "duplex"}, {"turn_id": "no spaces allowed"}])
+def test_a_marker_with_a_bad_moment_is_refused(tmp_path, change):
+    app, key, store = _setup(tmp_path)
+
+    status, answer = run(_post(app, key, body={**MARKER, **change}))
+
+    assert (status, answer["error"]["code"]) == (400, "bad_request")
 
 
 def test_sending_a_record_again_stores_it_once(tmp_path):
@@ -389,8 +486,9 @@ def test_the_grouping_report_groups_by_arrangement_and_keeps_words_out_unless_as
     kokoro = next(g for g in as_json if "voice_engine=kokoro" in g["arrangement"])
     supertonic = next(g for g in as_json if "voice_engine=supertonic" in g["arrangement"])
     assert (kokoro["calls"], kokoro["felt_off"], kokoro["markers"]) == (1, 1, 1)
-    assert kokoro["end_of_turn_ms"] == {"n": 2, "median": 550, "p90": 550}
-    assert kokoro["first_audio_ms"] == {"n": 1, "median": 2070, "p90": 2070}
+    assert kokoro["end_of_turn_ms"] == {"n": 2, "median": 550, "p90": 550, "worst": 550}
+    # T-310: the wait from the last word, not a first audio that may count from the turn's end.
+    assert kokoro["wait_ms"] == {"n": 1, "median": 6870, "p90": 6870, "worst": 6870}
     assert (supertonic["calls"], supertonic["felt_good"]) == (1, 1)
 
 
