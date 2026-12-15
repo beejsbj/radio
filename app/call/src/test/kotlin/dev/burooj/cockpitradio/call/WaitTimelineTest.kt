@@ -194,6 +194,27 @@ class WaitTimelineTest {
         assertEquals(MissingCause.Unspoken, timing.missing[Measure.Answer])
     }
 
+    // T-351 (CodeRabbit on #43): the stop the phone saw is kept, when and how, though no audio had played.
+    @Test
+    fun `a reply stopped before its first audio says it was stopped, and when`() {
+        val call = pushToTalkCall()
+        call.backend.answers("otto", reply, afterMs = 1_000)
+        call.burooj.says("what's the weather", fromMs = 1_300, toMs = 2_400)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(2_600) { CallEvent.TalkReleased(it) }
+        call.at(4_000) { CallEvent.TalkPressed(it) }
+
+        call.run(untilMs = 5_000)
+
+        val timing = call.timings.single()
+        assertEquals(TimingOutcome.Unspoken, timing.outcome)
+        assertEquals(PlaybackEnd.Stopped, timing.playbackEnd)
+        assertEquals(4_000L, timing.playbackEndedAt)
+        assertNull("nothing played, so nothing was counted", timing.stalls)
+        assertEquals(MissingCause.Unspoken, timing.missing[Measure.Stalls])
+        assertNull(timing.missing[Measure.PlaybackEnd])
+    }
+
     @Test
     fun `a call that ends while the reply plays records it as cut short by the end, before the end`() {
         val call = handsFreeCall()
