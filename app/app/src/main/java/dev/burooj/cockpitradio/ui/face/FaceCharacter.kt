@@ -120,6 +120,19 @@ private val CALM = setOf("idle", "drowsy", "sleeping")
 /** Folded states pull the body down to a small planet and hand the frame to an effect. */
 private val FOLDS = setOf("thinking", "writing", "alerting")
 
+/** Whether [state] folds the body into a small planet and hands the frame to an effect, hiding the character. */
+internal fun isFold(state: String) = state in FOLDS
+
+/**
+ * A pose that keeps the character in view where [state] would fold it (T-294, evening review item E): thinking and
+ * writing lean in as working does, and an alert stands still, its "!" left to a badge. Other states are their own.
+ */
+internal fun characterPose(state: String): String = when (state) {
+    "thinking", "writing" -> "working"
+    "alerting" -> "idle"
+    else -> state
+}
+
 private fun pose(state: String) = POSES[state] ?: POSES.getValue("idle")
 
 /** Each pose's numbers, made once, so a frame reads them without building an array. */

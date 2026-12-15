@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -28,7 +30,10 @@ import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.calling.CallPhase
 import dev.burooj.cockpitradio.calling.CallUiState
+import dev.burooj.cockpitradio.ui.face.isFold
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -56,7 +61,7 @@ class CallScreenTest {
     private fun presenceShown(state: CallUiState): BotPresence? {
         compose.setContent { RadioTheme { CallContent(state, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
-        return compose.onNodeWithContentDescription("Otto").fetchSemanticsNode().config.getOrNull(FacePresenceKey)
+        return compose.onNodeWithTag(FACE_TAG).fetchSemanticsNode().config.getOrNull(FacePresenceKey)
     }
 
     // Criterion 2: Speaking, Waiting and Listening map onto BotPresence.
@@ -85,10 +90,10 @@ class CallScreenTest {
     @Test fun `in live mode Hermes is the large face and the bot is beside him`() {
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
-        val hermes = compose.onNodeWithContentDescription("Hermes").getUnclippedBoundsInRoot()
-        val bot = compose.onNodeWithContentDescription("Otto").getUnclippedBoundsInRoot()
+        val hermes = compose.onNodeWithTag(FACE_TAG).getUnclippedBoundsInRoot()
+        val bot = compose.onNodeWithTag(SMALL_FACE_TAG).getUnclippedBoundsInRoot()
         assertTrue("Hermes's face is the large one", hermes.width > bot.width * 2)
-        assertEquals(BotPresence.Speaking, compose.onNodeWithContentDescription("Hermes").fetchSemanticsNode().config.getOrNull(FacePresenceKey))
+        assertEquals(BotPresence.Speaking, compose.onNodeWithTag(FACE_TAG).fetchSemanticsNode().config.getOrNull(FacePresenceKey))
     }
 
     @Test fun `in live mode a bot's words are labelled as Hermes relaying it`() {
@@ -96,6 +101,54 @@ class CallScreenTest {
         compose.setContent { RadioTheme { CallContent(state(CallPhase.Speaking, lines, mode = CallMode.Live), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
         compose.waitForIdle()
         compose.onNodeWithText("Hermes · relaying Otto").assertIsDisplayed()
+    }
+
+    // T-294 item 2 (evening review item E): waiting and no answer keep the bot's character on the call screen; the
+    // state shows as a small badge on it, not as a fold into a planet or a "!" that replaces the face.
+    @Test fun `waiting and no answer, the faces keep their character and wear the state as a badge`() {
+        var shown by mutableStateOf(state(CallPhase.Waiting))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalPresenceClock provides { compose.mainClock.currentTime }) {
+                RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) }
+            }
+        }
+        val cases = listOf(
+            Triple(state(CallPhase.Waiting), FACE_TAG, BotPresence.Thinking),
+            Triple(state(CallPhase.NoAnswer), FACE_TAG, BotPresence.Failed),
+            // Live mode: the bot's small face thinks while a hand-off is out.
+            Triple(state(CallPhase.Waiting, mode = CallMode.Live), SMALL_FACE_TAG, BotPresence.Thinking),
+        )
+        for ((call, tag, presence) in cases) {
+            shown = call
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitForIdle()
+            val face = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config
+            assertEquals("$tag in ${call.phase}", presence, face[FacePresenceKey])
+            val drawn = face[FaceDrawnKey]
+            assertFalse("$tag in ${call.phase} drew \"$drawn\", a fold that hides the character", isFold(drawn))
+            compose.onNodeWithTag("$tag badge", useUnmergedTree = true).assertExists()
+        }
+    }
+
+    // T-294 item 4: TalkBack hears the call's state once. The faces are pictures; the status line, a live region, says it.
+    @Test fun `TalkBack hears the bot and its state once, from the status line`() {
+        var shown by mutableStateOf(state(CallPhase.Listening))
+        compose.setContent { RadioTheme { CallContent(shown, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) } }
+        for (call in listOf(state(CallPhase.Listening), state(CallPhase.Waiting, mode = CallMode.Live))) {
+            shown = call
+            compose.waitForIdle()
+            for (tag in listOfNotNull(FACE_TAG, SMALL_FACE_TAG.takeIf { call.mode == CallMode.Live })) {
+                val face = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config
+                assertNull("$tag has no words of its own", face.getOrNull(SemanticsProperties.ContentDescription))
+                assertNull("$tag has no state of its own", face.getOrNull(SemanticsProperties.StateDescription))
+            }
+            compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription), useUnmergedTree = true).assertCountEquals(0)
+            val live = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion), useUnmergedTree = true).fetchSemanticsNodes()
+            assertEquals("one live region", 1, live.size)
+            val name = if (call.mode == CallMode.Live) "Hermes" else "Otto"
+            assertEquals(statusLine(call.phase, "Otto", call.handsFree, voice = name), live.single().config[SemanticsProperties.Text].joinToString())
+        }
     }
 
     // Criterion 3: the transcript follows the end only while Burooj is at the end.

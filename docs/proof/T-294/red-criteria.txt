@@ -1,0 +1,24 @@
+Red run on main's call screen (2b9fcc0 plus the test commit 218f03c), Mac lane, 2026-12-15.
+The held test ran with CallRuntime's two `_state.update { it.copy(held = …) }` lines removed (a mutation, since restored): today's code already sets held, so the test was proven by taking that away.
+
+```
+CallServiceCallAudioTest > a phone call that came while the call was still starting holds the call that begins
+    java.lang.AssertionError: the screen's state says held
+
+CallScreenLandscapeTest > at 640 by 360 dp, End call and the talk control are on the screen and full size
+    java.lang.AssertionError: in Listening: End call is 0.0 dp tall, wants 48
+
+CallScreenLandscapeTest > at 800 by 360 dp with larger text, End call and the talk control are on the screen and full size
+    java.lang.AssertionError: in Listening: End call is 0.0 dp tall, wants 48
+
+CallScreenLandscapeTest > at 800 by 360 dp, End call and the talk control are on the screen and full size
+    java.lang.AssertionError: in Listening: End call is 0.0 dp tall, wants 48
+
+CallScreenTest > TalkBack hears the bot and its state once, from the status line
+    java.lang.AssertionError: call face has no words of its own expected null, but was:<[Otto]>
+
+CallScreenTest > waiting and no answer, the faces keep their character and wear the state as a badge
+    java.lang.AssertionError: call face in Waiting drew "thinking", a fold that hides the character
+
+33 tests completed, 6 failed
+```

@@ -26,6 +26,9 @@ import java.io.File
  * T-289: the call screen at four moments of a call, light and dark: push-to-talk while Burooj talks, hands-free
  * while the bot speaks, held by a phone call, and live mode while Hermes relays the bot. Synthetic bots and lines
  * only (T-274). Saved under build/screenshots/T-289/, committed under docs/proof/T-289/.
+ *
+ * T-294 adds landscape (a car mount, 800 by 360 dp and 640 by 360 dp) and the two moments the face used to fold
+ * away in, waiting for the bot and no answer. Saved under build/screenshots/T-294/, committed under docs/proof/T-294/.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -55,7 +58,7 @@ class CallScreenScreenshotTest {
         lines = lines, botNames = mapOf("otto" to "Otto"), held = held,
     )
 
-    private fun shoot(name: String, state: CallUiState, check: () -> Unit = {}) {
+    private fun shoot(name: String, state: CallUiState, ticket: String = "T-289", check: () -> Unit = {}) {
         val darkState = mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
@@ -67,7 +70,7 @@ class CallScreenScreenshotTest {
             compose.mainClock.advanceTimeBy(2_000)
             compose.waitForIdle()
             check()
-            val dir = File("build/screenshots/T-289").apply { mkdirs() }
+            val dir = File("build/screenshots/$ticket").apply { mkdirs() }
             val file = File(dir, "$name-${if (dark) "dark" else "light"}.png")
             file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
             check(file.length() > 10_000) { "$file looks empty (${file.length()} bytes)" }
@@ -109,4 +112,43 @@ class CallScreenScreenshotTest {
         ) {
             compose.onNodeWithText("End call").assertIsDisplayed()
         }
+
+    // T-294: a phone in a car mount, landscape.
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
+    @Test fun `landscape, push-to-talk, Burooj talking`() =
+        shoot("landscape-push-to-talk", state(CallPhase.Listening, handsFree = false, gateOpen = true), ticket = "T-294")
+
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
+    @Test fun `landscape, hands-free, the bot speaking`() =
+        shoot("landscape-hands-free", state(CallPhase.Speaking, handsFree = true, gateOpen = true, lines = lines + SPOKEN), ticket = "T-294")
+
+    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi")
+    @Test fun `landscape at 640 dp, hands-free, the bot speaking`() =
+        shoot("landscape-640-hands-free", state(CallPhase.Speaking, handsFree = true, gateOpen = true, lines = lines + SPOKEN), ticket = "T-294")
+
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
+    @Test fun `landscape, live mode, the bot working on a hand-off`() =
+        shoot("landscape-live-waiting", state(CallPhase.Waiting, handsFree = true, gateOpen = true, mode = CallMode.Live, lines = LIVE_LINES.take(2)), ticket = "T-294")
+
+    // T-294: the two moments the face folded into a glyph (evening review item E).
+    @Test fun `waiting for the bot`() =
+        shoot("waiting", state(CallPhase.Waiting, handsFree = true, gateOpen = true), ticket = "T-294") {
+            compose.onNodeWithText("Asking Otto…").assertIsDisplayed()
+        }
+
+    @Test fun `no answer from the bot`() =
+        shoot("no-answer", state(CallPhase.NoAnswer, handsFree = true, gateOpen = true), ticket = "T-294") {
+            compose.onNodeWithText("No answer from Otto").assertIsDisplayed()
+        }
+
+    @Test fun `live mode, the bot working on a hand-off`() =
+        shoot("live-waiting", state(CallPhase.Waiting, handsFree = true, gateOpen = true, mode = CallMode.Live, lines = LIVE_LINES.take(2)), ticket = "T-294")
+
+    private companion object {
+        val SPOKEN = TranscriptLine(18_000, Speaker.Bot("otto"), "I'll remind you at three thirty about the garage.")
+        val LIVE_LINES = listOf(
+            TranscriptLine(1_000, Speaker.Burooj, "Ask Otto whether the parcel came."),
+            TranscriptLine(2_500, Speaker.Hermes, "Sure, asking Otto now."),
+        )
+    }
 }
