@@ -1,0 +1,100 @@
+package dev.burooj.cockpitradio.calling
+
+import dev.burooj.cockpitradio.call.LiveRefusal
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.util.Base64
+
+/**
+ * The live voice's wire (T-225): the provider's realtime WebSocket, as live mode uses it. Burooj's turn goes in
+ * as text (recognised on the phone: his voice never leaves it); the reply comes back as 24 kHz mono PCM16 and
+ * the words it said. Pure, so it is tested without a socket.
+ */
+object LiveProtocol {
+    /** The reply's audio: what the provider sends, 24 kHz mono 16-bit. */
+    const val SAMPLE_RATE = 24_000
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** What one of Burooj's turns sends: the words as a user message, then a request for a spoken reply. */
+    fun say(text: String): List<String> = listOf(
+        buildJsonObject {
+            put("type", "conversation.item.create")
+            putJsonObject("item") {
+                put("type", "message")
+                put("role", "user")
+                putJsonArray("content") {
+                    add(buildJsonObject { put("type", "input_text"); put("text", text) })
+                }
+            }
+        }.toString(),
+        buildJsonObject { put("type", "response.create") }.toString(),
+    )
+
+    /** Stop the reply under way (the call ends, or Burooj talks over it). */
+    fun cancel(): String = buildJsonObject { put("type", "response.cancel") }.toString()
+
+    /** What a frame from the provider means to the call. */
+    fun read(frame: String): LiveServerEvent {
+        val o = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull() ?: return LiveServerEvent.Other
+        return when (o.text("type")) {
+            "response.output_audio.delta" ->
+                o.text("delta")?.let { runCatching { LiveServerEvent.Audio(Base64.getDecoder().decode(it)) }.getOrNull() }
+                    ?: LiveServerEvent.Other
+            "response.output_audio.done" -> LiveServerEvent.AudioDone
+            "response.output_audio_transcript.done" -> LiveServerEvent.Said(o.text("transcript").orEmpty())
+            "response.done" -> {
+                val response = o["response"] as? JsonObject
+                if (response?.text("status") == "failed") {
+                    val error = (response["status_details"] as? JsonObject)?.get("error") as? JsonObject
+                    LiveServerEvent.ReplyDone(refusal(error?.text("code"), error?.text("type")))
+                } else {
+                    LiveServerEvent.ReplyDone(null)
+                }
+            }
+            "error" -> {
+                val error = o["error"] as? JsonObject
+                val code = error?.text("code")
+                // Cancelling a reply that had just ended is not a fault of the live voice.
+                if (code == "response_cancel_not_active") LiveServerEvent.Other
+                else LiveServerEvent.Failed(refusal(code, error?.text("type")))
+            }
+            else -> LiveServerEvent.Other
+        }
+    }
+
+    /** Why the provider refused, from its error's code and type. Anything else is as good as no network. */
+    fun refusal(code: String?, type: String?): LiveRefusal = when {
+        // A project's hard spend limit is the credit running out too (PR #36 round 3).
+        code == "insufficient_quota" || code?.contains("billing") == true || code?.contains("spend_limit") == true ->
+            LiveRefusal.Credit
+        code == "rate_limit_exceeded" || type == "rate_limit_error" -> LiveRefusal.Quota
+        code == "invalid_api_key" || type == "authentication_error" || code == "session_expired" -> LiveRefusal.Key
+        else -> LiveRefusal.Network
+    }
+
+    private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
+}
+
+/** A frame from the live voice, as the call reads it. */
+sealed interface LiveServerEvent {
+    /** Some of the reply's audio, PCM16 at [LiveProtocol.SAMPLE_RATE]. */
+    class Audio(val pcm16: ByteArray) : LiveServerEvent
+    /** The reply's audio has all arrived (it may still be playing). */
+    data object AudioDone : LiveServerEvent
+    /** The words the reply said. */
+    data class Said(val text: String) : LiveServerEvent
+    /** The reply is over; [refused] when the provider failed it. */
+    data class ReplyDone(val refused: LiveRefusal?) : LiveServerEvent
+    /** The provider refused: live mode is lost for this call. */
+    data class Failed(val reason: LiveRefusal) : LiveServerEvent
+    data object Other : LiveServerEvent
+}

@@ -97,7 +97,9 @@ sealed interface CallEvent {
     /** The network came or went. */
     data class Connectivity(override val at: Long, val online: Boolean) : CallEvent
 
-    /** Live mode became available or ran out of credit (T-225). */
+    /** Live mode became available or ran out of credit (T-225). Only the debug cue script sends it today (T-219's
+     *  `switched_to_direct`); a live session reports a refusal as [LiveVoiceEvent.Refused] instead. Kept for that
+     *  script and the cue tests, which predate live mode. */
     data class Credit(override val at: Long, val liveAvailable: Boolean) : CallEvent
 
     /**
@@ -202,8 +204,20 @@ sealed interface RunEvent {
     ) : RunEvent
 }
 
-/** Live-voice events (T-225). Empty until live mode exists. */
-sealed interface LiveVoiceEvent
+/** What the live voice did (T-225), as the live session client reports it. */
+sealed interface LiveVoiceEvent {
+    /** Its reply's audio began to play ([started]), or the last of it finished or was cut. */
+    data class Speaking(val started: Boolean) : LiveVoiceEvent
+
+    /** What it said in its reply, in full (the provider's transcript of its own audio). */
+    data class Said(val text: String) : LiveVoiceEvent
+
+    /** The provider refused, or the session failed: live mode is lost for this call. */
+    data class Refused(val reason: LiveRefusal) : LiveVoiceEvent
+}
+
+/** Why live mode was lost (contract: `live_refused`'s reason). Each means: carry on in direct mode. */
+enum class LiveRefusal { Credit, Quota, Key, Network }
 
 /**
  * The Feel settings a call runs with. T-213 adds how turns end; the Feel page (T-214) exposes them.
