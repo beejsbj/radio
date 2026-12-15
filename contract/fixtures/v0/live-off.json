@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "live_off",
+    "message": "Live mode isn't set up on this backend: use direct mode."
+  }
+}

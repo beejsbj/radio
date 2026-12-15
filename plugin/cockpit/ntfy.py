@@ -39,8 +39,11 @@ class NtfyToken:
     """
 
     def __init__(self, env: Optional[Mapping[str, str]] = None, secret_id: Optional[str] = None,
-                 command: Sequence[str] = DEFAULT_BWS):
+                 command: Sequence[str] = DEFAULT_BWS, *, env_name: str = TOKEN_ENV, label: str = "ntfy token"):
+        # ``env_name`` and ``label`` let another secret be found the same way (T-225: the live voice's key).
         self._env = os.environ if env is None else env
+        self._env_name = env_name
+        self._label = label
         self._secret_id = secret_id
         self._command = list(command)
         self._cached: Optional[str] = None
@@ -48,7 +51,7 @@ class NtfyToken:
     async def get(self, *, refresh: bool = False) -> Optional[str]:
         if self._cached and not refresh:
             return self._cached
-        token = (self._env.get(TOKEN_ENV) or "").strip() or None
+        token = (self._env.get(self._env_name) or "").strip() or None
         if token is None and self._secret_id:
             token = await self._from_bitwarden()
         self._cached = token
@@ -61,12 +64,12 @@ class NtfyToken:
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             stdout, _ = await asyncio.wait_for(process.communicate(), timeout=30)
             if process.returncode != 0:
-                logger.warning("cockpit: reading the ntfy token from Bitwarden failed (exit %s)", process.returncode)
+                logger.warning("cockpit: reading the %s from Bitwarden failed (exit %s)", self._label, process.returncode)
                 return None
             value = json.loads(stdout).get("value")
             return str(value).strip() or None if value else None
         except (OSError, ValueError, asyncio.TimeoutError):
-            logger.warning("cockpit: reading the ntfy token from Bitwarden failed")
+            logger.warning("cockpit: reading the %s from Bitwarden failed", self._label)
             return None
 
 

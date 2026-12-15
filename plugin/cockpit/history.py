@@ -191,6 +191,13 @@ class MessageLog:
         """What Burooj sent under this id, as ``{"text", "kind", "attachments"}``, or None if the bot never got one."""
         return await self._read(self._user_message, bot, client_message_id)
 
+    async def has_message(self, bot: str, message_id: str) -> bool:
+        """Whether the log holds a message with this id, from either side (T-225: a transcript already appended)."""
+        return await self._read(self._has_message, bot, message_id)
+
+    def _has_message(self, bot: str, message_id: str) -> bool:
+        return self._db.execute("SELECT 1 FROM messages WHERE bot = ? AND message_id = ?", (bot, message_id)).fetchone() is not None
+
     async def _read(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self._worker, fn, *args)
 
