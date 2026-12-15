@@ -1,4 +1,4 @@
-"""The live check for T-297 (``plugin/proof/spoken-reply-check.py``) tells a short plain reply from a written one.
+"""The live check for T-297 (``plugin/proof/spoken-reply-check.py``) tells a plain spoken reply, of any length (T-360), from a written one.
 Hermes-free: it reads a recorded event stream, and prints counts, never the reply."""
 
 from __future__ import annotations

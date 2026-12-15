@@ -1,6 +1,6 @@
 # T-360: spoken style without a length cap
 
-The note keeps the spoken form (plain, conversational words; no lists, headings, markdown, links, code or emoji) and drops "one to three short sentences" for "match the length to the conversation". T-297's checker checks form only. Synthetic replies only. Run on the Mac, directly at low priority (`nice -n 19 plugin/test.sh ...`).
+The note keeps the spoken form (plain, conversational words; no lists, headings, markdown, links, code or emoji) and drops "one to three short sentences" for "match the length to the conversation", and keeps the offer to post in the chat what is better read than heard (a recipe, steps, a command, a link, code), whatever the length. T-297's checker checks form only. Synthetic replies only. Run on the Mac, directly at low priority (`nice -n 19 plugin/test.sh ...`).
 
 | Step | Result |
 |---|---|

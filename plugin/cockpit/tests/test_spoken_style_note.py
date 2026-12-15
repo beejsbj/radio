@@ -18,11 +18,26 @@ NUMBER = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a few|a coupl
 UNIT = r"(?:sentences?|words?|lines?|paragraphs?|minutes?|seconds?)"
 
 
+def caps_length(note):
+    """What fixes a length in a note: a count of sentences, words, lines, paragraphs or time, or a limit on them."""
+    note = note.lower()
+    return bool(re.search(rf"\b{NUMBER}\b[\w\s-]{{0,24}}\b{UNIT}\b", note)
+                or re.search(rf"\b(?:at most|no more than|up to|under|fewer than|maximum|limit)\b[\w\s-]{{0,16}}\b{UNIT}\b", note)
+                or "one to three" in note or "short sentences" in note)
+
+
 def test_the_note_has_no_sentence_word_or_time_cap():
+    assert not caps_length(SPOKEN_STYLE_NOTE), "a length cap is back in the note"
+    assert caps_length("Answer in one to three short sentences.") and caps_length("Keep it to 60 words.")
+
+
+def test_the_note_offers_to_post_in_the_chat_what_is_better_read_than_heard():
+    """Not tied to length: a recipe, steps, a command, a link or code is summed up aloud, then offered as text."""
     note = SPOKEN_STYLE_NOTE.lower()
-    assert not re.search(rf"\b{NUMBER}\b[\w\s-]{{0,24}}\b{UNIT}\b", note), "a counted length is back in the note"
-    assert not re.search(rf"\b(?:at most|no more than|up to|under|fewer than|maximum|limit)\b[\w\s-]{{0,16}}\b{UNIT}\b", note)
-    assert "one to three" not in note and "short sentences" not in note
+    assert "better read than heard" in note
+    for thing in ("recipe", "steps", "command", "link", "code"):
+        assert thing in note
+    assert "gist" in note and "offer to post it in the chat" in note
 
 
 @pytest.mark.parametrize("form", ["plain", "conversational", "no lists", "headings", "markdown", "links", "code", "emoji", "spoken aloud"])
