@@ -74,6 +74,15 @@ class NotPermitted(PermissionError):
     is still waiting, for an answer from someone it does allow."""
 
 
+class UnknownTurn(LookupError):
+    """The backend never ran a turn with that id for that bot (or has restarted since)."""
+
+
+class StopUnavailable(RuntimeError):
+    """The turn is running, but the backend could not signal it (no session to signal, or Hermes Agent's
+    adapter call is not there). Nothing was stopped; the turn carries on."""
+
+
 class Bridge(Protocol):
     async def list_bots(self) -> list[dict[str, Any]]: ...
 
@@ -96,6 +105,12 @@ class Bridge(Protocol):
     async def answer_question(self, bot_id: str, question_id: str, answer: str | list[str]) -> dict[str, Any]:
         """Answer a question card (T-222), like ``answer_approval``; a multi-select question takes a
         list of its choices."""
+        ...
+
+    async def stop_turn(self, bot_id: str, turn_id: str) -> dict[str, Any]:
+        """Stop the one turn ``turn_id`` of ``bot_id`` (T-301) and nothing else: not the bot's other work, not
+        another bot's. Returns ``{"turn_id", "result"}``, ``result`` being ``stopping`` (the running turn was
+        signalled) or ``already_finished`` (a no-op). Raises UnknownBot, UnknownTurn or StopUnavailable."""
         ...
 
     # Optional (T-268): ``bot_chats``, a ``botchat.BotChats``. A bridge without it serves no Bot Chat routes
@@ -746,6 +761,20 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     async def answer_question(request: web.Request) -> web.Response:
         return await answer_card(request, "question")
 
+    async def stop_turn(request: web.Request) -> web.Response:
+        bot_id = request.match_info["bot"]
+        turn_id = request.match_info["turn"]
+        try:
+            stopped = await bridge.stop_turn(bot_id, turn_id)
+        except UnknownBot:
+            return _unknown_bot(bot_id)
+        except UnknownTurn:
+            return _json(contract.error_body("unknown_turn", f"No turn {turn_id!r} of {bot_id!r} is known here."), 404)
+        except StopUnavailable:
+            return _json(contract.error_body(
+                "stop_unavailable", "The turn is running but could not be signalled; it carries on."), 503)
+        return _json(stopped)
+
     async def register_push(request: web.Request) -> web.Response:
         if push is None or not ntfy_base_url:
             return _json(contract.error_body("not_found", "This backend does not publish pushes."), 404)
@@ -818,6 +847,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_get(f"{base}/bots/{{bot}}/history", history)
     app.router.add_post(f"{base}/bots/{{bot}}/approvals/{{card}}", answer_approval)
     app.router.add_post(f"{base}/bots/{{bot}}/questions/{{card}}", answer_question)
+    app.router.add_post(f"{base}/bots/{{bot}}/turns/{{turn}}/stop", stop_turn)
     app.router.add_get(f"{base}/bots/{{bot}}/face", face)
     app.router.add_get(f"{base}/bots/{{bot}}/attachments/{{attachment}}", attachment)
     if bot_chats is not None:

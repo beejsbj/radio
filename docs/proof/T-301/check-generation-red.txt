@@ -1,0 +1,12 @@
+# red against fa400fd's rule (the new test file cannot even import: it has no LINES, measure() or numbered_lines())
+cockpit/tests/test_stop_turn_check.py:21: in <module>
+    N = check.LINES
+        ^^^^^^^^^^^
+E   AttributeError: module 'stop_turn_check' has no attribute 'LINES'
+=========================== short test summary info ============================
+ERROR cockpit/tests/test_stop_turn_check.py - AttributeError: module 'stop_tu...
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.09s
+
+# and what fa400fd's verdict() says about a working stop whose partial reply was completed after it (after=1):
+old verdict(stopping, 1.2 s, second stop already_finished, after=1) = FAIL
