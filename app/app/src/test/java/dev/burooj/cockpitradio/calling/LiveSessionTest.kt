@@ -149,6 +149,46 @@ class LiveSessionTest {
         assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun `a dropped connection, then a player that fails on the last audio, still reports the refusal first`() {
+        // T-343 item 1 (Opus on #36 r3): the double fault reported quiet before the refusal, so a reply cut before its
+        // words lost its turn. Here the player is held on the reply's second chunk while the connection drops.
+        session.open()
+        session.say("what's the weather")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+        val held = java.util.concurrent.CountDownLatch(1)
+        player.gate = held
+        provider.send(audio(3, 4))
+        while (player.waiting == 0) Thread.sleep(5)
+
+        provider.socket.close(1011, null)
+        while (logs.none { it.startsWith("live: refused") }) Thread.sleep(5)
+        player.failing = true
+        held.countDown()
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertEquals("the refusal is reported once", null, heard.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun `a reply the provider cuts is a refusal, and its words are not taken as the answer`() {
+        // T-343 item 2 (Sonnet on #36 r3): an incomplete reply read as a normal end, so its turn was released.
+        session.open()
+        session.say("tell me something")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"well, the"}""")
+        provider.send(
+            """{"type":"response.done","response":{"status":"incomplete","status_details":{"type":"incomplete","reason":"content_filter"}}}""",
+        )
+
+        assertEquals(listOf("speaking", "refused: network", "quiet"), List(3) { next() })
+        assertEquals("no words, so the turn goes to the bot", null, heard.poll(300, TimeUnit.MILLISECONDS))
+        assertTrue("the cut is named in the log", logs.any { it == "live: reply cut by the provider reason=content_filter" })
+    }
+
     @Test fun `a turn said while the voice answers waits for that reply to end`() {
         session.open()
         session.say("first")
@@ -255,8 +295,12 @@ class LiveSessionTest {
         val played = CopyOnWriteArrayList<Byte>()
         @Volatile var stopped = false
         @Volatile var failing = false
+        /** When set, the next write waits for it. */
+        @Volatile var gate: java.util.concurrent.CountDownLatch? = null
+        @Volatile var waiting = 0
 
         override fun write(pcm16: ByteArray) {
+            gate?.let { gate = null; waiting++; it.await(5, TimeUnit.SECONDS) }
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())
         }

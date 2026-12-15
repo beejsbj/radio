@@ -47,6 +47,15 @@ class LiveProtocolTest {
             LiveServerEvent.Failed(LiveRefusal.Credit),
             LiveProtocol.read("""{"type":"error","error":{"type":"requests","code":"project_spend_limit_exceeded"}}"""),
         )
+        // T-343 item 3: the code OpenAI sends once the prepaid balance is gone, and its broader type.
+        assertEquals(
+            LiveServerEvent.Failed(LiveRefusal.Credit),
+            LiveProtocol.read("""{"type":"error","error":{"type":"invalid_request_error","code":"credit_balance_exhausted"}}"""),
+        )
+        assertEquals(
+            LiveServerEvent.Failed(LiveRefusal.Credit),
+            LiveProtocol.read("""{"type":"error","error":{"type":"insufficient_quota"}}"""),
+        )
         assertEquals(
             LiveServerEvent.Failed(LiveRefusal.Quota),
             LiveProtocol.read("""{"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}"""),
@@ -59,6 +68,18 @@ class LiveProtocolTest {
             LiveServerEvent.Failed(LiveRefusal.Network),
             LiveProtocol.read("""{"type":"error","error":{"type":"server_error"}}"""),
         )
+    }
+
+    // T-343 item 2: a reply the provider cut (a content filter, a token limit, its own turn detection) is named, and
+    // refused, so its turn goes to the bot; one this phone cancelled is an ordinary end.
+    @Test fun `a reply the provider cut is named and refused, and one the phone cancelled is not`() {
+        fun done(status: String, reason: String) = LiveProtocol.read(
+            """{"type":"response.done","response":{"status":"$status","status_details":{"type":"$status","reason":"$reason"}}}""",
+        )
+        assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "content_filter"), done("incomplete", "content_filter"))
+        assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "max_output_tokens"), done("incomplete", "max_output_tokens"))
+        assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "turn_detected"), done("cancelled", "turn_detected"))
+        assertEquals(LiveServerEvent.ReplyDone(null), done("cancelled", "client_cancelled"))
     }
 
     @Test fun `cancelling a reply that had just ended loses nothing`() {

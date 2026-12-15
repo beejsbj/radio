@@ -53,11 +53,19 @@ object LiveProtocol {
             "response.output_audio_transcript.done" -> LiveServerEvent.Said(o.text("transcript").orEmpty())
             "response.done" -> {
                 val response = o["response"] as? JsonObject
-                if (response?.text("status") == "failed") {
-                    val error = (response["status_details"] as? JsonObject)?.get("error") as? JsonObject
-                    LiveServerEvent.ReplyDone(refusal(error?.text("code"), error?.text("type")))
-                } else {
-                    LiveServerEvent.ReplyDone(null)
+                val details = response?.get("status_details") as? JsonObject
+                val reason = details?.text("reason")
+                when (response?.text("status")) {
+                    "failed" -> {
+                        val error = details?.get("error") as? JsonObject
+                        LiveServerEvent.ReplyDone(refusal(error?.text("code"), error?.text("type")))
+                    }
+                    // Cut by the provider (T-343): its turn must reach the bot, as after a refusal. One this phone
+                    // cancelled (client_cancelled) is Burooj's own stop, already handled.
+                    "incomplete" -> LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = cutReason(reason))
+                    "cancelled" -> if (reason == "client_cancelled") LiveServerEvent.ReplyDone(null)
+                        else LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = cutReason(reason))
+                    else -> LiveServerEvent.ReplyDone(null)
                 }
             }
             "error" -> {
@@ -73,13 +81,19 @@ object LiveProtocol {
 
     /** Why the provider refused, from its error's code and type. Anything else is as good as no network. */
     fun refusal(code: String?, type: String?): LiveRefusal = when {
-        // A project's hard spend limit is the credit running out too (PR #36 round 3).
-        code == "insufficient_quota" || code?.contains("billing") == true || code?.contains("spend_limit") == true ->
+        // A project's hard spend limit is the credit running out too (PR #36 round 3), and credit_balance_exhausted
+        // is what the provider sends once the prepaid balance is gone (T-343).
+        code == "insufficient_quota" || code == "credit_balance_exhausted" || type == "insufficient_quota" ||
+            code?.contains("billing") == true || code?.contains("spend_limit") == true ->
             LiveRefusal.Credit
         code == "rate_limit_exceeded" || type == "rate_limit_error" -> LiveRefusal.Quota
         code == "invalid_api_key" || type == "authentication_error" || code == "session_expired" -> LiveRefusal.Key
         else -> LiveRefusal.Network
     }
+
+    /** Why the provider cut a reply, as one of its documented reasons: safe to log, as it never carries what was said. */
+    private fun cutReason(reason: String?): String =
+        reason?.takeIf { it in setOf("turn_detected", "max_output_tokens", "content_filter") } ?: "other"
 
     private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 }
@@ -92,8 +106,8 @@ sealed interface LiveServerEvent {
     data object AudioDone : LiveServerEvent
     /** The words the reply said. */
     data class Said(val text: String) : LiveServerEvent
-    /** The reply is over; [refused] when the provider failed it. */
-    data class ReplyDone(val refused: LiveRefusal?) : LiveServerEvent
+    /** The reply is over; [refused] when the provider failed it, and [cut] names why when the provider cut it short. */
+    data class ReplyDone(val refused: LiveRefusal?, val cut: String? = null) : LiveServerEvent
     /** The provider refused: live mode is lost for this call. */
     data class Failed(val reason: LiveRefusal) : LiveServerEvent
     data object Other : LiveServerEvent

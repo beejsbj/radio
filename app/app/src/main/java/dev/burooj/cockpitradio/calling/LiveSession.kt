@@ -14,6 +14,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** Where the live voice's reply is played. Called from one thread at a time. */
 interface LivePlayer {
@@ -73,12 +74,17 @@ class LiveSession(
     // The words of the reply under way, until its audio has played. The player's thread only.
     private var said: String? = null
 
+    // The session's one refusal, once it has stopped taking frames; and whether the engine has heard it (the player's
+    // thread only). A refusal is reported once, and before the voice's stop, however the faults fall (T-343).
+    private val refusal = AtomicReference<LiveRefusal?>()
+    private var refusalReported = false
+
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray) : Op
         class Said(override val generation: Int, val text: String) : Op
-        /** The reply is over: its audio plays out, then its words and the voice's stop are reported. */
-        class End(override val generation: Int) : Op
+        /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
+        class End(override val generation: Int, val words: Boolean = true) : Op
         class Stopped(override val generation: Int) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
     }
@@ -149,13 +155,14 @@ class LiveSession(
         LiveProtocol.say(text).forEach { ws.send(it) }
     }
 
-    private fun refuse(reason: LiveRefusal) {
+    /** [words] false: the reply was cut short, so what it said so far is not its answer, and its turn goes to the bot. */
+    private fun refuse(reason: LiveRefusal, words: Boolean = true) {
         if (!stopTaking(reason)) return
         // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
         // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
         // was cut before its words goes to the bot instead of counting as answered (PR #36 round 3).
         queue.trySend(Op.Refused(generation.get(), reason))
-        queue.trySend(Op.End(generation.get()))
+        queue.trySend(Op.End(generation.get(), words))
     }
 
     /** Take nothing more from the provider. False if that was already so. */
@@ -164,6 +171,7 @@ class LiveSession(
             if (finished) return false
             finished = true
             waiting.clear()
+            refusal.set(reason)
             socket.also { socket = null }
         }
         log("live: refused reason=${reason.name.lowercase()}")
@@ -176,10 +184,11 @@ class LiveSession(
         log("live: the player failed (${e::class.simpleName})")
         said = null
         // No more frames are taken, and what was queued is skipped. Then, in the session's one order: the refusal, then
-        // the voice's stop (this is the player's thread).
-        val first = stopTaking(LiveRefusal.Network)
+        // the voice's stop (this is the player's thread). When the connection had already dropped, its refusal is
+        // still queued behind the failed audio: it is reported here, before the stop, and not again (T-343).
+        stopTaking(LiveRefusal.Network)
         generation.incrementAndGet()
-        if (first) listener.onRefused(LiveRefusal.Network)
+        refusal.get()?.let { reportRefusal(it) }
         if (speaking) {
             speaking = false
             listener.onSpeaking(false)
@@ -187,9 +196,16 @@ class LiveSession(
         runCatching { player.stop() }
     }
 
+    /** Tell the engine live mode is lost, once. The player's thread only. */
+    private fun reportRefusal(reason: LiveRefusal) {
+        if (refusalReported) return
+        refusalReported = true
+        listener.onRefused(reason)
+    }
+
     private fun play(op: Op) {
         // A refusal is always reported: the engine must hear it even after a stop or a failure.
-        if (op is Op.Refused) return listener.onRefused(op.reason)
+        if (op is Op.Refused) return reportRefusal(op.reason)
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {
@@ -202,7 +218,7 @@ class LiveSession(
             is Op.Said -> said = op.text
             is Op.End -> {
                 if (speaking) player.drain()
-                said?.let { listener.onSaid(it) }
+                if (op.words) said?.let { listener.onSaid(it) }
                 said = null
                 if (speaking) {
                     speaking = false
@@ -237,8 +253,9 @@ class LiveSession(
                 is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
-                        // The refusal, then the reply's end (see [refuse]).
-                        refuse(event.refused)
+                        // The refusal, then the reply's end (see [refuse]). A reply the provider cut short answered nothing.
+                        event.cut?.let { log("live: reply cut by the provider reason=$it") }
+                        refuse(event.refused, words = event.cut == null)
                     } else {
                         queue.trySend(Op.End(generation.get()))
                         synchronized(lock) { replying = false }
