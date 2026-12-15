@@ -3,3 +3,8 @@
 BUILD SUCCESSFUL in 1m 50s
 :call:test               405 tests, 0 failures (393 before round 2: 14 added, 2 replaced)
 :app:testDebugUnitTest  1228 tests, 0 failures
+
+# After merging origin/main 51e61f6f (#34 T-298, #36 T-225 live mode), Mac lane:
+:call:test               426 tests, 0 failures (at b0a78e88; nothing in :call changed after)
+:app:testDebugUnitTest  1264 tests, 0 failures (at a3465a1c, the Feel large-text window raised to 8000 dp;
+                        at b0a78e88 it failed once: the merged Feel page ran past the 5000 dp window)
