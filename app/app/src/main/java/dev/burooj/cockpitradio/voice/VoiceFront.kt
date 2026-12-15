@@ -802,8 +802,9 @@ class VoiceFront(
             var played = false
             try {
                 beforeFocus(utteranceId)
-                // The counter a stop reads this reply's stalls from.
-                replyGaps = utteranceId to gapCounter
+                // The counter a stop reads this reply's stalls from: only while this reply is the one playing, so
+                // a reply replaced before it got here never leaves its counter over the new one's (T-351).
+                synchronized(playbackLock) { if (playingId.get() == utteranceId) replyGaps = utteranceId to gapCounter }
                 // Null: a newer reply replaced this one before it got here; it touches nothing.
                 val asked = requestFocus(utteranceId, cutIfDucked) ?: return@launch
                 myFocus = asked.request
@@ -861,7 +862,13 @@ class VoiceFront(
                                 // the reply, so what it counted is never reported as heard.
                                 val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
                                 val first = firstAudioAt == null
-                                gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
+                                // Counted under the lock a stop reads the counter under, and only while this reply
+                                // still plays: a stop's stalls are the count as it stood when it stopped (T-351).
+                                // The write stays outside, so a stop can still report while it blocks.
+                                val counted = synchronized(playbackLock) {
+                                    (playingId.get() == utteranceId).also { if (it) gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs) }
+                                }
+                                if (!counted) return@synthesizeStreaming
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
