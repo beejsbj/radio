@@ -82,8 +82,15 @@ sealed interface CallEvent {
     /** A wake phrase or command phrase was heard (T-213, T-220; "Radio, that felt off" is T-214's). */
     data class KeywordHit(override val at: Long, val keyword: Keyword) : CallEvent
 
-    /** Playback of a [CallAction.Speak] or a cue changed state. */
-    data class Playback(override val at: Long, val utteranceId: String, val state: PlaybackState) : CallEvent
+    /** Playback of a [CallAction.Speak] or a cue changed state. When it stops ([PlaybackState.Finished]
+     *  or [PlaybackState.Stopped]), [stalls] is how often the reply ran dry while playing, and for how
+     *  long (T-310); null when the speaker didn't count, which is never read as none. */
+    data class Playback(
+        override val at: Long,
+        val utteranceId: String,
+        val state: PlaybackState,
+        val stalls: Stalls? = null,
+    ) : CallEvent
 
     /** Something happened in a bot's run on the backend. */
     data class Run(override val at: Long, val event: RunEvent) : CallEvent
@@ -116,6 +123,12 @@ sealed interface CallEvent {
      * nobody can be speaking to a bot, so the idle end ([CallEngine.IDLE_END_MS]) doesn't count that time.
      */
     data class PhoneHold(override val at: Long, val held: Boolean) : CallEvent
+
+    /**
+     * The phone locked or its screen went dark ([locked]), or it was unlocked again (T-345). A card read out while it
+     * is locked says it is on the phone rather than asking "Yes or no?": no spoken answer would be sent (T-218).
+     */
+    data class PhoneLocked(override val at: Long, val locked: Boolean) : CallEvent
 
     /** Burooj changed a Feel setting during the call (T-214). */
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent

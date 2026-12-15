@@ -114,13 +114,34 @@ object FeltOff {
  * [settings]. [transcript] is what was said in the [FeltOff.WINDOW_MS] before it: the call's lines
  * from then, the reply playing at the time even if it began earlier, and the words of a turn not
  * yet sent (stamped [at]).
+ *
+ * Which turn it is about (T-310), filled in by [WaitClock] at the moment it was said (not when its
+ * transcript arrived): [turnId] is the turn whose reply was playing, else the newest turn still
+ * waiting for its answer, else the newest turn sent before it (null before any); [during] says which
+ * of those it was, so a pause heard before Otto answered and one heard in
+ * his reply are told apart. [mode] is the call's mode at the moment.
  */
 data class FeltOffMark(
     val at: Long,
     val botId: String,
     val settings: CallSettings,
     val transcript: List<TranscriptLine>,
+    val turnId: String? = null,
+    val during: MarkMoment? = null,
+    val mode: CallMode = CallMode.Direct,
 )
+
+/** What Burooj was doing when he marked a moment (T-310). */
+enum class MarkMoment {
+    /** A turn was sent and its answer hadn't begun to play: the pause was before the answer. */
+    Waiting,
+
+    /** A reply was playing: the pause was in the answer (a stall, or the reply itself). */
+    Playing,
+
+    /** Neither: he was talking, or the call was quiet. */
+    Listening,
+}
 
 /** How a turn's timing ended. */
 enum class TimingOutcome {
@@ -138,13 +159,26 @@ enum class TimingOutcome {
 }
 
 /**
- * One turn's timings, in call time (milliseconds since the call started).
+ * One turn's timings, in call time (milliseconds since the call started). A value the call didn't
+ * observe is null, never 0, and [missing] says why (T-310).
  *
- * - [speechEndedAt]: when Burooj stopped speaking (where the last pause began), or null when the
- *   audio front didn't say.
+ * - [speechEndedAt]: when Burooj stopped speaking (where the last pause began, so a thinking pause
+ *   inside the turn is not part of the wait), or null when the audio front didn't say.
  * - [turnEndedAt]: when the call decided the turn was over.
  * - [sentAt]: when it went to [botId]; later than [turnEndedAt] when it waited for the judge.
- * - [firstAudioAt]: when the reply's first audio played, or null if none did.
+ * - [botStartedAt], [botDoneAt]: when the backend said the bot started the turn, and finished it.
+ * - [speakAt]: when the reply was asked to play.
+ * - [firstAudioAt]: when the reply's own first audio played, or null if none did. Never a cue's: no
+ *   cue or progress sound starts the answer clock. It is the phone's stamp, a proxy for the ear: when
+ *   the runtime heard that the speaker's track began, before the device's output latency (the
+ *   mixer, and a Bluetooth headset's own), so what Burooj hears comes later, never earlier.
+ * - [cues]: the cues and progress Burooj heard (or was meant to) while he waited: from the turn's
+ *   sending to its answer's first audio.
+ * - [playbackEndedAt], [playbackEnd]: when and how the reply stopped playing. [PlaybackEnd.Stopped]
+ *   is a reply cut short (interrupted).
+ * - [stalls]: how often the reply ran dry while playing, and the silence that added, estimated by
+ *   T-237's gap counter from when the reply's audio arrived and how long it plays (not the platform's
+ *   underruns). Null when the speaker didn't count, or the call ended before it said.
  */
 data class TurnTiming(
     val clientTurnId: String,
@@ -154,11 +188,67 @@ data class TurnTiming(
     val sentAt: Long,
     val firstAudioAt: Long?,
     val outcome: TimingOutcome,
+    val botStartedAt: Long? = null,
+    val botDoneAt: Long? = null,
+    val speakAt: Long? = null,
+    val cues: List<HeardCue> = emptyList(),
+    val playbackEndedAt: Long? = null,
+    val playbackEnd: PlaybackEnd? = null,
+    val stalls: Stalls? = null,
 ) {
     /** End-of-turn latency: from the end of Burooj's speech to the end of the turn. */
     val endOfTurnMs: Long? get() = speechEndedAt?.let { turnEndedAt - it }
 
     /** Time to first audio: from the end of Burooj's speech (or the end of the turn, when that
-     *  isn't known) to the reply's first audio, the judge's wait and the bot's run included. */
+     *  isn't known: [waitFrom] says which) to the reply's first audio, the judge's wait and the
+     *  bot's run included. */
     val firstAudioMs: Long? get() = firstAudioAt?.let { it - (speechEndedAt ?: turnEndedAt) }
+
+    /** What [firstAudioMs] counts from; [WaitFrom.TurnEnd] is an estimated start. Null with no first audio. */
+    val waitFrom: WaitFrom? get() = when {
+        firstAudioAt == null -> null
+        speechEndedAt != null -> WaitFrom.SpeechEnd
+        else -> WaitFrom.TurnEnd
+    }
+
+    /** Each measure the call didn't observe, with why. A measure that was observed is not in it. */
+    val missing: Map<Measure, MissingCause>
+        get() {
+            val unanswered = when (outcome) {
+                TimingOutcome.NoAnswer -> MissingCause.NoAnswer
+                TimingOutcome.CallEnded -> MissingCause.CallEnded
+                else -> MissingCause.NotReported
+            }
+            val unheard = when (outcome) {
+                TimingOutcome.Unspoken -> MissingCause.Unspoken
+                TimingOutcome.Spoken -> MissingCause.NotReported
+                else -> unanswered
+            }
+            return buildMap {
+                if (speechEndedAt == null) put(Measure.SpeechEnd, MissingCause.NotReported)
+                if (botStartedAt == null) put(Measure.BotStart, unanswered)
+                if (botDoneAt == null) put(Measure.BotDone, unanswered)
+                if (speakAt == null) put(Measure.Speak, unanswered)
+                if (firstAudioAt == null) put(Measure.Answer, unheard)
+                val played = if (firstAudioAt == null) unheard else MissingCause.NotReported
+                if (playbackEnd == null) put(Measure.PlaybackEnd, played)
+                if (stalls == null) put(Measure.Stalls, if (playbackEnd == PlaybackEnd.CallEnded) MissingCause.CallEnded else played)
+            }
+        }
 }
+
+/** A cue asked for at [askedAt], and when it began to sound ([soundedAt]; null if the player never said). */
+data class HeardCue(val cue: Cue, val askedAt: Long, val soundedAt: Long?)
+
+/** How often a reply ran dry while it played ([count]), and the silence that added up to ([ms]). */
+data class Stalls(val count: Int, val ms: Long)
+
+enum class PlaybackEnd { Finished, Stopped, CallEnded }
+
+enum class WaitFrom { SpeechEnd, TurnEnd }
+
+/** The parts of a turn's timings that can go unobserved (T-310). */
+enum class Measure { SpeechEnd, BotStart, BotDone, Speak, Answer, PlaybackEnd, Stalls }
+
+/** Why a measure is missing. [NotReported]: the part of the phone or backend that knows didn't say. */
+enum class MissingCause { NotReported, NoAnswer, Unspoken, CallEnded }

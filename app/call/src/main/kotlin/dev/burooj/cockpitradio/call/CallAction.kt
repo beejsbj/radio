@@ -53,8 +53,12 @@ sealed interface CallAction {
     data class KeepLiveExchange(val exchangeId: String, val lines: List<TranscriptLine>) : CallAction
     data class PassContextToLiveVoice(val text: String, val spoken: Boolean) : CallAction
 
-    /** Say [text] aloud in [voice]. Playback reports back with [utteranceId]. */
-    data class Speak(val utteranceId: String, val text: String, val voice: String) : CallAction
+    /**
+     * Say [text] aloud in [voice]. Playback reports back with [utteranceId]. [cutIfDucked]: a card's reading, which
+     * must be heard whole: if another app asks to play over it (a navigation prompt), it is stopped and reported
+     * stopped, not played on quietly underneath (T-345). Every other line ducks as before.
+     */
+    data class Speak(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false) : CallAction
 
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing

@@ -23,6 +23,7 @@ class FeedbackCodecTest {
 
     private val tap = FeedbackRecord.Tap("fb_tap_0001", "c_0a1b2c3d4e5f", "otto", "2026-12-13T21:04:05.000Z", settings, feltGood = false)
 
+    /** As a T-214 app sent it; T-310's marker adds [FeedbackRecord.Marker.about]. */
     private val marker = FeedbackRecord.Marker(
         "fb_mark_0001", "c_0a1b2c3d4e5f", "otto", "2026-12-13T21:03:10.000Z", settings, atMs = 51_750,
         transcript = listOf(
@@ -32,6 +33,9 @@ class FeedbackCodecTest {
         ),
     )
 
+    private val markerT310 = marker.copy(about = FeedbackRecord.Marker.About("c_0a1b2c3d4e5f-turn-4", "waiting", "direct", "bluetooth", true))
+
+    /** As a T-214 app sent them; T-310's are in CallFeedbackTest, through the real engine, as `feedback-timings.json`. */
     private val timings = FeedbackRecord.Timings(
         "fb_time_0001", "c_0a1b2c3d4e5f", "rose", "2026-12-13T21:04:00.000Z", settings,
         turns = listOf(
@@ -45,9 +49,15 @@ class FeedbackCodecTest {
 
     @Test fun `the after-call tap is the contract's record`() = sameJson("feedback-tap.json", FeedbackCodec.encode(tap))
 
-    @Test fun `the spoken marker is the contract's record`() = sameJson("feedback-marker.json", FeedbackCodec.encode(marker))
+    @Test fun `the spoken marker is the contract's record`() = sameJson("feedback-marker.json", FeedbackCodec.encode(markerT310))
 
-    @Test fun `a call's timings are the contract's record`() = sameJson("feedback-timings.json", FeedbackCodec.encode(timings))
+    // T-310: a record without what T-310 adds is still the T-214 record, field for field: nothing is invented.
+    @Test fun `a marker without its turn is the T-214 record`() = sameJson("feedback-marker-t214.json", FeedbackCodec.encode(marker))
+
+    @Test fun `timings without their waits are the T-214 record`() = sameJson("feedback-timings-t214.json", FeedbackCodec.encode(timings))
+
+    @Test fun `the T-214 shape of a T-310 marker is the T-214 record`() =
+        sameJson("feedback-marker-t214.json", FeedbackCodec.encode(markerT310.inT214Shape()))
 
     private val server = MockWebServer()
     private lateinit var backend: HermesBackend

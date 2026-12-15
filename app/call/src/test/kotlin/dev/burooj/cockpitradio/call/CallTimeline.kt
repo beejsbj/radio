@@ -390,10 +390,19 @@ data class SpokenLine(val at: Long, val text: String, val voice: String)
  * Playback: speech starts [firstAudioMs] after it is asked for and lasts [msPerChar] a character. Like the app's
  * audio front, each utterance gets exactly one end report: Finished when it played out, or Stopped when it was
  * stopped, replaced by the next one, or failed ([fails]).
+ *
+ * A stall (T-310): with [stallAfterMs] set, each reply runs dry that long into its playback and is
+ * silent for [stallMs], so it ends that much later. The speaker reports the stalls it counted when
+ * the reply stops, as the voice front does: those heard so far, the one under way included, if it is
+ * stopped. With [countsStalls] off it reports none, as a speaker that doesn't count.
  */
 class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
     val spoken = mutableListOf<SpokenLine>()
+    var stallAfterMs: Long? = null
+    var stallMs: Long = 0
+    var countsStalls = true
     private var playing: String? = null
+    private var playingFrom = 0L
     private var playingUntil = 0L
 
     /** How an utterance fails to play (T-218, #35 round 3). */
@@ -414,9 +423,10 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
 
     internal fun speak(now: Long, action: CallAction.Speak): List<Pair<Long, (Long) -> CallEvent?>> {
         val id = action.utteranceId
-        // The one playing is replaced: its end report is a stop, now.
+        // The one playing is replaced: its end report is a stop, now, with the stalls heard so far.
         val replaced = playing?.takeIf { now < playingUntil }
-        val stopReplaced = replaced?.let { old -> listOf(now to { t: Long -> CallEvent.Playback(t, old, PlaybackState.Stopped) }) }.orEmpty()
+        val replacedStalls = replaced?.let { if (now >= playingFrom) stallsAt(now) else null }
+        val stopReplaced = replaced?.let { old -> listOf(now to { t: Long -> CallEvent.Playback(t, old, PlaybackState.Stopped, replacedStalls) }) }.orEmpty()
         val failure = failures.firstOrNull { (saying, _) -> saying(action.text) }?.also { failures.remove(it) }?.second
         val start = now + firstAudioMs
         if (failure == Failure.FinishedUnheard) {
@@ -425,19 +435,31 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
         }
         spoken += SpokenLine(start, action.text, action.voice)
         playing = id
-        playingUntil = start + action.text.length * msPerChar
+        playingFrom = start
+        val stall = if (stallAfterMs != null) stallMs else 0L
+        playingUntil = start + action.text.length * msPerChar + stall
         if (failure == Failure.CutOff) {
             playingUntil = minOf(playingUntil, start + 1_000)
             val cut = playingUntil
+            val cutStalls = stallsAt(cut)
             return stopReplaced + listOf(
                 start to { t: Long -> if (playing == id) CallEvent.Playback(t, id, PlaybackState.Started) else null },
-                cut to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Stopped) } else null },
+                cut to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Stopped, cutStalls) } else null },
             )
         }
+        val stallsAtEnd = stallsAt(playingUntil)
         return stopReplaced + listOf(
             start to { t: Long -> if (playing == id) CallEvent.Playback(t, id, PlaybackState.Started) else null },
-            playingUntil to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Finished) } else null },
+            playingUntil to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Finished, stallsAtEnd) } else null },
         )
+    }
+
+    /** The stalls heard by [now] in the reply playing since [playingFrom]. */
+    private fun stallsAt(now: Long): Stalls? {
+        if (!countsStalls) return null
+        val after = stallAfterMs ?: return Stalls(0, 0)
+        val heard = (now - (playingFrom + after)).coerceIn(0, stallMs)
+        return if (now >= playingFrom + after && stallMs > 0) Stalls(1, heard) else Stalls(0, 0)
     }
 
     /** When playback was last stopped, cut short. */
@@ -447,7 +469,8 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
         val id = playing?.takeIf { now < playingUntil } ?: return null
         playing = null
         stoppedAt += now
-        return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped) }
+        val stalls = if (now >= playingFrom) stallsAt(now) else null
+        return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped, stalls) }
     }
 }
 
