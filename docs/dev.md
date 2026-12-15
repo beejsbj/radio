@@ -469,11 +469,11 @@ In live mode a fast speech-to-speech model, the live voice, chats with Burooj. T
 
 **Before going live: an organization that holds only the $10 (Burooj).** OpenAI's prepaid credit belongs to the organization: every project in it draws on the same balance, and a separate key or variable doesn't separate the money. Before buying the credit:
 
-1. **Recommended: a separate OpenAI organization** for live mode, with nothing else in it. Put only the approved $10 of prepaid credit on it, with **auto-recharge off**, and make the live key there. This is the only setup where the $10 is a hard ceiling for good.
+1. **Recommended: a separate OpenAI organization** for live mode, with nothing else in it. Put only the approved $10 of prepaid credit on it, and make the live key there. **OpenAI's purchase dialog turns auto-reload on by default, with $10 as the amount: switch it off in that dialog before confirming the purchase**, then check that it is off on the billing page. This is the setup where the $10 comes closest to a fixed ceiling. It is not exact: the balance can go a little below zero before the provider stops answering, and that overrun is taken from the next purchase.
 2. *Second best:* a project for live mode in an existing organization, with a **$10 hard spend limit** turned on. Project limits are monthly: they reset each month, so the project can spend $10 again every month, and it shares the organization's balance with every other project.
 3. Either way, store the live key in Bitwarden as the secret `key_secret_id` names.
 
-With the separate organization, live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend at most that $10.
+With the separate organization, live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend about that $10 (plus the small overrun above), and no more while auto-reload stays off.
 
 ```yaml
 platforms:
