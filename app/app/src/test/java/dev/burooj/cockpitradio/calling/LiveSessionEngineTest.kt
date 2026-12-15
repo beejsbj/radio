@@ -124,6 +124,19 @@ class LiveSessionEngineTest {
         assertEquals(listOf("second", "third"), sentToBot)
     }
 
+    @Test fun `a reply the provider cuts short loses no turn, even with some of its words`() {
+        // T-343 item 2: an incomplete reply read as a normal end, and its turn was released.
+        threeTurnsThenTheSecondIsCut {
+            provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Well, the"}""")
+            provider.send(
+                """{"type":"response.done","response":{"status":"incomplete","status_details":""" +
+                    """{"type":"incomplete","reason":"content_filter"}}}""",
+            )
+        }
+
+        assertEquals(listOf("second", "third"), sentToBot)
+    }
+
     private class Provider : WebSocketListener() {
         private val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()

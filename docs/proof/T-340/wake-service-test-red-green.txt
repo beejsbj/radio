@@ -1,0 +1,4 @@
+WakeServiceTest > a refresh queued right behind a refusal does not open the microphone again before the wait FAILED
+    java.lang.AssertionError at WakeServiceTest.kt:310
+19 tests completed, 1 failed (against the unfixed WakeService)
+WakeServiceTest, whole file, after the fix: BUILD SUCCESSFUL (19 tests, 0 failed)

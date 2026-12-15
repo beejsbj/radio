@@ -12,7 +12,10 @@ import android.os.SystemClock
  * shortcut: the track asks for no audio focus of its own (the call's replies do, per utterance in VoiceFront),
  * so music isn't ducked under the live voice; upgrade once the device proof hears whether it matters.
  */
-class LiveTrackPlayer(private val attributes: AudioAttributes = CallAudio.PLAYBACK) : LivePlayer {
+class LiveTrackPlayer(
+    attributes: AudioAttributes = CallAudio.PLAYBACK,
+    private val newTrack: () -> AudioTrack = { streamingTrack(attributes) },
+) : LivePlayer {
     private val lock = Any()
     private var track: AudioTrack? = null
     /** Frames written since the track last started. */
@@ -25,6 +28,9 @@ class LiveTrackPlayer(private val attributes: AudioAttributes = CallAudio.PLAYBA
             t
         }
         val written = t.write(pcm16, 0, pcm16.size)
+        // A negative result: the output is gone (ERROR_DEAD_OBJECT and the like). Throwing ends live mode through the
+        // session's player-failed path, so a reply nobody heard never counts as answered (T-343), as in VoiceFront.
+        check(written >= 0) { "the live voice's audio write failed ($written)" }
         if (written > 0) synchronized(lock) { frames += written / 2 }
     }
 
@@ -55,24 +61,24 @@ class LiveTrackPlayer(private val attributes: AudioAttributes = CallAudio.PLAYBA
         frames = 0
     }
 
-    private fun newTrack(): AudioTrack {
-        val min = AudioTrack.getMinBufferSize(LiveProtocol.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        return AudioTrack.Builder()
-            .setAudioAttributes(attributes)
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(LiveProtocol.SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(min * 4)
-            .build()
-    }
-
     private companion object {
         const val DRAIN_MARGIN_MS = 500L
         const val POLL_MS = 40L
+
+        fun streamingTrack(attributes: AudioAttributes): AudioTrack {
+            val min = AudioTrack.getMinBufferSize(LiveProtocol.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            return AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(LiveProtocol.SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build(),
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(min * 4)
+                .build()
+        }
     }
 }

@@ -18,7 +18,9 @@ Run it on bjslab, from a checkout of this repository (or with the script copied 
    cockpit tracker list --project cockpit-radio --all | grep 'Feel:'
    ```
 
-2. **Make the report.** It groups the records by *arrangement* (the Feel settings a call ran with) and gives, per arrangement: calls, taps good and off, markers, and the turns' end-of-turn latency and time to first audio (median and 90th percentile), then every marked moment by record id.
+2. **Make the report.** It groups the records by *arrangement* (the Feel settings a call ran with) and gives, per arrangement: calls, taps good and off, markers; the wait Burooj heard, from his last word to the answer's own first audio (T-310), apart from the first cue and the first progress ("working on it") he heard; that wait's parts (end of turn, judge, bot, queued, render); the replies' stalls (estimated from when the reply's audio arrived, not measured underruns); the turns' outcomes and how many replies were cut short; every value that went missing, with its cause; the same by where the audio went and whether the phone was locked; then every marked moment by record id, with the turn it was about and that turn's wait. Each figure is a sample size, a median, a 90th percentile and the worst.
+
+   Read three things with care. A wait counted from the turn's end (`wait from the turn's end (estimated start)`) is an estimate, not the wait he heard. Records from before T-310 (`first audio, records from before T-310`) don't say where their wait started, so never pool them with the measured wait. And first audio is the phone's stamp: it leaves out the headset's own latency (docs/contract/v0.md, the `timings` record), so it is a floor on what he heard.
 
    ```sh
    python3 plugin/feedback-report.py --since 2026-12-14
@@ -34,7 +36,8 @@ Run it on bjslab, from a checkout of this repository (or with the script copied 
 
 3. **Group into symptoms.** A group is one symptom under one arrangement, such as "replies take over 5 s to start with Supertonic", "the turn model cuts Burooj off mid-thought" or "the pause slider at 0.9 s sends too early". Use the moments' transcripts and the timings together: two "felt off" taps whose calls both have a long first audio are one group, not two. A group is worth a ticket when any of these hold:
    - three or more "felt off" taps or markers share the symptom;
-   - an arrangement's median time to first audio or end-of-turn latency is worse than another arrangement's by a margin Burooj would hear (half a second or more), over at least ten turns;
+   - an arrangement's (or a route's) median wait or end-of-turn latency is worse than another's by a margin Burooj would hear (half a second or more), over at least ten turns;
+   - replies stall, or are cut short, in more than one turn in ten;
    - a single marker points at something plainly broken (a reply cut off, a turn sent to the wrong bot).
 
    "Felt good" taps count too: an arrangement that gathers them is evidence for making it the default, and that is a ticket as well.

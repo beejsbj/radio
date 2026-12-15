@@ -1,6 +1,8 @@
 package dev.burooj.cockpitradio.voice
 
+import dev.burooj.cockpitradio.call.Stalls
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** T-237: the per-reply count of gaps and of the time they add up to. */
@@ -49,5 +51,29 @@ class GapCounterTest {
     @Test fun `a reply with no audio has none`() {
         assertEquals(0, GapCounter().gaps)
         assertEquals(0L, GapCounter().gapMs)
+    }
+
+    // T-310: a reply stopped part way reports the stalls heard so far.
+    @Test fun `a reply stopped in a stall counts the stall under way`() {
+        // 0-500 plays, the renderer owes the next chunk; stopped at 1,200: 700 ms of it heard.
+        val c = counter(0L to 500L)
+
+        assertEquals(Stalls(1, 700), c.heardBy(1_200))
+    }
+
+    @Test fun `a reply stopped while it plays on counts only the stalls already heard`() {
+        val c = counter(0L to 500L, 900L to 500L)
+
+        assertEquals(Stalls(1, 400), c.heardBy(1_100))
+    }
+
+    @Test fun `once every chunk is in, a queue that played out is the reply's end, not a stall`() {
+        val c = counter(0L to 500L).apply { done() }
+
+        assertEquals(Stalls(0, 0), c.heardBy(2_000))
+    }
+
+    @Test fun `a reply stopped before it played has heard nothing, not no stalls`() {
+        assertNull(GapCounter().heardBy(1_000))
     }
 }
