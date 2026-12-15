@@ -49,7 +49,7 @@ class CallRuntimeWiringTest {
         assertFalse(read, read.contains("Yes or no?"))
     }
 
-    @Test fun `the ticker tells the engine the phone locked mid-call, so the next card is read as on the phone`() {
+    @Test fun `the ticker tells the engine the phone locked mid-call, so the next card invites only a no`() {
         call.start(startedLocked = false)
         call.locked.set(true)
         // The ticker runs every second: wait for two of its checks, so one has seen the lock.
@@ -57,8 +57,10 @@ class CallRuntimeWiringTest {
         call.justAfterALockTick()
         approvalAsked()
 
+        // An approval read while locked needs the phone to approve, and invites only a no (T-345 item 3, #61).
         val read = reading().text
-        assertTrue(read, read.endsWith("on the phone."))
+        assertTrue(read, read.endsWith("It needs the phone to approve. Say no to turn it down."))
+        assertFalse(read, read.contains("Yes or no?"))
     }
 
     @Test fun `a yes said after the phone locked, before the engine heard of it, is never sent`() {
