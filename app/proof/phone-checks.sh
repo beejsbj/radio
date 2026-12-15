@@ -46,39 +46,49 @@ check_charging() {
 # that was Radio's. Read and filtered on the phone, so another app's crash trace never leaves it: AndroidRuntime is every
 # app's tag, and `logcat -s ... AndroidRuntime` would bring every app's crashes to bjslab. A crash block is a "FATAL
 # EXCEPTION" line, then "Process: <package>, PID: <pid>", then its trace, every line carrying the dead process's pid.
-# A pid counts as Radio's only from that Process line (its own pid, Radio's package, the whole message), and stops
-# counting when another package's Process line names it: a pid Android reused for another app (round 2). Another app's
-# crash whose message merely contains Radio's "Process: ..." stays on the phone. The "FATAL EXCEPTION" line is held
-# until its Process line says whose it is.
+# A pid counts as Radio's only from a Process line (its own pid, Radio's package, the whole message) that directly
+# follows that pid's "FATAL EXCEPTION" line, and stops counting when any other line follows one: a pid Android reused
+# for another app. Another app's crash whose message, or a later line of whose trace, reads like Radio's Process line
+# stays on the phone. The "FATAL EXCEPTION" line is held until the line after it says whose it is.
 # shellcheck disable=SC2154  # adb is the caller's
 radio_log() { # package, then Radio's tags
   local pkg=$1; shift
   # shellcheck disable=SC2016  # expanded by the phone's shell
-  local filter='{ k=" "; h=""; while IFS= read -r l; do
+  local filter='{ k=" "; h=""; hp=""; while IFS= read -r l; do
   case "$l" in *"/AndroidRuntime("*) ;; *) echo "$l"; continue ;; esac
   n=${l#*"/AndroidRuntime("}; n=${n%%")"*}; n=${n##*" "}; m=${l#*"): "}
-  case "$m" in
-    "FATAL EXCEPTION:"*) h=$l; continue ;;
-    "Process: PKG, PID: $n") case "$k" in *" $n "*) ;; *) k="$k$n " ;; esac ;;
-    "Process: "*", PID: $n") case "$k" in *" $n "*) k="${k%% $n *} ${k#* $n }" ;; esac; h=""; continue ;;
-  esac
-  case "$k" in *" $n "*) [ -n "$h" ] && echo "$h"; h=""; echo "$l" ;; esac
+  case "$m" in "FATAL EXCEPTION:"*) h=$l; hp=$n; continue ;; esac
+  if [ "$hp" = "$n" ]; then
+    hp=""
+    case "$m" in
+      "Process: PKG, PID: $n") case "$k" in *" $n "*) ;; *) k="$k$n " ;; esac; echo "$h"; h=""; echo "$l"; continue ;;
+      *) case "$k" in *" $n "*) k="${k%% $n *} ${k#* $n }" ;; esac; h=""; continue ;;
+    esac
+  fi
+  case "$k" in *" $n "*) echo "$l" ;; esac
 done; }'
   "${adb[@]}" shell "logcat -d -v time -s $* AndroidRuntime | ${filter//PKG/$pkg}"
 }
 
-# Runs a command (or a shell function) for at most $1 seconds; then stops it and what it started, and returns 124.
-# For a cleanup's adb calls (PR #50 round 2): an adb that hangs must not keep the phone lock held. macOS has no
-# `timeout`, and this leaves no process behind, so the lock's fd dies with the script.
+# Runs a command (or a shell function) for at most $1 seconds; then stops it and everything it started (TERM, then
+# KILL after 1 s), and returns 124. For a cleanup's adb calls: an adb that hangs must not keep the phone lock held, and
+# a child left running holds the lock's fd. macOS has no `timeout`. The caller must not ignore TERM: children inherit
+# an ignored signal.
+process_tree() { local p; for p in $(pgrep -P "$1"); do process_tree "$p"; done; echo "$1"; }
 bounded() { # seconds, then the command
-  local tenths=$(($1 * 10)) pid
+  local tenths=$(($1 * 10)) pid tree grace=10
   shift
   "$@" &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if ((tenths-- <= 0)); then
-      pkill -TERM -P "$pid" 2>/dev/null
-      kill -TERM "$pid" 2>/dev/null
+      tree=$(process_tree "$pid") # before the TERM: a child whose parent dies moves to pid 1
+      # shellcheck disable=SC2086  # one word per pid
+      kill -TERM $tree 2>/dev/null
+      # shellcheck disable=SC2086
+      while kill -0 $tree 2>/dev/null && ((grace-- > 0)); do sleep 0.1; done
+      # shellcheck disable=SC2086
+      kill -KILL $tree 2>/dev/null
       { wait "$pid"; } 2>/dev/null
       return 124
     fi

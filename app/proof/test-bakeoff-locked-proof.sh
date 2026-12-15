@@ -18,7 +18,8 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected 
 # The stand-in phone: locked, on Wi-Fi, media volume in $FAKE_DIR/volume, and a benchmark whose status is
 # FAKE_BENCH_STATUS. Radio's own folder is $FAKE_DIR/app: `run-as` commands really run there, and the benchmark, once
 # started, has written files/bench/results.json. FAKE_HANG (a regex on the command) makes that adb call never answer,
-# as a stalled link does: it waits on a child of its own. FAKE_HANG_AFTER_STOP=1 hangs it only after the stop was sent.
+# as a stalled link does: it waits on a child of its own. FAKE_HANG_AFTER_STOP=1 hangs it only after the stop was sent;
+# FAKE_STUBBORN=1 makes the hung call, and its child, ignore TERM.
 # Every command lands in $FAKE_DIR/calls; what the phone's shell gives back, in $STAND_IN_EGRESS.
 mkdir -p "$work/bin" "$work/phone/app/files"
 cat >"$work/bin/adb" <<'SH'
@@ -29,7 +30,8 @@ source "$STAND_IN_PHONE"
 echo "$*" >>"$FAKE_DIR/calls"
 if [ -n "${FAKE_HANG:-}" ] && [[ "$*" =~ $FAKE_HANG ]]; then
   if [ "${FAKE_HANG_AFTER_STOP:-}" != 1 ] || grep -q 'am stopservice' "$FAKE_DIR/calls"; then
-    sleep 4242 & wait $!
+    [ -n "${FAKE_STUBBORN:-}" ] && trap '' TERM # an adb that doesn't stop on TERM: only KILL ends it
+    sleep "$FAKE_SLEEP" & wait $!
   fi
 fi
 pkg=dev.burooj.cockpitradio
@@ -54,6 +56,8 @@ SH
 chmod +x "$work/bin/adb"
 # A cap on every run, so a broken stop can't hang the test.
 export PATH="$work/bin:$PATH" ANDROID_SERIAL=fake BAKEOFF_POLL_S=1 BAKEOFF_MAX_WAIT_S=20
+# The hung adb's child sleeps for a length of its own, so the checks see only this test's processes.
+export FAKE_SLEEP=4242.$$
 export STAND_IN_PHONE="$here/stand-in-phone.sh" STAND_IN_EGRESS="$work/phone/egress" FAKE_DIR="$work/phone"
 touch "$work/app.apk" "$work/spec.json"
 # shellcheck source=app/proof/stand-in-phone.sh
@@ -187,10 +191,10 @@ hung_run() { # seconds-allowed out-dir [env...]
   if [ -n "$hung_hup" ]; then wait_for_loop "$dir.log" && kill -HUP -- "-$pid"; fi
   while kill -0 "$pid" 2>/dev/null && (( SECONDS - start < allowed )); do sleep 0.2; done
   sleep 0.5
-  hung_procs=$(pgrep -f "sleep 4242|$work/bin/adb" 2>/dev/null | wc -l | tr -d ' ')
+  hung_procs=$(pgrep -f "sleep $FAKE_SLEEP|$work/bin/adb" 2>/dev/null | wc -l | tr -d ' ')
   hung_lock=$(lsof -t "$work/lock" 2>/dev/null | tr '\n' ' ')
   if kill -0 "$pid" 2>/dev/null; then
-    kill -KILL -- "-$pid" 2>/dev/null; pkill -KILL -f 'sleep 4242' 2>/dev/null; wait "$pid" 2>/dev/null
+    kill -KILL -- "-$pid" 2>/dev/null; pkill -KILL -f "sleep $FAKE_SLEEP" 2>/dev/null; wait "$pid" 2>/dev/null
     hung_status=hung
   else
     wait "$pid"; hung_status=$?
@@ -220,9 +224,9 @@ check "dump hangs: the cleanup ends within its caps" yes "$( (( hung_took < 20 )
 check "dump hangs: says it couldn't tell" yes "$(grep -q "could not tell whether the benchmark service is gone" "$work/out10/bakeoff-proof.log" && echo yes || echo no)"
 nothing_left "dump hangs"
 
-# 11. Putting the volume back never answers.
+# 11. Putting the volume back never answers, and the adb doesn't stop on TERM.
 fresh
-hung_run 40 "$work/out11" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_HANG='volume --stream 3 --set [1-9]'
+hung_run 40 "$work/out11" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_HANG='volume --stream 3 --set [1-9]' FAKE_STUBBORN=1
 check "volume hangs: exit 0" 0 "$hung_status"
 check "volume hangs: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
 check "volume hangs: says the volume is not back" yes "$(grep -q "media volume is NOT back to 7" "$work/out11/bakeoff-proof.log" && echo yes || echo no)"
@@ -231,7 +235,6 @@ nothing_left "volume hangs"
 # 12. A HUP in the wait, then the results pull never answers: exit 130, and the results are kept on the phone, where
 # the next run leaves them, with the command to fetch them.
 fresh
-hung_run 40 "$work/out12" "${caps[@]}" FAKE_HANG='exec-out run-as'
 hung_hup=1 hung_run 40 "$work/out12" "${caps[@]}" FAKE_HANG='exec-out run-as'
 check "pull hangs after a HUP: exit 130" 130 "$hung_status"
 check "pull hangs after a HUP: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
