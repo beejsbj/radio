@@ -143,4 +143,83 @@ class FlowingTurnsOrderTimelineTest {
         assertTrue("Otto's reply starts after Rose's has ended (${ottoPlays.at} ms)",
             ottoPlays.at >= rosePlays.at + rosePlays.text.length * 60)
     }
+
+    // Round 2, Sonnet's review: code the first tests didn't hold, and cues for a line still being judged.
+
+    @Test
+    fun `a "that felt off" after a take-back doesn't carry the room line`() {
+        val call = call()
+        call.backend.answers("otto", "Sure.", afterMs = 1_200)
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        // Taken back at 5.55 s; the mark comes at 9.55 s.
+        call.burooj.says("Radio, that felt off", fromMs = 8_000, toMs = 9_000)
+
+        call.run(untilMs = 20_000)
+
+        val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
+        assertTrue("the mark's window holds no line meant for the room: ${mark.transcript.map { it.text }}",
+            mark.transcript.none { it.text == door })
+    }
+
+    @Test
+    fun `"heard you" waits for the verdict, and never plays for a line taken back`() {
+        val call = call()
+        call.backend.answers("otto", "Sure.", afterMs = 1_200)
+        call.backend.answers("otto", "Ten minutes, starting now.", afterMs = 1_200)
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        // After the take-back, a line that names Otto (it waits for its verdict, 0.3 s).
+        call.burooj.says("Otto, set a timer for ten minutes", fromMs = 8_000, toMs = 9_500)
+
+        call.run(untilMs = 20_000)
+
+        val heardYou = call.actions.filter { (it.value as? CallAction.PlayCue)?.cue == Cue.HeardYou }.map { it.at }
+        assertEquals("one \"heard you\", for the line to Otto, when it is sent", listOf(10_050L + 300), heardYou)
+    }
+
+    @Test
+    fun `"heard you" for a line sent at once plays when the judge says it was for the bot`() {
+        val call = call()
+        call.backend.answers("otto", "Ten minutes, starting now.", afterMs = 1_200)
+        call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("sent at 3.05 s, acknowledged at its verdict", listOf(3_050L + 300),
+            call.actions.filter { (it.value as? CallAction.PlayCue)?.cue == Cue.HeardYou }.map { it.at })
+    }
+
+    @Test
+    fun `a take-back clears the "no answer" chip its own line left`() {
+        val call = call()
+        call.backend.fails("otto", afterMs = 900)
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 5_000)
+        assertEquals("the line got no answer", CallStatus(unanswered = otto), call.engine.status)
+        call.run(untilMs = 7_000)
+
+        assertEquals("taken back: no chip for a line no longer on the screen", CallStatus(gateClosed = true), call.engine.status)
+    }
+
+    @Test
+    fun `a reply waiting behind a very long one isn't given up as unanswered`() {
+        // No voice enrolled: both turns go at once. The first reply plays for over three minutes, longer than a started
+        // turn may go without news; the second reply, in meanwhile, waits for it.
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(LineJudge())
+            burooj.handsFree = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true), roster = roster) }
+            ticks(untilMs = 220_000)
+        }
+        val story = "and then the fox ran on ".repeat(130).trim()
+        call.backend.answers("otto", story, afterMs = 1_200)
+        call.backend.answers("otto", "Ten minutes, starting now.", afterMs = 1_200)
+        call.burooj.says("tell me a long story", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("and set a timer for ten minutes", fromMs = 2_400, toMs = 3_500)
+
+        call.run(untilMs = 220_000)
+
+        assertTrue("no turn given up", call.actions.none { it.value is CallAction.NoAnswer })
+        assertEquals(listOf(story, "Ten minutes, starting now."), call.speaker.spoken.map { it.text })
+    }
 }
