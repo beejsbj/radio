@@ -144,8 +144,12 @@ class CallEngine(private val callId: String) {
     /** The backend id of a watched turn that was started after the call stopped tracking it (its send was reported failed
      *  though the backend took it): kept until the judge's verdict, so a "for the room" can still stop its run (T-342). */
     private val untrackedStarts = mutableMapOf<String, String>()
-    /** Taken back after the call forgot them, with no run id: they may never have reached the backend, so the end does not watch them (T-354). */
-    private val neverStarted = mutableSetOf<String>()
+    /** Taken back after the call forgot them, with no run id: the send failed, or the turn was slow to start (20 s with no
+     *  start) and the call let it go. Either way the call has no sign it ever reached the backend, so the end does not watch
+     *  for it (T-354). */
+    private val forgottenWithoutId = mutableSetOf<String>()
+    /** The own-voice gate as [settleForTheEnd] found it at the first watched line with no verdict, for [TakeBackWatch]. */
+    private var gateBeforeFirstUnsettled: Boolean? = null
     /** The no-answer timing of a watched turn, held until the judge says whether it was for a bot: a line taken back was
      *  never one, so its timing is dropped, not exported (T-342). */
     private val heldTimings = mutableMapOf<String, TurnTiming>()
@@ -994,7 +998,7 @@ class CallEngine(private val callId: String) {
         val stop = if (turnId != null) listOf(CallAction.StopBotTurn(sent.bot, turnId))
         else emptyList<CallAction>().also {
             takenBack[sent.clientTurnId] = sent.bot
-            if (sent.clientTurnId !in sentTurns) neverStarted += sent.clientTurnId
+            if (sent.clientTurnId !in sentTurns) forgottenWithoutId += sent.clientTurnId
         }
         untrackedStarts.remove(sent.clientTurnId)
         heldTimings.remove(sent.clientTurnId)
@@ -1031,10 +1035,16 @@ class CallEngine(private val callId: String) {
     private fun settleForTheEnd(at: Long): List<CallAction> {
         val current = bot ?: return emptyList()
         val actions = mutableListOf<CallAction>()
+        gateBeforeFirstUnsettled = null
         for (line in verdicts.all.toList()) {
             val sent = line.sent
             if (sent != null) {
-                val answer = line.answer ?: continue
+                // The first watched line with no verdict: the watch replays from the gate as it is here (T-354, round 2).
+                val answer = line.answer
+                if (answer == null) {
+                    if (gateBeforeFirstUnsettled == null) gateBeforeFirstUnsettled = gate?.open
+                    continue
+                }
                 if (gate?.admitsTurn(answer, at) == false) actions += takeBack(sent)
                 continue
             }
@@ -1337,8 +1347,8 @@ class CallEngine(private val callId: String) {
      */
     private fun watchAfterEnd(at: Long): Pair<TakeBackWatch, List<CallAction>>? {
         val asks = mutableListOf<CallAction>()
-        val watch = TakeBackWatch(at) { answer, now -> gate?.admitsTurn(answer, now) != false }
-        for ((client, bot) in takenBack) if (client !in neverStarted) watch.deferred(client, bot, null)
+        val watch = TakeBackWatch(at, gateOpen = gateBeforeFirstUnsettled)
+        for ((client, bot) in takenBack) if (client !in forgottenWithoutId) watch.deferred(client, bot, null)
         for (line in verdicts.all) {
             val sent = line.sent ?: continue
             // A verdict that is in was applied by the end ([settleForTheEnd]).

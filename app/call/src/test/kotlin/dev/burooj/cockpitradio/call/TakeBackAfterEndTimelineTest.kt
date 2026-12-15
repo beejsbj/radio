@@ -170,4 +170,67 @@ class TakeBackAfterEndTimelineTest {
         assertEquals("no follow, no tick, no give-up line", emptyList<CallAction>(), call.actions.drop(ended + 1).map { it.value })
         assertFalse(call.engine.watching)
     }
+
+    // Round 2 of #54 (Sonnet and Opus on d60982a4): End applies a room verdict before an earlier line's re-ask.
+
+    /** Line [first] is for Otto and its verdict is slow; [door] is for the room and its verdict is quick. */
+    private fun twoLines(firstVerdictMs: Long, endMs: Long, ottoRepliesAfterMs: Long): CallTimeline = call(verdictMs = 0).apply {
+        judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == door) 500L else firstVerdictMs }
+        backend.answers("otto", "Two meetings and the dentist.", afterMs = ottoRepliesAfterMs)
+        backend.answers("otto", "Sure.", afterMs = 20_000)
+        burooj.says("what's on today", fromMs = 1_000, toMs = 2_500)
+        burooj.says(door, fromMs = 4_500, toMs = 5_000)
+        end(endMs)
+    }
+
+    @Test
+    fun `the room line's verdict applied at the end does not stop Otto's earlier line (sent and watched)`() {
+        // Sonnet's repro: L1 is sent at 3.05 s with its verdict due at 8 s; its reply (1.2 s) is parked, so L2 goes at once.
+        // L2's verdict (room) is in at the end, 7 s; L1's is not. Only L2's run may be stopped.
+        val call = twoLines(firstVerdictMs = 5_000, endMs = 7_000, ottoRepliesAfterMs = 1_200)
+
+        call.run(untilMs = 60_000)
+
+        assertEquals("both went to Otto", listOf("what's on today", door), call.backend.received.map { it.text })
+        assertEquals("L2's run, at the end; L1's re-asked verdict is for Otto, so it stays",
+            listOf(7_000L to "call-1-turn-2"), call.backend.stopped)
+    }
+
+    @Test
+    fun `the room line's verdict applied at the end does not stop Otto's earlier line (second case, a slower verdict)`() {
+        // Opus's repro: L1's verdict is 10 s.
+        val call = twoLines(firstVerdictMs = 10_000, endMs = 6_500, ottoRepliesAfterMs = 1_200)
+
+        call.run(untilMs = 60_000)
+
+        assertEquals(listOf(6_500L to "call-1-turn-2"), call.backend.stopped)
+    }
+
+    @Test
+    fun `the room line's verdict applied at the end does not stop Otto's earlier line (the room line held)`() {
+        // Opus's repro: Otto has not answered L1 (20 s), so L2 waits, held, behind it. Its verdict (room) is in at the end
+        // and the end drops it; L1's re-asked verdict is for Otto, and its run stays.
+        val call = twoLines(firstVerdictMs = 10_000, endMs = 6_500, ottoRepliesAfterMs = 20_000)
+
+        call.run(untilMs = 60_000)
+
+        assertEquals("only L1 went, and nothing is stopped", listOf("what's on today"), call.backend.received.map { it.text })
+        assertEquals(emptyList<Pair<Long, String>>(), call.backend.stopped)
+    }
+
+    @Test
+    fun `an id that arrives at the limit, before the watch's own tick, stops nothing and gives up`() {
+        val call = call()
+        call.backend.ignores("otto")
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        call.end(6_000)
+        // At exactly the limit (6 s + 60 s), scheduled before the end's own tick, so it comes first.
+        call.turnStarts(66_000)
+
+        call.run(untilMs = 100_000)
+
+        assertEquals(emptyList<Pair<Long, String>>(), call.backend.stopped)
+        assertEquals("gave up once, wordlessly", listOf(66_000L to CallAction.GaveUpStopping(1)),
+            call.actions.filter { it.value is CallAction.GaveUpStopping }.map { it.at to it.value })
+    }
 }

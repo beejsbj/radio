@@ -206,6 +206,9 @@ class CallRuntime(
     private val followers = java.util.concurrent.ConcurrentHashMap<String, BotStreamFollower>()
     // The follows that outlive the call for a take-back's watch (T-354). Serial queue only.
     private val afterEndFollows = mutableListOf<AfterEndFollow>()
+    /** The watch's own timer and its re-asked questions, launched after the end: they hold this runtime until they finish,
+     *  so they are cancelled with the follows once the watch is done ([closeAfterEndFollows]; Sonnet and Opus on #54, round 2). */
+    private val afterEndJobs = mutableListOf<Job>()
     // The live voice, while the call is in live mode (T-225).
     private var live: LiveSession? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
@@ -527,13 +530,13 @@ class CallRuntime(
                 voice.closeGate()
             }
             is CallAction.SendVoiceTurn -> sendVoiceTurn(action)
-            is CallAction.ScheduleTick -> (if (ended) sends else scope).launch {
+            is CallAction.ScheduleTick -> launchPastTheEnd {
                 val wait = action.at - now()
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
-            is CallAction.AskJudge -> (if (ended) sends else scope).launch {
+            is CallAction.AskJudge -> launchPastTheEnd {
                 val answer = try {
                     judge.answer(action.question)
                 } catch (e: CancellationException) {
@@ -719,9 +722,6 @@ class CallRuntime(
      * call's own follows left off, for as long as the engine's watch needs them, on the scope that outlives the call. No
      * call, no audio, no transcript: events only reach the engine's [TakeBackWatch]. Serial queue only.
      */
-    // shortcut: the runtime's wiring of this (the scope routing in serially/AskJudge/ScheduleTick, and where the follows are
-    // closed) has no test; the engine's watch, the follower's startAt and AfterEndFollow's close and limit do. Upgrade when
-    // the CallRuntime harness (CallRuntimeWiringTest, lane C's T-345 follow-ups) lands.
     private fun followAfterEnd(bots: List<CallBot>) {
         for (bot in bots) {
             val follow = AfterEndFollow(
@@ -742,11 +742,22 @@ class CallRuntime(
         }
     }
 
-    /** The watch is done (a stop sent, nothing pending, or its limit): its follows end now, whatever the stream is doing. */
+    /** Launch [block] on the call's scope; once the call has ended, on [sends] instead, which outlives it, and as one of
+     *  [afterEndJobs]. Serial queue only. */
+    private fun launchPastTheEnd(block: suspend CoroutineScope.() -> Unit): Job =
+        if (!ended) scope.launch(block = block) else sends.launch(block = block).also { afterEndJobs += it }
+
+    /** The watch is done (a stop sent, nothing pending, or its limit): its follows, timer and questions end now, whatever
+     *  the stream or the judge is doing, so nothing keeps this runtime or its transcript. */
     private fun closeAfterEndFollows() {
         afterEndFollows.forEach { it.close() }
         afterEndFollows.clear()
+        afterEndJobs.forEach { it.cancel() }
+        afterEndJobs.clear()
     }
+
+    /** What still runs for the watch after the end: follows and jobs. Zero once it is done (a test reads it). */
+    internal fun afterEndWork(): Int = afterEndFollows.count { it.active } + afterEndJobs.count { it.isActive }
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
      *  or its bot's stream never opened and no turn was sent. */

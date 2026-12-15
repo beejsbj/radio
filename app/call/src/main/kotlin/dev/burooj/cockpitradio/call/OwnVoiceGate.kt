@@ -64,11 +64,7 @@ internal class OwnVoiceGate(var quietMs: Long) {
      * to a bot at [at]. Opens or closes the gate to match.
      */
     fun admitsTurn(answer: JudgeAnswer.Addressed, at: Long): Boolean {
-        val goes = when {
-            !answer.toABot -> false
-            open -> true
-            else -> answer.botId != null
-        }
+        val goes = goes(open, answer)
         open = goes
         if (goes) heard(at)
         return goes
@@ -84,6 +80,14 @@ internal class OwnVoiceGate(var quietMs: Long) {
     }
 
     companion object {
+        /** The gate's rule: whether a turn placed as [answer] goes to a bot when the gate is [open]. The gate then
+         *  takes this as its state. Pure, so a replay of verdicts can keep its own state ([TakeBackWatch]). */
+        fun goes(open: Boolean, answer: JudgeAnswer.Addressed): Boolean = when {
+            !answer.toABot -> false
+            open -> true
+            else -> answer.botId != null
+        }
+
         /** How long after a stretch ends a spotter hit may still be from it: the marker's lag. */
         const val HIT_LAG_MS = FeltOff.SPOT_LAG_MS
 

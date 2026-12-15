@@ -8,8 +8,10 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -43,6 +45,9 @@ class CallRuntimeHarness(
     /** How many times the runtime has read [locked]: once a second by its ticker, and once at each spoken answer. */
     val lockChecks = AtomicInteger()
 
+    /** Whether the call runs the own-voice gate: then each stretch he says is reported as his. */
+    private var checksVoice = false
+
     lateinit var voice: FakeCallVoice
         private set
     lateinit var runtime: CallRuntime
@@ -53,11 +58,15 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        /** A voice print: a hands-free call then runs the own-voice gate, so a line can be taken back (T-354). */
+        ownVoice: OwnVoiceProfile? = null,
     ): CallRuntime {
+        checksVoice = ownVoice != null && settings.handsFree
         runtime = CallRuntime(
             app, backend, bot, onEnded = {},
             settings = settings,
             judge = judge,
+            ownVoice = ownVoice,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
             voiceFront = { listener -> FakeCallVoice(listener, app.getSystemService(AudioManager::class.java)).also { voice = it } },
@@ -88,7 +97,8 @@ class CallRuntimeHarness(
         val from = elapsed()
         voice.heard.onSpeechStarted(from)
         advance(600)
-        voice.heard.onSegment(from, from + 500, text)
+        if (checksVoice) voice.heard.onSegment(from, from + 500, text, OwnVoice.Burooj)
+        else voice.heard.onSegment(from, from + 500, text)
         voice.heard.onTurnModel(from + 500, 0.99f)
     }
 

@@ -12,7 +12,13 @@ package dev.burooj.cockpitradio.call
  * as soon as it has the turn's id. It is bounded: [LIMIT_MS] after the end it gives up, with [CallAction.GaveUpStopping].
  *
  * Verdicts are applied in the order the lines were said, however they come back, as the call's own drain does: the gate's
- * state changes with each ([admits]), so a later line's "for the room" must not close it ahead of an earlier line's verdict.
+ * state changes with each, so a later line's "for the room" must not close it ahead of an earlier line's verdict. And
+ * they are judged against the gate as it stood at the first line still waiting ([gateOpen]), never the live gate, which
+ * the end has already moved by settling the lines behind it: a verdict the end applied first would close the gate on
+ * an earlier line's re-ask and stop a run that, in the call, would have gone through.
+ *
+ * Known gap: a later line that the end settled with no judge's word, against that same gate, may have gone the other
+ * way than here. The replay then stops less, never more: the milder failure, and what main did.
  *
  * shortcut: one kind of entry, a take-back's. #45's held hand-off needs a second kind (waiting for another turn to
  * complete) and its own limit; make [Entry] a sealed type then.
@@ -22,8 +28,12 @@ package dev.burooj.cockpitradio.call
 internal class TakeBackWatch(
     private val at: Long,
     private val limitMs: Long = LIMIT_MS,
-    /** Whether the gate lets a line through on this verdict: the engine's own rule, as the call had it. */
-    private val admits: (JudgeAnswer.Addressed, Long) -> Boolean,
+    /**
+     * The own-voice gate as it stood when the first line still waiting for its verdict was said: null with no gate, which
+     * lets every line through. The watch keeps its own copy and applies each verdict to it, in said-order, so what the end
+     * itself did to the live gate (the verdicts it applied to lines after that one) cannot reach the replay.
+     */
+    private var gateOpen: Boolean?,
 ) {
     private class Entry(
         val clientTurnId: String,
@@ -56,11 +66,16 @@ internal class TakeBackWatch(
         entries += Entry(clientTurnId, bot, turnId, questionId, takenBack = false)
     }
 
-    fun handle(event: CallEvent): List<CallAction> = when (event) {
-        is CallEvent.Run -> (event.event as? RunEvent.TurnStarted)?.let { started(it) }.orEmpty()
-        is CallEvent.JudgeAnswered -> (event.answer as? JudgeAnswer.Addressed)?.let { answered(event.at, event.questionId, it) }.orEmpty()
-        is CallEvent.Tick -> if (event.at >= deadline && open) giveUp() else emptyList()
-        else -> emptyList()
+    fun handle(event: CallEvent): List<CallAction> {
+        if (event !is CallEvent.Run && event !is CallEvent.JudgeAnswered && event !is CallEvent.Tick) return emptyList()
+        // Past its limit it stops nothing, whichever event notices first: an id or a verdict that arrives at the limit or
+        // later is too late, though the tick has not run yet (Opus on #54, N2).
+        if (event.at >= deadline) return if (open) giveUp() else emptyList()
+        return when (event) {
+            is CallEvent.Run -> (event.event as? RunEvent.TurnStarted)?.let { started(it) }.orEmpty()
+            is CallEvent.JudgeAnswered -> (event.answer as? JudgeAnswer.Addressed)?.let { answered(event.at, event.questionId, it) }.orEmpty()
+            else -> emptyList()
+        }
     }
 
     /** The watch's own timer: a tick at its limit. */
@@ -85,7 +100,9 @@ internal class TakeBackWatch(
             if (entry.questionId == null) continue
             val answer = entry.answer ?: break
             entry.questionId = null
-            if (admits(answer, at)) {
+            val goes = gateOpen?.let { OwnVoiceGate.goes(it, answer) } ?: true
+            gateOpen = gateOpen?.let { goes }
+            if (goes) {
                 // It was meant for the bot: nothing to take back.
                 entries.remove(entry)
                 continue
