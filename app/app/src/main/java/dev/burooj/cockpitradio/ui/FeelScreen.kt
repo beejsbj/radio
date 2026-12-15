@@ -7,6 +7,22 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,17 +32,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,38 +105,60 @@ fun FeelScreen(
                     "Try arrangements, then say how calls felt: tap after a call, or say \"Radio, that felt off\" during one. Changes apply from the next call.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                 )
             }
-            voice?.let {
-                Text("Your voice", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                it()
-                HorizontalDivider()
+            // T-292: each section is a group of surfaceContainer cards, as the home list's segments are (PICK.md: the
+            // Feel page's connected button groups). A slot from the caller (voice, cues) is one card.
+            voice?.let { slot ->
+                SectionHeader("Your voice")
+                Cards(listOf { Box(Modifier.padding(horizontal = 16.dp)) { slot() } })
             }
-            cues?.let {
-                Text("Cues", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                it()
-                HorizontalDivider()
+            cues?.let { slot ->
+                SectionHeader("Cues")
+                Cards(listOf { Box(Modifier.padding(horizontal = 16.dp)) { slot() } })
             }
             for (section in sections) {
-                Text(section.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                for (switch in section.switches.filter { it.shown(settings) }) {
-                    FeelSwitchRow(switch, settings, onChange)
-                    HorizontalDivider()
+                SectionHeader(section.title)
+                val rows = buildList<@Composable () -> Unit> {
+                    for (switch in section.switches.filter { it.shown(settings) }) add { FeelSwitchRow(switch, settings, onChange) }
+                    if (section.title == "Starting calls" && wakeBlocked != null) add {
+                        Text(
+                            wakeBlocked,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    if (section.title == "Starting calls" && assistantHeld != null) add { AssistantRow(assistantHeld, onChooseAssistant) }
                 }
-                if (section.title == "Starting calls" && wakeBlocked != null) {
-                    Text(
-                        wakeBlocked,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                }
-                if (section.title == "Starting calls" && assistantHeld != null) AssistantRow(assistantHeld, onChooseAssistant)
+                Cards(rows)
             }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp).semantics { heading() },
+    )
+}
+
+/** One section's rows as Material 3 Expressive's segmented group: `surfaceContainer` cards 2 dp apart, the group's outer corners large. */
+@Composable
+private fun Cards(rows: List<@Composable () -> Unit>) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEachIndexed { index, row ->
+            Surface(
+                shape = segmentShape(index, rows.size),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().testTag("feel-card"),
+            ) { row() }
         }
     }
 }
@@ -131,7 +170,7 @@ fun FeelScreen(
  */
 @Composable
 private fun AssistantRow(held: Boolean, onChoose: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text("Default assistant", style = MaterialTheme.typography.titleSmall)
         Text(
             if (held) "Radio is your default assistant: a long press of the side key, a headset button or the car's voice button starts a call."
@@ -141,17 +180,18 @@ private fun AssistantRow(held: Boolean, onChoose: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onChoose) { Text(if (held) "Change in Android settings" else "Make Radio the default assistant") }
+        OutlinedButton(onClick = onChoose, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (held) "Change in Android settings" else "Make Radio the default assistant")
+        }
     }
-    HorizontalDivider()
 }
 
 @Composable
 private fun FeelSwitchRow(switch: FeelSwitch, settings: FeelSettings, onChange: ((FeelSettings) -> FeelSettings) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(switch.title, style = MaterialTheme.typography.titleSmall)
         Text(switch.help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(12.dp))
         when (switch) {
             is FeelChoice<*> -> Choice(switch, settings, onChange)
             is FeelSlider -> Pause(switch, settings, onChange)
@@ -159,44 +199,88 @@ private fun FeelSwitchRow(switch: FeelSwitch, settings: FeelSettings, onChange: 
     }
 }
 
+/** A choice as a Material 3 Expressive connected button group (PICK.md): a row when the labels are short, a stack when they are not. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: ((FeelSettings) -> FeelSettings) -> Unit) {
     val selected = choice.read(settings)
-    Column(Modifier.selectableGroup()) {
-        for ((value, label) in choice.options) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .selectable(selected = value == selected, role = Role.RadioButton, onClick = {
-                        onChange { choice.write(it, value) }
-                    })
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = value == selected, onClick = null)
-                Text(label, Modifier.padding(start = 12.dp))
-            }
+    val options = choice.options
+    val last = options.lastIndex
+    val tag = "choice:${choice.key}:option"
+    // A row, with the buttons sharing its width, while every label is short; otherwise the same group stacked, each full width.
+    val row = options.size <= 3 && options.all { it.second.length <= 14 }
+    @Composable
+    fun button(index: Int, value: T, label: String, modifier: Modifier) {
+        val shapes = if (row) when (index) {
+            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+            last -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+        } else {
+            val middle = ButtonGroupDefaults.connectedMiddleButtonShapes().shape as RoundedCornerShape
+            ToggleButtonShapes(
+                shape = when (index) {
+                    0 -> middle.copy(topStart = CornerSize(100), topEnd = CornerSize(100))
+                    last -> middle.copy(bottomStart = CornerSize(100), bottomEnd = CornerSize(100))
+                    else -> middle
+                },
+                pressedShape = ToggleButtonDefaults.pressedShape,
+                checkedShape = ButtonGroupDefaults.connectedButtonCheckedShape,
+            )
+        }
+        ToggleButton(
+            checked = value == selected,
+            // A radio: choosing the chosen one again changes nothing.
+            onCheckedChange = { if (it) onChange { s -> choice.write(s, value) } },
+            shapes = shapes,
+            // An unchosen button is a raised chip on the card, not the card's own colour: that is what makes the group read as buttons.
+            colors = ToggleButtonDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }.testTag(tag),
+        ) { Text(label) }
+    }
+    if (row) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        ) {
+            options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.weight(1f).fillMaxHeight()) }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+            options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.fillMaxWidth()) }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Pause(slider: FeelSlider, settings: FeelSettings, onChange: ((FeelSettings) -> FeelSettings) -> Unit) {
     // Drawn from the drag while it moves; kept when the drag ends, so one drag is one change.
-    var dragging by remember(settings) { mutableFloatStateOf(slider.read(settings).toFloat()) }
     val steps = ((slider.rangeMs.last - slider.rangeMs.first) / slider.stepMs - 1).toInt()
+    val state = remember(settings) {
+        SliderState(
+            value = slider.read(settings).toFloat(),
+            steps = steps,
+            trackRange = slider.rangeMs.first.toFloat()..slider.rangeMs.last.toFloat(),
+        )
+    }
+    val interaction = remember { MutableInteractionSource() }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Slider(
-            value = dragging,
-            onValueChange = { dragging = it },
+            state = state,
+            onValueChange = { state.value = it },
             onValueChangeFinished = {
-                val ms = (Math.round(dragging / slider.stepMs) * slider.stepMs).coerceIn(slider.rangeMs)
+                val ms = (Math.round(state.value / slider.stepMs) * slider.stepMs).coerceIn(slider.rangeMs)
                 onChange { slider.write(it, ms) }
             },
-            valueRange = slider.rangeMs.first.toFloat()..slider.rangeMs.last.toFloat(),
-            steps = steps,
             modifier = Modifier.weight(1f),
+            interactionSource = interaction,
+            // The handle is the slider's height, and the slider is the touch target: 48 dp, not the default 44.
+            thumb = { SliderDefaults.Thumb(interactionSource = interaction, thumbSize = DpSize(4.dp, 48.dp)) },
         )
-        Text(String.format(Locale.ROOT, "%.1f s", dragging / 1000f))
+        Text(String.format(Locale.ROOT, "%.1f s", state.value / 1000f))
     }
 }
 
@@ -231,7 +315,12 @@ fun FeltPrompt(botName: String, onFelt: (good: Boolean) -> Unit, onDismiss: () -
 @Composable
 fun CuesSwitch(settings: RadioSettings) {
     val on by settings.cuesEnabled.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = settings::setCuesEnabled)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text("Spoken cues", style = MaterialTheme.typography.titleSmall)
             Text(
@@ -240,6 +329,6 @@ fun CuesSwitch(settings: RadioSettings) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = on, onCheckedChange = settings::setCuesEnabled, modifier = Modifier.padding(start = 12.dp))
+        Switch(checked = on, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
     }
 }

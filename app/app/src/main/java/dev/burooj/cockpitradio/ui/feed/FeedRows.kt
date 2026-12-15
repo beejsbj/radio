@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.burooj.cockpitradio.R
+import dev.burooj.cockpitradio.ui.LoadingMark
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.ui.BotFace
 import dev.burooj.cockpitradio.ui.BotPresence
@@ -239,7 +239,7 @@ private fun StepMark(state: StepState, fold: Boolean) {
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.size(21.dp), contentAlignment = Alignment.CenterStart) {
         when (state) {
-            StepState.Running -> LoadingIndicator(Modifier.size(14.dp), color = scheme.tertiary)
+            StepState.Running -> LoadingMark(Modifier.size(14.dp), color = scheme.tertiary)
             StepState.Failed -> Icon(painterResource(R.drawable.ic_error), contentDescription = "Failed", tint = scheme.error, modifier = Modifier.size(14.dp))
             StepState.Done -> if (fold) {
                 Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = scheme.outline, modifier = Modifier.size(14.dp))
