@@ -103,7 +103,7 @@ class LargeTextScreenshotTest {
     @Test fun `a square window, waiting for a long-named bot`() =
         shoot("call-square-long-name") { CallContent(call(CallPhase.Waiting, bot = long), long, {}, {}, {}) }
 
-    @Config(sdk = [34], qualifiers = "w360dp-h3200dp-xhdpi")
+    @Config(sdk = [34], qualifiers = "w360dp-h5000dp-xhdpi")
     @Test fun `the Feel page on a 360 dp phone`() = shoot("feel-360", trim = true) {
         val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("t296-shots", Context.MODE_PRIVATE)
         FeelScreen(

@@ -11,7 +11,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
@@ -139,11 +140,15 @@ class FeelScreenTest {
         }
         val slider = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).performScrollTo()
 
-        slider.performTouchInput { swipeRight() }
+        // From the middle to near the end. (A gesture on a slider's very edge pixel, inside the card's clip, doesn't
+        // land under Robolectric: a harness artifact, found in T-296; a finger is never that exact.)
+        slider.performTouchInput { swipe(center, centerRight - Offset(4f, 0f)) }
         compose.waitForIdle()
         assertEquals("one drag is one change", 1, changes)
-        assertEquals(3_000L, store.current.pauseMs)
-        compose.onNodeWithText("3.0 s").assertExists()
+        val kept = store.current.pauseMs
+        assertTrue("the drag moved the pause up from 1.2 s: $kept", kept > 2_500L)
+        assertEquals("kept on a 100 ms step: $kept", 0L, kept % 100)
+        compose.onNodeWithText(String.format(java.util.Locale.ROOT, "%.1f s", kept / 1000f)).assertExists()
 
         // TalkBack's adjust (and any value between steps) keeps the nearest step.
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(1_840f) }
