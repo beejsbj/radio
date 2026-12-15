@@ -1,0 +1,4 @@
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_the_last_turns_reply_comes_before_its_turn_completed_under_its_id_and_voice_kind
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_in_a_chain_of_three_every_turns_reply_comes_before_its_own_turn_completed
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_failing_last_turn_still_reports_its_own_failure_after_its_reply
+3 failed, 11 passed in 3.18s
