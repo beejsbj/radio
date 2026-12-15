@@ -37,7 +37,8 @@ interface LivePlayer {
  * said, and a refusal (credit, quota, key, network), after which this session does nothing more.
  *
  * What [listener] hears comes from one thread, the player's, in one order for each reply: the voice starts (at its
- * first audio), what it said, the voice stops (once the audio has played). The provider's frames may carry the words
+ * first audio), what it said, the voice stops (once the audio has played). A refusal is reported before the end of
+ * the reply it cuts, so the engine never takes a cut reply for a finished one (PR #36 round 3). The provider's frames may carry the words
  * before the audio; the call engine pairs each reply with its turn by this order (PR #36 round 2). A reply cut short
  * reports no words. A player that fails ends live mode, not the call.
  *
@@ -149,32 +150,41 @@ class LiveSession(
     }
 
     private fun refuse(reason: LiveRefusal) {
+        if (!stopTaking(reason)) return
+        // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
+        // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
+        // was cut before its words goes to the bot instead of counting as answered (PR #36 round 3).
+        queue.trySend(Op.Refused(generation.get(), reason))
+        queue.trySend(Op.End(generation.get()))
+    }
+
+    /** Take nothing more from the provider. False if that was already so. */
+    private fun stopTaking(reason: LiveRefusal): Boolean {
         val ws = synchronized(lock) {
-            if (finished) return
+            if (finished) return false
             finished = true
             waiting.clear()
             socket.also { socket = null }
         }
         log("live: refused reason=${reason.name.lowercase()}")
         ws?.cancel()
-        // What was already said still plays out; the engine switches modes when it ends. The refusal comes after
-        // what the player has to report, on its thread.
-        queue.trySend(Op.End(generation.get()))
-        queue.trySend(Op.Refused(generation.get(), reason))
+        return true
     }
 
     /** The player threw (no audio track, a write that failed): report the voice quiet, and live mode lost. */
     private fun playerFailed(e: Exception) {
         log("live: the player failed (${e::class.simpleName})")
         said = null
+        // No more frames are taken, and what was queued is skipped. Then, in the session's one order: the refusal, then
+        // the voice's stop (this is the player's thread).
+        val first = stopTaking(LiveRefusal.Network)
+        generation.incrementAndGet()
+        if (first) listener.onRefused(LiveRefusal.Network)
         if (speaking) {
             speaking = false
             listener.onSpeaking(false)
         }
         runCatching { player.stop() }
-        // Refused first, so no more frames are taken; then what was queued before it is skipped.
-        refuse(LiveRefusal.Network)
-        generation.incrementAndGet()
     }
 
     private fun play(op: Op) {
@@ -226,10 +236,11 @@ class LiveSession(
                 LiveServerEvent.AudioDone -> Unit
                 is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
                 is LiveServerEvent.ReplyDone -> {
-                    queue.trySend(Op.End(generation.get()))
                     if (event.refused != null) {
+                        // The refusal, then the reply's end (see [refuse]).
                         refuse(event.refused)
                     } else {
+                        queue.trySend(Op.End(generation.get()))
                         synchronized(lock) { replying = false }
                         next()
                     }

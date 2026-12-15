@@ -187,7 +187,8 @@ class LiveModeTimelineTest {
     @Test
     fun `a fallback with turns pending loses none of them`() {
         // PR #36 round 2 (Sonnet B2): three turns queue; the second's reply is cut by the provider before its words
-        // come. Every turn not answered in words goes to the bot.
+        // come. Every turn not answered in words goes to the bot. The refusal comes before the voice stops: the order
+        // the real session reports it in (round 3; LiveSessionEngineTest joins the two).
         val call = call()
         repeat(3) { call.liveVoice.ignores() }
         call.burooj.says("first", fromMs = 1_000, toMs = 1_500)

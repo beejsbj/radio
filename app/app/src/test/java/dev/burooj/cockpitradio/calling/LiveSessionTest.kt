@@ -103,6 +103,37 @@ class LiveSessionTest {
         assertEquals(listOf("speaking", "said: pretty good", "quiet"), List(3) { next() })
     }
 
+    @Test fun `a reply cut by a dropped connection reports the refusal before the voice stops`() {
+        // PR #36 round 3 (Opus 1, Sonnet 1): the engine must know live mode is lost before it hears the voice stop,
+        // or it takes the cut reply's turn as finished and the fallback never sends it to the bot.
+        session.open()
+        session.say("what's the weather")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+
+        provider.socket.close(1011, null)
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+    }
+
+    @Test fun `a reply cut by running out of credit reports the refusal before the voice stops`() {
+        session.open()
+        session.say("what's the weather")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+
+        provider.send(
+            """{"type":"response.done","response":{"status":"failed","status_details":""" +
+                """{"error":{"type":"invalid_request_error","code":"insufficient_quota"}}}}""",
+        )
+
+        assertEquals(listOf("refused: credit", "quiet"), List(2) { next() })
+    }
+
     @Test fun `a player that fails ends live mode instead of the call`() {
         // PR #36 round 2 (Sonnet N5): an exception on the player's thread took the process down.
         player.failing = true

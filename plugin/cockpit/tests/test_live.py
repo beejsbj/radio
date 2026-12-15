@@ -153,8 +153,8 @@ def test_only_a_short_lived_credential_reaches_the_phone(tmp_path):
 
 
 def test_minting_is_limited_per_device(tmp_path):
-    """A stolen device key can't open sessions without bound (PR #36 round 2, Opus 2): a few credentials a minute
-    each device, enough for a call that is restarted at once."""
+    """A stolen device key can mint only a few credentials a minute (PR #36 round 2, Opus 2), enough for a call that
+    is restarted at once. It doesn't bound sessions: the live account caps what they spend (docs/dev.md)."""
     fake = FakeOpenAI()
 
     async def go():
@@ -179,6 +179,39 @@ def test_minting_is_limited_per_device(tmp_path):
     assert mine[-1][1:] == ("rate_limited", "60")
     assert other[0] == 200, "another device has its own allowance"
     assert len(fake.requests) == live_routes.MINTS_PER_MINUTE + 1, "a refused mint never reaches the provider"
+
+
+def test_the_mint_limit_frees_up_after_a_minute(tmp_path, monkeypatch):
+    """The window slides (PR #36 round 3, Sonnet 2): a device that used its allowance can mint again a minute after
+    its oldest credential, rather than being locked out of live mode until the gateway restarts."""
+    now = [1_000.0]
+    monkeypatch.setattr(live_routes, "_now", lambda: now[0])
+    fake = FakeOpenAI()
+
+    async def go():
+        openai = TestServer(fake.app())
+        await openai.start_server()
+        app, device_key, _hub, _bridge = _setup(tmp_path, openai_url=str(openai.make_url("/v1")))
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            async def mint():
+                resp = await client.post("/cockpit/v0/live/credential", json={"bot": "otto"}, headers=auth(device_key))
+                return resp.status
+            statuses = []
+            for _ in range(live_routes.MINTS_PER_MINUTE):
+                statuses.append(await mint())
+                now[0] += 10
+            statuses.append(await mint())  # 40 s after the first: still within its minute
+            now[0] = 1_000.0 + 60          # the first credential's minute is over
+            statuses.append(await mint())
+            statuses.append(await mint())  # the second's minute isn't: 50 s ago
+            return statuses
+        finally:
+            await client.close()
+            await openai.close()
+
+    assert run(go()) == [200] * live_routes.MINTS_PER_MINUTE + [429, 200, 429]
 
 
 def test_the_live_voice_is_radio_and_knows_the_calls_bot(tmp_path):
@@ -234,6 +267,7 @@ def test_no_key_means_live_mode_is_off(tmp_path):
 
 def test_a_refusal_says_why_so_the_phone_falls_back(tmp_path):
     cases = [(429, {"type": "insufficient_quota", "code": "insufficient_quota"}, "credit"),
+             (429, {"type": "requests", "code": "project_spend_limit_exceeded"}, "credit"),
              (429, {"type": "requests", "code": "rate_limit_exceeded"}, "quota"),
              (401, {"type": "invalid_request_error", "code": "invalid_api_key"}, "key"),
              (500, {"type": "server_error"}, "network")]

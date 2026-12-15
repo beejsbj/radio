@@ -245,10 +245,11 @@ class OpenAIRealtime:
 
 def refusal(status: int, payload: Any) -> str:
     """Why OpenAI refused, as one of ``REFUSALS``. 401 and 403 are the key; an exhausted balance is credit
-    (``insufficient_quota``, whatever the status); other 429s are a rate limit; anything else is the network."""
+    (``insufficient_quota``, whatever the status), and so is a project's hard spend limit (``spend_limit``); other
+    429s are a rate limit; anything else is the network."""
     error = payload.get("error") if isinstance(payload, Mapping) else None
     code = str((error or {}).get("code") or (error or {}).get("type") or "") if isinstance(error, Mapping) else ""
-    if "insufficient_quota" in code or "billing" in code or status == 402:
+    if "insufficient_quota" in code or "billing" in code or "spend_limit" in code or status == 402:
         return "credit"
     if status in (401, 403):
         return "key"

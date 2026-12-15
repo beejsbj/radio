@@ -73,7 +73,9 @@ object LiveProtocol {
 
     /** Why the provider refused, from its error's code and type. Anything else is as good as no network. */
     fun refusal(code: String?, type: String?): LiveRefusal = when {
-        code == "insufficient_quota" || code?.contains("billing") == true -> LiveRefusal.Credit
+        // A project's hard spend limit is the credit running out too (PR #36 round 3).
+        code == "insufficient_quota" || code?.contains("billing") == true || code?.contains("spend_limit") == true ->
+            LiveRefusal.Credit
         code == "rate_limit_exceeded" || type == "rate_limit_error" -> LiveRefusal.Quota
         code == "invalid_api_key" || type == "authentication_error" || code == "session_expired" -> LiveRefusal.Key
         else -> LiveRefusal.Network

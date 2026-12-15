@@ -44,6 +44,10 @@ class LiveProtocolTest {
             ),
         )
         assertEquals(
+            LiveServerEvent.Failed(LiveRefusal.Credit),
+            LiveProtocol.read("""{"type":"error","error":{"type":"requests","code":"project_spend_limit_exceeded"}}"""),
+        )
+        assertEquals(
             LiveServerEvent.Failed(LiveRefusal.Quota),
             LiveProtocol.read("""{"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}"""),
         )

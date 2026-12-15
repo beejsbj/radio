@@ -463,17 +463,17 @@ In live mode a fast speech-to-speech model, the live voice, chats with Burooj. T
 
 **Off on both sides by default.** The plugin has no live voice until it has a key, and the Feel page's **Mode** switch is **Direct** until Burooj picks Auto or Live. Direct never asks for a credential (`LiveStart`, tested). Auto is live whenever the backend can mint a credential within 4 s and direct otherwise; Live says so, with the "switching to direct mode" cue, when it can't be. Ending a call while it waits for its credential ends it at once. A call that loses live mode mid-way (credit, quota, key, network, or the live voice not starting a reply within 8 s of being free to) carries on in direct mode, between turns, never mid-sentence, and every turn the live voice didn't answer in words goes to the bot instead. With a key present but the credit spent, Auto starts live, loses it on the first turn and plays the "switching to direct mode" cue on every call: remove the key when the credit is gone.
 
-**The key never reaches the phone.** The plugin reads the provider key from `COCKPIT_LIVE_OPENAI_KEY` in the gateway's environment, or from Bitwarden by `key_secret_id` (the id lives in `~/.hermes/config.yaml` on bjslab, never in this repository). It is deliberately not `OPENAI_API_KEY`, which other tools on bjslab use, so the wrong key isn't picked up by accident. For each call the plugin mints a short-lived client credential (`POST /cockpit/v0/live/credential`, `docs/contract/v0.md`), good for opening sessions for 60 s, at most 4 a minute for each device, and the phone opens the provider's WebSocket with that alone. A session already open goes on after the credential lapses.
+**The key never reaches the phone.** The plugin reads the provider key from `COCKPIT_LIVE_OPENAI_KEY` in the gateway's environment, or from Bitwarden by `key_secret_id` (the id lives in `~/.hermes/config.yaml` on bjslab, never in this repository). It is deliberately not `OPENAI_API_KEY`, which other tools on bjslab use, so the wrong key isn't picked up by accident. For each call the plugin mints a short-lived client credential (`POST /cockpit/v0/live/credential`, `docs/contract/v0.md`), good for opening sessions for 60 s, at most 4 a minute for each device, and the phone opens the provider's WebSocket with that alone. A session already open goes on after the credential lapses. The mint limit bounds credentials, not sessions: each credential can open any number of sessions in its minute. **The real cap on spending is the account behind the key** (next paragraph).
 
 **What leaves bjslab.** Each Auto or Live call start sends the bots' memory summaries to OpenAI inside the credential request, before a word is said, even if the call stays silent: the call's bot's `MEMORY.md` and `USER.md` ("About Burooj"), up to 4,000 characters each bot, and those of `context_bots`. Then each admitted turn goes as text, and the live voice's replies come back. The provider shows the session, instructions and summaries included, to the phone, which keeps none of it.
 
-**Before going live: a project that holds only the $10 (Burooj).** Prepaid credit belongs to an OpenAI organization or project, not to a key, so a separate variable doesn't separate the money. Before buying the credit:
+**Before going live: an organization that holds only the $10 (Burooj).** OpenAI's prepaid credit belongs to the organization: every project in it draws on the same balance, and a separate key or variable doesn't separate the money. Before buying the credit:
 
-1. Make a separate OpenAI project (or organization) for live mode, with nothing else in it.
-2. Put only the approved $10 of prepaid credit on it, with **auto-recharge off**.
-3. Make the live key in that project, and store it in Bitwarden as the secret `key_secret_id` names.
+1. **Recommended: a separate OpenAI organization** for live mode, with nothing else in it. Put only the approved $10 of prepaid credit on it, with **auto-recharge off**, and make the live key there. This is the only setup where the $10 is a hard ceiling for good.
+2. *Second best:* a project for live mode in an existing organization, with a **$10 hard spend limit** turned on. Project limits are monthly: they reset each month, so the project can spend $10 again every month, and it shares the organization's balance with every other project.
+3. Either way, store the live key in Bitwarden as the secret `key_secret_id` names.
 
-Then live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend at most that $10.
+With the separate organization, live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend at most that $10.
 
 ```yaml
 platforms:

@@ -1,7 +1,9 @@
 """Live mode's routes (T-225), kept out of server.py: the credential, the bots' summaries, Radio's transcript.
 
 - ``POST /cockpit/v0/live/credential``: a short-lived credential for one live call. The provider's key stays here.
-  At most ``MINTS_PER_MINUTE`` a device: a stolen device key can't open sessions without bound.
+  At most ``MINTS_PER_MINUTE`` a device: a stolen device key can mint at most that many credentials a minute. It
+  doesn't bound sessions (each credential opens any number for its minute); what they spend is capped by the
+  live account (``docs/dev.md``, "Before going live").
 - ``GET /cockpit/v0/bots/{bot}/summary``: what the bot's memory holds, capped. Read-only: the path has no
   other method, and nothing behind it writes.
 - ``POST /cockpit/v0/live/transcript``: a stretch of a live call (Burooj's lines and the live voice's) kept in
@@ -46,13 +48,19 @@ def _error(code: str, message: str, status: int, **extra: Any) -> web.Response:
     return _json(body, status)
 
 
+def _now() -> float:
+    """The mint limit's clock: the gateway's own, never the phone's or the wall's."""
+    return time.monotonic()
+
+
 def line_id(client_message_id: str, index: int) -> str:
     return f"{client_message_id}.{index}"
 
 
 def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Optional[livemode.Live],
                unknown_bot: type[Exception], device_key: Any = None,
-               clock: Callable[[], float] = time.monotonic) -> None:
+               clock: Optional[Callable[[], float]] = None) -> None:
+    clock = clock or _now
     in_flight: dict[str, asyncio.Lock] = {}
     mints: dict[str, deque[float]] = {}
 
