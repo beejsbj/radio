@@ -4,6 +4,8 @@ import json
 import os
 import stat
 
+import pytest
+
 from cockpit.keys import DeviceKeyStore, main
 
 
@@ -67,3 +69,12 @@ def test_cli_refuses_to_overwrite_an_existing_key_file(tmp_path):
 
     assert main(["--store", str(tmp_path / "d.json"), "issue", "radio-s23", "--key-file", str(key_file)]) == 2
     assert key_file.read_text() == "keep me"
+
+
+def test_a_device_id_with_a_trailing_newline_is_refused(tmp_path):
+    # T-365: `$` also matches before a final newline; the id would be stored with it.
+    store = DeviceKeyStore(tmp_path / "devices.json")
+
+    with pytest.raises(ValueError, match="device id"):
+        store.issue("radio-s23\n")
+    assert not (tmp_path / "devices.json").exists()
