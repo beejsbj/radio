@@ -35,6 +35,8 @@ def test_a_short_plain_reply_passes(tmp_path, text):
     "# Plan\nI can help.",
     "Use `ls` to list files.",
     "I can **plan** your day.",
+    "I can *plan* your day.",
+    "I can _plan_ your day.",
     "See [the notes](https://example.com/n).",
     "One. Two. Three. Four.",
     "word " * 61,
@@ -42,6 +44,37 @@ def test_a_short_plain_reply_passes(tmp_path, text):
 def test_a_written_reply_fails(tmp_path, text):
     code, out = _check(tmp_path, text)
     assert code == 1 and "FAIL" in out
+
+
+@pytest.mark.parametrize("text", [
+    "Sure, my_var_name is fine. Two times three is 2 * 3.",
+    "That costs 5*3 or 7 * 8 dollars.",
+])
+def test_plain_asterisks_and_underscores_that_are_not_emphasis_pass(tmp_path, text):
+    code, out = _check(tmp_path, text)
+    assert code == 0 and "PASS" in out
+
+
+@pytest.mark.parametrize("line", [
+    "data: {not json",
+    "data: [1, 2]",
+    'data: {"type": "message.completed", "data": "oops"}',
+])
+def test_a_malformed_stream_line_is_inconclusive_not_a_fail(tmp_path, line):
+    stream = tmp_path / "stream.sse"
+    stream.write_text(line + "\n\n")
+    done = subprocess.run([sys.executable, str(CHECK), str(stream)], capture_output=True, text=True)
+    assert done.returncode == 2 and "FAIL" not in done.stdout
+    assert "inconclusive" in done.stdout
+
+
+def test_a_good_reply_after_a_malformed_line_is_still_inconclusive(tmp_path):
+    """One unreadable line means the stream was not read whole; the reply found may not be the last."""
+    stream = tmp_path / "stream.sse"
+    event = {"type": "message.completed", "data": {"role": "assistant", "text": "Short and plain."}}
+    stream.write_text(f"data: {{broken\n\ndata: {json.dumps(event)}\n\n")
+    done = subprocess.run([sys.executable, str(CHECK), str(stream)], capture_output=True, text=True)
+    assert done.returncode == 2 and "PASS" not in done.stdout
 
 
 def test_the_reply_is_never_printed(tmp_path):

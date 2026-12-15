@@ -9,7 +9,7 @@ import asyncio
 import pytest
 
 from .conftest import check_fixture, run
-from .test_adapter_hermes import _client_for, adapter  # noqa: F401  (the adapter fixture)
+from .test_adapter_hermes import _client_for, _post_turns, adapter  # noqa: F401  (the adapter fixture)
 
 from .conftest import requires_hermes
 
@@ -148,6 +148,34 @@ def test_an_approval_request_becomes_a_card_and_its_tap_lets_the_run_go_on(adapt
                                                    if e["type"].startswith(("turn.", "approval."))]))
     check_fixture("approval-answered.json", _stable([{"data": tap[1]}])[0]["data"])
     check_fixture("card-closed.json", other[1])
+
+
+def test_a_spoken_line_while_a_card_waits_goes_in_as_text_so_the_busy_gateway_never_interrupts_the_wait(adapter):  # noqa: F811
+    """T-218. In interrupt mode the busy gateway interrupts a run for a voice message, and an interrupted approval
+    wait returns deny (approval/gateway_wait.py). A plain text message it steers into the run, or queues, and the
+    wait goes on. So while one of Otto's cards is open his spoken lines go in as text, still literal words; once
+    the card closes they are voice messages again. Typed text is unchanged throughout."""
+    from gateway.platforms.event import MessageType
+    entry = _pending_approval()
+
+    async def ask():
+        await _start_turn(adapter)
+        await adapter.send_exec_approval("otto", entry.data["command"], SESSION_KEY,
+                                         description="recursive delete", request_id=entry.data["request_id"])
+        card = [e for e in adapter.hub.replay("otto") if e["type"] == "approval.requested"][0]
+        return card["data"]["approval_id"]
+
+    approval_id = run(ask())
+    _post_turns(adapter, [("yes", "v1", "voice_turn"), ("hang on", "vm1", "voice_message"), ("hi", "c1", None)])
+    while_waiting = [(e.message_type, e.allow_gateway_control) for e in adapter.received[-3:]]
+
+    status, _ = run(_answer(adapter, f"/cockpit/v0/bots/otto/approvals/{approval_id}", {"choice": "deny"}))
+    assert status == 200
+    _post_turns(adapter, [("thanks", "v2", "voice_turn")])
+    after = adapter.received[-1]
+
+    assert while_waiting == [(MessageType.TEXT, False), (MessageType.TEXT, False), (MessageType.TEXT, True)]
+    assert (after.message_type, after.allow_gateway_control) == (MessageType.VOICE, False)
 
 
 def test_an_approval_that_times_out_closes_its_card(adapter):  # noqa: F811
