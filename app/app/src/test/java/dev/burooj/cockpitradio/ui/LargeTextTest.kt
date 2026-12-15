@@ -65,6 +65,12 @@ class LargeTextTest {
     private class Drawn(val text: String, val ellipsized: Boolean, val cut: Boolean, val hidden: Boolean, private val layout: TextLayoutResult, private val how: String) {
         val whole get() = !ellipsized && !cut && !hidden
 
+        /** A line that ends inside a word ("Hands-fr" / "ee"), not after a space or a hyphen. */
+        val brokenWord get() = (0 until layout.lineCount - 1).any { line ->
+            val end = layout.getLineEnd(line)
+            end in 1 until text.length && !text[end - 1].isWhitespace() && text[end - 1] != '-'
+        }
+
         /** Whether [words] are on the screen: on a line before the first that ends in an ellipsis. */
         fun shows(words: String): Boolean {
             if (hidden || cut) return false
@@ -182,9 +188,10 @@ class LargeTextTest {
             )
         }
         assertNothingCut("Feel at $font×")
-        val labels = listOf("Hands-free", "Push-to-talk", "Turn model", "Pause")
+        val labels = listOf("Hands-free", "Push-to-talk", "Turn model", "Pause", "Kokoro 82M", "Supertonic 3", "With a headset or the car", "Always on", "Off")
         for (shown in drawn().filter { it.text in labels }) {
             assertTrue("Feel at $font×: \"${shown.text}\" is shown whole: $shown", shown.whole)
+            assertTrue("Feel at $font×: \"${shown.text}\" is not split mid-word: $shown", !shown.brokenWord)
         }
     }
 

@@ -56,6 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.LayoutDirection
 import dev.burooj.cockpitradio.feel.FeelChoice
 import dev.burooj.cockpitradio.feel.FeelPage
 import dev.burooj.cockpitradio.feel.FeelSection
@@ -207,45 +211,53 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
     val options = choice.options
     val last = options.lastIndex
     val tag = "choice:${choice.key}:option"
-    // A row, with the buttons sharing its width, while every label is short; otherwise the same group stacked, each full width.
-    val row = options.size <= 3 && options.all { it.second.length <= 14 }
-    @Composable
-    fun button(index: Int, value: T, label: String, modifier: Modifier) {
-        val shapes = if (row) when (index) {
-            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-            last -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+    // A row, with the buttons sharing its width, while every label fits its button on one line at this text size (T-296:
+    // counting characters split "Push-to-talk" mid-word at large text); otherwise the same group stacked, each full width.
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val padding = ToggleButtonDefaults.ContentPadding.let { it.calculateLeftPadding(LayoutDirection.Ltr) + it.calculateRightPadding(LayoutDirection.Ltr) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val each = (maxWidth - ButtonGroupDefaults.ConnectedSpaceBetween * (options.size - 1)) / options.size - padding
+        val eachPx = with(LocalDensity.current) { each.toPx() }
+        val row = options.size <= 3 && options.all { measurer.measure(it.second, labelStyle, softWrap = false).size.width <= eachPx }
+        @Composable
+        fun button(index: Int, value: T, label: String, modifier: Modifier) {
+            val shapes = if (row) when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                last -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            } else {
+                val middle = ButtonGroupDefaults.connectedMiddleButtonShapes().shape as RoundedCornerShape
+                ToggleButtonShapes(
+                    shape = when (index) {
+                        0 -> middle.copy(topStart = CornerSize(100), topEnd = CornerSize(100))
+                        last -> middle.copy(bottomStart = CornerSize(100), bottomEnd = CornerSize(100))
+                        else -> middle
+                    },
+                    pressedShape = ToggleButtonDefaults.pressedShape,
+                    checkedShape = ButtonGroupDefaults.connectedButtonCheckedShape,
+                )
+            }
+            ToggleButton(
+                checked = value == selected,
+                // A radio: choosing the chosen one again changes nothing.
+                onCheckedChange = { if (it) onChange { s -> choice.write(s, value) } },
+                shapes = shapes,
+                colors = feelChoiceColors(),
+                modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }.testTag(tag),
+            ) { Text(label) }
+        }
+        if (row) {
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            ) {
+                options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.weight(1f).fillMaxHeight()) }
+            }
         } else {
-            val middle = ButtonGroupDefaults.connectedMiddleButtonShapes().shape as RoundedCornerShape
-            ToggleButtonShapes(
-                shape = when (index) {
-                    0 -> middle.copy(topStart = CornerSize(100), topEnd = CornerSize(100))
-                    last -> middle.copy(bottomStart = CornerSize(100), bottomEnd = CornerSize(100))
-                    else -> middle
-                },
-                pressedShape = ToggleButtonDefaults.pressedShape,
-                checkedShape = ButtonGroupDefaults.connectedButtonCheckedShape,
-            )
-        }
-        ToggleButton(
-            checked = value == selected,
-            // A radio: choosing the chosen one again changes nothing.
-            onCheckedChange = { if (it) onChange { s -> choice.write(s, value) } },
-            shapes = shapes,
-            colors = feelChoiceColors(),
-            modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }.testTag(tag),
-        ) { Text(label) }
-    }
-    if (row) {
-        Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-        ) {
-            options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.weight(1f).fillMaxHeight()) }
-        }
-    } else {
-        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-            options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.fillMaxWidth()) }
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.fillMaxWidth()) }
+            }
         }
     }
 }
