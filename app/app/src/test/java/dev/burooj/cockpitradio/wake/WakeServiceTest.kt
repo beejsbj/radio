@@ -50,6 +50,9 @@ class WakeServiceTest {
     fun stopped() {
         controller?.let { runCatching { it.destroy() } }
         controller = null
+        // The Feel setting is the process's; leaving Always on would reach the next class (PR #8, round 5).
+        FeelStore.get(context).update { it.copy(wakeListening = WakeListening.WithHeadset) }
+        shadowOf(manager).setNotificationsEnabled(true)
     }
 
     private fun start(): ServiceController<WakeService> =
@@ -122,6 +125,30 @@ class WakeServiceTest {
         QuickStartReceiver().onReceive(context, Intent(QuickStartReceiver.ACTION_DISMISSED))
 
         assertNotNull(shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID))
+    }
+
+    // Round 5 (Opus, Haiku): with nothing listening the notification is only the lock-screen button, and a swipe stands.
+    @Test
+    fun `the notification swiped away with no wake service running stays away`() {
+        FeelStore.get(context).update { it.copy(wakeListening = WakeListening.Off) }
+
+        QuickStartReceiver().onReceive(context, Intent(QuickStartReceiver.ACTION_DISMISSED))
+
+        assertNull(shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID))
+    }
+
+    @Test
+    fun `the notification swiped away after wake listening was switched off stays away, and never says it is listening`() {
+        val service = start().get()
+        FeelStore.get(context).update { it.copy(wakeListening = WakeListening.Off) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("the service stopped itself", shadowOf(service).isStoppedBySelf)
+        manager.cancel(QuickStart.NOTIFICATION_ID)
+
+        // The swipe comes between stopSelf() and onDestroy().
+        QuickStartReceiver().onReceive(context, Intent(QuickStartReceiver.ACTION_DISMISSED))
+
+        assertNull(shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID))
     }
 
     @Test

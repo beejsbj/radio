@@ -329,11 +329,11 @@ class CallRuntime(
         voice.cues.play(key, key, receivedNs)
     }
 
-    /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     /** Whether a phone call holds this call now: set at once, ahead of the serial queue, so a test can see it. */
     @Volatile var phoneHeld = false
         private set
 
+    /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     fun resumeAfterHold() {
         phoneHeld = false
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).

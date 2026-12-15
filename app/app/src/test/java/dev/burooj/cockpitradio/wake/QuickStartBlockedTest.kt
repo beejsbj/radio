@@ -29,6 +29,11 @@ class QuickStartBlockedTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val manager get() = context.getSystemService(NotificationManager::class.java)
 
+    @org.junit.After
+    fun resetSetting() {
+        FeelStore.get(context).update { it.copy(wakeListening = WakeListening.WithHeadset) }
+    }
+
     @Before
     fun granted() {
         shadowOf(context as android.app.Application).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)

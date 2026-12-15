@@ -22,20 +22,22 @@ Every result below is for the PR's final commit unless it says otherwise. Nothin
 
 `:call:test` 287 run, 0 failed. The targeted app classes (`calling.*`, `wake.*`, `*UpdaterTest`, `*Feel*`, `*MainActivity*`) 196 run, 0 failed. CI runs the full suites.
 
-## Switch-off checks (each test goes red for the stated reason)
+## What covers each behaviour
 
-Each behaviour was turned off alone, the tests run, then it was restored (`git checkout`):
+Named tests, not counts: a count goes stale when a test is added, a name does not. "Covered by" means the tests exercise the behaviour; it is not a claim that turning the behaviour off turns each of them red. The one switch-off result recorded here was run, and says so.
 
-| Behaviour disabled | Tests that went red |
+| Behaviour | Covered by |
 |---|---|
-| `WithHeadset` listens with no headset (`ListeningPolicy`) | 5 in `WakeListeningTest`, including the default-setting and day-of-events tests |
-| `WakeListener` ignores the policy | 5 in `WakeListeningTest` |
-| The idle end (`CallEngine.tick`) | 4 in `StartEndCallsTimelineTest` (all four idle tests) |
-| "Bye" (`Goodbye` in `sendTurn`) | 4 in `StartEndCallsTimelineTest` (all four ending tests) |
-| `Calls.active` counts only a running call | see `mutation-calls-active.txt` |
-| The blocked-notification check removed from `WakeService.refresh` (round 4) | 3 in `WakeServiceTest` (the channel broadcast, the app broadcast, the next refresh) |
+| `WithHeadset` listens only with a headset or the car (`ListeningPolicy`) | `WakeListeningTest`: "with no headset and the default setting the policy never listens, whatever else is true", "with a headset connected the default setting listens", "always on listens with no headset, off never does", "a listener never opens the microphone with no headset and the default setting, across a day of changes", "the microphone opens when a headset connects and closes when it goes" |
+| `WakeListener` opens the capture only when the policy says so | `WakeListeningTest`: "a listener never opens the microphone…", "always on listens with no headset, and switching it back to the default shuts the microphone", "a wake phrase closes the microphone for the call and the listener stays shut until the call is over", "a hit that arrives after the microphone closed starts nothing", "a capture is closed without the listener's lock held" |
+| No listening while the Quick start notification is blocked | `WakeListeningTest`: "nothing listens while its notification cannot be shown, whatever the setting", "a listener closes its capture when the notification is blocked, and opens it again when it is back"; `QuickStartBlockedTest`; `WakeServiceTest`: "the Quick start channel blocked while the service runs stops it at once", "the app's notifications blocked while the service runs stops it at once", "a block found by the next refresh stops the service" |
+| The idle end (ten minutes with nothing said to a bot) | `StartEndCallsTimelineTest`: "a call nobody says anything in ends after ten minutes", "ten minutes after the last thing said to a bot the call ends, not before", "a turn every few minutes keeps the call open", "a bot still working keeps the call open past ten minutes, and the quiet counts from its reply", "a turn begun at 595 seconds reaches the bot, and the call stays open until its reply plus ten minutes", "a push-to-talk turn held down across ten minutes is not cut off", "a turn whose end is only found by a tick at ten minutes is sent first, not dropped"; and, for a phone-call hold, "a fifteen-minute phone call that holds the call does not end it, and the quiet counts only live time", "a reply that finishes during a phone call leaves exactly ten minutes of live quiet after the call", "a call held at the ten-minute mark stays open" |
+| "Bye" ends the call, and is never sent to the bot | `StartEndCallsTimelineTest`: "bye ends a hands-free call, and is not sent to the bot", "bye ends a push-to-talk call too", "thanks, goodbye and similar farewells end the call", "a bye held behind a turn for another bot still ends the call and sends the turn first"; "bye said inside an ask does not end the call" is the negative case (it passes with "bye" off, by design). With a voice enrolled, `OwnVoiceGateTimelineTest`: "a farewell the gate turns away does not end the call", "a farewell the gate lets through ends the call, and is not sent to the bot", "a farewell held behind a turn is not sent to the bot if the gate goes before it is asked", "with no voice enrolled a farewell ends the call at once, as before" |
+| The End button ends the call | `StartEndCallsTimelineTest`: "the end button ends the call whatever else is going on" |
+| `Calls.active` counts a call that is still starting | see `mutation-calls-active.txt` (a recorded switch-off run) |
+| The blocked-notification check in `WakeService.refresh` | **Switch-off run (round 4):** with the check removed, 3 tests in `WakeServiceTest` went red (the channel broadcast, the app broadcast, the next refresh); restored with `git checkout` |
 
-The wake and idle tests were written before the behaviour for the idle end and "bye" (they failed first: `EndReason.Bye` didn't exist, then each idle and bye test failed on behaviour). The policy and listener were written with their tests, so for those the switch-off table is the evidence.
+The idle-end and "bye" tests were written before the behaviour (they failed first: `EndReason.Bye` didn't exist, then each idle and bye test failed on behaviour). The policy and listener were written with their tests, so for those the tests above are the evidence.
 
 ## The keyword bundle
 

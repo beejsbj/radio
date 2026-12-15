@@ -525,6 +525,7 @@ class OwnVoiceGateTimelineTest {
         call.run(untilMs = 40_000)
 
         assertFalse("the farewell was never a turn for the bot", call.sent().any { "bye" in it })
+        assertEquals("and it ended the call", listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
     }
 
     @Test
