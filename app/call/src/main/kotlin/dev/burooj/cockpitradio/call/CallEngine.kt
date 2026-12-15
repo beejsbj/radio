@@ -774,9 +774,13 @@ class CallEngine(private val callId: String) {
         // the press; hands-free's at its first stretch with words.
         // A correction of a request still going is never a card's answer (T-313): it replaces that request, card and all.
         // A clear yes or no meant for a card a correction replaced answers nothing, and isn't the bot's either.
-        val target = if (mode == CallMode.Direct) correctionTarget(text, to) else null
+        // A name may point back to a bot whose job is still running after a switch. Freeze
+        // that candidate now, but only the addressing verdict in dispatch can authorise its stop.
+        val named = if (sentTurns.isNotEmpty()) AddressingRules.addressed(text, to.id, botsFor(to)).botId else null
+        val owner = roster.firstOrNull { it.id == named } ?: to
+        val target = if (mode == CallMode.Direct) correctionTarget(text, owner) else null
         if (target != null) {
-            cards.cancelPendingAnswer(to.id)
+            cards.cancelPendingAnswer(owner.id)
         } else {
             // No yes/no can jump a correction still awaiting its addressing verdict. It belongs to
             // neither version, even if it would beat the gate to the old card.
@@ -1021,7 +1025,12 @@ class CallEngine(private val callId: String) {
             cards.tell(correction.bot, Corrections.UNKNOWN)
             return emptyList()
         }
-        cards.tell(correction.bot, if (outcome == TurnStopOutcome.Stopping) Corrections.STOPPED else Corrections.FINISHED)
+        val report = if (outcome == TurnStopOutcome.Stopping) Corrections.SIGNALLED else Corrections.FINISHED
+        return finishCorrection(at, correction, report)
+    }
+
+    private fun finishCorrection(at: Long, correction: Corrections.Pending, report: String): List<CallAction> {
+        cards.tell(correction.bot, report)
         // Its run's later words, its reply included, are never spoken.
         val timing = sentTurns[correction.target]?.timing
         forget(correction.target)
@@ -1182,7 +1191,9 @@ class CallEngine(private val callId: String) {
                     turn.lastHeardAt = event.at
                     earlyMessages.remove(run.turnId)?.let { replies[client] = it }
                     // A request corrected before its run had an id: its stop goes now (T-313).
-                    corrections.of(client)?.takeIf { it.turnId == null && it.outcome == null }?.let { correction ->
+                    // Even after the timeout, issue the first stop and exclude its late cards.
+                    // The original run's completion must still settle an uncertain outcome.
+                    corrections.of(client)?.takeIf { it.turnId == null && it.bot.id == run.botId }?.let { correction ->
                         correction.turnId = run.turnId
                         return cards.replaced(event.at, turn.bot.id, run.turnId) + CallAction.StopBotTurn(turn.bot, run.turnId)
                     }
@@ -1256,16 +1267,12 @@ class CallEngine(private val callId: String) {
         val correction = corrections.of(client) ?: return completed(at, run, client)
         // The run a correction is stopping ended: before the stop's answer, that settles it; after "not known", its reply
         // is what happened, and only now does the replacement go (T-313).
-        if (correction.outcome == null) {
-            return resolve(at, correction, if (run.outcome == "success") TurnStopOutcome.AlreadyFinished else TurnStopOutcome.Stopping)
-        }
-        corrections.done(correction)
-        // Not known, then it ended without its answer: it did stop after all. Nothing of its is spoken.
         if (run.outcome != "success") {
-            forget(client)
-            cards.tell(correction.bot, Corrections.STOPPED)
-            return sendReplacement(at, correction)
+            val cancelled = run.outcome == "cancelled" || run.outcome == "interrupted"
+            return finishCorrection(at, correction, if (cancelled) Corrections.STOPPED else Corrections.FAILED)
         }
+        if (correction.outcome == null) return resolve(at, correction, TurnStopOutcome.AlreadyFinished)
+        corrections.done(correction)
         return completed(at, run, client) + sendReplacement(at, correction)
     }
 
@@ -1377,7 +1384,9 @@ class CallEngine(private val callId: String) {
                 turn.lastHeardAt = at
                 continue
             }
-            val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
+            // A corrected turn may still receive its first run id after a stream delay. Keep the
+            // same finite quiet limit as for running work so its stop can still be addressed.
+            val limit = if (turn.started || corrections.of(client) != null) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
             if (at - turn.lastHeardAt >= limit) actions += noAnswer(at, client)
         }
         return actions

@@ -4,14 +4,14 @@ package dev.burooj.cockpitradio.call
  * Corrections under way (T-313). Burooj changed a request while its run was still going ([CorrectionRules]): the call
  * stops that run by its id, and sends the line in its place only once it knows what the stop did.
  *
- *  - Stopped ([TurnStopOutcome.Stopping]): the call says so, without claiming anything was undone ([STOPPED]), and
+ *  - Signalled ([TurnStopOutcome.Stopping]): a request to stop, not proof of cancellation ([SIGNALLED]). The call
  *    sends the replacement. The stopped run's later words, its reply included, are never spoken.
  *  - It had already finished ([TurnStopOutcome.AlreadyFinished], or its reply is in): the call says so ([FINISHED]),
  *    drops the stale reply, and sends the replacement.
  *  - Not known (a refusal, no network, or no answer within [CallEngine.STOP_WAIT_MS]): the call says it may still go
  *    through ([UNKNOWN]) and sends nothing else until that run ends. Its run is no longer stopped by the call: its
  *    reply is what happened, and is spoken; then the replacement goes. Nothing goes while the outcome is uncertain.
- *  - A run that ends before the stop is answered settles it: a success as finished, anything else as stopped.
+ *  - A completion settles it too: success, cancellation or failure. None proves that an effect was reversed.
  *
  * The replaced run's cards leave voice at once ([SpokenApprovals.replaced]). Only the matching request's run is
  * stopped, by its id (T-301's route): never the bot's session, another of its requests or another bot. The engine owns
@@ -56,6 +56,8 @@ internal class Corrections {
     fun replacementEnded(clientTurnId: String): String? = replacements.remove(clientTurnId)
 
     companion object {
+        const val SIGNALLED = "I asked that one to stop. Anything already done stays done."
+        const val FAILED = "That run failed. I can't tell what it already did."
         const val STOPPED = "Stopped that one. Anything already done stays done."
         const val FINISHED = "That one had already finished before I could stop it."
         const val UNKNOWN = "I couldn't stop that one, so it may still go through."

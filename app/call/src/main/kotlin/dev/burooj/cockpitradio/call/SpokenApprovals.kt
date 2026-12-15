@@ -95,6 +95,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     // old run's identity for the call, independently of the short window for holding a spoken yes.
     private val cardTurns = mutableMapOf<String, String>()
     private val superseded = mutableSetOf<Pair<String, String>>()
+    private val awaitingRunId = mutableSetOf<String>()
 
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
@@ -113,7 +114,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             is RunEvent.QuestionAsked -> Question(bot, run.requestId, run.text.trim(), run.choices, run.multiSelect)
             else -> return emptyList()
         }
-        if (!announced.add(card.id)) return emptyList()
+        if (!announced.add(card.id) || bot.id in awaitingRunId) return emptyList()
         val turnId = when (run) {
             is RunEvent.ApprovalRequested -> run.turnId
             is RunEvent.QuestionAsked -> run.turnId
@@ -457,8 +458,14 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      */
     internal fun replaced(at: Long, botId: String, turnId: String?): List<CallAction> {
         replaced[botId] = at
-        if (turnId != null) superseded += botId to turnId
-        fun obsolete(id: String) = cardTurns[id] == null || cardTurns[id] == turnId
+        if (turnId == null) {
+            // Until turn.started identifies this job, even a tagged card might belong to it.
+            awaitingRunId += botId
+        } else {
+            awaitingRunId -= botId
+            superseded += botId to turnId
+        }
+        fun obsolete(id: String) = turnId == null || cardTurns[id] == null || cardTurns[id] == turnId
         waiting.removeAll { it.bot.id == botId && obsolete(it.id) }
         lines.removeAll { it.bot.id == botId && it.cardId != null && obsolete(it.cardId) }
         if (stoppedCard?.card?.let { it.bot.id == botId && obsolete(it.id) } == true) stoppedCard = null
