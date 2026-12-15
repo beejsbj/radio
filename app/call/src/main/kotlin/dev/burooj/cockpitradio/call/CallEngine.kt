@@ -68,10 +68,16 @@ package dev.burooj.cockpitradio.call
  *    arrives: it adds nothing to the turn, ends no pause, marks nothing and is never sent, asked
  *    about, transcribed or kept. Live mode takes its turns from the same place, so the live voice
  *    never hears it either.
- *  - Each of his turns goes to the judge before it is sent. The gate is open from the call's start
- *    and while he talks with a bot; then any line for a bot goes. A line the judge hears as meant for
- *    someone in the room is dropped and closes the gate, as does [CallSettings.gateQuietMs] of quiet;
- *    once closed, only a line that calls a bot by name goes, and opens it again.
+ *  - Each of his turns goes to the judge. The gate is open from the call's start and while he talks
+ *    with a bot; then any line for a bot goes. A line the judge hears as meant for someone in the room
+ *    closes the gate, as does [CallSettings.gateQuietMs] of quiet; once closed, only a line that calls a
+ *    bot by name goes, and opens it again.
+ *  - The judge stays out of the way while the conversation flows (T-298, [WatchedTurns]): with the gate
+ *    open, a turn that names no other bot is sent the moment it ends, and the judge is asked about it at
+ *    the same time. Its reply waits for the answer, which is usually in before the reply. A "meant for the
+ *    room" answer takes the turn back ([CallAction.TakeBackTurn]): its run is stopped, its reply never
+ *    plays, its line leaves the transcript, and the gate closes. Only a turn that names another bot, or
+ *    one said while the gate is closed, waits for the judge before it is sent.
  *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
  *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
  */
@@ -115,6 +121,9 @@ class CallEngine(private val callId: String) {
 
     private val held = ArrayDeque<HeldTurn>()
     private var questionCount = 0
+
+    /** Turns sent at once while the judge decides about them (T-298). */
+    private val watched = WatchedTurns()
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -165,6 +174,8 @@ class CallEngine(private val callId: String) {
         val timing: TurnTiming,
         var working: Boolean = false,
         val quiet: Boolean = false,
+        /** Its reply is in, and waits for the judge's answer about the turn before it is spoken (T-298). */
+        var parked: Boolean = false,
     )
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
@@ -579,7 +590,7 @@ class CallEngine(private val callId: String) {
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
         val turn = HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet)
-        if (held.isEmpty() && !mustAsk(text, to)) return dispatch(at, to, turn)
+        if (held.isEmpty() && !mustAsk(text, to)) return dispatch(at, to, turn, watch = gate != null)
         held.addLast(turn)
         return nextHeld(at)
     }
@@ -595,7 +606,8 @@ class CallEngine(private val callId: String) {
             val head = held.first()
             if (head.questionId != null) break
             val current = bot ?: break
-            if (mustAsk(head.text, current)) {
+            // A "bye" with the gate still asks first, open or not: ending the call can't be taken back (T-298).
+            if (mustAsk(head.text, current) || (head.farewell && gate != null)) {
                 val questionId = "$callId-judge-${++questionCount}"
                 head.questionId = questionId
                 head.askedAt = at
@@ -606,15 +618,16 @@ class CallEngine(private val callId: String) {
             held.removeFirst()
             // A farewell is never a turn for a bot, even if the gate is gone by now (hands-free turned off).
             if (head.farewell) return actions + farewell(at, head.text)
-            actions += dispatch(at, current, head)
+            actions += dispatch(at, current, head, watch = gate != null)
         }
         return actions
     }
 
-    /** Whether a turn must wait for the judge: it names another bot (T-215), or the own-voice gate
-     *  wants to know it was meant for a bot at all (T-216). */
+    /** Whether a turn must wait for the judge before it is sent: it names another bot (T-215), or the
+     *  own-voice gate is closed and only the judge can say it calls a bot (T-216). With the gate open, a
+     *  turn that names no other bot goes at once, and the judge only watches it (T-298). */
     private fun mustAsk(text: String, current: CallBot): Boolean =
-        gate != null || AddressingRules.namesAnotherBot(text, current, roster)
+        gate?.open == false || AddressingRules.namesAnotherBot(text, current, roster)
 
     /** The bots a line may call: the roster, with the gate also the call's own bot, so that calling
      *  it by name opens a closed gate even before the bot list has come. */
@@ -623,16 +636,38 @@ class CallEngine(private val callId: String) {
 
     private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
+        if (watched.answered(event.questionId, answer)) return watchesDecided(event.at)
         val head = held.firstOrNull()?.takeIf { it.questionId == event.questionId } ?: return emptyList()
         return decided(event.at, head, answer)
     }
 
-    /** The judge took too long: the phone's own rules say where the waiting turn goes. */
+    /** The judge took too long: the phone's own rules decide the watched turns, and where the waiting turn goes. */
     private fun judgeTimedOut(at: Long): List<CallAction> {
+        val watches = watchesDecided(at)
         val head = held.firstOrNull()?.takeIf { it.questionId != null && at - it.askedAt >= JUDGE_TIMEOUT_MS }
-            ?: return emptyList()
-        val current = bot ?: return emptyList()
-        return decided(at, head, AddressingRules.addressed(head.text, current.id, botsFor(current)))
+            ?: return watches
+        val current = bot ?: return watches
+        return watches + decided(at, head, AddressingRules.addressed(head.text, current.id, botsFor(current)))
+    }
+
+    /** The watched turns now decided, in order (T-298): one the gate turns away is taken back; one it lets
+     *  through has its reply spoken, if that is already in. */
+    private fun watchesDecided(at: Long): List<CallAction> =
+        watched.decided(at, JUDGE_TIMEOUT_MS) { AddressingRules.addressed(it.line.text, it.bot.id, botsFor(it.bot)) }
+            .flatMap { (watch, answer) ->
+                when {
+                    gate?.admitsTurn(answer, at) == false -> takeBack(watch)
+                    sentTurns[watch.clientTurnId]?.parked == true -> speakReply(at, watch.clientTurnId)
+                    else -> emptyList()
+                }
+            }
+
+    /** [watch]'s turn was meant for someone in the room: stop its run, drop its reply and its line (T-298). Not a
+     *  turn for a bot, so it has no timing. */
+    private fun takeBack(watch: WatchedTurns.Watch): List<CallAction> {
+        forget(watch.clientTurnId)
+        lines.remove(watch.line)
+        return listOf(CallAction.TakeBackTurn(watch.bot, watch.clientTurnId, watch.line))
     }
 
     /** [head] was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another
@@ -674,18 +709,24 @@ class CallEngine(private val callId: String) {
         return actions
     }
 
-    /** Send [turn] to [to] as one voice turn. */
-    private fun dispatch(at: Long, to: CallBot, turn: HeldTurn): List<CallAction> {
+    /** Send [turn] to [to] as one voice turn. With [watch], the judge is asked about it as it goes (T-298). */
+    private fun dispatch(at: Long, to: CallBot, turn: HeldTurn, watch: Boolean = false): List<CallAction> {
         val clientTurnId = "$callId-turn-${++turnCount}"
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
+        val line = TranscriptLine(at, Speaker.Burooj, turn.text)
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
-        return (if (turn.quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
-            append(TranscriptLine(at, Speaker.Burooj, turn.text)),
+        val actions = (if (turn.quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
+            append(line),
             CallAction.SendVoiceTurn(to, turn.text, clientTurnId),
         )
+        if (!watch) return actions
+        val questionId = "$callId-judge-${++questionCount}"
+        watched.watch(WatchedTurns.Watch(questionId, clientTurnId, to, line, askedAt = at))
+        return actions + CallAction.AskJudge(questionId, JudgeQuestion.Addressed(turn.text, to.id, botsFor(to))) +
+            CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS)
     }
 
     /** Add [line] to the call's transcript, and keep it for marks (T-214). */
@@ -755,6 +796,17 @@ class CallEngine(private val callId: String) {
             ?: return emptyList()
         val reply = replies[client]
         if (run.outcome != "success" || reply.isNullOrBlank()) return noAnswer(at, client)
+        // The judge hasn't yet said the turn was for a bot: its reply waits (T-298).
+        if (watched.watching(client)) {
+            sentTurns[client]?.parked = true
+            return emptyList()
+        }
+        return speakReply(at, client)
+    }
+
+    /** Speak [client]'s turn's reply, which is in. */
+    private fun speakReply(at: Long, client: String): List<CallAction> {
+        val reply = replies[client] ?: return emptyList()
         val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
         val to = forget(client) ?: return emptyList()
@@ -833,6 +885,8 @@ class CallEngine(private val callId: String) {
         // That turn was a "bye": the call is over, and its turns still out were timed as its end.
         if (ended) return actions
         for ((client, turn) in sentTurns.entries.toList()) {
+            // Its reply is in, waiting only for the judge (T-298).
+            if (turn.parked) continue
             val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
             if (at - turn.lastHeardAt >= limit) actions += noAnswer(at, client)
         }
@@ -882,6 +936,7 @@ class CallEngine(private val callId: String) {
         sentTurns.values.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }
         awaitingAudio.values.forEach { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) }
         awaitingAudio.clear()
+        watched.clear()
         if (gateOpen) {
             gateOpen = false
             actions += CallAction.CloseGate

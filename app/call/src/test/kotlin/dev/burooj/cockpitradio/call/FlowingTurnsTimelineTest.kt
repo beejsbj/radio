@@ -56,7 +56,8 @@ class FlowingTurnsTimelineTest {
         call.backend.answers("otto", "Ten minutes, starting now.", afterMs = 4_000)
         call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
 
-        call.run(untilMs = 20_000)
+        // The reply plays from 7.4 s to 8.9 s; the gate's quiet would close it near 19 s.
+        call.run(untilMs = 12_000)
 
         assertEquals("sent the moment the turn ends", listOf(endsAt), call.sentAt())
         assertTrue("before any judge answer (answers at ${call.answeredAt()})", call.sentAt().single() < call.answeredAt().first())

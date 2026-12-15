@@ -427,13 +427,22 @@ class CallRuntime(
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
+            // engine never speaks its reply. Ids only in the log.
+            // shortcut: the bot's run is not stopped, nor the line taken out of its conversation: the plugin has no route
+            // to stop one turn (Hermes Agent's /stop also ends the session's subagents and processes). Upgrade when a
+            // plugin route that interrupts only this client turn lands (noted on T-298).
+            is CallAction.TakeBackTurn -> {
+                Log.i(TAG, "taken back: ${action.clientTurnId} to ${action.bot.id}, meant for the room")
+                _state.update { state -> state.copy(lines = state.lines - action.line) }
+            }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
                 if (sendsFeedback) feedback.send(feel.marker(action.mark))
             }
             is CallAction.RecordTiming -> action.timing.let {
                 // Numbers only: what was said is never logged.
-                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
+                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} judgeWaitMs=${it.sentAt - it.turnEndedAt} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
                 feel.timing(it)
             }
             is CallAction.EndCall -> finish()

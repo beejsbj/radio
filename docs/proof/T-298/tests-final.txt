@@ -1,0 +1,4 @@
+:call:test and :app:compileDebugKotlin on the Mac lane (radio-mac-gradle), final commit of the round:
+BUILD SUCCESSFUL
+:call tests: 311, failures: 0
+T-298 measured: flowing turn sent at 3050 ms with the chain on (2.5 s), 3050 ms with it off: extra 0 ms
