@@ -159,12 +159,13 @@ private fun CallButton(bot: Bot, onCall: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun OfflinePill(presence: BotPresence, stream: SyncStatus, modifier: Modifier = Modifier) {
+fun OfflinePill(presence: BotPresence, offline: Boolean, modifier: Modifier = Modifier) {
     AnimatedVisibility(
-        // The held presence, the one the face shows: a blip the face doesn't show isn't shown here, and a lasting drop
-        // shows in the same frame as the face's offline look (T-286).
-        // Waiting outranks Offline on the face, but a dropped connection still matters then: the answer can't reach the bot yet.
-        visible = presence == BotPresence.Offline || (presence == BotPresence.Waiting && !stream.connected && stream.problem != null),
+        // For an Offline face: the held presence, the one the face shows, so a lasting drop shows in the same frame as
+        // the face's offline look, and a blip shorter than OFFLINE_ENTRY_MS shows on neither (T-286).
+        // Waiting outranks Offline on the face, but a dropped connection still matters then: the answer can't reach the
+        // bot yet. [offline] is the same delayed signal the face's presence is built from.
+        visible = presence == BotPresence.Offline || (presence == BotPresence.Waiting && offline),
         modifier = modifier,
         enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) + slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { -it } +
             expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
