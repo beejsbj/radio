@@ -36,6 +36,27 @@ class ProofOwnVoiceTest {
     private fun proof(debug: Boolean = true, files: List<File>? = wavs, skipAsked: Boolean = true) =
         CallService.Proof.of(debug = debug, files = files, handsFree = false, feedback = false, skipOwnVoiceAsked = skipAsked, startedLocked = true)
 
+    // PR #50 round 1 (Opus 3): the phone runs a debug build, so "debug only" guards little day to day. What keeps the
+    // skip safe is that a call without the gate hears only files and sends nothing: every way of building one.
+    @Test
+    fun `a call that skips the gate reads files and is a dry run, however it was asked for`() {
+        for (debug in listOf(true, false)) for (files in listOf(wavs, emptyList(), null)) for (asked in listOf(true, false))
+            for (handsFree in listOf(true, false)) for (feedback in listOf(true, false)) for (locked in listOf(true, false)) {
+                val proof = CallService.Proof.of(debug, files, handsFree, feedback, asked, locked)
+                if (proof.skipsOwnVoice) {
+                    assertTrue("$debug $files $asked: a call without the gate reads files", proof.files != null)
+                    assertTrue("$debug $files $asked: a call without the gate is a dry run", proof.dryRun)
+                }
+            }
+        assertTrue("the case that skips is among them", proof().skipsOwnVoice)
+    }
+
+    @Test
+    fun `a call on the microphone is not a dry run`() {
+        assertFalse(proof(files = null).dryRun)
+        assertTrue(proof(files = wavs).dryRun)
+    }
+
     @Test
     fun `a debug proof_audio call asked to skip the gate runs without the voice print`() {
         val proof = proof()

@@ -26,10 +26,11 @@ check_battery_saver() {
 
 # Charging, with the battery over MIN_BATTERY percent (default 50): a run that needs the phone on its charger checks
 # it rather than trusting its README (T-347). Succeed only when a power source is on and the level is over the line;
-# a battery that can't be read fails.
+# a battery that can't be read fails, and so does a MIN_BATTERY that isn't a whole number (PR #50 round 1).
 # shellcheck disable=SC2154  # adb is the caller's
 check_charging() {
   local dump level powered min=${MIN_BATTERY:-50}
+  case $min in ''|*[!0-9]*) echo "MIN_BATTERY must be a whole number, not '$min'; stopping without touching anything"; return 1 ;; esac
   dump=$("${adb[@]}" shell dumpsys battery 2>/dev/null | tr -d '\r')
   level=$(printf '%s\n' "$dump" | sed -n 's/^ *level: *\([0-9][0-9]*\) *$/\1/p' | head -1)
   powered=$(printf '%s\n' "$dump" | grep -Ec '^ *(AC|USB|Wireless|Dock) powered: true *$')

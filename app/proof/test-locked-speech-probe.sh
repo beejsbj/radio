@@ -120,6 +120,20 @@ check "a whole run: Radio's own allowlist entry came back" "yes" "$(grep -q 'use
 check "a whole run: Radio's own process came back" "yes" "$(grep -q '2345:dev.burooj.cockpitradio/' "$work/stdout" && echo yes || echo no)"
 check "a whole run: Radio's own crash came back" "yes" "$(grep -q "radio's own crash" "$work/stdout" && echo yes || echo no)"
 
+# PR #50 round 1 (Sonnet 2): "none" is a record read with nothing of Radio's in it. A dump that fails, or that has no
+# recording record (a changed format), says so, rather than reading as "Radio wasn't recording".
+for audio in notradio nosection fail; do
+  : > "$work/egress"; echo 7 > "$work/volume"
+  STAND_IN_AUDIO=$audio bash "$probe" - "$work/plan" "$work/out" > "$work/stdout" 2>&1
+  case $audio in
+    notradio) want="Radio's recording sessions (uid 10345): none" ;;
+    nosection) want="the audio dump has no recording record (has its format changed?): Radio's recording sessions were not read" ;;
+    fail) want="the audio dump failed: Radio's recording sessions were not read" ;;
+  esac
+  check "mic record, $audio: says what it found" "yes" "$(grep -qxF "$want" "$work/stdout" && echo yes || echo no)"
+  check "mic record, $audio: nothing of another app left the phone" "0" "$(grep -c 'messenger\|10111' "$work/egress")"
+done
+
 # T-237 PR #36 round 2 (Opus, Haiku): on every exit before a call has started, nothing is hung up. A queued
 # run that stops on an unlocked phone must not end Burooj's own live call. Each case starts a fresh log.
 early() { # name, then env assignments for the run

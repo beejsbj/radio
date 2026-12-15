@@ -39,4 +39,22 @@ check "turn latency, Battery Saver on: volume never set" 0 "$(grep -c 'volume --
 check "turn latency, Battery Saver on: nothing installed" 0 "$(grep -c ' install ' "$work/state/calls")"
 case $out in *"Battery Saver is on"*) check "turn latency, Battery Saver on: says why" ok ok ;; *) check "turn latency, Battery Saver on: says why" "Battery Saver is on" "$out" ;; esac
 
+# radio_log (PR #50 round 1, Opus 2): Radio's tags and Radio's own crash come back; another app's crash, and a look-alike
+# package's, stay on the phone. Against the stand-in phone, which records what it gives back.
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$here/stand-in-phone.sh"
+phone_adb() { [ "$1" = -s ] && shift 2; stand_in_phone "$@"; }
+adb=(phone_adb -s fake)
+export STAND_IN_EGRESS="$work/egress"; : >"$STAND_IN_EGRESS"
+out=$(radio_log dev.burooj.cockpitradio RadioCall RadioBench)
+check "radio_log: Radio's own lines" 2 "$(grep -c '/Radio' <<<"$out")"
+check "radio_log: Radio's own crash, whole" 3 "$(grep -c 'AndroidRuntime( 2345)' <<<"$out")"
+check "radio_log: nothing of another app left the phone" 0 "$(grep -c 'messenger\|look-alike\|cockpitradio\.other\|Messenger' "$STAND_IN_EGRESS")"
+
+# Every proof script (PR #50 round 1): no read of every app's crashes, and no whole dump about other apps brought to
+# bjslab to be filtered there. A new script that does either fails here.
+scripts=$(cd "$here/../.." && git ls-files 'app/proof/*.sh' 'docs/proof/*.sh' | grep -v -e '/test-' -e 'stand-in-phone.sh' -e 'phone-checks.sh')
+offenders=$(cd "$here/../.." && grep -nE 'logcat[^|"]*AndroidRuntime|shell dumpsys (audio|deviceidle|activity oom)' $scripts)
+check "no proof script reads other apps' crashes or dumps on bjslab" "" "$offenders"
+
 if [ "$failed" -eq 0 ]; then echo "all passed"; else echo "$failed failed"; exit 1; fi

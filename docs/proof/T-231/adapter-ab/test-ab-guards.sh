@@ -38,7 +38,8 @@ cat > "$work/fake-adb" <<'ADB'
 root=$FAKE_ROOT; tmpd=$root/tmp
 # FAKE_ADB_FAIL_NTH=n: the nth `shell` call fails with no output (a dropped adb call)
 # The battery: FAKE_BATTERY_LEVEL (default 80), FAKE_POWERED (default AC; none for on battery), FAKE_BATTERY=gone (no
-# answer). Not counted among the shell calls FAKE_ADB_FAIL_NTH numbers.
+# answer); FAKE_LOW_POWER (default 0). Neither is counted among the shell calls FAKE_ADB_FAIL_NTH numbers.
+if [[ "$*" == "shell settings get global low_power" ]]; then printf '%s\r\n' "${FAKE_LOW_POWER-0}"; exit 0; fi
 if [[ "$*" == "shell dumpsys battery" ]]; then
   [[ ${FAKE_BATTERY:-} == gone ]] && exit 1
   printf 'Current Battery Service state:\r\n  AC powered: %s\r\n  USB powered: false\r\n  status: 2\r\n  level: %s\r\n' \
@@ -209,6 +210,16 @@ check "a battery that can't be read: refused (exit 10)" test $rc -eq 10
 check "a battery that can't be read: the phone untouched" untouched
 new_world; FAKE_BATTERY_LEVEL=51 run_ab "$root/out"
 check "charging at 51%: runs (exit 0)" test $rc -eq 0
+new_world; MIN_BATTERY=abc run_ab "$root/out"
+check "a MIN_BATTERY that isn't a number: refused (exit 10), not waved through" test $rc -eq 10
+check "a MIN_BATTERY that isn't a number: the phone untouched" untouched
+
+# PR #50 round 1 (Sonnet 3): Battery Saver is checked here too, so the run says exit 7 and touches nothing, rather than
+# saving the original and calling the run "not an A/B" (exit 8) when the probe stops inside it.
+new_world; FAKE_LOW_POWER=1 run_ab "$root/out"
+check "Battery Saver on: refused (exit 7)" test $rc -eq 7
+check "Battery Saver on: the phone untouched, the probe never ran" untouched
+check "Battery Saver on: says so" said "Battery Saver"
 
 # 12. the plan reads one PID when the app has several
 check "the maps check takes the first PID (pidof -s)" bash -c "ARM_SHA256=x $ab/ab-plan.sh | grep -c '/proc/.(pidof -s' | grep -qx 2"

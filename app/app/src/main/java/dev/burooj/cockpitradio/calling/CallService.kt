@@ -267,6 +267,13 @@ class CallService : Service() {
         /** The voice print the call's gate runs with: none when [skipsOwnVoice]. */
         fun ownVoice(print: OwnVoiceProfile?): OwnVoiceProfile? = print.takeUnless { skipsOwnVoice }
 
+        /**
+         * A call that plays [files] is a dry run: its turns are timed and logged, never sent to a bot. This is what
+         * makes [skipsOwnVoice] safe on the phone, which runs a debug build day to day (PR #50 round 1): a call
+         * without the gate hears only the files, and nothing it hears reaches a bot.
+         */
+        val dryRun: Boolean get() = files != null
+
         companion object {
             fun of(debug: Boolean, files: List<File>?, handsFree: Boolean, feedback: Boolean, skipOwnVoiceAsked: Boolean, startedLocked: Boolean) =
                 Proof(
@@ -299,7 +306,7 @@ class CallService : Service() {
             engine,
             settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
-            dryRun = proofFiles != null,
+            dryRun = proof.dryRun,
             feedbackInDryRun = proof.feedback,
             ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.

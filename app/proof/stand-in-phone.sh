@@ -5,12 +5,22 @@
 # everything the phone gives back to $STAND_IN_EGRESS: what crossed from the phone to bjslab. A filter that runs on
 # bjslab instead of the phone lets the messenger into that file, and the test that reads it goes red.
 #
+# STAND_IN_AUDIO picks the audio dump: unset for the usual one; `fail` (dumpsys fails), `nosection` (no recording
+# record: a changed format) or `notradio` (only the messenger is recording).
+#
 # Radio is dev.burooj.cockpitradio, uid 10345, pid 2345. The messenger is uid 10111, pid 3456; a look-alike package
 # (dev.burooj.cockpitradio.other) has uid 103456 and pid 23456.
 
 stand_in_dumpsys() {
   case "$1 ${2:-}" in
     "audio "*)
+      case ${STAND_IN_AUDIO:-} in
+        fail) return 1 ;;
+        nosection) echo "  Audio routes: speaker"; return 0 ;;
+        notradio) echo "  RecordActivityMonitor dump time: 12:00:00"
+                  echo "  rec: session:41 -- source:VOICE_COMMUNICATION -- uid:10111 -- pack:com.example.messenger -- silenced:false"
+                  return 0 ;;
+      esac
       echo "  RecordActivityMonitor dump time: 12:00:00"
       echo "  rec: session:41 -- source:VOICE_COMMUNICATION -- uid:10111 -- pack:com.example.messenger -- silenced:false"
       echo "  rec: session:57 -- source:VOICE_RECOGNITION -- uid:10345 -- pack:dev.burooj.cockpitradio -- silenced:false"

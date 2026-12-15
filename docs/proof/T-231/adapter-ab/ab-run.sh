@@ -6,6 +6,8 @@
 #   docs/proof/T-231/adapter-ab/ab-run.sh --restore        # after a killed run; safe to run last, every time (see below)
 #
 # What it does, in order, stopping with a message the moment a check fails:
+#   0. (T-347) Battery Saver is off, else exit 7; the phone is charging with its battery over 50% (MIN_BATTERY), else
+#      exit 10. Either way it touches nothing;
 #   1. the adapter files match SHA256SUMS; the phone's graph (files/models/kokoro-e2e-realtime.onnx) is the pinned original;
 #      no earlier run left files/ab-orig behind;
 #   2. the original is copied to files/ab-orig and the copy is hashed against the pin; the adapter files are pushed to
@@ -13,7 +15,6 @@
 #   3. the plan (ab-plan.sh) runs through app/proof/locked-speech-probe.sh;
 #   4. whatever the probe's exit code, and on INT, TERM and HUP, the original is copied back, the adapter's weights file is removed,
 #      and the live graph's hash is compared with the pin. A mismatch prints RESTORE FAILED and exits 9;
-#   0. (T-347) the phone is charging with its battery over 50% (MIN_BATTERY), else exit 10, touching nothing;
 #   5. the probe's log must hold two AB_SWAPPED_OK lines and two AB_RESTORED_OK lines (the restore between B1 and A2, and the plan's `finally`), whole lines (else exit 8: an arm did not run as planned, the run is not an A/B).
 # Only when the restore is verified are files/ab-orig and the staged files deleted.
 # --restore: with a saved copy, it checks the copy against the pin, copies it back and checks the live graph; with no saved
@@ -96,6 +97,7 @@ mkdir -p "$out"
 armsha=$(awk -v f="$arm.onnx" '$2 == f {print $1}' "$adapter_dir/SHA256SUMS")
 [[ -n $armsha ]] || die "$arm.onnx is not in SHA256SUMS" 2
 # The README's precondition, checked rather than trusted (T-347): on the charger, battery over 50%.
+check_battery_saver || die "Battery Saver must be off: the probe's timings would not be comparable" 7
 check_charging || die "the phone must be charging with its battery over ${MIN_BATTERY:-50}%: plug it in and wait" 10
 ab_state=$(dev "test -e $orig && echo EXISTS || echo ABSENT" 2>/dev/null | tr -d '\r')
 case $ab_state in
