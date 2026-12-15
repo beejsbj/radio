@@ -40,7 +40,7 @@ fi
 # FAKE_SERVER=1: like a real adb client, the first call starts a server that outlives the run, with the client's
 # open files (a lock's fd among them) unless they were closed first.
 if [ -n "${FAKE_SERVER:-}" ] && ! kill -0 "$(cat "$FAKE_DIR/server.pid" 2>/dev/null)" 2>/dev/null; then
-  sleep "$FAKE_SLEEP.1" </dev/null >/dev/null 2>&1 & echo $! >"$FAKE_DIR/server.pid"
+  sleep "4343.${FAKE_SLEEP#*.}" </dev/null >/dev/null 2>&1 & echo $! >"$FAKE_DIR/server.pid"
 fi
 pkg=dev.burooj.cockpitradio
 case "$*" in
