@@ -170,6 +170,7 @@ internal fun CallContent(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             val lines = transcriptLines(state, bot, hermes, live)
+            val height = maxHeight
             // Above both layouts, so turning the phone (a resize, or the activity recreated) keeps what he is reading.
             val listState = rememberLazyListState()
             val follow = rememberFollowEnd(listState, lines.lastIndex)
@@ -190,7 +191,7 @@ internal fun CallContent(
                         }
                         Spacer(Modifier.height(8.dp))
                         // At most half the pane, so large text ends in an ellipsis rather than cut off (TalkBack hears it whole).
-                        WhoAndHow(state, bot, hermes, live, Modifier.heightIn(max = maxHeight / 2))
+                        WhoAndHow(state, bot, hermes, live, Modifier.heightIn(max = height / 2))
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(0.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -212,7 +213,7 @@ internal fun CallContent(
                         StatusChips(state)
                         if (short) {
                             Spacer(Modifier.height(12.dp))
-                            Row(Modifier.heightIn(max = maxHeight * 0.3f), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.heightIn(max = height * 0.3f), verticalAlignment = Alignment.CenterVertically) {
                                 Faces(state, bot, hermes, live, size = COMPACT_FACE)
                                 Spacer(Modifier.width(12.dp))
                                 WhoAndHow(state, bot, hermes, live, Modifier.weight(1f), TextAlign.Start)
