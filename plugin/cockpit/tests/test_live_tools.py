@@ -187,6 +187,46 @@ def test_a_tool_call_has_one_deadline_for_every_source_it_reaches(monkeypatch):
     assert [url for url, _p, _h in sources.fetched] == [live_tools.GEOCODING_URL]
 
 
+def test_a_command_the_tool_call_deadline_cuts_off_is_killed(monkeypatch):
+    # PR #45 round 3 (Sonnet 5, Opus N7): the call's own deadline cancels run_command before its inner timeout fires,
+    # and a CancelledError skipped the kill, so a hung `gog` outlived the call. Whatever ends the wait, it is killed.
+    made = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def keep(*args, **kwargs):
+        proc = await spawn(*args, **kwargs)
+        made.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", keep)
+
+    async def go():
+        try:
+            await asyncio.wait_for(live_tools.run_command(["sleep", "30"]), 0.3)
+        except (asyncio.TimeoutError, live_tools.ToolUnavailable):
+            pass
+        return await asyncio.wait_for(made[0].wait(), 2)
+
+    assert run(go()) != 0
+
+
+def test_a_geocoding_answer_with_no_coordinates_is_the_source_failing():
+    sources = Sources()
+
+    async def fetch(url, params, headers):
+        if url == live_tools.GEOCODING_URL:
+            return {"results": [{"name": "Hamilton"}]}
+        return await sources.fetch(url, params, headers)
+
+    tools = live_tools.Tools(CONFIGURED, fetch=fetch, run=sources.run, token=sources.token, now=lambda: NOW)
+    try:
+        _call(tools, "weather", {"place": "Hamilton"})
+    except live_tools.ToolUnavailable as exc:
+        assert str(exc) == "unexpected geocoding output"
+    else:
+        raise AssertionError("a place with no coordinates was used")
+
+
 def test_the_token_file_must_be_owner_only(tmp_path):
     secret = tmp_path / "agent.env"
     secret.write_text("TUDUDI_API_TOKEN='abc123'\n", "utf-8")

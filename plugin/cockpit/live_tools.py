@@ -155,12 +155,17 @@ async def run_command(args: list[str]) -> str:
     try:
         proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.DEVNULL, stdin=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), TOOL_TIMEOUT)
-    except asyncio.TimeoutError:
-        proc.kill()
-        raise ToolUnavailable("timed out") from None
     except OSError:
         raise ToolUnavailable("not runnable") from None
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), TOOL_TIMEOUT)
+    except asyncio.TimeoutError:
+        raise ToolUnavailable("timed out") from None
+    finally:
+        # Timed out here, or the tool call's own deadline cancelled us first: either way the command must not
+        # outlive the call (PR #45 round 3, Sonnet 5 and Opus N7).
+        if proc.returncode is None:
+            proc.kill()
     if proc.returncode != 0:
         raise ToolUnavailable(f"exit {proc.returncode}")
     return out.decode("utf-8", "replace")
@@ -298,7 +303,11 @@ class Tools:
             raise ToolBadArguments("place was not found")
         r = results[0]
         label = ", ".join(p for p in (_text(r.get("name")), _text(r.get("admin1")), _text(r.get("country"))) if p)
-        return Place(label, float(r["latitude"]), float(r["longitude"]))
+        try:
+            return Place(label, float(r["latitude"]), float(r["longitude"]))
+        except (KeyError, TypeError, ValueError):
+            # A geocoding answer without a usable place is the source failing, not a server error (round 3, N7).
+            raise ToolUnavailable("unexpected geocoding output") from None
 
     async def _calendar(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         day, days = _day(arguments, self.now().date()), _days(arguments)
