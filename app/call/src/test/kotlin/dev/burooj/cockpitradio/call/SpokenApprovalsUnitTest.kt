@@ -10,7 +10,7 @@ class SpokenApprovalsUnitTest {
     private var said = 0
 
     private val cards = SpokenApprovals("call-1", object : SpokenApprovals.Mouth {
-        override fun say(at: Long, bot: CallBot, text: String) = listOf<CallAction>(CallAction.Speak("say-${++said}", text, bot.voice))
+        override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) = listOf<CallAction>(CallAction.Speak("say-${++said}", text, bot.voice))
         override fun cue(cue: Cue) = emptyList<CallAction>()
     }).apply { startedLocked = false }
 

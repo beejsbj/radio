@@ -148,6 +148,10 @@ class CallRuntime(
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
     private val feedback = FeedbackSender(backend, sends, log = { Log.i(TAG, it) })
     private val sendsFeedback = !dryRun || feedbackInDryRun
+    private val cardAnswers = CardAnswers(backend, startedLocked, lockedNow, dryRun, sends, ::now, ::post) { Log.i(TAG, it) }
+
+    /** The lock state as the engine knows it (T-345): a card read while it is locked says it is on the phone. */
+    private val lockChanges = LockChanges(startedLocked, lockedNow)
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
     val state: StateFlow<CallUiState> = _state.asStateFlow()
@@ -252,6 +256,8 @@ class CallRuntime(
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
             while (isActive) {
                 delay(TICK_MS)
+                // The screen went dark or the phone locked, or it was unlocked: the engine reads cards accordingly (T-345).
+                lockChanges.next()?.let { locked -> post { CallEvent.PhoneLocked(now(), locked) } }
                 post { CallEvent.Tick(now()) }
             }
         }
@@ -410,7 +416,7 @@ class CallRuntime(
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
-            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
+            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
             is CallAction.AskJudge -> scope.launch {
                 val answer = try {
                     judge.answer(action.question)
@@ -442,18 +448,8 @@ class CallRuntime(
                 feel.timing(it)
             }
             is CallAction.EndCall -> finish()
-            is CallAction.AnswerApproval -> {
-                val choice = approvalChoice(action.approved, startedLocked)
-                if (choice == null) {
-                    // The engine never asks this of such a call; if it ever did, nothing is approved (T-293 gap 7).
-                    Log.w(TAG, "an approval from a call started on a locked phone: refused")
-                    post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(action.botId, action.requestId)) }
-                } else {
-                    answerCard(action.botId, action.requestId) { backend.answerApproval(action.botId, action.requestId, choice) }
-                }
-            }
-            is CallAction.AnswerQuestion ->
-                answerCard(action.botId, action.requestId) { backend.answerQuestion(action.botId, action.requestId, action.text) }
+            // A card's spoken answer, and the lock check at that moment (T-218; tested through CardAnswers, T-345).
+            is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> cardAnswers.handle(action)
             // Not emitted by any rule yet (see CallAction).
             else -> Log.w(TAG, unhandled(action))
         }
@@ -482,37 +478,6 @@ class CallRuntime(
                 _state.update { it.copy(problem = "Not sent: ${e.message}") }
                 // The turn ends here as a failure, so the engine says no answer and moves on.
                 post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
-            }
-        }
-    }
-
-    /**
-     * Send a spoken answer to [botId]'s card [requestId] (T-218). If the backend doesn't take it (Hermes Agent refuses
-     * Radio, the card closed, no signal), the engine hears so and says it. Never in a dry run; never logs the answer.
-     */
-    private fun answerCard(botId: String, requestId: String, send: suspend () -> Unit) {
-        if (!mayAnswerByVoice(startedLocked, lockedNow())) {
-            // Locked or dark at the moment of the answer, though the call began unlocked: whoever spoke may not be
-            // Burooj (T-309 story 28). Nothing is sent; the call says the card needs the phone, and it stays open.
-            Log.i(TAG, "the phone is locked: not answering ${botId}'s card by voice")
-            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId, locked = true)) }
-            return
-        }
-        if (dryRun) {
-            // Nothing went out, so the call must not wait for a close that won't come: the card stays the phone's.
-            Log.i(TAG, "dry run: not answering ${botId}'s card")
-            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
-            return
-        }
-        sends.launch {
-            try {
-                send()
-                Log.i(TAG, "answered ${botId}'s card by voice")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "${botId}'s card didn't take the answer (${e::class.simpleName})")
-                post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
             }
         }
     }
@@ -611,15 +576,15 @@ class CallRuntime(
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
 
         /**
-         * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would
-         * change what the bot may do from then on. None at all from a call that started on a locked phone.
-         */
-        /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
          * phone is locked or its screen dark ([lockedNow]), whenever the call started.
          */
         fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean): Boolean = !startedLocked && !lockedNow
 
+        /**
+         * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would
+         * change what the bot may do from then on. None at all from a call that started on a locked phone.
+         */
         fun approvalChoice(approved: Boolean, startedLocked: Boolean): String? = when {
             startedLocked -> null
             approved -> SpokenApprovals.ONCE

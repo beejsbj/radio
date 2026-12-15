@@ -94,7 +94,7 @@ class CallEngine(private val callId: String) {
 
     /** Approvals and questions, read out and answered by voice (T-218): [SpokenApprovals]. */
     private val cards = SpokenApprovals(callId, object : SpokenApprovals.Mouth {
-        override fun say(at: Long, bot: CallBot, text: String) = speak(at, bot, text)
+        override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) = speak(at, bot, text, cutIfDucked = reading)
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
     })
 
@@ -249,6 +249,10 @@ class CallEngine(private val callId: String) {
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
             is CallEvent.PhoneHold -> phoneHold(event)
+            is CallEvent.PhoneLocked -> {
+                cards.lockedNow = event.locked
+                emptyList()
+            }
             is CallEvent.Connectivity -> connectivity(event)
             is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted -> {
@@ -794,13 +798,13 @@ class CallEngine(private val callId: String) {
     }
 
     /** Say [text] in [to]'s voice, as that bot (T-218: a card read out). */
-    private fun speak(at: Long, to: CallBot, text: String): List<CallAction> {
+    private fun speak(at: Long, to: CallBot, text: String, cutIfDucked: Boolean = false): List<CallAction> {
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
         lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), text)
         playingLine = line
-        return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice))
+        return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice, cutIfDucked))
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
