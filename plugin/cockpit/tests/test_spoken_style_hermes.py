@@ -1,4 +1,4 @@
-"""Every bot Radio serves answers a call in short spoken style (T-297), not only the one whose profile
+"""Every bot Radio serves answers a call in spoken style (T-297, T-360), not only the one whose profile
 happens to carry a ``spoken-style`` plugin.
 
 The cockpit plugin hands the gateway a voice turn or a voice message with Hermes Agent's own
@@ -11,8 +11,10 @@ from __future__ import annotations
 import pytest
 
 from cockpit import contract
+from cockpit.spoken_style import SPOKEN_STYLE_NOTE
 from .conftest import requires_hermes, run
 from .test_adapter_hermes import _build_adapter
+from .test_spoken_style_note import caps_length
 
 pytestmark = requires_hermes
 
@@ -78,6 +80,8 @@ def test_every_served_bot_gets_the_spoken_style_note_on_a_call_turn_and_a_voice_
         assert event.source.chat_id == bot
         assert event.channel_prompt, f"{bot}: no spoken style on a {kind}"
         assert "spoken aloud" in event.channel_prompt and "no lists" in event.channel_prompt
+        assert event.channel_prompt == SPOKEN_STYLE_NOTE, f"{bot}: not the spoken style note on a {kind}"
+        assert not caps_length(event.channel_prompt), f"{bot}: the note caps the length on a {kind}"
 
 
 def test_a_typed_message_to_every_served_bot_keeps_its_normal_style(served):
@@ -101,5 +105,5 @@ def test_the_note_rides_beside_the_words_never_in_them(served):
 def test_the_note_is_short_and_says_nothing_about_who_is_speaking():
     from cockpit.spoken_style import SPOKEN_STYLE_NOTE
 
-    assert len(SPOKEN_STYLE_NOTE.split()) < 80
+    assert len(SPOKEN_STYLE_NOTE.split()) < 100
     assert "hermes" not in SPOKEN_STYLE_NOTE.lower()

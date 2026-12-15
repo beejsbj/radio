@@ -32,6 +32,10 @@ The stubs were the pre-fix behaviour, restored in a copy of the final tree. The 
 ## Not run
 
 - Anything on the phone (the phone is Burooj's, asleep): the voice fallback on a real call, a Supertonic call and its 555 MB prompt, and how the voices sound (`proof: human`).
-  Recipe for the fallback: on a debug build, `adb shell run-as dev.burooj.cockpitradio rm files/models/voices/am_michael.bin`, start a call with Otto, and check the reply is spoken (in the default voice) and `RadioVoiceFront` logs `voice 'am_michael' isn't available here` once.
+  Recipe for the fallback, on a debug build (revised by T-347). Two things the first recipe missed: a `proof_audio` call is a dry run that never speaks in Otto's voice, and every call first fetches any Kokoro voice that is missing (`SpeechModels.fetch` → `VoiceAssets.ensureKokoroVoices`), so a voice file taken away comes straight back on a phone that is online. Nothing is deleted either way.
+  1. Start a call **without** `proof_audio`, push-to-talk so the microphone stays closed, naming a voice Radio doesn't have: `adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es voice am_not_here --ez hands_free false`. `VoiceChoice.resolve` treats an unknown name exactly as it treats a missing file.
+  2. Make the call speak in the bot's voice with the speech probe (phone locked, media volume 0): `adb shell am startservice -n dev.burooj.cockpitradio/.calling.CallProbeService --es tag fallback --ei replies 1 --ei warmup 0`.
+  3. Check that `files/probe/fallback.jsonl` has one reply spoken, and that `RadioVoiceFront` logs `voice 'am_not_here' isn't available here` once. Then end the call.
+  4. Only if the real file must be the one missing: set it aside with `mv`, never `rm` (`adb shell run-as dev.burooj.cockpitradio mv files/models/voices/am_michael.bin files/models/voices/am_michael.bin.off`), with the voice host unreachable from the phone so the call can't fetch it again; run steps 1 to 3 with `--es voice am_michael`; then put it back with the reverse `mv`.
 - The screen-on benchmark (needs the screen and Burooj).
 - A release build: the benchmark's absence from release relies on the source-set layout, as Opus noted.

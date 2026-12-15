@@ -49,7 +49,7 @@ def validate_endpoint(endpoint: object, base_url: str) -> str:
         raise InvalidEndpoint("endpoint is not on the ntfy server this backend publishes to")
     if "@" in url.netloc or url.fragment:  # any userinfo, even an empty one
         raise InvalidEndpoint("endpoint must not carry credentials or a fragment")
-    if not _TOPIC.match(url.path):
+    if not _TOPIC.fullmatch(url.path):
         raise InvalidEndpoint("endpoint is not a UnifiedPush topic")
     if url.query and parse_qsl(url.query, keep_blank_values=True) != [("up", "1")]:
         raise InvalidEndpoint("endpoint has a query other than up=1")

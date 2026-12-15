@@ -705,6 +705,9 @@ class CallRuntime(
         // The end of the turn, for the Feel page's timings (T-214) and T-213's proof.
         Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length}")
         voice.turnEnded(at, action.text)
+        // shortcut: no test drives this return; it is read, not run (PR #50). A dry run's turn reaches no bot only
+        // because of it. Upgrade to a test that sends a turn through a dry-run call when a CallRuntime harness exists.
+        // A dry run still asks the judge (AskJudge above), which sends the heard text when the judge chain is on.
         if (dryRun) {
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
             proofReply?.let { reply ->
@@ -848,9 +851,11 @@ class CallRuntime(
 
         /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
-         * phone is locked or its screen dark ([lockedNow]), whenever the call started.
+         * phone is locked or its screen dark ([lockedNow]), whenever the call started, unless it only [denies] an
+         * approval: a deny is safe whoever says it (T-345 item 3, Burooj's call).
          */
-        fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean): Boolean = !startedLocked && !lockedNow
+        fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean, denies: Boolean = false): Boolean =
+            !startedLocked && (denies || !lockedNow)
 
         /**
          * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would

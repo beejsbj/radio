@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Tests for app/proof/phone-checks.sh (T-347 item 6): a speed proof stops when Battery Saver is on, or can't be read,
+# unless BATTERY_SAVER_OK=yes says to run anyway. Also runs turn-latency-proof.sh against its stand-in adb.
+# (The probe's and the bake-off's own tests cover their runs: test-locked-speech-probe.sh, test-bakeoff-locked-proof.sh.)
+#
+#   bash app/proof/test-phone-checks.sh
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failed=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected [$2], got [$3]"; failed=$((failed + 1)); fi; }
+
+# The function on its own, against an adb that prints $LOW_POWER (CRs as a real adb shell adds them).
+fake_adb() { [ "${LOW_POWER+set}" = set ] && printf '%s\r\n' "$LOW_POWER"; }
+adb=(fake_adb)
+# shellcheck source=app/proof/phone-checks.sh
+source "$here/phone-checks.sh"
+saver() { out=$(LOW_POWER="$1" BATTERY_SAVER_OK="${2:-}" check_battery_saver 2>&1); status=$?; }
+
+saver 0;    check "off (0): goes on" 0 "$status"
+saver null; check "never set (null): goes on" 0 "$status"
+saver 1;    check "on (1): stops" 1 "$status"
+case $out in *"Battery Saver is on"*"stopping"*) check "on: says why" ok ok ;; *) check "on: says why" "Battery Saver is on ... stopping" "$out" ;; esac
+saver "";   check "unreadable (nothing printed): stops" 1 "$status"
+saver "Exception: no such setting"; check "unreadable (an error): stops" 1 "$status"
+saver 1 yes; check "on, BATTERY_SAVER_OK=yes: goes on" 0 "$status"
+case $out in *"not comparable"*) check "on, BATTERY_SAVER_OK=yes: the log marks the timings" ok ok ;; *) check "on, BATTERY_SAVER_OK=yes: the log marks the timings" "not comparable" "$out" ;; esac
+saver 1 1;  check "on, BATTERY_SAVER_OK=1 (not yes): stops" 1 "$status"
+
+# turn-latency-proof.sh against its stand-in phone (locked, screen off, Wi-Fi): Battery Saver on stops it with exit 7,
+# before it touches the volume or installs anything.
+mkdir -p "$work/state" "$work/utt" "$work/kws"
+touch "$work/app.apk"
+out=$(PATH="$here/turn-latency/fake-adb:$PATH" FAKE_STATE="$work/state" FAKE_LOW_POWER=1 ANDROID_SERIAL=fake \
+  bash "$here/turn-latency/turn-latency-proof.sh" "$work/app.apk" "$work/utt" "$work/kws" 2>&1)
+check "turn latency, Battery Saver on: exit 7" 7 $?
+check "turn latency, Battery Saver on: volume never set" 0 "$(grep -c 'volume --stream 3 --set' "$work/state/calls")"
+check "turn latency, Battery Saver on: nothing installed" 0 "$(grep -c ' install ' "$work/state/calls")"
+case $out in *"Battery Saver is on"*) check "turn latency, Battery Saver on: says why" ok ok ;; *) check "turn latency, Battery Saver on: says why" "Battery Saver is on" "$out" ;; esac
+
+# radio_log (PR #50 round 1, Opus 2): Radio's tags and Radio's own crash come back; another app's crash, and a look-alike
+# package's, stay on the phone. Against the stand-in phone, which records what it gives back.
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$here/stand-in-phone.sh"
+phone_adb() { [ "$1" = -s ] && shift 2; stand_in_phone "$@"; }
+# shellcheck disable=SC2034  # read by radio_log
+adb=(phone_adb -s fake)
+export STAND_IN_EGRESS="$work/egress"; : >"$STAND_IN_EGRESS"
+out=$(radio_log dev.burooj.cockpitradio RadioCall RadioBench)
+check "radio_log: Radio's own lines" 2 "$(grep -c '/Radio' <<<"$out")"
+check "radio_log: Radio's own crash, whole (the FATAL line held for its Process line)" 3 "$(grep -c 'AndroidRuntime( 2345)' <<<"$out")"
+check "radio_log: every line that left the phone is Radio's (allowlist)" 0 "$(stand_in_foreign "$STAND_IN_EGRESS" | wc -l | tr -d ' ')"
+check "radio_log: Radio's crash in a pid another app later reused comes back" 1 "$(grep -c "radio's second crash" <<<"$out")"
+check "radio_log: the reused pid's later crash stays on the phone" 0 "$(grep -c 'messenger crash in a reused pid' "$STAND_IN_EGRESS")"
+check "radio_log: a crash whose text names Radio's Process line stays on the phone" 0 "$(grep -c 'sibling reported' "$STAND_IN_EGRESS")"
+check "radio_log: another app's crash with a later line exactly like Radio's Process line stays on the phone" 0 \
+  "$(grep -c 'com.example.notes' "$STAND_IN_EGRESS")"
+
+# Every proof script: whatever a script reads off the phone should be filtered there. This is a tripwire for the common
+# shapes, not a proof. A line (continuation lines joined) that runs dumpsys, logcat, bugreport, ps, pm list, content
+# query or cmd notification through adb passes only in one of these shapes, and a new script that reads another common
+# way fails here:
+#   - logcat -c (clears, reads nothing);
+#   - logcat with -s and Radio's tags only (Radio..., CockpitRadio...); radio_log reads crashes;
+#   - dumpsys package, activity services or activity processes, for "$package" or "$pkg" alone;
+#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or sh -c "..."), in which every read is piped to grep
+#     (not an inverted one) before the next command, and that grep only counts (-c), prints only what matched (-o),
+#     names Radio, or reads the phone's own state (window, power, battery, thermalservice, connectivity); or which
+#     hands the dump to a case.
+# What it can't see: a command built in a variable first (shell "$cmd"), a script pushed to the phone and run there,
+# a grep that keeps everything (grep .), a read through run-as, adb pull, or any read not named above. No proof script
+# does those today.
+radio_tags='^(Radio|CockpitRadio)[A-Za-z]*(:[VDIWEFS])?$'
+reads='(dumpsys|(shell|exec-out)\ +[\"\x27]?(ps|pm\ +list|content\ +query|cmd\ +notification))\ '
+reads_ok() { # one line; 0 when every read in it has an allowed shape
+  local l=$1 pre rest seg a t
+  [[ $l =~ bugreport ]] && return 1
+  rest=$l
+  while [[ $rest =~ (^|[^[:alnum:]_./-])logcat([^[:alnum:]_.-]|$) ]]; do # the word, not a file name
+    rest=" ${rest#*"${BASH_REMATCH[0]}"}"
+    a=${rest%%[|>;)&]*}
+    [[ $a =~ ^\ +-c\ *$ ]] && continue
+    [[ $a =~ \ -s\  ]] || return 1
+    for t in ${a#* -s }; do # one word per tag
+      t=${t//[\"\']/}
+      [[ $t =~ $radio_tags ]] || return 1
+    done
+  done
+  # A quoted on-phone command that hands the dump to a case: the case is the filter.
+  [[ $l =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*dumpsys.*case\  ]] && return 0
+  pre=""; rest=$l
+  while [[ $rest =~ $reads ]]; do
+    a=${BASH_REMATCH[0]}
+    pre="$pre${rest%%"$a"*}$a"; rest=${rest#*"$a"}
+    if [[ $pre =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*$ || ( $a != dumpsys\  && $a =~ [\"\'] ) ]]; then
+      seg=${rest%%[;\"\'\)]*}; seg=${seg%%&&*}
+      [[ $seg =~ \|\ *grep\  && ! $seg =~ grep\ +(-[[:alpha:]]*v|--invert) ]] || return 1
+      [[ $seg =~ grep\ +(-[[:alpha:]]+\ +)*-[[:alpha:]]*[co] || $seg =~ package|pkg|cockpitradio|Radio ]] && continue
+      [[ $a == dumpsys\  && $rest =~ ^(window|power|battery|thermalservice|connectivity)[\ \|] ]] || return 1
+    elif [[ $a == dumpsys\  && $pre =~ (shell|exec-out)\ +dumpsys\ $ ]]; then
+      [[ $rest =~ ^(package|activity\ services|activity\ processes)\ +\"\$\{?(package|pkg)\}?\"\ *($|\||\)|&&) ]] || return 1
+    else
+      return 1
+    fi
+  done
+  return 0
+}
+unfiltered_reads() {
+  local f n l
+  for f in "$@"; do
+    awk '{ if (c != "") line = c " " $0; else { line = $0; start = FNR } }
+         /\\$/ { c = substr(line, 1, length(line) - 1); next }
+         { c = ""; print start ":" line }' "$f" |
+      while IFS= read -r l; do
+        n=${l%%:*}; l=${l#*:}
+        [[ $l =~ ^[[:space:]]*# ]] && continue
+        [[ $l =~ dumpsys|logcat|bugreport|$reads ]] || continue
+        [[ $l =~ (^|[^[:alnum:]_])(adb|ADB)([^[:alnum:]_]|$)|shell|exec-out ]] || continue
+        reads_ok "$l" || echo "$f:$n:$l"
+      done
+  done
+}
+# The guard itself, on lines that must fail it (one per shape it catches) and lines that must pass.
+mkdir -p "$work/guard"
+cat >"$work/guard/bad.sh" <<'BAD'
+"${adb[@]}" shell "logcat -d -v time" | grep -E "Radio|AndroidRuntime"
+"${adb[@]}" logcat -d -v time "*:W"
+"${adb[@]}" logcat -d -s "*:W"
+"${adb[@]}" logcat -d -v time -s RadioCall AndroidRuntime
+"${adb[@]}" shell dumpsys window | grep isKeyguardShowing
+"${adb[@]}" shell dumpsys power | grep mWakefulness
+"${adb[@]}" shell dumpsys connectivity | grep -c WIFI
+"${adb[@]}" shell dumpsys activity activities | grep topResumedActivity
+"${adb[@]}" shell dumpsys jobscheduler "$package" | grep -A3 "$package"
+"${adb[@]}" shell dumpsys thermalservice | grep Status
+"${adb[@]}" shell dumpsys battery | grep level
+"${adb[@]}" shell "dumpsys battery"
+"${adb[@]}" exec-out dumpsys audio
+"${adb[@]}" shell dumpsys package | grep "$package"
+"${adb[@]}" shell \
+  dumpsys window | grep isKeyguardShowing
+"${adb[@]}" shell sh -c "dumpsys window"
+"${adb[@]}" shell "dumpsys window | grep isKeyguardShowing; dumpsys power"
+adb -s "$serial" logcat -d
+$ADB shell dumpsys window
+"${adb[@]}" shell "dumpsys window | cat"
+"${adb[@]}" shell "dumpsys window | grep -v nothing"
+"${adb[@]}" logcat -d -s RadioCall OtherAppTag
+"${adb[@]}" shell dumpsys package "$package" com.example.messenger
+"${adb[@]}" bugreport "$out/bugreport.zip"
+"${adb[@]}" shell ps -A
+"${adb[@]}" shell "ps -A"
+"${adb[@]}" shell "dumpsys window | grep -iv nothing"
+"${adb[@]}" shell "dumpsys window | grep --invert-match nothing"
+"${adb[@]}" shell "logcat"
+"${adb[@]}" logcat>"$out/all.log"
+"${adb[@]}" shell pm list packages
+"${adb[@]}" shell content query --uri content://sms/inbox
+"${adb[@]}" shell "cmd notification list"
+"${adb[@]}" shell "dumpsys notification | grep -E 'pkg='"
+BAD
+cat >"$work/guard/good.sh" <<'GOOD'
+"${adb[@]}" logcat -c
+"${adb[@]}" logcat -d -v time -s RadioTurnProof
+"${adb[@]}" logcat -d -s CockpitRadioOutbox:I | grep -q "Delivered the queue"
+"${adb[@]}" shell "dumpsys window | grep -E 'isKeyguardShowing'" | tr -d '\r'
+"${adb[@]}" shell dumpsys package "$package" | grep -m1 versionName
+"${adb[@]}" shell dumpsys activity services "$pkg" | grep -q CallService
+"${adb[@]}" shell dumpsys activity services "$package" \
+  | grep -E 'ServiceRecord|isForeground'
+"${adb[@]}" shell "d=\$(dumpsys audio) || exit 0; case \"\$d\" in *Radio*) echo yes ;; esac"
+"${adb[@]}" shell "ps -A | grep $package"
+"${adb[@]}" shell "dumpsys notification | grep -c $package"
+# "${adb[@]}" shell dumpsys window   (a comment)
+step "PROOF: dumpsys activity services while locked"
+GOOD
+check "guard: every unfiltered read fails it, one line per shape" 34 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
+check "guard: the filtered shapes pass it" "" "$(unfiltered_reads "$work/guard/good.sh")"
+
+if scripts=$(cd "$here/../.." && git ls-files 'app/proof/*.sh' 'docs/proof/*.sh' 'tools/*.sh' 2>/dev/null) && [ -n "$scripts" ]; then
+  scripts=$(grep -v -e '/test-' -e 'stand-in-phone.sh' -e '/phone-checks.sh' -e '/fake-' <<<"$scripts")
+  check "guard: found the proof scripts" yes "$([ "$(wc -l <<<"$scripts")" -ge 10 ] && echo yes || echo no)"
+  # shellcheck disable=SC2086  # one word per script path
+  check "no proof script reads the phone unfiltered (other apps' lines or dumps on bjslab)" "" "$(cd "$here/../.." && unfiltered_reads $scripts)"
+else
+  check "guard: found the proof scripts (needs a git checkout)" "a list of scripts" "nothing"
+fi
+
+if [ "$failed" -eq 0 ]; then echo "all passed"; else echo "$failed failed"; exit 1; fi

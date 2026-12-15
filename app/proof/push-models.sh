@@ -10,13 +10,13 @@ pkg=dev.burooj.cockpitradio
 stage=/data/local/tmp/radio-models
 adb=(adb -s "$serial")
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 runas() { "${adb[@]}" shell run-as "$pkg" sh -c "'$1'"; }
 
 step "phone state"
 "${adb[@]}" get-state || exit 1
 state=$(locked); echo "$state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 [[ $state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 "${adb[@]}" shell dumpsys package "$pkg" | grep -E 'versionName|lastUpdateTime' | head -2
 if "${adb[@]}" shell dumpsys activity services "$pkg" | grep -q 'CallService'; then
@@ -58,4 +58,4 @@ step "remove the staging copy"
 
 step "phone left locked, screen as it was"
 locked
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1

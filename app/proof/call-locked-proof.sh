@@ -21,17 +21,19 @@ service=$package/.calling.CallService
 adb=(adb -s "$serial")
 # shellcheck source=private-files.sh
 source "$(dirname "${BASH_SOURCE[0]}")/private-files.sh"
+# shellcheck source=phone-checks.sh
+source "$(dirname "${BASH_SOURCE[0]}")/phone-checks.sh"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 
 step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked)
 echo "$lock_state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
-wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
+wifi=$("${adb[@]}" shell "dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED'" | tr -d '\r')
 echo "Wi-Fi networks connected: $wifi"
 [[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before the model download"; exit 4; }
 
@@ -73,14 +75,13 @@ sleep 3
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services: call ended)"
 
 step "Radio's log"
-"${adb[@]}" logcat -d -v time -s RadioCallService RadioCall RadioVoiceFront AndroidRuntime \
-  | grep -v -i 'key' | tail -40
+radio_log "$package" RadioCallService RadioCall RadioVoiceFront | grep -v -i 'key' | tail -40
 
 step "no audio stored: Radio's private files"
 check_no_audio_files || audio_failed=1
 
 step "phone left locked, screen as it was"
 locked
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 
 if [ "${audio_failed:-0}" != 0 ]; then echo "PROOF FAILED: the no-audio check failed (see above)"; exit 1; fi

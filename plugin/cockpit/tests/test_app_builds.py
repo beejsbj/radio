@@ -322,3 +322,11 @@ def test_publish_script_refuses_when_this_machine_has_no_backend_setting(tmp_pat
     assert result.returncode != 0
     assert "cockpit.backendUrl" in result.stderr
     assert appbuild.read_latest(tmp_path / "published") is None
+
+
+def test_publish_refuses_a_sha_with_a_trailing_newline(tmp_path):
+    # T-365: `$` also matches before a final newline; the published metadata would carry it.
+    builds = tmp_path / "builds"
+    with pytest.raises(appbuild.PublishError, match="SHA"):
+        _publish(builds, sha=SHA + "\n")
+    assert not builds.exists() or not any(builds.iterdir())
