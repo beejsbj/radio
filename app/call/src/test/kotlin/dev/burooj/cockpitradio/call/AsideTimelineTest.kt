@@ -192,6 +192,78 @@ class AsideTimelineTest {
     }
 
     @Test
+    fun `strict admission never sends the first aside on failure, timeout or End before the first verdict`() {
+        for (latency in listOf(150L, 6_000L, null)) {
+            val call = call(Down(), judgeMs = latency ?: 3_000)
+            call.burooj.says(aside, fromMs = 1_000, toMs = 2_500)
+            if (latency == null) call.at(4_000) { CallEvent.EndRequested(it) }
+            call.run(untilMs = 20_000)
+
+            assertTrue("judge delay $latency, no run", call.sent().isEmpty())
+            assertTrue(call.backend.toolCalls.isEmpty())
+            assertTrue(call.kept(aside).isEmpty())
+            if (latency != null) assertEquals(listOf(Cue.WhoFor), call.cueNames())
+        }
+    }
+
+    @Test
+    fun `a stop naming Otto cannot claim an aside still awaiting its verdict`() {
+        val call = call()
+        call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == aside) 3_500 else 100 }
+        call.backend.answers("otto", "You have two meetings today, one at ten and the other at four.", afterMs = 3_000)
+        call.burooj.says("Otto, what's on today", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says(aside, fromMs = 4_000, toMs = 5_000)
+        call.burooj.says("stop otto", fromMs = 7_000, toMs = 7_500)
+        call.run(untilMs = 20_000)
+
+        assertTrue("cut before the verdict", call.speaker.stoppedAt.single() < 9_050)
+        assertEquals(listOf("otto" to "Otto, what's on today"), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
+        assertTrue(call.kept(aside).isEmpty())
+    }
+
+    @Test
+    fun `a stop retires earlier asides whether or not the verdict has arrived`() {
+        for (delay in listOf(100L, 3_500L)) {
+            val call = call()
+            call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == aside) delay else 100 }
+            call.backend.answers("otto", "You have two meetings today, one at ten and the other at four.", afterMs = 3_000)
+            call.burooj.says("Otto, what's on today", fromMs = 1_000, toMs = 2_500)
+            call.burooj.says(aside, fromMs = 4_000, toMs = 5_000)
+            call.burooj.says("stop", fromMs = 7_000, toMs = 7_500)
+            call.burooj.says("Otto", fromMs = 11_000, toMs = 11_500)
+            call.run(untilMs = 20_000)
+
+            assertTrue(call.speaker.stoppedAt.single() < 9_050)
+            assertTrue("judge delay $delay", call.kept(aside).isEmpty())
+            assertTrue(call.backend.toolCalls.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a yes cannot overtake an aside or wait for a later name as a new turn`() {
+        for (delay in listOf(100L, 3_900L)) {
+            val call = call()
+            call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == aside) delay else 100 }
+            call.backend.answers("otto", "Done.", afterMs = 30_000)
+            call.burooj.says("Otto, check the calendar", fromMs = 1_000, toMs = 2_500)
+            call.burooj.says(aside, fromMs = 9_000, toMs = 10_000)
+            // After the aside was asked about at 10.55 s. The reading finishes by 13 s.
+            call.at(10_600) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "copy")) }
+            call.burooj.says("yes", fromMs = 13_100, toMs = 13_500)
+            // After the aside expires, but inside the yes's own window if Radio wrongly held it.
+            call.burooj.says("Otto", fromMs = 20_900 + delay, toMs = 21_300 + delay)
+            call.run(untilMs = 28_000)
+
+            assertTrue(call.speaker.spoken.any { it.text.endsWith("Yes or no?") })
+            assertTrue("judge delay $delay", call.backend.cardAnswers.isEmpty())
+            assertTrue("a stale answer cannot become a turn", call.sent().none { "yes" in it.second })
+            assertTrue(call.backend.toolCalls.isEmpty())
+            assertTrue(call.kept(aside).isEmpty())
+        }
+    }
+
+    @Test
     fun `naming Otto after "who was that for" sends the held lines to him, once, in order`() {
         val call = call()
         call.backend.answers("otto", "Ten minutes, named pasta.", afterMs = 1_200)

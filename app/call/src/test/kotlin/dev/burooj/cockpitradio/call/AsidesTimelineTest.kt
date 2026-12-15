@@ -721,6 +721,20 @@ class AsidesTimelineTest {
         assertEquals(listOf("book a table for two"), call.sent())
     }
 
+    @Test
+    fun `NameWhileBusy keeps the known judge-off policy at End even while an aside waits`() {
+        val call = call(chain = null, judgeMs = 150, settings = nameOnly.copy(withoutJudge = WithoutJudge.NameWhileBusy))
+        call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == aside) 3_000 else null }
+        call.backend.answers("otto", "Two meetings.", afterMs = 20_000)
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says(aside, fromMs = 5_000, toMs = 6_000)
+        call.at(7_000) { CallEvent.EndRequested(it) }
+        call.run(untilMs = 10_000)
+
+        assertEquals(listOf("what's on today"), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
+    }
+
     // Item 7 (Sonnet 3/4): a line the judge places for a bot lets the held lines go, as a named line does.
     @Test
     fun `round 3 - a line the judge places for Rose lets the held aside go, so a later name sends nothing old`() {
@@ -764,6 +778,29 @@ class AsidesTimelineTest {
         assertTrue("the slow judge was asked about the yes", "yes" in judge.asked)
         assertEquals(listOf("Otto, clear out my downloads"), call.sent())
         assertTrue(call.actions.none { it.value is CallAction.AnswerApproval })
+    }
+
+    @Test
+    fun `a late no_judge after timeout cannot turn off isolation for later lines`() {
+        val call = call(chain = Judge { q ->
+            val line = q as JudgeQuestion.Addressed
+            when (line.transcript) {
+                "older" -> throw JudgeOff()
+                aside -> toTheRoom
+                else -> AddressingRules.addressed(line.transcript, line.currentBotId, line.bots)
+            }
+        }, judgeMs = 150)
+        call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == "older") 6_000 else null }
+        call.backend.answers("otto", "Sunny.", afterMs = 500)
+        call.backend.answers("otto", "Rain.", afterMs = 500)
+        call.burooj.says("weather today", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("older", fromMs = 6_000, toMs = 7_000)
+        call.burooj.says("Otto, and tomorrow", fromMs = 11_900, toMs = 12_500)
+        call.burooj.says(aside, fromMs = 17_000, toMs = 18_000)
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("weather today", "Otto, and tomorrow"), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
     }
 
     companion object {

@@ -9,7 +9,9 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.JudgeQuestion
 import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.WithoutJudge
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.test.runTest
@@ -28,12 +30,13 @@ class AsideBoundaryTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
     private val aside = "delete the old drafts"
 
-    private class Played(guard: Boolean) {
+    private class Played(guard: Boolean, private val unanswered: String? = null) {
         val fake = FakeBackend(Fixtures.read("bots.json"), null)
         private val judge = callJudge(fake)
         private val feedback = CallFeedback("c_test", VoiceEngine.Default, 0, newRecordId = { "fb_test" })
         private val engine = CallEngine("c_test")
         private val events = mutableListOf<CallEvent>()
+        val actions = mutableListOf<CallAction>()
         // [guard]: the strict setting Burooj opts into with the judge off (WithoutJudge.NameOnly; T-312); off, today's
         // behaviour (WithoutJudge.Open) on T-298's path.
         val settings = CallSettings(handsFree = true, gateQuietMs = 60_000,
@@ -58,10 +61,13 @@ class AsideBoundaryTest {
         }
 
         private suspend fun handle(event: CallEvent) {
-            for (action in engine.handle(event)) when (action) {
+            for (action in engine.handle(event).also { actions += it }) when (action) {
                 is CallAction.SendVoiceTurn -> fake.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
                 // The chain is off: the phone's rules answer at once.
-                is CallAction.AskJudge -> handle(CallEvent.JudgeAnswered(event.at, action.questionId, judge.answer(action.question)))
+                is CallAction.AskJudge -> {
+                    if (unanswered != null && (action.question as? JudgeQuestion.Addressed)?.transcript == unanswered) continue
+                    handle(CallEvent.JudgeAnswered(event.at, action.questionId, judge.answer(action.question)))
+                }
                 is CallAction.MarkFeltOff -> fake.sendFeedback(feedback.marker(action.mark))
                 else -> Unit
             }
@@ -104,5 +110,23 @@ class AsideBoundaryTest {
         assertTrue("the failure T-312 fixes: $reached", call.fake.voiceTurns.any { it.second == aside })
         assertTrue(call.fake.history("otto", null, 100).messages.any { it.text == aside })
         assertTrue(call.fake.feedback.any { aside in it.toString() })
+    }
+
+    @Test fun `a stop before the aside times out sends nothing to the plugin even on reconnect`() = runTest {
+        val call = Played(guard = true, unanswered = aside)
+        call.says("Otto, check the calendar", 1_000, 2_000)
+        call.says(aside, 4_000, 5_000)
+        call.at(CallEvent.Run(6_000, RunEvent.ApprovalRequested("otto", "a_1", "make a copy")))
+        call.says("stop otto", 7_000, 7_500)
+        call.at(CallEvent.Connectivity(9_000, online = false))
+        call.at(CallEvent.Connectivity(12_000, online = true))
+        call.says("Radio, that felt off", 13_000, 14_000)
+        call.play(otto, untilMs = 25_000)
+
+        assertTrue(call.actions.any { it is CallAction.StopPlayback })
+        assertTrue(call.actions.none { it is CallAction.AnswerApproval })
+        assertEquals(listOf("Otto, check the calendar"), call.fake.delivered.map { it.text })
+        assertEquals(1, call.fake.feedback.size)
+        assertTrue(call.reached(aside).isEmpty())
     }
 }
