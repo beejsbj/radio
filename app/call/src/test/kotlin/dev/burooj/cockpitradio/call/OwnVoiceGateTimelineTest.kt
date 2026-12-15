@@ -565,6 +565,28 @@ class OwnVoiceGateTimelineTest {
         assertEquals(listOf("Otto, what time is it", "and what's the weather"), call.sent())
     }
 
+    // T-283 round 2 (Opus 5): the fix restarts the quiet clock only. A gate the judge closed stays closed after a hold.
+    @Test
+    fun `a gate the judge closed stays closed after a phone call's hold`() {
+        val judge = LineJudge(mapOf("can you grab the door" to JudgeAnswer.Addressed(null, toABot = false)))
+        val call = call(judge, settings = CallSettings(handsFree = true))
+        call.backend.answers("otto", "Half past three.")
+        call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("can you grab the door", fromMs = 15_000, toMs = 16_000) // turns to the room: closes the gate
+        call.at(20_000) { CallEvent.TalkReleased(it) }
+        call.at(20_000) { CallEvent.PhoneHold(it, held = true) }
+        call.at(110_000) { CallEvent.PhoneHold(it, held = false) }
+        call.at(110_000) { CallEvent.TalkPressed(it) }
+        for (t in 91_000L..130_000L step 1_000L) call.at(t) { CallEvent.Tick(it) }
+        call.burooj.says("and what's the weather", fromMs = 113_000, toMs = 114_500)
+
+        call.run(untilMs = 112_000)
+        assertEquals("still closed", CallStatus(gateClosed = true), call.engine.status)
+        call.run(untilMs = 130_000)
+
+        assertEquals("the unnamed line never leaves", listOf("Otto, what time is it"), call.sent())
+    }
+
     // The same line covers the settings gap: hands-free switched on in a call that began without it.
     @Test
     fun `hands-free switched on after the quiet time has passed leaves the gate open`() {

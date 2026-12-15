@@ -26,15 +26,17 @@ Another voice can still pass as Burooj's in two cases:
 1. its transcript arrives more than `STALE_MS` after its pause (its stretch was let go; the transcript is paired with the next stretch to finish);
 2. his transcript never arrives, and the other voice's arrives while its own stretch is still open (it takes his waiting stretch).
 
-Neither has been seen on the phone, where transcripts took 0.35 to 1.6 s. Each fix (for example an "owed" count of transcripts, set when stale stretches are let go) loses more of his lines. That trade-off is Burooj's; nothing here changes it, except that `STALE_MS` went from 10 s to 5 s, which makes case 1 reachable from a 5 s delay rather than a 10 s one (still 3 times the slowest transcript seen).
+Neither has been seen on the phone, where transcripts took 0.35 to 1.6 s. Each fix (for example an "owed" count of transcripts, set when stale stretches are let go) loses more of his lines. That trade-off is Burooj's; nothing here changes it, except that `STALE_MS` went from 10 s to 5 s, which cuts both ways: case 1 is reachable from a 5 s delay rather than a 10 s one (still 3 times the slowest transcript seen), and case 2's window shrinks from 10 s to 5 s, because it needs his unpaired stretch to still be waiting when the other voice's early transcript arrives.
 
 ## Recipe 3: how often the pairing slips, and how late transcripts are (device)
 
 Needs the S23+ on ADB. Enrolled, a hands-free call, then 10 minutes in a room with a TV or podcast on at normal volume and Burooj talking now and then, with a few short noises (a cough, a door).
 
 1. `adb logcat -d -s RadioVoiceFront > <a file on bjslab>`. Keep the file there: it has timings and counts, no words, but it is the phone's.
-2. P = `grep -c "pause atMs"` (pauses the detector heard), T = `grep -c "segment in"` (transcripts that followed a pause), N = `grep -c "segment with no pause heard"` (transcripts with no pause heard first), G = the sum of the numbers in the `let go without a transcript` lines.
-3. The slowest transcripts: `grep -o "segment in [0-9]* ms" | sort -k3 -n | tail -5`, and how many are over 5000 ms (`StretchAudio.STALE_MS`).
-4. Expect P = T and N = G = 0 when the pairing never slips. Record **only the numbers** here: P, T, N, G, the slowest, and the count over 5000 ms. A transcript over 5000 ms is the first fail-open case; N or G above 0 is a slip.
+   Include a stretch of 20 s or more without a pause, and a reply playing while he talks (transcripts were slowest while a reply rendered).
+2. P = `grep -c "pause atMs"` (pauses the detector heard). A = the numbers in `grep -o "paired with a stretch whose pause was [0-9]* ms ago"`: the age of the stretch each transcript was paired with, which is the figure `STALE_MS` is checked against. U = `grep -c "transcript with no finished stretch"`. G = the sum of the numbers in the `let go without a transcript` lines.
+3. The oldest few: sort A and take the top five, and count how many are over 5000 ms.
+4. Expect G = U = 0 and A well under 5000 ms when the pairing never slips. Record **only the numbers** here: P, the number of transcripts, the largest A, how many A are over 5000 ms, U and G. An A over 5000 ms (or a G above 0) is a late transcript: the first fail-open case. A U above 0 is a transcript with nothing to pair with, which is a slip or a late one; the two are told apart by the A and G lines around it.
+5. The long-stretch check costs one voice print (6 s of audio); the `own voice ... in N ms` line after a 20 s stretch shows its time on the phone.
 
 Result: not run: device run after 2 am by the device runner.

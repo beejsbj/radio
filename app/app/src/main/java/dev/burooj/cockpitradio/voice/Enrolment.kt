@@ -298,9 +298,10 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES, private v
          * How long a stretch waits for its transcript before it is let go (T-283 item 1; provisional). Transcripts
          * took 0.35 to 1.6 s after the pause on the S23+, so this leaves about three times the longest seen. It is
          * also how long a slip in the pairing can last while Burooj talks on without a lull: a stretch that never
-         * got its transcript stays one place ahead until it is this old. Lower heals sooner but lets go of a
-         * transcript that is only late (a line of his lost, or, if the late one is someone else's, see the class doc);
-         * the ticket allowed 4 to 5 s, and this is the end that is safer for the second.
+         * got its transcript stays one place ahead until it is this old. The trade-off cuts both ways (item 3 below,
+         * in the class doc): lower, a transcript that is only late is let go sooner, so case 1 is reachable from a
+         * shorter delay; but case 2 needs his unpaired stretch to still be waiting, and its window shrinks with this
+         * (10 s to 5 s). The ticket allowed 4 to 5 s; 5 s keeps three times the slowest transcript seen (1.6 s).
          */
         const val STALE_MS = 5_000L
     }

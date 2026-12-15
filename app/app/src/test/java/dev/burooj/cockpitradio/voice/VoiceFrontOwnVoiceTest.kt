@@ -324,6 +324,37 @@ class VoiceFrontOwnVoiceTest {
         assertEquals("no message on his screen", null, problems.poll(300, TimeUnit.MILLISECONDS))
     }
 
+    // T-283 round 2 (Opus 3): the check on a too-long stretch only decides whether the message shows, so it prints the
+    // first window and stops. Five prints ahead of Burooj's next line would be 5 windows of the turn model's thread.
+    @Test fun `a stretch too long to check is printed once, not window by window`() {
+        val printer = TaggedPrinter()
+        front(TaggedPrinter.profile, printer)
+
+        stretch("and then I said", TaggedPrinter.buroojs(31.0))
+        next()
+        stretch("and now the news", TaggedPrinter.someoneElses(31.0))
+        next()
+
+        assertEquals("one window each, of 6 s", listOf(OwnVoiceCheck.WINDOW_SAMPLES, OwnVoiceCheck.WINDOW_SAMPLES), printer.printed)
+    }
+
+    // T-283 round 2 (Opus 2): the figure Recipe 3 reads is the age of the stretch a transcript is paired with: what
+    // STALE_MS is checked against. A number only.
+    @Test fun `each transcript logs how long after its pause it came, as a number`() = runBlocking {
+        front(TaggedPrinter.profile, TaggedPrinter())
+        ready()
+        org.robolectric.shadows.ShadowLog.clear()
+        spoken(TaggedPrinter.buroojs(1.5))
+        clock.addAndGet(1_200)
+        transcript("what's the weather")
+        next()
+
+        val lines = org.robolectric.shadows.ShadowLog.getLogsForTag("RadioVoiceFront").map { it.msg }
+        val age = lines.firstNotNullOfOrNull { Regex("""transcript paired with a stretch whose pause was (\d+) ms ago""").find(it)?.groupValues?.get(1)?.toLong() }
+        assertTrue("logged an age of at least the 1200 ms it waited: $age in $lines", age != null && age in 1_200..2_500)
+        assertTrue("no words in the log", lines.none { "weather" in it })
+    }
+
     /** Frames pushed by the test, as the microphone would deliver them. */
     private class PushedInput : AudioInput {
         private var onFrame: ((FloatArray, Int) -> Unit)? = null
