@@ -539,4 +539,48 @@ class OwnVoiceGateTimelineTest {
         assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
         assertEquals("the judge was not asked", emptyList<String>(), judge.asked)
     }
+
+    // T-283 item 5 (Sonnet, on #7's merge resolution): the gate's quiet clock runs only while the microphone is on, so
+    // a phone call that holds the call for longer than gateQuietMs must not count the hold as quiet when it ends.
+    @Test
+    fun `a phone call longer than the quiet time leaves the gate open when the call comes back`() {
+        val default = CallSettings(handsFree = true) // gateQuietMs 60 s
+        val call = call(settings = default)
+        call.backend.answers("otto", "Half past three.")
+        call.backend.answers("otto", "Sunny, about twenty degrees.")
+        call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
+        // What the app does for a phone call: the mic is taken, the call is held; 90 s later both come back.
+        call.at(10_000) { CallEvent.TalkReleased(it) }
+        call.at(10_000) { CallEvent.PhoneHold(it, held = true) }
+        call.at(100_000) { CallEvent.PhoneHold(it, held = false) }
+        call.at(100_000) { CallEvent.TalkPressed(it) }
+        for (t in 91_000L..130_000L step 1_000L) call.at(t) { CallEvent.Tick(it) }
+        // He carries on with the same bot, no name this time.
+        call.burooj.says("and what's the weather", fromMs = 103_000, toMs = 104_500)
+
+        call.run(untilMs = 102_500)
+        assertEquals("the gate is open again, not closed by the hold", CallStatus(talking = true), call.engine.status)
+        call.run(untilMs = 130_000)
+
+        assertEquals(listOf("Otto, what time is it", "and what's the weather"), call.sent())
+    }
+
+    // The same line covers the settings gap: hands-free switched on in a call that began without it.
+    @Test
+    fun `hands-free switched on after the quiet time has passed leaves the gate open`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(LineJudge())
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
+            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(handsFree = true)) }
+            for (t in 91_000L..100_000L step 1_000L) at(t) { CallEvent.Tick(it) }
+        }
+        call.backend.answers("otto", "Half past three.")
+        call.burooj.says("what time is it", fromMs = 93_000, toMs = 94_000)
+
+        call.run(untilMs = 100_000)
+
+        assertEquals(listOf("what time is it"), call.sent())
+    }
 }
