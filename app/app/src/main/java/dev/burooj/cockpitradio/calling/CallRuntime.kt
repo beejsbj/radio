@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
@@ -388,7 +389,9 @@ class CallRuntime(
         if (event != null) for (action in engine.handle(event)) perform(action)
     }
 
-    private fun perform(action: CallAction) {
+    /** Carry out one of the engine's actions. Visible to tests: the one hop from the engine's decision to the wire. */
+    @VisibleForTesting
+    internal fun perform(action: CallAction) {
         when (action) {
             CallAction.OpenGate -> {
                 _state.update { it.copy(problem = null) }

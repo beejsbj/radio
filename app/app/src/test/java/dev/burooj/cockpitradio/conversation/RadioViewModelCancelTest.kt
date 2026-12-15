@@ -46,7 +46,7 @@ class RadioViewModelCancelTest {
     private class Quiet : Backend {
         override suspend fun listBots() = emptyList<Bot>()
         override suspend fun sendText(botId: String, text: String, clientMessageId: String) = SendReceipt(botId, clientMessageId, clientMessageId)
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) = SendReceipt(botId, clientMessageId, clientMessageId)
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?) = SendReceipt(botId, clientMessageId, clientMessageId)
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = emptyFlow()
         override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = Unit

@@ -52,7 +52,7 @@ class RadioViewModelBotsTest {
         }
 
         override suspend fun sendText(botId: String, text: String, clientMessageId: String) = SendReceipt(botId, clientMessageId, clientMessageId)
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) = SendReceipt(botId, clientMessageId, clientMessageId)
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?) = SendReceipt(botId, clientMessageId, clientMessageId)
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
         override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = Unit
         override suspend fun answerQuestion(botId: String, questionId: String, answer: String) = Unit

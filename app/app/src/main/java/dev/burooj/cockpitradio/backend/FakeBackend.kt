@@ -177,7 +177,7 @@ class FakeBackend(
         return SendReceipt(botId, clientMessageId, clientMessageId)
     }
 
-    override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+    override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt {
         val receipt = sendText(botId, transcript, clientMessageId)
         voiceTurns += Triple(botId, transcript, clientMessageId)
         return receipt

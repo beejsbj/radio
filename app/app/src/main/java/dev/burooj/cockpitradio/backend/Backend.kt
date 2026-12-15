@@ -50,16 +50,12 @@ interface Backend {
      * Hand one of Burooj's call turns to [botId] as a voice turn: the [transcript] recognised on
      * the phone, never audio. The bot treats it as spoken (on Hermes Agent, a voice message), so
      * its reply is phrased to be heard. Replies arrive on [events] like any other.
+     *
+     * [replyLength] asks for a reply of that length for this turn only (T-311): `long` (the full explanation) or
+     * `short` (the short version); null is the usual short spoken style. It has no default and no shorter overload, so
+     * every backend takes it and every send site chooses one (#44 round 2). A backend without reply lengths ignores it.
      */
-    suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
-
-    /**
-     * [sendVoiceTurn], asking for a reply of [replyLength] for this turn only (T-311): `long` (the full explanation)
-     * or `short` (the short version); null is the usual short spoken style. A backend without reply lengths sends
-     * the turn as usual.
-     */
-    suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt =
-        sendVoiceTurn(botId, transcript, clientMessageId)
+    suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt
 
     /**
      * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone

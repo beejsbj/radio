@@ -83,7 +83,7 @@ class HermesBackendStopTurnTest {
         val bare = object : Backend {
             override suspend fun listBots() = emptyList<Bot>()
             override suspend fun sendText(botId: String, text: String, clientMessageId: String) = error("unused")
-            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) = error("unused")
+            override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?) = error("unused")
             override fun events(botId: String, after: StreamCursor?) = kotlinx.coroutines.flow.emptyFlow<ConversationEvent>()
             override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
             override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = Unit

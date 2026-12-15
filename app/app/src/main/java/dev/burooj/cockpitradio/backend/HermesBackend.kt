@@ -115,9 +115,6 @@ class HermesBackend(
         }
     }
 
-    override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
-        sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
-
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN, replyLength)
 

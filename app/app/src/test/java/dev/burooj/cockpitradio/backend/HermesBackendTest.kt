@@ -82,7 +82,7 @@ class HermesBackendTest {
     @Test fun `sends a call turn as a voice turn holding only its transcript`() = runTest {
         respond(202, Fixtures.read("voice-turn-accepted.json"))
 
-        val receipt = backend.sendVoiceTurn("otto", "what time is it", "v1")
+        val receipt = backend.sendVoiceTurn("otto", "what time is it", "v1", null)
 
         assertEquals(SendReceipt("otto", "v1", "v1"), receipt)
         val request = server.takeRequest()

@@ -44,7 +44,7 @@ class OutboxLeaseTest {
         }
 
         override suspend fun listBots(): List<Bot> = emptyList()
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) =
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?) =
             SendReceipt(botId, clientMessageId, clientMessageId)
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = emptyFlow()
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
