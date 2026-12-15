@@ -32,13 +32,14 @@ class SpokenApprovalsFollowUpsTimelineTest {
     // Item 2 (Opus): the screen went dark after the call began. Asking "Yes or no?" would only waste a yes. Item 3
     // (Burooj, then the orchestrator's call): a no is safe whoever says it, so a card read while locked invites one.
     private val lockedReading = "Otto wants to add 'buy cat food' to tududi. It needs the phone to approve. Say no to turn it down."
+    // Read at 5.3 s, it plays out whole by about 12 s: an answer after it is pressed at 15 s.
 
     @Test
     fun `with the screen dark as the card is read, it invites only a no, and a no turns it down`() {
         val call = call().apply {
             at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
             ottoAsksApproval()
-            buroojSays("no", pressAt = 10_000)
+            buroojSays("no", pressAt = 15_000)
             run()
         }
 
@@ -54,7 +55,7 @@ class SpokenApprovalsFollowUpsTimelineTest {
                 at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
                 ottoAsksApproval()
                 unlockAt?.let { u -> at(u) { CallEvent.PhoneLocked(it, locked = false) } }
-                buroojSays("yes", pressAt = 10_000)
+                buroojSays("yes", pressAt = 15_000)
                 run()
             }
 
@@ -73,8 +74,8 @@ class SpokenApprovalsFollowUpsTimelineTest {
         val call = call().apply {
             at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
             ottoAsksApproval()
-            buroojSays("hmm maybe later", pressAt = 10_000)
-            buroojSays("no", pressAt = 20_000)
+            buroojSays("hmm maybe later", pressAt = 15_000)
+            buroojSays("no", pressAt = 30_000)
             run()
         }
 
