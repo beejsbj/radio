@@ -760,7 +760,8 @@ class CallEngine(private val callId: String) {
     /** [head], held, was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another bot of
      *  the roster, and send the turn. With the own-voice gate, a turn it turns away is dropped instead (T-216). */
     private fun decided(at: Long, head: JudgeQueue.Line, answer: JudgeAnswer.Addressed): List<CallAction> {
-        if (guarded && gate?.open == true && !head.farewell && unclaimed(answer)) return holdBack(at, head)
+        // Held with the gate open, or while lines are already held: "who was that for?" covers his run of words.
+        if (guarded && (gate?.open == true || asides.holding) && !head.farewell && unclaimed(answer)) return holdBack(at, head)
         if (gate?.admitsTurn(answer, at) == false) return emptyList()
         if (head.farewell) return farewell(at, head.text)
         val botId = answer.botId

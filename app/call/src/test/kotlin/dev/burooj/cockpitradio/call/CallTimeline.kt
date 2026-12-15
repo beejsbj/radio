@@ -138,6 +138,9 @@ class CallTimeline(val engine: CallEngine) {
 
 private const val CUE_START_MS = 40L
 
+/** How soon a fake tool runs after its turn arrives: well before any judge's answer. */
+const val TOOL_MS = 100L
+
 data class Timed<T>(val at: Long, val value: T)
 
 /** What the turn model (Smart Turn) makes of the pause after a stretch of speech. */
@@ -269,6 +272,14 @@ class ScriptedBackend {
 
     val received = mutableListOf<ReceivedTurn>()
 
+    /**
+     * A recording fake tool (T-312): a turn whose words contain a key of [tools] runs that tool [TOOL_MS] after it
+     * arrives, as an agent would act on it at once, before any judge could say the line wasn't for it. Each run is
+     * recorded in [toolCalls], with its time and the words that ran it. Harmless: it only records.
+     */
+    val tools = mutableMapOf<String, String>()
+    val toolCalls = mutableListOf<Triple<Long, String, String>>()
+
     /** Turns the call asked to stop, by client turn id, with when (T-298; by the backend's turn id since T-301). */
     val stopped = mutableListOf<Pair<Long, String>>()
 
@@ -305,6 +316,7 @@ class ScriptedBackend {
         val answer = queue(botId).removeFirstOrNull() ?: Answer.Silent
         if (answer == Answer.Refuses) return listOf(now to RunEvent.TurnCompleted(botId, null, clientTurnId, "failure"))
         received += ReceivedTurn(now, botId, text, kind)
+        tools.filterKeys { text.contains(it, ignoreCase = true) }.values.forEach { toolCalls += Triple(now + TOOL_MS, it, text) }
         val turnId = "t_${++turns}"
         clientOf[turnId] = clientTurnId
         val messageId = "m_$turns"

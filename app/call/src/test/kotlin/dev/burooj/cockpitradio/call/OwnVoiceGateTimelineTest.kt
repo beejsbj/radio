@@ -33,7 +33,7 @@ class OwnVoiceGateTimelineTest {
         }
     }
 
-    private val quiet = CallSettings(handsFree = true, gateQuietMs = 10_000)
+    private val quiet = CallSettings(asideGuard = false, handsFree = true, gateQuietMs = 10_000)
 
     private fun call(
         judge: Judge = LineJudge(),
@@ -468,7 +468,7 @@ class OwnVoiceGateTimelineTest {
     fun `push-to-talk is unchanged by an enrolled voice`() {
         val call = CallTimeline(CallEngine("call-1")).apply {
             judge = FallbackJudge(LineJudge())
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(asideGuard = false, handsFree = false), roster = roster, ownVoice = true) }
         }
         call.backend.answers("otto", "Half past four.")
         call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
@@ -549,7 +549,7 @@ class OwnVoiceGateTimelineTest {
     // a phone call that holds the call for longer than gateQuietMs must not count the hold as quiet when it ends.
     @Test
     fun `a phone call longer than the quiet time leaves the gate open when the call comes back`() {
-        val default = CallSettings(handsFree = true) // gateQuietMs 60 s
+        val default = CallSettings(asideGuard = false, handsFree = true) // gateQuietMs 60 s
         val call = call(settings = default)
         call.backend.answers("otto", "Half past three.")
         call.backend.answers("otto", "Sunny, about twenty degrees.")
@@ -574,7 +574,7 @@ class OwnVoiceGateTimelineTest {
     @Test
     fun `a gate the judge closed stays closed after a phone call's hold`() {
         val judge = LineJudge(mapOf("can you grab the door" to JudgeAnswer.Addressed(null, toABot = false)))
-        val call = call(judge, settings = CallSettings(handsFree = true))
+        val call = call(judge, settings = CallSettings(asideGuard = false, handsFree = true))
         call.backend.answers("otto", "Half past three.")
         call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("can you grab the door", fromMs = 15_000, toMs = 16_000) // turns to the room: closes the gate
@@ -601,8 +601,8 @@ class OwnVoiceGateTimelineTest {
             judge = FallbackJudge(LineJudge())
             burooj.handsFree = true
             burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
-            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(handsFree = true)) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(asideGuard = false, handsFree = false), roster = roster, ownVoice = true) }
+            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(asideGuard = false, handsFree = true)) }
             for (t in 91_000L..100_000L step 1_000L) at(t) { CallEvent.Tick(it) }
         }
         call.backend.answers("otto", "Half past three.")

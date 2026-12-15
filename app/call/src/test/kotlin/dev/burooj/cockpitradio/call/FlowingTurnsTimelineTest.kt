@@ -38,7 +38,7 @@ class FlowingTurnsTimelineTest {
         judgeLatencyMs = judgeMs
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = roster, ownVoice = true) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(asideGuard = false, handsFree = true, gateQuietMs = 10_000), roster = roster, ownVoice = true) }
         ticks(untilMs = 60_000)
     }
 
