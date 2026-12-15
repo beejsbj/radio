@@ -12,6 +12,10 @@
 # It stops, changing nothing, when the phone is not locked (someone may be using it; set BAKEOFF_AWAKE=1
 # only when you are the one using it) or is not on
 # Wi-Fi (the first run downloads about a gigabyte of speech models).
+#
+# The wait for the benchmark is capped (BAKEOFF_MAX_WAIT_S, default 3600 s; then exit 6, results so far brought back).
+# Ctrl-C, TERM or HUP stops the run at once with exit 130, and leaves no process behind: before T-347 an orphaned
+# `tee` and `sleep` kept the phone lock held after the script was gone.
 set -uo pipefail
 
 apk=${1:?usage: bakeoff-locked-proof.sh APK SAMPLE_SPEC OUT_DIR [ROUNDS [REPLIES]]}
@@ -25,11 +29,38 @@ service=$package/.voice.VoiceBenchmarkService
 adb=(adb -s "$serial")
 mkdir -p "$out"
 
+# The log: everything below goes to the terminal and to the log file, through a tee this script owns and ends.
+exec 3>&1
+fifo=$(mktemp -u "${TMPDIR:-/tmp}/bakeoff-log.XXXXXX")
+mkfifo "$fifo" || exit 1
+tee "$out/bakeoff-proof.log" <"$fifo" >&3 &
+tee_pid=$!
+exec >"$fifo" 2>&1
+rm -f "$fifo"
+nap_pid=""
+
+# shellcheck disable=SC2329  # end_log and stop run from the traps below
+# End the log: close our end of the pipe so tee sees its end, and wait for it.
+end_log() { exec 1>&3 2>&3; wait "$tee_pid" 2>/dev/null; }
+# shellcheck disable=SC2329
+stop() {
+  trap - INT TERM HUP
+  [ -n "$nap_pid" ] && kill "$nap_pid" 2>/dev/null
+  echo "stopped by $1: the benchmark may still be running on the phone"
+  end_log
+  exit 130
+}
+trap 'stop INT' INT
+trap 'stop TERM' TERM
+trap 'stop HUP' HUP
+trap end_log EXIT
+# A sleep the traps can cut short: bash runs a trap only once a foreground command ends.
+nap() { sleep "$1" & nap_pid=$!; wait "$nap_pid"; nap_pid=""; }
+
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
 locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
 volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'; }
 
-{
 step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked)
@@ -60,18 +91,27 @@ step "install, clear the last run, hand over the sample list"
 step "start the benchmark by intent (phone stays locked)"
 "${adb[@]}" logcat -c
 "${adb[@]}" shell am start-foreground-service -n "$service" -a dev.burooj.cockpitradio.action.RUN_BENCHMARK --ei rounds "$rounds" --ei replies "$replies"
-sleep 5
-echo "$(locked)"
+nap 5
+locked
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground|foregroundServiceType' | head -5
 
-step "waiting for it to finish (status changes only)"
+max_wait=${BAKEOFF_MAX_WAIT_S:-3600}
+poll=${BAKEOFF_POLL_S:-15}
+step "waiting for it to finish (status changes only; at most ${max_wait} s)"
 last=""
-for _ in $(seq 1 ${BAKEOFF_MAX_POLLS:-240}); do
+gave_up=0
+waited_from=$SECONDS
+while :; do
   now=$("${adb[@]}" shell "run-as $package sh -c 'cat files/bench/status.txt 2>/dev/null; ls files/bench 2>/dev/null'" | tr '\n' ' ')
   status=${now#* }
   if [[ $status != "$last" ]]; then echo "$(date -u +%T) $status"; last=$status; fi
   case $now in *" done "*|*" failed "*) break;; esac
-  sleep 15
+  if (( SECONDS - waited_from >= max_wait )); then
+    echo "gave up after $((SECONDS - waited_from)) s: the benchmark may still be running on the phone"
+    gave_up=1
+    break
+  fi
+  nap "$poll"
 done
 
 step "bring the results back"
@@ -82,4 +122,5 @@ echo "$(locked)  (the phone was never woken or unlocked)"
 
 step "Radio's log"
 "${adb[@]}" logcat -d -v time -s RadioBench AndroidRuntime | tail -30
-} 2>&1 | tee "$out/bakeoff-proof.log"
+(( gave_up )) && exit 6
+exit 0
