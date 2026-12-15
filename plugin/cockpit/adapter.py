@@ -46,6 +46,7 @@ from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
 from . import private
 from .replyform import ReplyForms
+from .spoken_style import channel_prompt_for
 from .server import (BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, StopUnavailable, UnknownBot,
                      UnknownCard, UnknownTurn, create_app)
 from .turn_ledger import FINISHED, RUNNING, TurnLedger
@@ -444,7 +445,8 @@ class CockpitAdapter(BasePlatformAdapter):
             return await decline(self, bot_id, text, client_message_id, kind, attachments)
         # A voice turn, and a voice message (T-224), is a voice message holding only its transcript: no
         # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
-        # and the auxiliary.voice_chat route read.
+        # and the auxiliary.voice_chat route read. T-297: the same turn carries the short spoken style as its
+        # channel prompt, so every bot answers briefly, whatever plugins its profile has.
         event = MessageEvent(
             text=text,
             message_type=MessageType.VOICE if kind in contract.SPOKEN_KINDS else MessageType.TEXT,
@@ -452,6 +454,7 @@ class CockpitAdapter(BasePlatformAdapter):
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
+            channel_prompt=channel_prompt_for(kind),
         )
         if attachments:
             await self._attach(event, attachments)

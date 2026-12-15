@@ -1,0 +1,5 @@
+E           AssertionError: accountant: no spoken style on a voice_turn
+E           AssertionError: accountant: no spoken style on a voice_message
+FAILED cockpit/tests/test_spoken_style_hermes.py::test_every_served_bot_gets_the_spoken_style_note_on_a_call_turn_and_a_voice_message[voice_turn]
+FAILED cockpit/tests/test_spoken_style_hermes.py::test_every_served_bot_gets_the_spoken_style_note_on_a_call_turn_and_a_voice_message[voice_message]
+2 failed, 4 passed in 0.56s
