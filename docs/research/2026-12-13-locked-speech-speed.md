@@ -40,7 +40,7 @@ Split by where each reply started rendering (a reply counts as started in `moder
 
 **What the busy threads were.** Four threads render a reply: the calling thread and three ONNX Runtime pool threads (all named `DefaultDispatch`, inherited from the coroutine thread that loaded the models). Four threads on three little cores, against seven cores once in `foreground`.
 
-**Other apps, for comparison** (`dumpsys activity oom`, phone locked, before any call): every app's foreground service was `M` except Wispr Flow's (type microphone, `F`), Sleep as Android's (microphone + health, `F`) and Samsung's own Galaxy registry (`F`). Radio with the microphone type stayed `M`, so the type alone is not Samsung's rule; those two apps are probably recording.
+**Other apps, for comparison** (`dumpsys activity oom`, phone locked, before any call): every app's foreground service was `M` except three: two other apps' microphone services (one of type microphone, one of microphone + health) and one system service, all `F`. Radio with the microphone type stayed `M`, so the type alone is not Samsung's rule; those two apps are probably recording.
 
 ## The candidates, against the same baseline
 
