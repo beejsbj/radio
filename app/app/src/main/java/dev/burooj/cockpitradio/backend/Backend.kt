@@ -141,6 +141,13 @@ interface Backend {
     suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {}
 
     /**
+     * Live mode (T-226): run the live voice's read tool [name] with [arguments] (JSON text, as the live voice gave
+     * them) on the backend, and return its output as JSON text for the live voice. Read only: no tool changes
+     * anything, and none starts a bot's run. A backend without live mode has no tools.
+     */
+    suspend fun liveTool(name: String, arguments: String): String = throw LiveUnavailable(LiveUnavailableReason.Off)
+
+    /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
      * older than position [before], oldest first. Fails with [BackendException.NoBotChat] when the bot has none.
      */

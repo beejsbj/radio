@@ -16,7 +16,8 @@ import java.util.Base64
 /**
  * The live voice's wire (T-225): the provider's realtime WebSocket, as live mode uses it. Burooj's turn goes in
  * as text (recognised on the phone: his voice never leaves it); the reply comes back as 24 kHz mono PCM16 and
- * the words it said. Pure, so it is tested without a socket.
+ * the words it said. The call's context goes in as system messages, and the live voice's read tools are
+ * function calls whose output the phone sends back (T-226). Pure, so it is tested without a socket.
  */
 object LiveProtocol {
     /** The reply's audio: what the provider sends, 24 kHz mono 16-bit. */
@@ -25,19 +26,35 @@ object LiveProtocol {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** What one of Burooj's turns sends: the words as a user message, then a request for a spoken reply. */
-    fun say(text: String): List<String> = listOf(
-        buildJsonObject {
-            put("type", "conversation.item.create")
-            putJsonObject("item") {
-                put("type", "message")
-                put("role", "user")
-                putJsonArray("content") {
-                    add(buildJsonObject { put("type", "input_text"); put("text", text) })
-                }
+    fun say(text: String): List<String> = listOf(message("user", text), reply())
+
+    /** Context from the call (T-226): a hand-off's progress or result, as a system message. Alone it changes only
+     *  what the live voice knows; followed by [reply], the live voice says it. */
+    fun context(text: String): String = message("system", text)
+
+    /** Ask for a spoken reply to what the conversation holds now. */
+    fun reply(): String = buildJsonObject { put("type", "response.create") }.toString()
+
+    /** A read tool's [output] (JSON text) for the live voice's call [callId] (T-226). */
+    fun toolOutput(callId: String, output: String): String = buildJsonObject {
+        put("type", "conversation.item.create")
+        putJsonObject("item") {
+            put("type", "function_call_output")
+            put("call_id", callId)
+            put("output", output)
+        }
+    }.toString()
+
+    private fun message(role: String, text: String): String = buildJsonObject {
+        put("type", "conversation.item.create")
+        putJsonObject("item") {
+            put("type", "message")
+            put("role", role)
+            putJsonArray("content") {
+                add(buildJsonObject { put("type", "input_text"); put("text", text) })
             }
-        }.toString(),
-        buildJsonObject { put("type", "response.create") }.toString(),
-    )
+        }
+    }.toString()
 
     /** Stop the reply under way (the call ends, or Burooj talks over it). */
     fun cancel(): String = buildJsonObject { put("type", "response.cancel") }.toString()
@@ -51,6 +68,12 @@ object LiveProtocol {
                     ?: LiveServerEvent.Other
             "response.output_audio.done" -> LiveServerEvent.AudioDone
             "response.output_audio_transcript.done" -> LiveServerEvent.Said(o.text("transcript").orEmpty())
+            "response.function_call_arguments.done" -> {
+                val callId = o.text("call_id")
+                val name = o.text("name")
+                if (callId == null || name == null) LiveServerEvent.Other
+                else LiveServerEvent.ToolCall(callId, name, o.text("arguments") ?: "{}")
+            }
             "response.done" -> {
                 val response = o["response"] as? JsonObject
                 if (response?.text("status") == "failed") {
@@ -90,6 +113,8 @@ sealed interface LiveServerEvent {
     data object AudioDone : LiveServerEvent
     /** The words the reply said. */
     data class Said(val text: String) : LiveServerEvent
+    /** The live voice calls one of its read tools (T-226): [arguments] is JSON text. Its reply waits for the output. */
+    data class ToolCall(val callId: String, val name: String, val arguments: String) : LiveServerEvent
     /** The reply is over; [refused] when the provider failed it. */
     data class ReplyDone(val refused: LiveRefusal?) : LiveServerEvent
     /** The provider refused: live mode is lost for this call. */

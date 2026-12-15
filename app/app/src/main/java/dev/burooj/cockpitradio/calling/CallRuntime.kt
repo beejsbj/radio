@@ -17,6 +17,7 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.HandOffTarget
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.LiveRefusal
@@ -291,11 +292,33 @@ class CallRuntime(
         override fun onSpeaking(started: Boolean) = liveEvent(LiveVoiceEvent.Speaking(started))
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
+        override fun onToolCall(callId: String, name: String, arguments: String) = liveTool(callId, name, arguments)
     }
 
     private fun liveEvent(event: LiveVoiceEvent) {
         val at = now()
         post { CallEvent.LiveVoice(at, event) }
+    }
+
+    /**
+     * The live voice calls a read tool (T-226): the backend runs it, and its output goes back to the session that
+     * asked. Read only, so a dry run runs it too. A failure goes back as an error, so the live voice says it
+     * couldn't look, rather than waiting. Logs the tool's name and time only.
+     */
+    private fun liveTool(callId: String, name: String, arguments: String) {
+        sends.launch {
+            val started = SystemClock.elapsedRealtime()
+            val output = try {
+                backend.liveTool(name, arguments)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "live: tool $name failed (${e::class.simpleName})")
+                """{"error":"tool_failed"}"""
+            }
+            Log.i(TAG, "live: tool $name ms=${SystemClock.elapsedRealtime() - started}")
+            serially { live?.toolResult(callId, output) }
+        }
     }
 
     /** Start the call in [mode]; with [refused], live mode is lost from the start. */
@@ -524,6 +547,10 @@ class CallRuntime(
                 live?.say(action.text) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
+            is CallAction.StartHandOff -> startHandOff(action)
+            // A hand-off's progress or result (T-226). Words only, never logged.
+            is CallAction.PassContextToLiveVoice -> live?.context(action.text, action.spoken)
+                ?: Log.i(TAG, "live: context with no live session, chars=${action.text.length}")
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
@@ -561,6 +588,33 @@ class CallRuntime(
             } catch (e: Exception) {
                 // Counts only: the words stay out of the log.
                 Log.w(TAG, "live: exchange not kept (${e::class.simpleName}), lines=${lines.size}")
+            }
+        }
+    }
+
+    /**
+     * The engine passes a job on (T-226; ADR 0002): today to a bot, as a voice turn whose run reports back under
+     * [CallAction.StartHandOff.clientTurnId]. The live turn it came from already logged its timing.
+     */
+    private fun startHandOff(action: CallAction.StartHandOff) {
+        when (val target = action.target) {
+            is HandOffTarget.Bot -> {
+                Log.i(TAG, "hand-off to ${target.bot.id} chars=${action.text.length}")
+                if (dryRun) {
+                    Log.i(TAG, "dry run: not handing off to ${target.bot.id}")
+                    return
+                }
+                sends.launch {
+                    try {
+                        backend.sendVoiceTurn(target.bot.id, action.text, action.clientTurnId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "hand-off not sent (${e::class.simpleName})")
+                        // The run ends here as a failure: the live voice says it isn't done.
+                        post { CallEvent.Run(now(), RunEvent.TurnCompleted(target.bot.id, null, action.clientTurnId, "failure")) }
+                    }
+                }
             }
         }
     }

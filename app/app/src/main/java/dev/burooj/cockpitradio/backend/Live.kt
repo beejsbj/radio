@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.backend
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -63,6 +64,11 @@ object LiveCodec {
     }.getOrNull()
 
     fun encodeCredentialRequest(botId: String): String = buildJsonObject { put("bot", botId) }.toString()
+
+    /** A read tool's call: the live voice's arguments, as a JSON object (anything else is no arguments). */
+    fun encodeToolCall(arguments: String): String = buildJsonObject {
+        put("arguments", runCatching { json.parseToJsonElement(arguments).jsonObject }.getOrNull() ?: JsonObject(emptyMap()))
+    }.toString()
 
     fun encodeTranscript(exchangeId: String, lines: List<LiveLine>): String = buildJsonObject {
         put("client_message_id", exchangeId)

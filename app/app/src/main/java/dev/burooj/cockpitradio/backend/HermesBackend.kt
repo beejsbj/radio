@@ -265,6 +265,14 @@ class HermesBackend(
         checked(http.newCall(request("live", "transcript").post(body).build()), null).close()
     }
 
+    override suspend fun liveTool(name: String, arguments: String): String = withContext(Dispatchers.IO) {
+        val body = LiveCodec.encodeToolCall(arguments).toRequestBody(JSON)
+        // The live voice's reply waits on this, so it gives up well before the call counts the reply as lost.
+        val call = http.newCall(request("live", "tools", name).post(body).build())
+            .apply { timeout().timeout(LIVE_TOOL_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+        exchange(call, null) { it }
+    }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)
@@ -472,5 +480,9 @@ class HermesBackend(
 
         /** How long the judge may take, end to end, before the phone's rules decide (T-215). */
         const val JUDGE_TIMEOUT_MS = 3_000L
+
+        /** How long a live read tool may take, end to end (T-226): its reply waits on it, and the call counts a reply
+         *  not begun in 8 s as lost. */
+        const val LIVE_TOOL_TIMEOUT_MS = 5_000L
     }
 }

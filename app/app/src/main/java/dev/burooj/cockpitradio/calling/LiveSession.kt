@@ -36,6 +36,10 @@ interface LivePlayer {
  * [player], and [listener] hears what the call engine needs: when the voice starts and stops speaking, what it
  * said, and a refusal (credit, quota, key, network), after which this session does nothing more.
  *
+ * Hand-offs (T-226): the call's context goes in with [context], silently at once, or as a reply of its own in
+ * turn. When the live voice calls a read tool, [listener] hears it ([Listener.onToolCall]); the reply waits until
+ * every call of it has its output back ([toolResult]), then carries on. The live voice has no other tools.
+ *
  * Logs counts and timings only: never a word said, nor the credential.
  */
 class LiveSession(
@@ -49,6 +53,9 @@ class LiveSession(
         fun onSpeaking(started: Boolean)
         fun onSaid(text: String)
         fun onRefused(reason: LiveRefusal)
+
+        /** The live voice calls read tool [name] with [arguments] (JSON text); answer with [toolResult]. */
+        fun onToolCall(callId: String, name: String, arguments: String) {}
     }
 
     private val lock = Any()
@@ -56,7 +63,19 @@ class LiveSession(
     private var open = false
     private var replying = false
     private var finished = false
-    private val waiting = ArrayDeque<String>()
+    /** What waits to be said, each as the frames that send it. */
+    private val waiting = ArrayDeque<Pending>()
+
+    private class Pending(val chars: Int, val frames: List<String>)
+
+    /** Silent context given before the session opened: sent as it opens. */
+    private val early = mutableListOf<String>()
+
+    /** The reply's tool calls, by call id, with their output once it is back (T-226). */
+    private val toolCalls = linkedMapOf<String, String?>()
+
+    /** The reply ended on its tool calls: it carries on once they all have output. */
+    private var awaitingTools = false
 
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -90,9 +109,58 @@ class LiveSession(
     fun say(text: String) {
         synchronized(lock) {
             if (finished) return
-            waiting.addLast(text)
+            waiting.addLast(Pending(text.length, LiveProtocol.say(text)))
         }
         next()
+    }
+
+    /** Context from the call (T-226). [spoken]: the live voice says it, in turn after what waits; otherwise it only
+     *  knows it, at once. */
+    fun context(text: String, spoken: Boolean) {
+        val frame = LiveProtocol.context(text)
+        val ws = synchronized(lock) {
+            if (finished) return
+            when {
+                spoken -> {
+                    waiting.addLast(Pending(text.length, listOf(frame, LiveProtocol.reply())))
+                    null
+                }
+                !open -> {
+                    early += frame
+                    null
+                }
+                else -> socket
+            }
+        }
+        if (ws != null) {
+            log("live: context chars=${text.length}")
+            ws.send(frame)
+        }
+        if (spoken) next()
+    }
+
+    /** The output of the live voice's tool call [callId], as JSON text. Once each call of the reply has one, they
+     *  go back together and the reply carries on. */
+    fun toolResult(callId: String, output: String) {
+        synchronized(lock) {
+            if (finished || callId !in toolCalls) return
+            toolCalls[callId] = output
+        }
+        continueAfterTools()
+    }
+
+    private fun continueAfterTools() {
+        val (ws, outputs) = synchronized(lock) {
+            if (finished || !awaitingTools || toolCalls.values.any { it == null }) return
+            val outputs = toolCalls.map { (id, output) -> id to output.orEmpty() }
+            toolCalls.clear()
+            awaitingTools = false
+            socket to outputs
+        }
+        ws ?: return
+        log("live: tool outputs sent count=${outputs.size}")
+        outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
+        ws.send(LiveProtocol.reply())
     }
 
     /** Stop the reply that is playing (none follows until the next turn). */
@@ -109,6 +177,7 @@ class LiveSession(
         val ws = synchronized(lock) {
             finished = true
             waiting.clear()
+            toolCalls.clear()
             socket.also { socket = null }
         }
         ws?.close(1000, null)
@@ -118,14 +187,14 @@ class LiveSession(
     }
 
     private fun next() {
-        val (ws, text) = synchronized(lock) {
+        val (ws, pending) = synchronized(lock) {
             if (finished || !open || replying || waiting.isEmpty()) return
             replying = true
             socket to waiting.removeFirst()
         }
         ws ?: return
-        log("live: turn sent chars=${text.length}")
-        LiveProtocol.say(text).forEach { ws.send(it) }
+        log("live: turn sent chars=${pending.chars}")
+        pending.frames.forEach { ws.send(it) }
     }
 
     private fun refuse(reason: LiveRefusal) {
@@ -133,6 +202,7 @@ class LiveSession(
             if (finished) return
             finished = true
             waiting.clear()
+            toolCalls.clear()
             socket.also { socket = null }
         }
         log("live: refused reason=${reason.name.lowercase()}")
@@ -166,8 +236,12 @@ class LiveSession(
 
     private inner class Events : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            synchronized(lock) { open = true }
+            val context = synchronized(lock) {
+                open = true
+                early.toList().also { early.clear() }
+            }
             log("live: session open")
+            context.forEach { webSocket.send(it) }
             next()
         }
 
@@ -176,13 +250,25 @@ class LiveSession(
                 is LiveServerEvent.Audio -> queue.trySend(Op.Play(generation.get(), event.pcm16))
                 LiveServerEvent.AudioDone -> queue.trySend(Op.Drain(generation.get()))
                 is LiveServerEvent.Said -> if (event.text.isNotBlank()) listener.onSaid(event.text)
+                is LiveServerEvent.ToolCall -> {
+                    synchronized(lock) {
+                        if (finished) return
+                        toolCalls[event.callId] = null
+                    }
+                    log("live: tool call name=${event.name}")
+                    listener.onToolCall(event.callId, event.name, event.arguments)
+                }
                 is LiveServerEvent.ReplyDone -> {
                     queue.trySend(Op.Drain(generation.get()))
                     if (event.refused != null) {
                         refuse(event.refused)
                     } else {
-                        synchronized(lock) { replying = false }
-                        next()
+                        // A reply that called tools carries on once their output is back; otherwise the next turn goes.
+                        val tools = synchronized(lock) {
+                            if (toolCalls.isEmpty()) replying = false else awaitingTools = true
+                            awaitingTools
+                        }
+                        if (tools) continueAfterTools() else next()
                     }
                 }
                 is LiveServerEvent.Failed -> refuse(event.reason)
