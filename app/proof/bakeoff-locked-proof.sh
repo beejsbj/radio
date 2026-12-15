@@ -23,7 +23,8 @@
 # under the lock starts on a quiet phone. Each of those adb calls has a time limit (BAKEOFF_ADB_CAP_S, default 10 s;
 # BAKEOFF_PULL_CAP_S, default 120 s, for the results); when one fires, that adb and everything it started are stopped
 # (TERM, then KILL), so a hung adb can't keep the lock held. Results that didn't come back stay on the phone: the log
-# says where and gives the command to fetch them, and the next run moves them aside instead of clearing them.
+# says where and gives the command to fetch them, OUT_DIR/PULL-CUT-OFF marks what did arrive as incomplete, and the
+# next run moves them aside instead of clearing them.
 # A closed terminal or SSH session doesn't stop the cleanup: the run ignores SIGPIPE, keeps the log file whole, and a
 # HUP to the whole group runs the same cleanup as Ctrl-C. Only a SIGKILL skips it: then the volume stays at 0 and the
 # benchmark runs to its end; run `adb shell cmd media_session volume --stream 3 --set N` by hand.
@@ -92,8 +93,11 @@ fetch_results() {
   fetch_tried=1
   if bounded "$pull_cap" bring_back; then
     bounded "$adb_cap" "${adb[@]}" shell "run-as $package touch files/bench/.pulled" >/dev/null 2>&1
+    rm -f "$out/PULL-CUT-OFF"
     say "results brought back to $out"
   else
+    # What did arrive may end in a cut file: the marker says so, beside it.
+    echo "this pull was cut off at $pull_cap s; the whole results are on the phone in files/bench" >"$out/PULL-CUT-OFF"
     say "could not bring the results back over adb within $pull_cap s: they stay on the phone in files/bench, and the" \
       "next run keeps them. To fetch them: adb exec-out run-as $package tar cf - -C files/bench . | tar xf - -C $out"
     return 1

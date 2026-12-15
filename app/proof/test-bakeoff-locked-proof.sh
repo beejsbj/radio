@@ -249,6 +249,7 @@ hung_hup=1 hung_run 40 "$work/out12" "${caps[@]}" FAKE_HANG='exec-out run-as'
 check "pull hangs after a HUP: exit 130" 130 "$hung_status"
 check "pull hangs after a HUP: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
 check "pull hangs after a HUP: says where the results are, and how to fetch them" yes "$(grep -q "they stay on the phone in files/bench.*To fetch them: adb exec-out run-as dev.burooj.cockpitradio tar cf - -C files/bench" "$work/out12/bakeoff-proof.log" && echo yes || echo no)"
+check "pull hangs after a HUP: what arrived is marked incomplete" yes "$([ -s "$work/out12/PULL-CUT-OFF" ] && echo yes || echo no)"
 check "pull hangs after a HUP: the results are still on the phone" yes "$([ -s "$FAKE_DIR/app/files/bench/results.json" ] && echo yes || echo no)"
 left_quiet "pull hangs after a HUP"
 nothing_left "pull hangs after a HUP"
