@@ -29,8 +29,8 @@ import dev.burooj.cockpitradio.calling.Source
  * status ("Listening for wake phrases"), and otherwise it is posted plain. One id, so one notification.
  * Wake listening never runs without it ([blockedReason]): blocking it, from the long-press or the "Quick start"
  * channel in settings, stops wake listening at once ([WakeService] hears Android's block broadcast), and the Feel
- * page says why. Swiping it away (Android 14 and later allows it) does not stop anything: its delete intent
- * ([QuickStartReceiver.ACTION_DISMISSED]) puts it back.
+ * page says why. Swiping it away (Android 14 and later allows it) while wake listening runs does not stop anything:
+ * its delete intent ([QuickStartReceiver.ACTION_DISMISSED]) puts it back. With nothing listening the swipe stands.
  */
 object QuickStart {
     private const val CHANNEL = "quick_start"
@@ -113,8 +113,9 @@ class QuickStartReceiver : BroadcastReceiver() {
         // Only what it asked for (the manifest filter is not a guarantee against an explicit intent), and its own delete intent.
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> QuickStart.post(context)
-            // Swiped away: the wake service puts back what it was showing; with none running, the plain one.
-            ACTION_DISMISSED -> WakeService.running?.repost() ?: QuickStart.post(context)
+            // Swiped away while wake listening runs: the service puts back what it was showing. With nothing listening
+            // (the switch is Off, or the service stopped) the notification is only the lock-screen button: the swipe stands.
+            ACTION_DISMISSED -> WakeService.running?.repost()
         }
     }
 }

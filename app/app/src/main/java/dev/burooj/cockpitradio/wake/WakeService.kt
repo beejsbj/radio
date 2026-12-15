@@ -220,6 +220,8 @@ class WakeService : Service() {
     }
 
     private fun stop() {
+        // Nothing listens from here: a swipe between stopSelf() and onDestroy() must not re-show "Listening".
+        if (running === this) running = null
         listener.shutDown()
         QuickStart.post(this)
         stopForeground(STOP_FOREGROUND_DETACH)
@@ -252,6 +254,7 @@ class WakeService : Service() {
 
     private fun refused(e: Exception): Boolean {
         Log.w(TAG, "Android would not start the microphone service from here: ${e.message}")
+        if (running === this) running = null
         QuickStart.post(this)
         stopSelf()
         return false
