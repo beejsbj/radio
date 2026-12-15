@@ -27,7 +27,7 @@ class AsideGuardTest {
     private val bots = listOf(otto, rose)
 
     @Test
-    fun `a name alone, or with an explicit "for", claims, give or take an opener or a closer`() {
+    fun `a name alone, or with an explicit "for", claims, give or take an opener or a closer, and with no punctuation`() {
         val claims = mapOf(
             "Otto" to otto, "Otto." to otto, "Rose" to rose,
             "oh, Otto" to otto, "um, Otto" to otto, "uh Otto" to otto, "hey Otto" to otto, "so, Otto" to otto,
@@ -36,14 +36,16 @@ class AsideGuardTest {
             "for Otto" to otto, "that's for Rose" to rose, "that was for Otto" to otto, "that is for Otto" to otto,
             "this is for Rose" to rose, "it was for Otto" to otto, "it's for Rose" to rose, "that one was for Otto" to otto,
             "oh, that was for Otto, thanks" to otto,
+            // The phone's recognizer writes no punctuation, so a name said as a question claims too (#48 round 2).
+            "otto" to otto, "that was for otto" to otto, "Otto?" to otto,
         )
         for ((said, bot) in claims) assertEquals(said, bot, AsideGuard.bareName(said, bots))
     }
 
     @Test
-    fun `a question, other words, or a name that answers something never claims`() {
+    fun `other words, or a name that answers something, never claim`() {
         val never = listOf(
-            "is it Rose?", "was that Otto?", "that was for Otto?", "Otto?",
+            "is it rose", "was that otto", "is that for rose",
             "it's Rose", "was that Otto", "Otto, yes", "yes Otto", "okay Otto", "tell Otto", "for Otto and Rose",
             "that was for Otto to see", "Otto Otto", "",
         )

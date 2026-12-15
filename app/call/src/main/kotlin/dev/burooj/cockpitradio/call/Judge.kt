@@ -54,6 +54,9 @@ enum class Fallback { NoJudge, Failed }
 /** The judge's chain is off: there is no judge to ask for the rest of the call (T-312). */
 class JudgeOff(message: String = "The judge chain is off.") : RuntimeException(message)
 
+/** The judge's chain is on, and every provider in it failed this time: the plugin's `judge_failed` (#48 round 2). */
+class JudgeChainFailed(message: String = "The judge chain failed.") : RuntimeException(message)
+
 /**
  * The judge a call uses (T-215): [chain], the plugin's judge chain, when it answers; the phone's
  * own rules ([AddressingRules]) when it fails in any way: the plugin can't be reached, its chain is

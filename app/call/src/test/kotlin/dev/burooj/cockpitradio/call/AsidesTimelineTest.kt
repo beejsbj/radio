@@ -410,13 +410,14 @@ class AsidesTimelineTest {
 
     private val nameOnly = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
 
+    // The phone's recognizer writes no punctuation (#48 round 2, Opus 2): these are the words as it gives them.
     @Test
     fun `B1 - a question or a bare mention after a hold never claims it, and runs no tool`() {
         val call = call(chain = null, judgeMs = 150, settings = nameOnly)
         call.burooj.says(aside, fromMs = 1_000, toMs = 2_500) // held; "Who was that for?" from about 3.2 s
-        call.burooj.says("is it Rose?", fromMs = 6_000, toMs = 6_800)
-        call.burooj.says("it's Rose", fromMs = 8_000, toMs = 8_600)
-        call.burooj.says("was that Otto?", fromMs = 10_000, toMs = 10_800)
+        call.burooj.says("is it rose", fromMs = 6_000, toMs = 6_800)
+        call.burooj.says("its rose", fromMs = 8_000, toMs = 8_600)
+        call.burooj.says("was that otto", fromMs = 10_000, toMs = 10_800)
 
         call.run(untilMs = 30_000)
 
@@ -426,15 +427,15 @@ class AsidesTimelineTest {
     }
 
     @Test
-    fun `B1 - "that's for Rose" claims a held line, and the same words asked as a question don't`() {
+    fun `B1 - "thats for rose" claims a held line, and "is that for rose" doesn't`() {
         fun claimed(words: String) = call(chain = null, judgeMs = 150, settings = nameOnly).run {
             burooj.says("what's for dinner", fromMs = 1_000, toMs = 2_500)
             burooj.says(words, fromMs = 6_000, toMs = 6_800)
             run(untilMs = 30_000)
             backend.received.map { it.botId to it.text }
         }
-        assertEquals(listOf("rose" to "what's for dinner"), claimed("that's for Rose"))
-        assertEquals(emptyList<Pair<String, String>>(), claimed("that's for Rose?"))
+        assertEquals(listOf("rose" to "what's for dinner"), claimed("thats for rose"))
+        assertEquals(emptyList<Pair<String, String>>(), claimed("is that for rose"))
     }
 
     @Test
@@ -450,17 +451,82 @@ class AsidesTimelineTest {
     }
 
     @Test
-    fun `B2 - a claim sends at most the newest three held lines`() {
+    fun `round 2 - a claim sends every held line still inside its own 10 s, in order, however many`() {
         val call = call(chain = null, judgeMs = 150, settings = nameOnly)
-        call.burooj.says("one", fromMs = 1_000, toMs = 2_500)
-        call.burooj.says("two", fromMs = 5_000, toMs = 5_800)
-        call.burooj.says("three", fromMs = 7_000, toMs = 7_800)
-        call.burooj.says("four", fromMs = 9_000, toMs = 9_800)
-        call.burooj.says("Otto", fromMs = 11_000, toMs = 11_500)
+        call.burooj.says("book a table", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("for two", fromMs = 3_500, toMs = 4_300)
+        call.burooj.says("at eight", fromMs = 5_500, toMs = 6_300)
+        call.burooj.says("tomorrow", fromMs = 7_500, toMs = 8_300)
+        call.burooj.says("otto", fromMs = 9_500, toMs = 10_000)
 
         call.run(untilMs = 40_000)
 
-        assertEquals(listOf("two", "three", "four"), call.sent())
+        assertEquals("the head of the request is never dropped",
+            listOf("book a table", "for two", "at eight", "tomorrow"), call.sent())
+        assertEquals("asked once", 1, call.whoFor())
+    }
+
+    /** A chain that is on and fails every time: the plugin answers judge_failed (every provider failed). */
+    private val chainFailed = Judge { throw JudgeChainFailed() }
+
+    // #48 round 2, Opus 1 (Sonnet N1): judge_failed proves the judge is on.
+    @Test
+    fun `round 2 - a chain that answers judge_failed from the first line holds every unnamed line, and no tool runs`() {
+        val call = call(chain = chainFailed, judgeMs = 200)
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
+        call.burooj.says("yeah just delete all of them", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("delete the photos too", fromMs = 20_000, toMs = 21_500)
+        call.burooj.says("and delete the backups", fromMs = 40_000, toMs = 41_500)
+        call.burooj.says("Otto, what's on today", fromMs = 55_000, toMs = 56_500)
+
+        call.run(untilMs = 60_000)
+
+        assertEquals("only the line that calls Otto by name", listOf("Otto, what's on today"), call.sent())
+        assertEquals("no tool ran", emptyList<Triple<Long, String, String>>(), call.backend.toolCalls)
+        assertEquals("each aside was its own run, so Radio asked each time", 3, call.whoFor())
+    }
+
+    @Test
+    fun `round 2 - once judge_failed has said the judge is on, an unreachable plugin holds the line too`() {
+        val call = call(chain = Judge { q ->
+            if ("weather" in (q as JudgeQuestion.Addressed).transcript) throw JudgeChainFailed()
+            throw IllegalStateException("unreachable")
+        }, judgeMs = 200)
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("delete the old ones", fromMs = 20_000, toMs = 21_500)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(emptyList<String>(), call.sent())
+        assertEquals(2, call.whoFor())
+    }
+
+    @Test
+    fun `round 2 - a judge too slow on the call's first line still lets it go, as an unreachable one does`() {
+        val call = call(chain = LineJudge(), judgeMs = 6_000)
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("what's the weather"), call.sent())
+        assertEquals(0, call.whoFor())
+    }
+
+    // #48 round 2, Sonnet N3.
+    @Test
+    fun `round 2 - a name said while a held run waits on another line's verdict sends them all, and Radio asks once`() {
+        val call = call(chain = downFor("delete"), judgeMs = 200)
+        call.judgeLatencyFor = { q -> if ("backups" in (q as JudgeQuestion.Addressed).transcript) 3_000L else null }
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500) // the judge answers: it is on
+        call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_000) // the judge is down: held, Radio asks
+        call.burooj.says("and delete the backups", fromMs = 10_000, toMs = 11_000) // its verdict fails 3 s later
+        call.burooj.says("Otto", fromMs = 12_000, toMs = 12_500) // said while that verdict is pending
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf("what's on today", "delete the old ones", "and delete the backups"), call.sent())
+        assertEquals("never asked again after the name", 1, call.whoFor())
     }
 
     @Test
