@@ -1,0 +1,12 @@
+CallScreenReachableTest > at 360 by 640 dp with the largest text, End call and the talk control are on the screen and full size
+    java.lang.AssertionError: in Listening: End call is 47.0 dp tall, wants 48
+
+CallScreenReachableTest > at 360 by 420 dp portrait, End call and the talk control are on the screen and full size
+    java.lang.AssertionError: in Listening: End call is 0.0 dp tall, wants 48
+
+CallScreenReachableTest > at 360 by 500 dp portrait, End call and the talk control are on the screen and full size
+    java.lang.AssertionError: in Listening: End call is 8.0 dp tall, wants 48
+
+CallScreenTest > turning the phone keeps the transcript where Burooj is reading
+    java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'line 003 of the call' (ignoreCase: false) is not displayed!
+

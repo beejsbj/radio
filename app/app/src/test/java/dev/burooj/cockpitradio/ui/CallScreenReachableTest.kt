@@ -26,13 +26,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * T-294 item 1: a phone in a car mount is often landscape, and PICK.md's driving-safety rule says End call is
- * always full width (of its pane) and reachable. On a 360 dp tall screen End call keeps its touch height, on the
- * screen, as the lowest control, and the talk control (or the download's yes) is reachable too, in every moment
- * of a call. Synthetic data only.
+ * PICK.md's driving-safety rule: End call is always full width (of its pane) and reachable. In a landscape car mount
+ * (T-294) and in a short portrait window, a split screen or a small phone at the largest text (T-294 follow-up), End
+ * call keeps its touch height, on the screen, as the lowest control, and the talk control (or the download's yes) is
+ * reachable too, in every moment of a call. Synthetic data only.
  */
 @RunWith(RobolectricTestRunner::class)
-class CallScreenLandscapeTest {
+class CallScreenReachableTest {
     @get:Rule val compose = createComposeRule()
 
     private val otto = Bot("otto", "Otto", null, "#1CC3B0", null, isDefault = true)
@@ -89,4 +89,14 @@ class CallScreenLandscapeTest {
 
     @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi", fontScale = 1.3f)
     @Test fun `at 800 by 360 dp with larger text, End call and the talk control are on the screen and full size`() = assertReachable()
+
+    // T-294 follow-up (Sonnet's review of #28): a short portrait window squeezed End call to 8 dp and 0 dp.
+    @Config(sdk = [34], qualifiers = "w360dp-h500dp-port-xhdpi")
+    @Test fun `at 360 by 500 dp portrait, End call and the talk control are on the screen and full size`() = assertReachable()
+
+    @Config(sdk = [34], qualifiers = "w360dp-h420dp-port-xhdpi")
+    @Test fun `at 360 by 420 dp portrait, End call and the talk control are on the screen and full size`() = assertReachable()
+
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-port-xhdpi", fontScale = 2.0f)
+    @Test fun `at 360 by 640 dp with the largest text, End call and the talk control are on the screen and full size`() = assertReachable()
 }

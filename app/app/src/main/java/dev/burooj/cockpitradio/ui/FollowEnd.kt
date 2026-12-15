@@ -25,6 +25,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -51,6 +53,11 @@ import kotlinx.coroutines.launch
 @Stable
 internal class FollowEnd {
     var following by mutableStateOf(true)
+
+    companion object {
+        /** Kept through a configuration change, so a rotated screen still waits where Burooj was reading (T-294). */
+        val Saver = Saver<FollowEnd, Boolean>({ it.following }, { FollowEnd().apply { following = it } })
+    }
 }
 
 /**
@@ -60,7 +67,7 @@ internal class FollowEnd {
  */
 @Composable
 internal fun rememberFollowEnd(listState: LazyListState, lastIndex: Int): FollowEnd {
-    val follow = remember(listState) { FollowEnd() }
+    val follow = rememberSaveable(listState, saver = FollowEnd.Saver) { FollowEnd() }
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow.following = false }
     }

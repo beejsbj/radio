@@ -6,6 +6,10 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -166,26 +170,32 @@ internal fun CallContent(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             val lines = transcriptLines(state, bot, hermes, live)
-            // A phone on its side, as in a car mount (T-294), is too short for one column: End call would be squeezed
-            // to nothing. Who and how go on the left, the transcript and the controls on the right.
-            // shortcut: a portrait window under about 600 dp tall (split screen) still gets the one column, which can
-            // squeeze End call; give that case the two panes, or a smaller face, if Radio is ever used split.
+            val height = maxHeight
+            // Above both layouts, so turning the phone (a resize, or the activity recreated) keeps what he is reading.
+            val listState = rememberLazyListState()
+            val follow = rememberFollowEnd(listState, lines.lastIndex)
+            val transcript: @Composable ColumnScope.() -> Unit = {
+                if (lines.isEmpty()) Spacer(Modifier.weight(1f)) else Transcript(lines, listState, follow, Modifier.weight(1f))
+            }
+            // A phone on its side, as in a car mount (T-294), is too short for one column: who and how go on the left,
+            // the transcript and the controls on the right.
             if (maxWidth > maxHeight) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(0.42f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                         StatusChips(state)
                         Spacer(Modifier.height(12.dp))
-                        // The face takes the room the words leave, up to its full size.
+                        // The face takes the room the words leave, up to its full size; at the largest text, none.
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            val room = min(maxWidth, maxHeight).value * FACE / facesExtent(live)
-                            Faces(state, bot, hermes, live, size = room.toInt().coerceIn(0, FACE))
+                            val room = (min(maxWidth, maxHeight).value * FACE / facesExtent(live)).toInt().coerceAtMost(FACE)
+                            if (room >= MIN_FACE) Faces(state, bot, hermes, live, size = room)
                         }
                         Spacer(Modifier.height(8.dp))
-                        WhoAndHow(state, bot, hermes, live)
+                        // At most half the pane, so large text ends in an ellipsis rather than cut off (TalkBack hears it whole).
+                        WhoAndHow(state, bot, hermes, live, Modifier.heightIn(max = height / 2))
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(0.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (lines.isEmpty()) Spacer(Modifier.weight(1f)) else Transcript(lines, Modifier.weight(1f))
+                        transcript()
                         Spacer(Modifier.height(12.dp))
                         TalkOrDownload(state, onTalk, onAllowDownload, compact = true)
                         Spacer(Modifier.height(12.dp))
@@ -193,23 +203,43 @@ internal fun CallContent(
                     }
                 }
             } else {
+                // Short for its text (a split screen, a small phone at the largest text): the face sits small beside the
+                // name, and the talk control takes its compact form.
+                val short = maxHeight < SHORT_WINDOW * LocalDensity.current.fontScale
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    StatusChips(state)
-                    Spacer(Modifier.height(20.dp))
-                    Faces(state, bot, hermes, live, size = FACE)
-                    Spacer(Modifier.height(12.dp))
-                    WhoAndHow(state, bot, hermes, live)
-                    Spacer(Modifier.height(16.dp))
-                    if (lines.isEmpty()) Spacer(Modifier.weight(1f)) else Transcript(lines, Modifier.weight(1f))
-                    Spacer(Modifier.height(20.dp))
-                    TalkOrDownload(state, onTalk, onAllowDownload, compact = false)
-                    Spacer(Modifier.height(20.dp))
+                    // Who, how and what was said take what the controls leave: weighted, so they are measured after
+                    // End call and the talk control, and on a short screen they give way, never End call.
+                    Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        StatusChips(state)
+                        if (short) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(Modifier.heightIn(max = height * 0.3f), verticalAlignment = Alignment.CenterVertically) {
+                                Faces(state, bot, hermes, live, size = COMPACT_FACE)
+                                Spacer(Modifier.width(12.dp))
+                                WhoAndHow(state, bot, hermes, live, Modifier.weight(1f), TextAlign.Start)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        } else {
+                            Spacer(Modifier.height(20.dp))
+                            Faces(state, bot, hermes, live, size = FACE)
+                            Spacer(Modifier.height(12.dp))
+                            WhoAndHow(state, bot, hermes, live)
+                            Spacer(Modifier.height(16.dp))
+                        }
+                        transcript()
+                    }
+                    Spacer(Modifier.height(if (short) 12.dp else 20.dp))
+                    TalkOrDownload(state, onTalk, onAllowDownload, compact = short)
+                    Spacer(Modifier.height(if (short) 12.dp else 20.dp))
                     EndCall(onEnd)
                 }
             }
         }
     }
 }
+
+/** A portrait window shorter than this, at the default text size, gets the compact column. */
+private val SHORT_WINDOW = 560.dp
 
 /**
  * Each bot line under the name of the bot that said it: a call can move between bots (T-215). In live mode a bot's
@@ -228,19 +258,24 @@ private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boo
 
 /** Whose call it is and what it is doing: the name, the status line TalkBack says as it changes, and any problem. */
 @Composable
-private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean) {
-    Text(if (live) hermes.name else bot.name, style = MaterialTheme.typography.headlineMedium)
+private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) = Column(
+    modifier,
+    horizontalAlignment = if (align == TextAlign.Start) Alignment.Start else Alignment.CenterHorizontally,
+) {
+    // One line: the status line says the name too, and a long one must not push the state off the screen.
+    Text(if (live) hermes.name else bot.name, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     Text(
         if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = if (live) hermes.name else bot.name),
         style = MaterialTheme.typography.titleMedium,
-        textAlign = TextAlign.Center,
+        textAlign = align,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        overflow = TextOverflow.Ellipsis,
         // Said by TalkBack as it changes: the call's state is the one thing worth hearing without looking. The faces
         // are pictures (T-294), so this is the one voice that says it.
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
     state.problem?.let {
-        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = align, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -362,6 +397,8 @@ internal const val FACE_TAG = "call face"
 internal const val SMALL_FACE_TAG = "call small face"
 
 private const val FACE = 152
+private const val COMPACT_FACE = 64
+private const val MIN_FACE = 40
 private const val SMALL_FACE = 56
 
 /** The status chips: the call's mode and its gate, said, never offered as controls (PICK.md's driving rule). */
@@ -531,9 +568,7 @@ private data class Line(val who: String, val text: String, val ofBot: Boolean)
  * reading stays put, and Jump to latest takes him back.
  */
 @Composable
-private fun Transcript(lines: List<Line>, modifier: Modifier) {
-    val listState = rememberLazyListState()
-    val follow = rememberFollowEnd(listState, lines.lastIndex)
+private fun Transcript(lines: List<Line>, listState: LazyListState, follow: FollowEnd, modifier: Modifier) {
     LaunchedEffect(lines.size, lines.lastOrNull()?.text) {
         if (follow.following && lines.isNotEmpty()) listState.scrollToEnd(lines.lastIndex)
     }
