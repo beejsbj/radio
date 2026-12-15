@@ -1,7 +1,8 @@
-lock held at 06:49:41
-### red-first: 06:49:41
-exit 1, elapsed 11s
-tests 253, failed 42, skipped 0
+lock held at 07:02:47
+### red-first: 07:02:47
+exit 1, elapsed 13s
+tests 257, failed 43, skipped 0
+  red: gives the length he asked for["explain the plan briefly but the risks in detail" is Long]
   red: gives the length he asked for["please keep it short and explain it in detail" is Short]
   red: gives the length he asked for["explain it in detail, but keep it brief" is Short]
   red: gives the length he asked for["I'm driving so keep it short and explain the risks in detail" is Short]
@@ -44,80 +45,88 @@ tests 253, failed 42, skipped 0
   red: gives the length he asked for["don't give me the long version and then give me the short version" is Short]
   red: gives the length he asked for["short version first, then the long version" is Short]
   red: gives the length he asked for["it's not working explain why in detail" is Usual]
-### M10-way-not-verb: 06:49:52
-exit 1, elapsed 12s
-tests 253, failed 1, skipped 0
+### M10-way-not-verb: 07:03:00
+exit 1, elapsed 11s
+tests 257, failed 1, skipped 0
   red: gives the length he asked for["explain the backup and restore briefly" is Short]
-### M11-other-part: 06:50:04
+### M11-other-part: 07:03:11
 exit 1, elapsed 12s
-tests 253, failed 1, skipped 0
+tests 257, failed 1, skipped 0
   red: gives the length he asked for["explain the plan in detail briefly" is Short]
-### M2-consumption: 06:50:16
-exit 1, elapsed 13s
-tests 253, failed 1, skipped 0
-  red: gives the length he asked for["tell my brother to quickly explain it" is Usual]
-### M8-partly-off: 06:50:29
+### M2-consumption: 07:03:23
 exit 1, elapsed 12s
-tests 253, failed 6, skipped 0
+tests 257, failed 1, skipped 0
+  red: gives the length he asked for["tell my brother to quickly explain it" is Usual]
+### M8-partly-off: 07:03:35
+exit 1, elapsed 12s
+tests 257, failed 7, skipped 0
   red: gives the length he asked for["explain the first part briefly and then the second part in detail" is Long]
   red: gives the length he asked for["explain the plan in detail and briefly mention the risks" is Long]
   red: gives the length he asked for["explain part one briefly, then part two in depth" is Long]
-  ... and 3 more
-### M9-own-words: 06:50:41
+  ... and 4 more
+### M9-own-words: 07:03:47
 exit 1, elapsed 12s
-tests 253, failed 4, skipped 0
+tests 257, failed 4, skipped 0
   red: gives the length he asked for["explain it in detail but briefly" is Short]
   red: gives the length he asked for["explain it in detail and briefly" is Short]
   red: gives the length he asked for["briefly, explain the plan in detail" is Short]
   ... and 1 more
-### R1-no-neutralising: 06:50:53
+### R1-no-neutralising: 07:03:59
 exit 1, elapsed 12s
-tests 253, failed 65, skipped 0
+tests 257, failed 67, skipped 0
   red: gives the length he asked for["I don't get it explain it again" is Usual]
   red: gives the length he asked for["I'm not sure can you explain" is Usual]
   red: gives the length he asked for["don't explain" is Usual]
-  ... and 62 more
-### R2-no-doesnt: 06:51:05
-exit 1, elapsed 12s
-tests 253, failed 1, skipped 0
+  ... and 64 more
+### R2-no-doesnt: 07:04:11
+exit 1, elapsed 13s
+tests 257, failed 1, skipped 0
   red: gives the length he asked for["it doesn't have to be detailed" is Usual]
-### R3-no-whole-turn: 06:51:17
-exit 1, elapsed 12s
-tests 253, failed 5, skipped 0
+### R3-no-whole-turn: 07:04:24
+exit 1, elapsed 11s
+tests 257, failed 5, skipped 0
   red: gives the length he asked for["please keep it short and explain it in detail" is Short]
   red: gives the length he asked for["I'm driving so keep it short and explain the risks in detail" is Short]
   red: gives the length he asked for["the short version please, and explain the risks in detail" is Short]
   ... and 2 more
-### R4-parts-dont-end-refusal: 06:51:29
-exit 1, elapsed 13s
-tests 253, failed 5, skipped 0
-  red: gives the length he asked for["not the short version but the long version" is Long]
+### R4-parts-dont-end-refusal: 07:04:35
+exit 1, elapsed 12s
+tests 257, failed 4, skipped 0
   red: gives the length he asked for["don't explain it in detail and give me the short version" is Short]
   red: gives the length he asked for["don't elaborate and give me the short version" is Short]
-  ... and 2 more
-### R5-corrections-dont-end-refusal: 06:51:42
-exit 1, elapsed 13s
-tests 253, failed 1, skipped 0
-  red: gives the length he asked for["don't explain it actually explain it in detail" is Long]
-### R6-refused-cancels-nothing: 06:51:56
+  red: gives the length he asked for["skip the long version and give me the short version" is Short]
+  ... and 1 more
+### R5-corrections-dont-end-refusal: 07:04:47
 exit 1, elapsed 12s
-tests 253, failed 2, skipped 0
+tests 257, failed 1, skipped 0
+  red: gives the length he asked for["don't explain it actually explain it in detail" is Long]
+### R6-refused-cancels-nothing: 07:04:59
+exit 1, elapsed 12s
+tests 257, failed 2, skipped 0
   red: gives the length he asked for["walk me through it, not in detail" is Usual]
   red: gives the length he asked for["explain it, but not in detail" is Usual]
-### R7-bare-no-refuses: 06:52:08
-exit 1, elapsed 11s
-tests 253, failed 2, skipped 0
+### R7-bare-no-refuses: 07:05:11
+exit 1, elapsed 12s
+tests 257, failed 2, skipped 0
   red: gives the length he asked for["no explain it again" is Long]
   red: gives the length he asked for["no no explain it again" is Long]
+### R8-no-carry: 07:05:23
+exit 1, elapsed 12s
+tests 257, failed 2, skipped 0
+  red: gives the length he asked for["don't explain the backup and the restore in detail" is Usual]
+  red: gives the length he asked for["don't explain the backup in detail and walk me through the restore step by step" is Usual]
+### R9-but-carries: 07:05:35
+exit 1, elapsed 11s
+tests 257, failed 1, skipped 0
+  red: gives the length he asked for["don't explain it in detail but walk me through the steps" is Long]
 worktree: 0 changed files
-### suites: 06:52:19
-exit 0, elapsed 106s
+### suites: 07:05:46
+exit 0, elapsed 102s
 :call
-tests 683, failed 0, skipped 0
+tests 687, failed 0, skipped 0
 :app
 tests 1300, failed 0, skipped 0
-### plugin: 06:54:05
+### plugin: 07:07:28
 exit 0
-705 passed, 1 skipped in 56.74s
-done at 06:55:04
-
+705 passed, 1 skipped in 57.52s
+done at 07:08:28
