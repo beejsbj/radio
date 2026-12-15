@@ -11,7 +11,7 @@ Every test below was red for the stated reason before its fix, on the Mac lane (
 
 | # | Criterion | Proof | Red first |
 |---|---|---|---|
-| 1 | The same `WakeService` started again before `onDestroy()` (Off, then Always) is the running one: a swipe brings its notification back | `WakeServiceTest`: "switched Off then Always again before the service is gone, a swipe brings the notification back" | `expected:<Listening for wake phrases> but was:<null>` |
+| 1 | The same `WakeService` started again before `onDestroy()` (Off, then Always) is the running one: a swipe brings its notification back. This covers a start that reaches the instance before `onDestroy()`, such as one already queued; on a real phone `stopSelf()` most likely destroys the instance first, so a later start makes a new one, which was already fine. Recipe 2 will tell (corrected after #25's reviews) | `WakeServiceTest`: "switched Off then Always again before the service is gone, a swipe brings the notification back" | `expected:<Listening for wake phrases> but was:<null>` |
 | g | Between `stop()` and `onDestroy()` nothing reopens the microphone | `WakeServiceTest`: "a change that comes after the service stopped itself opens no microphone" | `nothing opened without a start expected:<1> but was:<2>` |
 | c | Android refusing the microphone is retried, and the notification says "Paused" | `WakeServiceTest`: "a microphone Android refuses is tried again, and the notification says it is paused" | `expected:<[Paused: microphone unavailable]> but was:<[Ready]>` |
 | d | A late failure from a replaced capture doesn't close the healthy one | `WakeServiceTest`: "a late failure from an old capture leaves the new one open"; `WakeListeningTest`: "a stop report says whether it was the open capture's" | `the new capture is still open` |
@@ -30,18 +30,28 @@ Every test below was red for the stated reason before its fix, on the Mac lane (
 
 ## Device recipes (not run: device run after 2 am by the device runner)
 
-Hold `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock` for every phone step. Never read the shade's content; the checks below read only Radio's own notification id (22) and Android's recording list. Screenshots stay on bjslab (T-274): commit only the outcomes.
+Hold `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock` for every phone step. **Never open, read or screenshot the notification shade or the lock screen:** they show Burooj's other notifications. Radio's own notification is read through a debug-only probe (`DebugWakeNotificationReceiver`), which sees this app's notifications only and logs booleans and ids. The probe cannot swipe: Android refuses an app's own cancel of a running foreground service's notification, so a real finger swipe is `proof: human` (#29 round 2). Screenshots of Radio's own screens stay on bjslab (T-274): commit only the outcomes.
 
 ```sh
-radio_notification() { adb shell dumpsys notification | grep -c "pkg=dev.burooj.cockpitradio.*id=22"; }  # 1: posted, 0: gone
-radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio; } # >0: the mic is open
+# Each call passes a fresh nonce and reads only the line that echoes it, never an older one.
+probe() { n="$RANDOM$RANDOM"; adb shell am broadcast -n dev.burooj.cockpitradio/.wake.DebugWakeNotificationReceiver --es nonce "$n" "$@" >/dev/null; sleep 2; adb logcat -d -s RadioWakeProbe | grep -w "nonce=$n" || echo "probe: no answer (is the debug build installed?)"; }
+radio_notification() { probe; }                 # wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none> reposts=<n>
+radio_dismiss()      { probe --es do dismiss; } # only sends the delete intent a swipe sends; the notification stays, and the answer is read after
+radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio; } # a count only; >0: the mic is open
+quick_start_settings() { adb shell am start -a android.settings.CHANNEL_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE dev.burooj.cockpitradio --es android.provider.extra.CHANNEL_ID quick_start; } # Radio's own channel page
 ```
 
-**1. Blocked mid-session (the ticket's own recipe; the fix landed in #8).** Feel → Wake phrases → Always on. Open Radio once. `radio_recording` > 0. Long-press the notification, turn off "Quick start". Within 2 s: `radio_recording` is 0 and Android's microphone indicator is gone.
+**1. Blocked mid-session (the ticket's own recipe; the fix landed in #8).** Feel → Wake phrases → Always on. Open Radio once. `radio_recording` > 0. `quick_start_settings`, and turn the channel off there. Within 2 s: `radio_recording` is 0 and Android's microphone indicator is gone.
 
-**2. Off, then on again at once, then a swipe (item 1).** Allow "Quick start" again. Feel → Wake phrases → Off, then Always on within a second. `radio_recording` > 0. Pull the shade and swipe the Cockpit Radio notification away (by hand, or `adb shell input swipe` across its row, found from a screenshot kept on bjslab). Within 1 s: `radio_notification` is 1 again and it reads "Listening for wake phrases".
+**2. Off, then on again at once, then the swipe's delete intent (item 1).** Allow "Quick start" again (`quick_start_settings`). Feel → Wake phrases → Always on; `radio_notification`, and note its `instance`. Feel → Wake phrases → Off, then Always on within a second. `radio_recording` > 0, and `radio_notification` again:
+- the same `instance`: the restart reached the same service before `onDestroy()`, item 1's case;
+- a different one: a new service, so item 1's case did not occur and this run shows only that a fresh start behaves.
 
-**3. The tile's name (a').** Open the tile editor: the tile reads "Radio call". Tap it to start a call: lit, it still reads "Radio call". End the call.
+Either way, then: `radio_notification` (note `reposts=<a>`), `radio_dismiss` (must say `sent=true`), wait 2 s, `radio_notification` again. It passes when it says `shown=true listening=true` and `reposts=<a+1>`. It fails when `reposts` did not move while listening: the running service did not answer the delete intent. (The dismiss can't read the answer itself: Android delivers the delete intent to Radio only after the probe's own broadcast has finished.)
+
+**2h. The real swipe.** `proof: human` (not run: needs Burooj). Burooj swipes Radio's notification away with his finger. Within 2 s the runner reads `radio_notification`: `shown=true listening=true`. The runner never opens the shade.
+
+**3. The tile's name (a').** `proof: human` (not run: needs Burooj): the tile sits in quick settings, under the shade, so the runner doesn't open it. Burooj checks that the tile reads "Radio call", lit and unlit. The label in both states is `StartEntryPointsTest`'s.
 
 **4. The microphone asked for only from the wake control (b').** `adb shell pm revoke dev.burooj.cockpitradio android.permission.RECORD_AUDIO`. Feel page with Wake phrases on "With a headset or the car": pick Push-to-talk. No permission dialog (`adb shell dumpsys window | grep -c permissioncontroller` is 0). Change Wake phrases to Always on: the dialog appears. Grant it.
 
@@ -64,4 +74,4 @@ radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep 
 
 The decisions on 6 and h are provisional and recorded on T-293.
 
-**6. Snoozing (Opus (f); recipe only, not run: device run after 2 am by the device runner).** Turn on Settings → Notifications → Advanced → "Allow notification snoozing". Wake phrases → Always on, so `radio_recording` > 0. Swipe the Cockpit Radio notification partway and tap the snooze control for 15 min. Record two things on T-293: whether Android offers snooze for it at all (it is a foreground service's notification), and whether `radio_notification` goes to 0 while `radio_recording` stays above 0. If both, wake listens unseen for the snooze: the fix would be to stop listening on snooze (`NotificationListenerService` is not available to Radio), so file it as a follow-up.
+**6. Snoozing (Opus (f); recipe only, not run: device run after 2 am by the device runner).** No shade: Wake phrases → Always on, so `radio_recording` > 0. Find the key with `probe --es do key` (`wake-notification-key=… nonce=…`, Radio's own), then `adb shell cmd notification snooze --for 900000 <key>`, and read `radio_notification` and `radio_recording`. Record two things on T-293: whether Android accepts the snooze at all (it is a foreground service's notification), and whether `radio_notification` says `shown=false` while `radio_recording` stays above 0. If both, wake listens unseen for the snooze: the fix would be to stop listening on snooze (`NotificationListenerService` is not available to Radio), so file it as a follow-up.
