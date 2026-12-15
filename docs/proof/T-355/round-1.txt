@@ -1,0 +1,46 @@
+# T-355: PR #56 round 1
+
+Main (c5cc30d1) merged in first. The round-1 tests were written first, then run against the four sources as they were at the merge (red), then with the fixes (green), then with one guard removed at a time (each source put back after its run), then the full suites: all in one Mac lock per batch. Targeted runs: :call:test for BargeInTimelineTest, InterruptionRulesTest, BargeInCardsTimelineTest and HandsFreeAdmitTest.
+
+## Red (sources at the merge)
+
+red: BUILD FAILED in 26s, 6 failing
+    BargeInTimelineTest > a reply held by a stop when the call ends reaches the transcript, unplayed FAILED
+    BargeInTimelineTest > after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual FAILED
+    BargeInTimelineTest > after a stop, a turn he began inside the hold keeps a held reply back only until the minute is up FAILED
+    HandsFreeAdmitTest > a "send now" heard in a newer stretch that proves to be another voice doesn't send the stop's words at once FAILED
+    InterruptionRulesTest > the same stop phrase said twice is all stop, commas or not FAILED
+  ^ red: round-1 tests against the sources at HEAD
+
+5 tests failed (the 6th "failing" line is the Gradle task). The two disclosed pins (two different stop phrases with no comma; a stretch that begins with a stop verb) passed, as intended: they pin behaviour that already held.
+
+## Green, after loosening one assertion
+
+The first green run failed only on an exact start time I had guessed for the reply to his new turn: expected 24050, began at 24070, which is the timeline's own timing. The assertion became a window, sent + 1.2 s to sent + 2.0 s; mutation R6 (that reply held until about 32 s) still breaks it.
+
+green: BUILD SUCCESSFUL in 14s, 0 failing
+mut-R1: BUILD FAILED in 17s, 3 failing
+    BargeInTimelineTest > after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual FAILED
+    BargeInTimelineTest > after a stop, a turn he began inside the hold keeps a held reply back only until the minute is up FAILED
+  ^ R1 a held reply released mid-turn (B1)
+mut-R1b: BUILD FAILED in 17s, 2 failing
+    BargeInTimelineTest > after a stop, a turn he began inside the hold keeps a held reply back only until the minute is up FAILED
+  ^ R1b a turn under way holds past the minute (B1 cap)
+mut-R2: BUILD FAILED in 16s, 2 failing
+    InterruptionRulesTest > the same stop phrase said twice is all stop, commas or not FAILED
+  ^ R2 a doubled stop not stripped without commas (item 2)
+mut-R4: BUILD FAILED in 18s, 2 failing
+    BargeInTimelineTest > a reply held by a stop when the call ends reaches the transcript, unplayed FAILED
+  ^ R4 a reply waiting at End left out of the transcript (item 4)
+mut-R5: BUILD FAILED in 19s, 2 failing
+    HandsFreeAdmitTest > a "send now" heard in a newer stretch that proves to be another voice doesn't send the stop's words at once FAILED
+  ^ R5 a newer stretch command acts on the stop words too (item 5)
+mut-R6: BUILD FAILED in 17s, 2 failing
+    BargeInTimelineTest > after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual FAILED
+  ^ R6 replies to turns after the stop held too (item 6)
+call-full: BUILD SUCCESSFUL in 16s, 0 failing
+app-full: BUILD SUCCESSFUL in 143s, 0 failing
+
+6 of 6 mutations caught. R1's failure is the held reply's start (the B1 assertion), not the window.
+
+Full suites: :call:test 487 tests, 0 failures; :app:testDebugUnitTest 1306 tests, 0 failures. The CallEngine header comment was edited after the suites (a comment only).
