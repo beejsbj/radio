@@ -525,4 +525,29 @@ class WaitTimelineTest {
         assertEquals(WaitFrom.TurnEnd, timing.waitFrom)
         assertEquals(mapOf(Measure.SpeechEnd to MissingCause.NotReported), timing.missing)
     }
+
+    // T-351 item 9 (CodeRabbit on #43): the runtime stamps a reply's end before its serial queue, so the end can reach
+    // the engine after a bot's event that came later. A reply parked behind that end is spoken as the end is handled,
+    // which is after the bot finished, whatever the end's own stamp says.
+    @Test
+    fun `a reply parked behind another is asked to play no earlier than its bot finished`() {
+        val call = handsFreeCall()
+        call.speaker.endReportLagMs = 1_000
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("and in Porto", fromMs = 3_000, toMs = 4_000)
+        // The first answer plays from about 5.85 s for 3.6 s; the second comes in while that end is on its way.
+        call.backend.answers("otto", reply, afterMs = 3_000)
+        call.backend.answers("otto", "Porto is cloudy, fourteen degrees.", afterMs = 5_500)
+
+        call.run(untilMs = 30_000)
+
+        val first = call.timings.first { it.speakAt != null && it.firstAudioAt != null }
+        val second = call.timings.last { it.speakAt != null }
+        assertTrue("the two answers are two turns", first.clientTurnId != second.clientTurnId)
+        val botDone = second.botDoneAt!!
+        val firstEnded = first.playbackEndedAt!!
+        assertTrue("the second answer was in before the first's end was handled ($botDone vs $firstEnded)",
+            botDone > firstEnded && botDone < firstEnded + 1_000)
+        assertTrue("asked to play at ${second.speakAt}, before its bot finished at $botDone", second.speakAt!! >= botDone)
+    }
 }
