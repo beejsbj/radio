@@ -2,7 +2,7 @@ package dev.burooj.cockpitradio.call
 
 /** What the phone's rules make of a live turn (T-226). */
 enum class AskVerdict {
-    /** Work for the bot: the engine starts its run at once. */
+    /** Work for the bot, in a line that names it: the engine starts its run at once. */
     Ask,
 
     /** Talk or a question the live voice answers itself: no run. */
@@ -35,41 +35,72 @@ enum class AskVerdict {
  * One sentence that asks makes the turn an ask; otherwise one that is unsure makes it unsure. A clause after a comma
  * ("we're out of milk, put it on the list") can make a turn unsure, never an ask.
  *
+ * **An ask must name a bot** (PR #45 round 4, the orchestrator's design call): "Otto, add milk", "hey Otto add milk",
+ * "ask Otto to …", "have Otto …", "let Otto know …". Any other ask is [AskVerdict.Unsure]. No word rule can tell "put
+ * the kettle on" said to someone in the room from an ask, since only whom it is said to differs, and with the judge
+ * chain off nothing else hears that. The cost: an ask that names no bot takes one more exchange.
+ *
  * Plain string rules, no model: they cost nothing and never leave the phone. A miss now costs a question ("want me to
- * pass that to Otto?") or, for talk, nothing; a false [AskVerdict.Ask] costs one bot run.
+ * pass that to Otto?") or, for talk, nothing; a false [AskVerdict.Ask] costs one bot run, and needs his bot's name.
  */
 object AskOrChangeRules {
     fun decide(transcript: String, names: Collection<String> = emptyList()): AskVerdict {
         val called = names.map { it.lowercase() }.toSet()
-        val verdicts = sentences(transcript).flatMap { said ->
+        val sentences = sentences(transcript)
+        val verdicts = sentences.flatMap { said ->
             // A later clause may make the turn unsure, never an ask: it may be talk said after the point.
             val clauses = said.indices.filter { said[it] == "," }.map { said.drop(it + 1).takeWhile { w -> w != "," } }
             listOf(sentence(said, called)) + clauses.map { sentence(it, called).let { v -> if (v == AskVerdict.Ask) AskVerdict.Unsure else v } }
         }
         return when {
-            AskVerdict.Ask in verdicts -> AskVerdict.Ask
+            AskVerdict.Ask in verdicts -> if (sentences.any { open(it, called).named }) AskVerdict.Ask else AskVerdict.Unsure
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
         }
     }
 
+    /**
+     * Whether the live voice's [said] asks Burooj to pass a line on to [bot]: it ends with a question that says "pass"
+     * and the bot's name ("Want me to pass that to Otto?"), the question the engine's note tells it to ask. Only then
+     * is his next yes an answer to it (PR #45 round 4).
+     */
+    fun asksToPass(said: String, bot: String): Boolean {
+        val text = said.trim().lowercase()
+        if (!text.endsWith("?")) return false
+        val question = text.dropLast(1).split(Regex("[.?!]")).last()
+        val words = Regex("[\\p{L}\\p{N}']+").findAll(question).map { it.value }.toList()
+        return words.any { it == "pass" || it == "passing" } && bot.lowercase() in words
+    }
+
     /** His answer to "Want me to pass that to Otto?" ([confirmation]). */
-    enum class Reply { Yes, No, Neither }
+    enum class Reply {
+        Yes, No,
+
+        /** A yes he took back or changed ("yeah no", "sure, but wait", "yes, send it to Rose"): nothing passes. */
+        Changed,
+
+        /** Not an answer: a line of its own. */
+        Neither,
+    }
 
     /** [reply] to the question, and [rest]: what he said after it that is a line of its own ("add eggs too"). */
     data class Confirmation(val reply: Reply, val rest: String)
 
     /**
-     * Burooj's answer to "Want me to pass that to Otto?" (PR #45 round 3, B1). Not the approvals' closed set: a natural
-     * yes carries words. A leading yes ("yes", "yeah", "please do", "go ahead", "pass it on") is a yes for the line he
-     * was asked about; a leading no ("no", "nah", "never mind", "don't") is a no. What follows is [Confirmation.rest], a
-     * line of its own, except what only points back at the line asked about ("send it", "add it", "put it on the
-     * list"), which is part of the yes. Anything else answers [Reply.Neither], and is a line of its own whole.
+     * Burooj's answer to "Want me to pass that to [asked]?" (PR #45 rounds 3 and 4). Not the approvals' closed set: a
+     * natural yes carries words.
+     * - A leading yes ("yes", "yeah", "please do", "go ahead", "pass it on") is [Reply.Yes] only when what follows it is
+     *   nothing, politeness ("thanks", "please", the bot's name), the line asked about again ("send it", "add it",
+     *   "put it on the list"), or "and" and a new line ("yes, and add eggs too"), which is [Confirmation.rest].
+     * - Anything else after a yes is [Reply.Changed]: a retraction ("yeah no", "yes, actually no", "sure, but wait"),
+     *   another bot or place ("yes, send it to Rose", "yes but put it on Friday's list"), or drift ("okay so anyway…").
+     * - A leading no ("no", "nah", "never mind", "don't") is [Reply.No]; what follows it is [Confirmation.rest].
+     * - No leading yes or no: [Reply.Neither], a line of its own, whole.
      */
-    fun confirmation(transcript: String, names: Collection<String> = emptyList()): Confirmation {
-        val called = names.map { it.lowercase() }.toSet()
+    fun confirmation(transcript: String, asked: String): Confirmation {
+        val bot = asked.lowercase()
         var words = sentences(transcript).flatMap { it + "," }.dropLastWhile { it == "," }
-        words = words.dropWhile { it == "," || it in FILLERS }
+        words = words.dropWhile { it == "," || it in FILLERS || it == bot }
         val reply = when {
             NO_LEADS.any { words.startsWith(*it) } -> Reply.No
             YES_LEADS.any { words.startsWith(*it) } -> Reply.Yes
@@ -77,23 +108,32 @@ object AskOrChangeRules {
         }
         val leads = if (reply == Reply.Yes) YES_LEADS else NO_LEADS
         while (true) {
-            val lead = leads.firstOrNull { words.startsWith(*it) } ?: AFTER_ANSWER.firstOrNull { words.startsWith(*it) }
+            // The line asked about, again, first: "send it to Otto" is longer than the yes "send it".
+            val lead = (if (reply == Reply.Yes) pointBack(words, bot) else null)
+                ?: leads.firstOrNull { words.startsWith(*it) } ?: POLITE.firstOrNull { words.startsWith(*it) }
             words = when {
-                words.firstOrNull() == "," || words.firstOrNull() in called -> words.drop(1)
+                words.firstOrNull() == "," || words.firstOrNull() == bot -> words.drop(1)
                 lead != null -> words.drop(lead.size)
-                // "send it", "put it on the list": the line asked about, again, up to the next comma.
-                reply == Reply.Yes && pointsBack(words, called) -> words.dropWhile { it != "," }
                 else -> break
             }
         }
-        return Confirmation(reply, words.joinToString(" ").replace(" ,", ","))
+        if (words.isEmpty()) return Confirmation(reply, "")
+        val joiner = (if (reply == Reply.Yes) YES_JOINERS else NO_JOINERS).firstOrNull { words.startsWith(*it) }
+        val rest = words.drop(joiner?.size ?: 0).dropWhile { it == "," }.joinToString(" ").replace(" ,", ",")
+        return when {
+            reply == Reply.No -> Confirmation(Reply.No, rest)
+            joiner != null && rest.isNotEmpty() -> Confirmation(Reply.Yes, rest)
+            else -> Confirmation(Reply.Changed, "")
+        }
     }
 
-    /** Whether [words] open with a verb whose object is only a pointer: the line he was asked about. */
-    private fun pointsBack(words: List<String>, names: Set<String>): Boolean {
-        val opened = opening(words.takeWhile { it != "," }, names)
-        val verb = opened.firstOrNull() ?: return false
-        return (verb in DOERS || verb in NOUN_VERBS || verb in LOOKS || verb == "pass" || verb == "do") && opened.getOrNull(1) in POINTERS
+    /** The line asked about, said again after a yes ("send it", "put it on the list"), up to a comma or the end. */
+    private fun pointBack(words: List<String>, bot: String): Array<String>? {
+        if (words.firstOrNull() !in POINT_BACK_VERBS || words.getOrNull(1) !in POINTERS) return null
+        val tail = POINT_BACK_TAILS.map { t -> t.map { if (it == "<bot>") bot else it } }.firstOrNull { tail ->
+            words.drop(2).startsWith(*tail.toTypedArray()) && words.getOrNull(2 + tail.size).let { it == null || it == "," }
+        } ?: return null
+        return words.take(2 + tail.size).toTypedArray()
     }
 
     /** Each sentence's words and commas, lower case. */
@@ -140,21 +180,30 @@ object AskOrChangeRules {
     }
 
     /** The sentence's words from its verb on: what may open it is dropped, and commas once that is done. */
-    private fun opening(said: List<String>, names: Set<String>): List<String> {
+    private fun opening(said: List<String>, names: Set<String>): List<String> = open(said, names).words
+
+    /** A sentence's [words] from its verb on, and whether it [named] one of the bots it may be said to. */
+    private class Opened(val words: List<String>, val named: Boolean)
+
+    private fun open(said: List<String>, names: Set<String>): Opened {
         var words = said
+        var named = false
         while (true) {
             val lead = LEADS.firstOrNull { words.startsWith(*it) }
+            val first = words.firstOrNull()
             words = when {
-                words.firstOrNull() == "," -> words.drop(1)
+                first == "," -> words.drop(1)
                 lead != null -> words.drop(lead.size)
-                words.firstOrNull() in names -> words.drop(1)
+                first in names -> words.drop(1).also { named = true }
                 // "tell Otto to add milk", "ask Rose to …", "get Otto to …": the ask is what follows "to".
-                words.firstOrNull() in setOf("tell", "ask", "get") && words.getOrNull(2) == "to" -> words.drop(3)
+                first in setOf("tell", "ask", "get") && words.getOrNull(2) == "to" ->
+                    words.drop(3).also { named = named || words[1] in names }
                 // "have Otto add milk".
-                words.firstOrNull() == "have" && words.getOrNull(1) in names -> words.drop(2)
+                first == "have" && words.getOrNull(1) in names -> words.drop(2).also { named = true }
                 // Any first word called with a comma ("Sam, add milk"), unless it is the verb itself ("add, um, milk").
                 words.size > 2 && words[1] == "," && words[0] !in DOERS && words[0] !in NOUN_VERBS -> words.drop(2)
-                else -> return words.filter { it != "," }
+                // What is left, from the verb on; "let Otto know …" names him too.
+                else -> return Opened(words.filter { it != "," }, named || (first == "let" && words.getOrNull(1) in names))
             }
         }
     }
@@ -217,9 +266,25 @@ object AskOrChangeRules {
         "forget it", "leave it", "skip it",
     ).map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
-    /** Joining words between the answer and a new line ("yes, and add eggs"). */
-    private val AFTER_ANSWER = listOf("and", "but", "also", "then", "too", "please", "thanks", "thank you")
+    /** Politeness after an answer: it changes nothing. */
+    private val POLITE = listOf("please", "thanks", "thank you", "cheers")
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
+
+    /** What joins a new line to a yes ("yes, and add eggs too"). Not "but": "yes, but…" changes the yes. */
+    private val YES_JOINERS = listOf("and also", "and then", "and", "also", "plus", "then")
+        .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
+
+    /** What joins a new line to a no ("no, but add eggs"). */
+    private val NO_JOINERS = listOf("but also", "but", "and also", "and", "also", "just", "instead")
+        .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
+
+    /** The line asked about, again: a verb, a pointer ([POINTERS]), and one of these, longest first. */
+    private val POINT_BACK_VERBS = setOf("send", "add", "put", "pass", "do", "book", "forward")
+    private val POINT_BACK_TAILS = listOf(
+        "on the shopping list", "to the shopping list", "on the list", "on my list", "to the list", "to my list",
+        "on to <bot>", "along to <bot>", "over to <bot>", "to <bot>", "to him", "to her", "on", "along", "over", "through",
+        "too", "",
+    ).map { if (it.isEmpty()) emptyList() else it.split(" ") }
 
     /** "I want to", "I need to": a wish that may or may not be a job. */
     private val WANTS = listOf(

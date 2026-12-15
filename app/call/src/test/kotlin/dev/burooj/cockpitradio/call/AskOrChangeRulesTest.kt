@@ -21,48 +21,48 @@ class AskOrChangeRulesTest {
     private fun decide(line: String) = AskOrChangeRules.decide(line, names)
 
     private val asks = listOf(
-        "Okay. Add milk to my list." to AskVerdict.Ask, // opus
+        "Okay. Add milk to my list." to AskVerdict.Unsure, // opus; names no bot: asked first (r4)
         "Hey Otto, add milk" to AskVerdict.Ask, // opus
         "Otto add milk to the list" to AskVerdict.Ask, // opus
-        "Make a note to buy milk" to AskVerdict.Ask, // opus
-        "Remember to buy milk" to AskVerdict.Ask, // opus
+        "Make a note to buy milk" to AskVerdict.Unsure, // opus; names no bot: asked first (r4)
+        "Remember to buy milk" to AskVerdict.Unsure, // opus; names no bot: asked first (r4)
         "I want to add milk" to AskVerdict.Unsure, // opus
         "Tell Otto to add milk" to AskVerdict.Ask, // opus
-        "Check my email" to AskVerdict.Ask, // opus
+        "Check my email" to AskVerdict.Unsure, // opus; names no bot: asked first (r4)
         "I need to buy cat food" to AskVerdict.Unsure, // sonnet
         "tell Rose I'm late" to AskVerdict.Unsure, // sonnet
-        "Add milk to my list" to AskVerdict.Ask,
-        "Remind me to call mum at five" to AskVerdict.Ask,
-        "Can you move the dentist to Thursday?" to AskVerdict.Ask,
-        "Please book a table for two" to AskVerdict.Ask,
+        "Add milk to my list" to AskVerdict.Unsure, // names no bot: asked first (r4)
+        "Remind me to call mum at five" to AskVerdict.Unsure, // names no bot: asked first (r4)
+        "Can you move the dentist to Thursday?" to AskVerdict.Unsure, // names no bot: asked first (r4)
+        "Please book a table for two" to AskVerdict.Unsure, // names no bot: asked first (r4)
         "Text Sam that I'm running late" to AskVerdict.Unsure,
-        "Put eggs on the shopping list" to AskVerdict.Ask,
-        "Um, could you cancel my three o'clock" to AskVerdict.Ask,
-        "Schedule a call with Priya tomorrow" to AskVerdict.Ask,
-        "Send Sam a message saying I'm late" to AskVerdict.Ask,
+        "Put eggs on the shopping list" to AskVerdict.Unsure, // names no bot: asked first (r4)
+        "Um, could you cancel my three o'clock" to AskVerdict.Unsure, // names no bot: asked first (r4)
+        "Schedule a call with Priya tomorrow" to AskVerdict.Unsure, // names no bot: asked first (r4)
+        "Send Sam a message saying I'm late" to AskVerdict.Unsure, // names no bot: asked first (r4)
         "Otto, don't forget the bins" to AskVerdict.Ask,
         "Get Otto to add milk" to AskVerdict.Ask, // opus r3
         "Have Otto add milk to the list" to AskVerdict.Ask, // opus r3
-        "Let's add milk to the list" to AskVerdict.Ask, // opus r3
+        "Let's add milk to the list" to AskVerdict.Unsure, // opus r3; names no bot: asked first (r4)
         "Milk on the list please" to AskVerdict.Talk, // opus r3: missed, no verb to go by
         "Let Rose know I'm late" to AskVerdict.Ask, // opus r3
         "Ping Sam" to AskVerdict.Unsure, // opus r3
-        "Start a timer for ten minutes" to AskVerdict.Ask, // opus r3
+        "Start a timer for ten minutes" to AskVerdict.Unsure, // opus r3; names no bot: asked first (r4)
         "We're out of milk, put it on the list" to AskVerdict.Unsure, // sonnet r3
         "I'm out of milk, add it to the list" to AskVerdict.Unsure, // sonnet r3
-        "Let Sam know I'm running late" to AskVerdict.Ask, // sonnet r3
-        "Turn off the living room lights" to AskVerdict.Ask, // sonnet r3
+        "Let Sam know I'm running late" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
+        "Turn off the living room lights" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
         "Can you see if the invoice came in?" to AskVerdict.Talk, // sonnet r3: missed ("see you" is a goodbye)
-        "Make sure you remind me about the bins" to AskVerdict.Ask, // sonnet r3
-        "Don't let me forget the bins" to AskVerdict.Ask, // sonnet r3
-        "Could you maybe add milk" to AskVerdict.Ask, // sonnet r3
+        "Make sure you remind me about the bins" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
+        "Don't let me forget the bins" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
+        "Could you maybe add milk" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
         "I'd like milk added to my list" to AskVerdict.Talk, // sonnet r3: missed, the verb comes last
         "Milk, eggs and bread, put those on the list" to AskVerdict.Unsure, // sonnet r3
-        "Make a reservation for two" to AskVerdict.Ask, // sonnet r3
+        "Make a reservation for two" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
         "Get me a ticket for Friday" to AskVerdict.Talk, // sonnet r3: missed ("get me" is as often talk)
         "Call mum at five, remind me" to AskVerdict.Unsure, // sonnet r3
         "Mum's birthday is Friday, put it in the calendar" to AskVerdict.Unsure, // sonnet r3
-        "Would it be possible to add milk?" to AskVerdict.Ask, // sonnet r3
+        "Would it be possible to add milk?" to AskVerdict.Unsure, // sonnet r3; names no bot: asked first (r4)
         "What's the weather, and add milk to the list" to AskVerdict.Unsure, // sonnet r3
     )
 
@@ -83,7 +83,7 @@ class AskOrChangeRulesTest {
         "Remind me why we're doing this" to AskVerdict.Unsure, // opus r3
         "Check it out" to AskVerdict.Unsure, // opus r3
         "Send my love to Rose" to AskVerdict.Unsure, // opus r3
-        "Remember to breathe" to AskVerdict.Ask, // opus r3: kept, "remember to" is how reminders are asked for
+        "Remember to breathe" to AskVerdict.Unsure, // opus r3: "remember to" asks; names no bot: asked first (r4)
         "Read the room" to AskVerdict.Talk, // opus r3
         "Change the subject" to AskVerdict.Talk, // opus r3
         "Cancel that." to AskVerdict.Unsure, // sonnet r3
@@ -99,10 +99,10 @@ class AskOrChangeRulesTest {
         "Forward thinking, that's what I like." to AskVerdict.Talk, // sonnet r3
         "Edit: I meant Friday." to AskVerdict.Unsure, // sonnet r3
         "Move over, I'm driving." to AskVerdict.Talk, // sonnet r3
-        "Remove the noise, it's loud here." to AskVerdict.Ask, // sonnet r3: kept, the same words ask for real work
+        "Remove the noise, it's loud here." to AskVerdict.Unsure, // sonnet r3: kept, the same words ask for real work; names no bot: asked first (r4)
         "Accept that it's gone, I guess." to AskVerdict.Unsure, // sonnet r3
-        "Draft a limerick about cats." to AskVerdict.Ask, // sonnet r3: kept, a job the bot can do
-        "Create a poem for my wife." to AskVerdict.Ask, // sonnet r3: kept, a job the bot can do
+        "Draft a limerick about cats." to AskVerdict.Unsure, // sonnet r3: kept, a job the bot can do; names no bot: asked first (r4)
+        "Create a poem for my wife." to AskVerdict.Unsure, // sonnet r3: kept, a job the bot can do; names no bot: asked first (r4)
     )
 
     @Test fun `each realistic ask, and each casual line, is placed as the table says`() {
@@ -115,9 +115,10 @@ class AskOrChangeRulesTest {
         assertEquals(43, asks.size)
         assertEquals(36, talk.size)
         assertEquals("asks taken for talk: the four the table names", 4, askVerdicts.count { it == AskVerdict.Talk })
-        assertEquals("casual lines that start a run without a yes: the four the table names", 4, talkVerdicts.count { it == AskVerdict.Ask })
-        assertEquals("asks asked about before they go", 11, askVerdicts.count { it == AskVerdict.Unsure })
-        assertEquals("casual lines asked about", 18, talkVerdicts.count { it == AskVerdict.Unsure })
+        assertEquals("asks that start their run: the seven that name a bot", 7, askVerdicts.count { it == AskVerdict.Ask })
+        assertEquals("asks asked about before they go", 32, askVerdicts.count { it == AskVerdict.Unsure })
+        assertEquals("casual lines that start a run without a yes: none, as none names a bot", 0, talkVerdicts.count { it == AskVerdict.Ask })
+        assertEquals("casual lines asked about", 22, talkVerdicts.count { it == AskVerdict.Unsure })
     }
 
     // PR #45 round 3 (Opus N1, Sonnet): a verb whose only object is a pointer ("that", "it") may be about the talk
@@ -129,20 +130,36 @@ class AskOrChangeRulesTest {
         }
     }
 
-    @Test fun `asks and changes`() {
-        for (line in listOf(
-            "add buy cat food to my list",
-            "Otto, add milk to the list",
-            "please remind me to call mum at six",
-            "can you move the dentist to thursday",
-            "could you cancel tomorrow's run",
-            "set a timer for ten minutes",
-            "send Rose the address",
-            "go ahead and book a table",
-            "mark the oil change as done",
-            "Sam, add milk",
-            "it's late. add milk to the list",
-        )) assertEquals(line, AskVerdict.Ask, decide(line))
+    private val asksAndChanges = listOf(
+        "add buy cat food to my list",
+        "please remind me to call mum at six",
+        "can you move the dentist to thursday",
+        "could you cancel tomorrow's run",
+        "set a timer for ten minutes",
+        "send Sam the address",
+        "go ahead and book a table",
+        "mark the oil change as done",
+        "Sam, add milk",
+        "it's late. add milk to the list",
+    )
+
+    // PR #45 round 4, the orchestrator's design call: only a line that names a bot starts its run.
+    @Test fun `asks and changes that name a bot start their run`() {
+        for (line in asksAndChanges.map { "Otto, $it" } + listOf("hey Otto add milk", "ask Rose to add milk",
+            "get Otto to add milk", "have Otto add milk", "let Otto know I'm late", "it's late. Otto, add milk to the list")) {
+            assertEquals(line, AskVerdict.Ask, decide(line))
+        }
+    }
+
+    @Test fun `asks and changes that name no bot are asked about, like a line to someone in the room`() {
+        val room = listOf(
+            "Put the kettle on, would you?", "Send him in", "Move your bag, I need to sit", "Check the oven",
+            "Add some salt to it", "Turn off the stove", "Set the table", "Start the car", "Clear the table",
+            "Pay the bill", "Move the chair", "Send me the photo from last night", "Buy milk on the way home",
+            "Don't forget to lock the door", "Cancel your plans, we're going out", "Buy yourself something nice",
+            "Remind me to call your mum later", "tell Sam to add milk",
+        )
+        for (line in asksAndChanges + room) assertTrue(line, decide(line) != AskVerdict.Ask)
     }
 
     @Test fun `talk, and questions the live voice answers with its own tools`() {
@@ -170,19 +187,45 @@ class AskOrChangeRulesTest {
             "yeah, pass it on" to "", "yes, add it" to "", "yeah, put it on the list" to "", "go ahead" to "",
             "sure, Otto" to "", "yep, do it" to "", "okay, thanks" to "",
             "yes, and add eggs too" to "add eggs too", "yeah, also remind me to call mum" to "remind me to call mum",
-        )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Yes, rest), AskOrChangeRules.confirmation(answer, names))
+        )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Yes, rest), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
     @Test fun `a leading no is a no`() {
         for ((answer, rest) in listOf(
             "no" to "", "nah" to "", "nope, never mind" to "", "never mind" to "", "don't" to "", "no thanks" to "",
             "no, but add eggs" to "add eggs",
-        )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.No, rest), AskOrChangeRules.confirmation(answer, names))
+        )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.No, rest), AskOrChangeRules.confirmation(answer, "Otto"))
+    }
+
+    // PR #45 round 4 (Sonnet's blocker, Opus 1): a yes counts only when nothing but politeness, the line asked about
+    // again, or "and" and a new line follows it. Anything else takes it back or changes it, and passes nothing.
+    @Test fun `a yes taken back or changed is changed, and passes nothing`() {
+        for (answer in listOf(
+            "yeah no", "yes, actually no", "sure, but wait", "ok wait no", "yes, but put it on Friday's list",
+            "yes, send it to Rose", "yes, ask Rose to do it", "Okay so anyway, what were we saying",
+            "why not just leave it", "do it later", "yes Rose", "yes, put it on Friday's list", "yes, but", "yes and",
+        )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Changed, ""), AskOrChangeRules.confirmation(answer, "Otto"))
+    }
+
+    @Test fun `the bot's own name before or after the yes is still a yes`() {
+        for (answer in listOf("Otto, yes", "yes Otto", "yes, send it to Otto", "yeah, pass it on to Otto")) {
+            assertEquals(answer, AskOrChangeRules.Reply.Yes, AskOrChangeRules.confirmation(answer, "Otto").reply)
+        }
+    }
+
+    @Test fun `the voice has asked the question only when its words end by asking to pass the line to that bot`() {
+        for (said in listOf("Want me to pass that to Otto?", "Sure. Should I pass that on to Otto?", "Passing that to Otto, okay?")) {
+            assertTrue(said, AskOrChangeRules.asksToPass(said, "Otto"))
+        }
+        for (said in listOf("What list?", "Want me to pass that to Otto? Or not.", "Want me to pass that to Rose?",
+            "I'll pass that to Otto.", "Should I add it to the shopping list?")) {
+            assertTrue(said, !AskOrChangeRules.asksToPass(said, "Otto"))
+        }
     }
 
     @Test fun `anything else answers neither, and is a line of its own`() {
         for (answer in listOf("what's the weather", "add eggs", "hmm, let me think", "please add eggs", "")) {
-            assertEquals(answer, AskOrChangeRules.Reply.Neither, AskOrChangeRules.confirmation(answer, names).reply)
+            assertEquals(answer, AskOrChangeRules.Reply.Neither, AskOrChangeRules.confirmation(answer, "Otto").reply)
         }
     }
 }

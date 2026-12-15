@@ -56,10 +56,10 @@ class LiveDirectSplitTimelineTest {
     // first, then the engine decides whether it is a job, before the live voice hears it. An ask is passed on as the
     // engine's one hand-off, never as a turn sent at once, so there is nothing for a take-back to stop.
     @Test
-    fun `live - an unnamed ask goes to the live voice after the judge, with its one hand-off, and no take-back`() {
+    fun `live - an unnamed ask goes to the live voice after the judge, to be asked about, and nothing is sent or taken back`() {
         val judge = LineJudge()
         val call = call(CallMode.Live, judge)
-        call.liveVoice.answers("Passing that to Otto.")
+        call.liveVoice.answers("Want me to pass that to Otto?")
         call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
 
         call.run(untilMs = 20_000)
@@ -68,11 +68,10 @@ class LiveDirectSplitTimelineTest {
             listOf(endsAt + JUDGE_MS to "set a timer for ten minutes"), call.liveVoice.received)
         assertEquals("the judge is asked whom it is for, once; whether it is a job is the phone's rules'",
             listOf("set a timer for ten minutes"), judge.asked)
-        assertEquals("the hand-off starts with it, after the verdict",
-            listOf(ReceivedTurn(endsAt + JUDGE_MS, "otto", "set a timer for ten minutes", TurnKind.HandOff)),
-            call.backend.received)
+        // PR #45 round 4: a line that names no bot is asked about first; his yes would start its run.
+        assertTrue("nothing reaches the bot", call.backend.received.isEmpty())
         assertTrue("never a turn sent at once", call.botSends().isEmpty())
-        assertTrue("its note says it was passed on", call.liveVoice.notes.single()!!.startsWith("The app has passed this line"))
+        assertTrue("its note says to ask", call.liveVoice.notes.single()!!.startsWith("The app isn't sure this line"))
         assertTrue("no take-back", call.takeBacks().isEmpty() && call.backend.stopped.isEmpty())
         assertEquals("the line stays in the transcript", 1, call.transcript.count { it.text == "set a timer for ten minutes" })
     }
@@ -86,7 +85,7 @@ class LiveDirectSplitTimelineTest {
 
         call.run(untilMs = 20_000)
 
-        assertEquals("the rules alone would pass it on", AskVerdict.Ask, AskOrChangeRules.decide(roomAsk, listOf("Otto", "Rose")))
+        assertEquals("the rules alone would ask about it (names no bot, round 4)", AskVerdict.Unsure, AskOrChangeRules.decide(roomAsk, listOf("Otto", "Rose")))
         assertTrue("the live voice never heard it", call.liveVoice.received.isEmpty())
         assertTrue("no hand-off", call.backend.received.isEmpty() && call.actions.none { it.value is CallAction.StartHandOff })
         assertTrue("nothing to take back", call.takeBacks().isEmpty())

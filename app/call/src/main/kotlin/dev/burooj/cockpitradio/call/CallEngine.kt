@@ -105,9 +105,10 @@ package dev.burooj.cockpitradio.call
  * Hand-offs (T-226; ADR 0002): before a turn reaches the live voice, the phone's rules ([AskOrChangeRules]) decide
  * whether it is an ask or a change, just talk, or unsure, and the turn goes with a silent note saying which
  * ([CallAction.SendToLiveVoice]'s note), so the voice claims a hand-off only when one started (PR #45 round 2). An ask
- * starts one run of the bot the turn was for ([CallAction.StartHandOff]). When the rules
- * are unsure, the live voice asks whether to pass it on, and Burooj's clear yes ([YesOrNoRules]) on his next turn
- * makes the engine start the run. While the run works, each tool it
+ * starts one run of the bot the turn was for ([CallAction.StartHandOff]); only a line that names a bot is an ask
+ * (PR #45 round 4). When the rules are unsure, the live voice asks whether to pass it on; once it has asked
+ * ([AskOrChangeRules.asksToPass]), Burooj's plain yes on his next turn ([AskOrChangeRules.confirmation]) makes the
+ * engine start the run. While the run works, each tool it
  * starts is passed to the live voice silently ([CallAction.PassContextToLiveVoice]), with no cue over its voice; once the
  * run has finished, and only then, its result is given to the live voice to say, and lands in the transcript under the
  * bot's name. A run that fails or goes unanswered is given to the live voice as not done. If live mode is lost
@@ -247,9 +248,13 @@ class CallEngine(private val callId: String) {
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
 
-    /** A live turn the rules were unsure of: the live voice asked whether to pass it on, and Burooj's next turn
-     *  answers (T-226, PR #45 round 2). */
-    private var confirming: LiveTurn? = null
+    /** A line the rules were unsure of ([line]), whose question the live voice puts in its reply to [replyTo]. Burooj's
+     *  next turn answers it only once that reply [asked] it (T-226; PR #45 rounds 2 and 4). */
+    private class Question(val line: LiveTurn, val replyTo: String) {
+        var asked = false
+    }
+
+    private var question: Question? = null
 
     /** Hand-offs waiting for their bot's run before them to end: the gateway's `busy_input_mode: interrupt` would cut
      *  that run short for a new voice turn (PR #45 round 3, N3). Started in order, one at a time per bot. */
@@ -550,6 +555,10 @@ class CallEngine(private val callId: String) {
                 val said = TranscriptLine(at, Speaker.Hermes, live.text.trim())
                 val shown = append(said)
                 val turn = liveTurns.removeFirstOrNull()
+                // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
+                question?.takeIf { turn != null && turn.id == it.replyTo }?.let { q ->
+                    if (AskOrChangeRules.asksToPass(live.text, q.line.bot.name)) q.asked = true else question = null
+                }
                 // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
                 val lines = listOfNotNull(asked, said)
@@ -575,7 +584,7 @@ class CallEngine(private val callId: String) {
         mode = CallMode.Direct
         val unanswered = liveTurns.toList()
         liveTurns.clear()
-        confirming = null
+        question = null
         val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
         actions += cue(Cue.SwitchedToDirect)
         for (turn in unanswered) {
@@ -622,7 +631,8 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>(append(TranscriptLine(at, Speaker.Burooj, turn.text)))
         val names = (roster + to).map { it.name }
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
-        val asked = if (turn.quiet) null else confirming?.also { confirming = null }?.takeIf { at - it.sentAt <= CONFIRM_MS }
+        val asked = if (turn.quiet) null else
+            question?.also { question = null }?.takeIf { it.asked && at - it.line.sentAt <= CONFIRM_MS }?.line
         val note = when {
             turn.quiet -> notPassed(to)
             asked != null -> answered(at, asked, live, names, actions)
@@ -639,21 +649,25 @@ class CallEngine(private val callId: String) {
      */
     private fun answered(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String {
         val bot = asked.bot.name
-        val (reply, rest) = AskOrChangeRules.confirmation(live.text, names)
+        val (reply, rest) = AskOrChangeRules.confirmation(live.text, asked.bot.name)
+        // His words answered the question: they never go to the bot as a turn of their own, whatever follows them
+        // (Sonnet, round 3; Opus B2, round 4). A run his answer starts is a hand-off of its own.
+        if (reply != AskOrChangeRules.Reply.Neither) live.handedOff = true
         // What follows the answer is decided after it, so a run it starts goes after the asked line's.
         val then = { if (rest.isEmpty()) "" else " As for what he said after that: " + decided(at, live, rest, names, actions, also = true) }
         return when (reply) {
             AskOrChangeRules.Reply.Yes -> {
                 val queued = busy(asked.bot)
                 actions += startHandOff(at, asked)
-                // His words answered the question: they never go to the bot as a turn of their own (Sonnet, round 3).
-                if (rest.isEmpty()) live.handedOff = true
                 "Burooj said yes: the app has passed his earlier line to $bot as a job, and " +
                     (if (queued) "$bot will start on it once the job before it is done. " else "$bot is working on it. ") +
                     "Say so in a few words. ${notDoneYet(asked.bot)}${then()}"
             }
             AskOrChangeRules.Reply.No -> "Burooj said no: the app has passed nothing from his earlier line to $bot. " +
                 "Don't say anything will be done about it.${then()}"
+            AskOrChangeRules.Reply.Changed -> "Burooj didn't give a plain yes: he took it back, or changed what he asked. " +
+                "The app has NOT passed his earlier line to $bot, nor anything he said now. Tell him so in a few words, " +
+                "and that he can say it again, naming $bot."
             AskOrChangeRules.Reply.Neither -> "Burooj didn't say yes: the app has NOT passed his earlier line to $bot, " +
                 "and never will unless he asks again. Never say it was passed. As for this line: " + decided(at, live, live.text, names, actions)
         }
@@ -677,7 +691,8 @@ class CallEngine(private val callId: String) {
                     "Say so in a few words. ${notDoneYet(to)}"
             }
             AskVerdict.Unsure -> {
-                confirming = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live
+                // The live voice puts the question in its reply to this turn.
+                question = Question(if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live, replyTo = live.id)
                 "The app isn't sure $which is a job for ${to.name}, and has passed nothing on. " +
                     "Ask him, in a few words, whether to pass it to ${to.name} (\"Want me to pass that to ${to.name}?\"): " +
                     "only his yes passes it on."
@@ -926,7 +941,7 @@ class CallEngine(private val callId: String) {
         cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
             // His answer went to a card: the live voice's question about an earlier line is over (PR #45 round 3).
-            confirming = null
+            question = null
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
@@ -1393,9 +1408,10 @@ class CallEngine(private val callId: String) {
         // before the call ends, without moving the call (Haiku review 8, PR #25).
         val actions = settleForTheEnd(at).toMutableList()
         // A live turn the voice was asking about starts nothing: only Burooj's yes would have started it (T-226).
-        confirming = null
+        question = null
         // A hand-off still waiting for the run before it was promised to Burooj as passed: it goes now. Known cost: it
-        // may interrupt that run, as the gateway's busy-input mode does to any voice turn (PR #45 round 3, N3).
+        // may interrupt that run, as the gateway's busy-input mode does to any voice turn (PR #45 round 3, N3). T-354's
+        // watcher past the call's end is to hold it until that run ends instead.
         actions += queuedHandOffs
         queuedHandOffs.clear()
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
