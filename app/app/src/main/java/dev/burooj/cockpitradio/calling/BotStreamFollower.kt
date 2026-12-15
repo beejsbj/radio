@@ -6,6 +6,8 @@ import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.StreamCursor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Follows one bot's live stream for the length of a call, reconnecting where it left off. It owns
@@ -70,5 +72,27 @@ internal class BotStreamFollower(
     private companion object {
         const val FIRST_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 15_000L
+    }
+}
+
+/**
+ * A [BotStreamFollower] that outlives its call, for a take-back's watch (T-354). It is the follower and nothing else: it
+ * holds no call, no transcript and no engine, only what it was built with. It ends when the watch [close]s it, and
+ * whatever the watch does, after [maxMs] (the watch's own limit and a little more): the stream's heartbeat keeps a
+ * healthy connection open for ever, so the follower's own `isDone` check, made only when a connection drops, is no bound.
+ */
+internal class AfterEndFollow(private val follower: BotStreamFollower, private val maxMs: Long) {
+    private var job: kotlinx.coroutines.Job? = null
+
+    val active: Boolean get() = job?.isActive == true
+
+    fun start(scope: kotlinx.coroutines.CoroutineScope) {
+        job = scope.launch { withTimeoutOrNull(maxMs) { follower.run() } }
+    }
+
+    /** The watch is done with it: ends the follow now, mid-stream. */
+    fun close() {
+        job?.cancel()
+        job = null
     }
 }

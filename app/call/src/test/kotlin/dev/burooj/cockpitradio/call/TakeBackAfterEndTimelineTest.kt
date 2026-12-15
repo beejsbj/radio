@@ -80,6 +80,10 @@ class TakeBackAfterEndTimelineTest {
         call.run(untilMs = 30_000)
 
         assertEquals(emptyList<Pair<Long, String>>(), call.backend.stopped)
+        // And the watch did ask: with no watch at all this would pass too (Sonnet on #54).
+        val ended = call.actions.indexOfFirst { it.value is CallAction.EndCall }
+        assertTrue("the verdict lost with the call was asked again after the end",
+            call.actions.drop(ended + 1).any { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.Addressed })
     }
 
     @Test
@@ -110,6 +114,60 @@ class TakeBackAfterEndTimelineTest {
         val ended = call.actions.indexOfFirst { it.value is CallAction.EndCall }
         assertTrue(ended >= 0)
         assertEquals("nothing after the end", emptyList<CallAction>(), call.actions.drop(ended + 1).map { it.value })
+        assertFalse(call.engine.watching)
+    }
+
+    // Round 1 of #54 (Opus and Sonnet).
+
+    @Test
+    fun `two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first`() {
+        val call = call(verdictMs = 0).apply {
+            // The first line's verdict is slow (3 s), the second's quick (0.5 s): the room verdict comes back first.
+            judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == door) 500L else 3_000L }
+        }
+        call.backend.answers("otto", "Two meetings and the dentist.", afterMs = 1_200)
+        call.backend.answers("otto", "Sure.", afterMs = 20_000)
+        // L1 is sent at 3.05 s and its reply is in at 4.3 s (parked for the verdict), so L2 goes at once at about 5.5 s.
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says(door, fromMs = 4_500, toMs = 5_000)
+        call.end(6_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("both lines went to Otto", listOf("what's on today", door), call.backend.received.map { it.text })
+        assertEquals("only the room line's run is stopped, and not before the earlier verdict is in (6 s + 3 s)",
+            listOf(9_000L to "call-1-turn-2"), call.backend.stopped)
+    }
+
+    @Test
+    fun `a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end`() {
+        val call = call()
+        call.backend.ignores("otto")
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        // Started at 3.1 s, its send reported failed at 3.2 s (the call forgets it, keeping the id), the end at 4 s.
+        call.turnStarts(3_100)
+        call.at(3_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, "call-1-turn-1", "failure")) }
+        call.end(4_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("the re-asked verdict comes 2.5 s after the end, and the run is stopped at once",
+            listOf(6_500L to "call-1-turn-1"), call.backend.stopped)
+    }
+
+    @Test
+    fun `a send that never reached the backend leaves nothing to watch`() {
+        val call = call()
+        call.backend.refuses("otto")
+        // The send fails at once (no run, no id, and none to come); the room verdict at 5.55 s takes the line back.
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        call.end(6_000)
+
+        call.run(untilMs = 100_000)
+
+        val ended = call.actions.indexOfFirst { it.value is CallAction.EndCall }
+        assertTrue(ended >= 0)
+        assertEquals("no follow, no tick, no give-up line", emptyList<CallAction>(), call.actions.drop(ended + 1).map { it.value })
         assertFalse(call.engine.watching)
     }
 }

@@ -199,6 +199,8 @@ class CallRuntime(
     private val followed = mutableSetOf<String>()
     // Those follows, for the cursor a take-back's follow after the end resumes from (T-354).
     private val followers = java.util.concurrent.ConcurrentHashMap<String, BotStreamFollower>()
+    // The follows that outlive the call for a take-back's watch (T-354). Serial queue only.
+    private val afterEndFollows = mutableListOf<AfterEndFollow>()
     // The live voice, while the call is in live mode (T-225).
     private var live: LiveSession? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
@@ -496,6 +498,7 @@ class CallRuntime(
 
     private fun handle(event: CallEvent?) {
         if (event != null) for (action in engine.handle(event)) perform(action)
+        if (ended && !engine.watching) closeAfterEndFollows()
     }
 
     private fun perform(action: CallAction) {
@@ -705,12 +708,12 @@ class CallRuntime(
      * call's own follows left off, for as long as the engine's watch needs them, on the scope that outlives the call. No
      * call, no audio, no transcript: events only reach the engine's [TakeBackWatch]. Serial queue only.
      */
-    // shortcut: the runtime's wiring of this (the scope routing in serially/AskJudge/ScheduleTick, and this follow) has no test;
-    // the engine's watch and the follower's startAt do. Upgrade with the CallRuntime harness T-352/T-345's lane builds (R3).
+    // shortcut: the runtime's wiring of this (the scope routing in serially/AskJudge/ScheduleTick, and where the follows are
+    // closed) has no test; the engine's watch, the follower's startAt and AfterEndFollow's close and limit do. Upgrade when
+    // the CallRuntime harness (CallRuntimeWiringTest, lane C's T-345 follow-ups) lands.
     private fun followAfterEnd(bots: List<CallBot>) {
         for (bot in bots) {
-            val resume = followers[bot.id]?.cursor
-            sends.launch {
+            val follow = AfterEndFollow(
                 BotStreamFollower(
                     backend, bot.id,
                     isDone = { !engine.watching },
@@ -718,10 +721,20 @@ class CallRuntime(
                     onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
                     onUnauthorized = { Log.w(TAG, "take-back: the stream is not allowed") },
                     log = { Log.w(TAG, it) },
-                    startAt = resume,
-                ).run()
-            }
+                    startAt = followers[bot.id]?.cursor,
+                ),
+                // The watch's own limit and a little more: the backstop if the watch never says it is done.
+                maxMs = CallEngine.TAKE_BACK_WATCH_LIMIT_MS + AFTER_END_SLACK_MS,
+            )
+            afterEndFollows += follow
+            follow.start(sends)
         }
+    }
+
+    /** The watch is done (a stop sent, nothing pending, or its limit): its follows end now, whatever the stream is doing. */
+    private fun closeAfterEndFollows() {
+        afterEndFollows.forEach { it.close() }
+        afterEndFollows.clear()
     }
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
@@ -747,6 +760,7 @@ class CallRuntime(
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
         private const val ROSTER_TIMEOUT_MS = 10_000L
+        private const val AFTER_END_SLACK_MS = 5_000L
 
         /** Why the backend had no live voice, as the engine hears it: each means direct mode. */
         fun liveRefusal(reason: LiveUnavailableReason): LiveRefusal = when (reason) {

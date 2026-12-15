@@ -4,12 +4,14 @@ import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.StreamCursor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** T-230: the call's follow of a bot's stream keeps the cursor a reconnect sends. */
@@ -83,5 +85,36 @@ class BotStreamFollowerTest {
         runCurrent()
         assertEquals(StreamCursor("e1", 101), backend.streamRequests.first())
         job.cancel()
+    }
+
+    // T-354 round 1 (Opus and Sonnet on #54): a follow after the call's end is bounded. The stream stays open on its
+    // heartbeat, so only closing the follow, or its own limit, ends it.
+
+    private fun afterEnd(backend: FakeBackend, maxMs: Long = 65_000) = AfterEndFollow(
+        BotStreamFollower(backend, "otto", isDone = { false }, onOpened = {}, onEvent = {}, onUnauthorized = {}, log = {}),
+        maxMs,
+    )
+
+    @Test fun `a follow after the end stops when the watch closes it, though the stream stays open`() = runTest {
+        val backend = FakeBackend(bots, recordedStream = null, stayOpen = true, epoch = "e1")
+        val follow = afterEnd(backend)
+        follow.start(this)
+        runCurrent()
+        assertTrue("it follows while the watch needs it", follow.active)
+        follow.close()
+        runCurrent()
+        assertFalse("and ends with the watch, within the same moment", follow.active)
+        coroutineContext.cancelChildren()
+    }
+
+    @Test fun `a follow after the end gives up at its limit even if the watch never closes it`() = runTest {
+        val backend = FakeBackend(bots, recordedStream = null, stayOpen = true, epoch = "e1")
+        val follow = afterEnd(backend, maxMs = 65_000)
+        follow.start(this)
+        advanceTimeBy(64_000); runCurrent()
+        assertTrue("still following just before its limit", follow.active)
+        advanceTimeBy(2_000); runCurrent()
+        assertFalse("ended at its limit", follow.active)
+        coroutineContext.cancelChildren()
     }
 }

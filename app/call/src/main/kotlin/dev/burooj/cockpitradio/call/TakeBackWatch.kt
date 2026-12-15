@@ -11,6 +11,12 @@ package dev.burooj.cockpitradio.call
  * more about each line whose verdict was lost with the call, and stops the run of a turn the judge says was for the room,
  * as soon as it has the turn's id. It is bounded: [LIMIT_MS] after the end it gives up, with [CallAction.GaveUpStopping].
  *
+ * Verdicts are applied in the order the lines were said, however they come back, as the call's own drain does: the gate's
+ * state changes with each ([admits]), so a later line's "for the room" must not close it ahead of an earlier line's verdict.
+ *
+ * shortcut: one kind of entry, a take-back's. #45's held hand-off needs a second kind (waiting for another turn to
+ * complete) and its own limit; make [Entry] a sealed type then.
+ *
  * ADR 0002 holds: it is the call engine, by the judge, that stops a run, and the live voice never does.
  */
 internal class TakeBackWatch(
@@ -26,6 +32,8 @@ internal class TakeBackWatch(
         var turnId: String?,
         /** Asked again, and not yet answered; null once the verdict is in. */
         var questionId: String?,
+        /** The judge's answer, held until every verdict before it has been applied. */
+        var answer: JudgeAnswer.Addressed? = null,
         /** The judge said it was for the room: stop it as soon as its id is known. */
         var takenBack: Boolean,
     )
@@ -66,14 +74,26 @@ internal class TakeBackWatch(
 
     private fun answered(at: Long, questionId: String, answer: JudgeAnswer.Addressed): List<CallAction> {
         val entry = entries.firstOrNull { it.questionId == questionId } ?: return emptyList()
-        entry.questionId = null
-        if (admits(answer, at)) {
-            // It was meant for the bot: nothing to take back.
-            entries.remove(entry)
-            return emptyList()
+        entry.answer = answer
+        return applyInOrder(at)
+    }
+
+    /** Apply the verdicts that are in, from the first line said; a verdict waits for those before it. */
+    private fun applyInOrder(at: Long): List<CallAction> {
+        val actions = mutableListOf<CallAction>()
+        for (entry in entries.toList()) {
+            if (entry.questionId == null) continue
+            val answer = entry.answer ?: break
+            entry.questionId = null
+            if (admits(answer, at)) {
+                // It was meant for the bot: nothing to take back.
+                entries.remove(entry)
+                continue
+            }
+            entry.takenBack = true
+            if (entry.turnId != null) actions += stop(entry)
         }
-        entry.takenBack = true
-        return if (entry.turnId != null) stop(entry) else emptyList()
+        return actions
     }
 
     private fun stop(entry: Entry): List<CallAction> {
@@ -89,6 +109,6 @@ internal class TakeBackWatch(
 
     companion object {
         /** How long after the end the watch waits for an id or a verdict (T-354; provisional). */
-        const val LIMIT_MS = 60_000L
+        const val LIMIT_MS = CallEngine.TAKE_BACK_WATCH_LIMIT_MS
     }
 }
