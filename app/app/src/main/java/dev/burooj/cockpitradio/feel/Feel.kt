@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.feel
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.burooj.cockpitradio.call.BargeInStyle
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.call.WakeListening
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Today: whether a call is [handsFree] or push-to-talk, how a hands-free turn ends ([endOfTurn],
  * with [pauseMs] for the pause slider), the [voiceEngine] replies are spoken with, and when Radio
  * listens for wake phrases ([wakeListening], T-220; it applies at once, not from the next call). Later
- * tickets add theirs (the gate, the mode, barge-in, cues): a field here, its key in [FeelStore], its
+ * tickets add theirs (the gate, the mode, cues; barge-in is [bargeIn], T-217): a field here, its key in [FeelStore], its
  * contract name in [feelSettingsForFeedback], and a switch in [FeelPage].
  */
 data class FeelSettings(
@@ -26,9 +27,11 @@ data class FeelSettings(
     val pauseMs: Long = CallSettings().pauseMs,
     val voiceEngine: VoiceEngine = VoiceEngine.Default,
     val wakeListening: WakeListening = WakeListening.WithHeadset,
+    /** What speaking over a reply does, hands-free (T-217). */
+    val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
 ) {
     /** What the call engine runs with. */
-    fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs)
+    fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn)
 }
 
 /** A call's Feel settings by their contract names, as feedback records carry them (docs/contract/v0.md). */
@@ -42,6 +45,11 @@ fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String
     "turn_model_max_pause_ms" to call.turnModelMaxPauseMs,
     "hold_on_max_ms" to call.holdOnMaxMs,
     "voice_engine" to engine.id,
+    "barge_in" to when (call.bargeIn) {
+        BargeInStyle.DuckThenJudge -> "duck_then_judge"
+        BargeInStyle.StopAtOnce -> "stop_at_once"
+        BargeInStyle.Off -> "off"
+    },
 )
 
 /**
@@ -62,6 +70,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putLong(PAUSE_MS, next.pauseMs)
             .putString(VOICE_ENGINE, next.voiceEngine.id)
             .putString(WAKE_LISTENING, next.wakeListening.name)
+            .putString(BARGE_IN, next.bargeIn.name)
             .apply()
         _settings.value = next
     }
@@ -74,6 +83,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             pauseMs = prefs.getLong(PAUSE_MS, defaults.pauseMs).coerceIn(FeelPage.PAUSE_RANGE_MS),
             voiceEngine = VoiceEngine.fromId(prefs.getString(VOICE_ENGINE, null)) ?: defaults.voiceEngine,
             wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
+            bargeIn = BargeInStyle.entries.firstOrNull { it.name == prefs.getString(BARGE_IN, null) } ?: defaults.bargeIn,
         )
     }
 
@@ -84,6 +94,7 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val PAUSE_MS = "pause_ms"
         private const val VOICE_ENGINE = "voice_engine"
         private const val WAKE_LISTENING = "wake_listening"
+        private const val BARGE_IN = "barge_in"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -164,6 +175,20 @@ object FeelPage {
                     read = { it.pauseMs },
                     write = { s, v -> s.copy(pauseMs = v) },
                     shown = { it.handsFree && it.endOfTurn == EndOfTurnMethod.Pause },
+                ),
+                FeelChoice(
+                    key = "barge_in",
+                    title = "Talking over a reply",
+                    help = "Duck and decide turns the reply down as you speak, then cuts it for \"stop\" and plays on for \"mm-hm\" " +
+                        "or another voice. Stop at once cuts it at any sound of speech, a TV's too. Let it finish plays the reply to the end, as before.",
+                    options = listOf(
+                        BargeInStyle.DuckThenJudge to "Duck and decide",
+                        BargeInStyle.StopAtOnce to "Stop at once",
+                        BargeInStyle.Off to "Let it finish",
+                    ),
+                    read = { it.bargeIn },
+                    write = { s, v -> s.copy(bargeIn = v) },
+                    shown = { it.handsFree },
                 ),
             ),
         ),

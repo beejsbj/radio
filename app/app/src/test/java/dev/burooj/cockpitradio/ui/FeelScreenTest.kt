@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
+import dev.burooj.cockpitradio.call.BargeInStyle
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.feel.FeelChoice
@@ -157,6 +158,21 @@ class FeelScreenTest {
         compose.onNodeWithText("1.8 s").assertExists()
     }
 
+    // T-217: speaking over a reply has its switch, hands-free only, and a call starts with it.
+    @Test
+    fun `the barge-in switch is kept, and a call runs with it`() {
+        store().update { it.copy(bargeIn = BargeInStyle.Off) }
+
+        val reopened = store().current
+
+        assertEquals(BargeInStyle.Off, reopened.bargeIn)
+        assertEquals(BargeInStyle.Off, reopened.callSettings().bargeIn)
+        assertEquals("on by default", BargeInStyle.DuckThenJudge, FeelSettings().callSettings().bargeIn)
+        val switch = FeelPage.sections.flatMap { it.switches }.single { it.key == "barge_in" }
+        assertTrue(switch.shown(FeelSettings(handsFree = true)))
+        assertFalse("push-to-talk's Talk press cuts a reply as before", switch.shown(FeelSettings(handsFree = false)))
+    }
+
     @Test
     fun `tapping felt off after a call says so`() {
         val felt = mutableListOf<Boolean>()
@@ -175,9 +191,10 @@ class FeelScreenTest {
     fun `the settings a record carries name the engine and how turns end`() {
         val wire = feelSettingsForFeedback(CallSettings(handsFree = true, endOfTurn = EndOfTurnMethod.TurnModel), VoiceEngine.Kokoro)
         assertEquals(
-            listOf("hands_free", "end_of_turn", "pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms", "voice_engine"),
+            listOf("hands_free", "end_of_turn", "pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms", "voice_engine", "barge_in"),
             wire.keys.toList(),
         )
+        assertEquals("T-217", "duck_then_judge", wire["barge_in"])
         assertEquals("turn_model", wire["end_of_turn"])
         assertEquals("kokoro", wire["voice_engine"])
     }

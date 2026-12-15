@@ -138,6 +138,9 @@ class CallRuntime(
     private val startedAt = SystemClock.elapsedRealtime()
     private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
 
+    /** When the front last heard speech begin, for the barge-in's duck latency (T-217). */
+    @Volatile private var speechStartedAt = 0L
+
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
     private val engine = CallEngine(callId)
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
@@ -208,7 +211,10 @@ class CallRuntime(
             _state.update { it.copy(problem = message) }
             serially { preparing = CallPhase.VoiceFailed }
         }
-        override fun onSpeechStarted(at: Long) = post { CallEvent.SpeechStarted(at) }
+        override fun onSpeechStarted(at: Long) {
+            speechStartedAt = at
+            post { CallEvent.SpeechStarted(at) }
+        }
         override fun onTurnModel(pausedAt: Long, probability: Float) = post {
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
         }
@@ -424,6 +430,15 @@ class CallRuntime(
                 if (!dryRun) follow(action.bot.id)
             }
             CallAction.StopPlayback -> voice.stopPlayback()
+            // T-217: speech over a reply turns it down until the judge says what it was. Numbers only in the log.
+            CallAction.DuckPlayback -> {
+                voice.duck()
+                Log.i(TIMING, "barge-in duck afterSpeechMs=${now() - speechStartedAt}")
+            }
+            CallAction.ResumePlayback -> {
+                voice.unduck()
+                Log.i(TAG, "barge-in: the reply plays on")
+            }
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
