@@ -6,7 +6,9 @@
 
 It opens the bot's event stream, sends one long synthetic request, waits for ``turn.started``, asks the plugin to
 stop that turn, and prints counts and timings only (never the reply): the stop's answer, the seconds from the stop to
-``turn.completed``, how many bot messages the turn completed after the stop, and what the same stop says a second time.
+``turn.completed``, how many bot messages completed after the stop (informational: text the bot had already said, or a
+reply that was already done, can still go out), and what the same stop says a second time. It stops only the turn of
+the message it sent (matched on ``client_message_id``).
 Exit 0 when the stop answered ``stopping``, the turn completed within 60 s of it, and a second stop answered
 ``already_finished``. The key is read from the file and never printed.
 """
@@ -66,17 +68,18 @@ def main():
     status, _ = post(f"/bots/{bot}/messages", {"text": PROMPT, "client_message_id": cid})
     print(f"send -> {status}")
 
-    def wait(kind, since=0.0, seconds=60):
+    def wait(kind, since=0.0, seconds=60, mine=None):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             with lock:
                 for at, e in events:
-                    if e.get("type") == kind and at >= since:
+                    if e.get("type") == kind and at >= since and (mine is None or mine(e)):
                         return at, e
             time.sleep(0.1)
         return None, None
 
-    _, started = wait("turn.started")
+    # Only the turn of the message just sent: any other turn of this bot is not ours to stop.
+    _, started = wait("turn.started", mine=lambda e: e["data"].get("client_message_id") == cid)
     if started is None:
         print("no turn.started in 60 s")
         return 1
@@ -85,13 +88,13 @@ def main():
     stopped_at = time.monotonic()
     code, body = post(f"/bots/{bot}/turns/{turn_id}/stop")
     print(f"stop -> {code} result={body.get('result')}")
-    done_at, _ = wait("turn.completed", since=stopped_at, seconds=60)
+    done_at, _ = wait("turn.completed", since=stopped_at, seconds=60, mine=lambda e: e["data"].get("turn_id") == turn_id)
     seconds = None if done_at is None else round(done_at - stopped_at, 1)
     with lock:
         after = sum(1 for at, e in events if at >= stopped_at and e.get("type") == "message.completed"
                     and e["data"].get("role") == "assistant")
     again_code, again = post(f"/bots/{bot}/turns/{turn_id}/stop")
-    print(f"seconds from stop to turn.completed={seconds}  bot messages completed after the stop={after}")
+    print(f"seconds from stop to turn.completed={seconds}  bot messages completed after the stop={after} (informational)")
     print(f"stop again -> {again_code} result={again.get('result')}")
     ok = code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
         and again_code == 200 and again.get("result") == "already_finished"

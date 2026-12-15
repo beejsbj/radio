@@ -27,6 +27,17 @@ def test_a_turn_whose_completion_never_came_is_retired_by_the_next():
     assert ledger.lookup("otto", "t_a") == (FINISHED, None)
 
 
+def test_retiring_a_session_ends_the_turn_running_in_it_and_no_other():
+    ledger = TurnLedger()
+    ledger.start("otto", "t_a", "key-otto")
+    ledger.start("rose", "t_r", "key-rose")
+    ledger.retire_session("key-otto")
+    assert ledger.lookup("otto", "t_a") == (FINISHED, None)
+    assert ledger.lookup("rose", "t_r") == (RUNNING, "key-rose")
+    ledger.retire_session("key-unknown")  # nothing runs there: nothing happens
+    assert ledger.lookup("rose", "t_r") == (RUNNING, "key-rose")
+
+
 def test_finishing_with_nothing_running_does_nothing():
     ledger = TurnLedger()
     ledger.finish("otto")

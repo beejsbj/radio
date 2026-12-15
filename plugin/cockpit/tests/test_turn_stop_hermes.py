@@ -44,7 +44,10 @@ def live(test_home, tmp_path):
     adapter.turns_by_bot = {}
     adapter.sent_commands = []
 
-    async def runner_turn(event):
+    adapter.drains = False       # True: drain a queued follow-up inside the same call, as the real runner does
+    adapter.drain_hooks = True   # and fire its processing hooks the way the real runner does for a drained message
+
+    async def run_one(event):
         if (event.text or "").startswith("/"):
             adapter.sent_commands.append(event.text)
         turn = Turn(event.source.chat_id)
@@ -57,6 +60,30 @@ def live(test_home, tmp_path):
                 break
             await asyncio.sleep(0.01)
         turn.ended = True
+        return key
+
+    async def runner_turn(event):
+        """The gateway runner's turn. With ``drains`` it follows ``gateway/run_turn.py``: when the run ends it
+        dequeues the session's pending message (``_dequeue_pending_event``), clears the guard so the next run
+        is not interrupted, fires the follow-up's processing hooks (``_run_followup_processing_hook``: only
+        for a message with an id) and runs it in the same call, then its completion hook."""
+        key = await run_one(event)
+        while adapter.drains:
+            pending = adapter.get_pending_message(key)
+            if pending is None:
+                break
+            guard = adapter._active_sessions.get(key)
+            if guard is not None:
+                guard.clear()
+            hooked = adapter.drain_hooks and bool(getattr(pending, "message_id", None))
+            if hooked:
+                from gateway.run_turn_followup_ack import _run_followup_processing_hook
+                await _run_followup_processing_hook(adapter, pending, "on_processing_start")
+            await run_one(pending)
+            if hooked:
+                from gateway.platforms.event import ProcessingOutcome
+                await _run_followup_processing_hook(adapter, pending, "on_processing_complete",
+                                                    ProcessingOutcome.SUCCESS)
         return None
 
     adapter._message_handler = runner_turn
@@ -257,3 +284,122 @@ def test_the_hermes_agent_calls_the_route_stands_on_are_still_there():
     from gateway.platforms.base import BasePlatformAdapter
     for name in ("interrupt_session_activity", "has_pending_interrupt", "_event_session_key"):
         assert callable(getattr(BasePlatformAdapter, name, None)), f"BasePlatformAdapter.{name} is gone"
+
+
+# A queued follow-up runs inside the same processing task as the turn before it (T-301, round 2) ----------
+
+def _queue(live, bot_key, event, **fields):
+    """Park a follow-up the way the base class does for a busy session."""
+    from gateway.platforms.event import MessageEvent
+    queued = MessageEvent(text="queued synthetic", source=event.source, **fields)
+    live._pending_messages[bot_key] = queued
+    return queued
+
+
+def test_a_stop_for_a_finished_turn_never_reaches_the_follow_up_that_runs_in_its_task(live):
+    """The real runner drains a queued message inside turn A's own call. A message that carries no id gets no
+    processing hooks, so no turn id of its own: stopping A's id, before or after A ends, must not interrupt it.
+    This is the case the first version got wrong (it kept A marked running while the follow-up ran)."""
+    live.drains, live.drain_hooks = True, False
+
+    async def go():
+        a = await _start(live, "otto", "a1")
+        turn_a = live.turns_by_bot["otto"]
+        _queue(live, turn_a.key, turn_a.event)  # no message_id: an internal wake, a goal continuation
+        turn_a.release.set()  # A finishes normally; the follow-up cascades inside the same call
+        await _wait(lambda: live.turns_by_bot["otto"] is not turn_a, "the follow-up did not start")
+        follow_up = live.turns_by_bot["otto"]
+        late = await live.stop_turn("otto", a)
+        await asyncio.sleep(0.1)
+        interrupted = follow_up.interrupted
+        follow_up.release.set()
+        return late, interrupted
+
+    late, interrupted = run(go())
+    assert late["result"] == "already_finished"
+    assert not interrupted, "stopping A's id interrupted the follow-up that ran under it"
+
+
+def test_stopping_a_turn_that_has_a_follow_up_queued_stops_that_turn_only(live):
+    live.drains, live.drain_hooks = True, False
+
+    async def go():
+        a = await _start(live, "otto", "a1")
+        turn_a = live.turns_by_bot["otto"]
+        _queue(live, turn_a.key, turn_a.event)
+        first = await live.stop_turn("otto", a)
+        await _wait(lambda: live.turns_by_bot["otto"] is not turn_a, "the follow-up did not start")
+        follow_up = live.turns_by_bot["otto"]
+        again = await live.stop_turn("otto", a)  # A's id once more, now that the follow-up runs
+        await asyncio.sleep(0.1)
+        interrupted = follow_up.interrupted
+        follow_up.release.set()
+        return first, again, turn_a.interrupted, interrupted
+
+    first, again, a_interrupted, follow_up_interrupted = run(go())
+    assert first["result"] == "stopping" and a_interrupted
+    assert again["result"] == "already_finished"
+    assert not follow_up_interrupted, "the second stop for A interrupted the queued follow-up"
+
+
+def test_a_follow_up_with_a_message_id_gets_its_own_turn_id_and_can_be_stopped_alone(live):
+    """With the runner's hooks for a drained message, the follow-up is a turn of its own: its own id, its own
+    ``turn.started``; stopping A's id never touches it, and its own id stops it."""
+    live.drains, live.drain_hooks = True, True
+    started = []
+    live.hub.add_listener(lambda event: started.append(event) if event.get("type") == "turn.started" else None)
+
+    async def go():
+        a = await _start(live, "otto", "a1")
+        turn_a = live.turns_by_bot["otto"]
+        _queue(live, turn_a.key, turn_a.event, message_id="a2")
+        turn_a.release.set()
+        await _wait(lambda: live.turns_by_bot["otto"] is not turn_a, "the follow-up did not start")
+        follow_up = live.turns_by_bot["otto"]
+        b = live._turn_ids["otto"]
+        old = await live.stop_turn("otto", a)
+        await asyncio.sleep(0.1)
+        untouched = not follow_up.interrupted
+        own = await live.stop_turn("otto", b)
+        await _wait(lambda: follow_up.ended, "the follow-up did not stop")
+        return a, b, old, untouched, own, follow_up.interrupted
+
+    a, b, old, untouched, own, interrupted = run(go())
+    assert a != b
+    assert old["result"] == "already_finished" and untouched
+    assert own == {"turn_id": b, "result": "stopping"} and interrupted
+    assert [e["data"]["turn_id"] for e in started] == [a, b]
+
+
+def test_a_stop_that_took_effect_says_idle_and_one_that_could_not_signal_does_not(live):
+    from cockpit.server import StopUnavailable
+    statuses = []
+    live.hub.add_listener(lambda event: statuses.append(event["data"].get("state")) if event.get("type") == "status" else None)
+
+    async def go():
+        a = await _start(live, "otto", "a1")
+        await live.send_typing("otto")  # the gateway's typing refresh: the bot is working
+        live._active_sessions.clear()
+        before = list(statuses)
+        with pytest.raises(StopUnavailable):
+            await live.stop_turn("otto", a)
+        published = statuses[len(before):]
+        live.turns_by_bot["otto"].release.set()
+        return published
+
+    published = run(go())
+    assert published == [], f"a failed stop published {published}"
+
+
+def test_a_stop_that_took_effect_tells_the_phone_the_bot_has_stopped_working(live):
+    statuses = []
+    live.hub.add_listener(lambda event: statuses.append(event["data"].get("state")) if event.get("type") == "status" else None)
+
+    async def go():
+        a = await _start(live, "otto", "a1")
+        await live.send_typing("otto")
+        before = list(statuses)
+        await live.stop_turn("otto", a)
+        return statuses[len(before):]
+
+    assert run(go()) == ["idle"]
