@@ -44,7 +44,7 @@ class LiveSessionTest {
         server.enqueue(MockResponse.Builder().webSocketUpgrade(provider).build())
         server.start()
         val credential = LiveCredential(
-            credential = "ek_test_short_lived_0001",
+            credential = "test-credential",
             expiresAt = "2027-01-15T08:10:00Z",
             url = server.url("/v1/realtime").toString(),
             model = "gpt-realtime-2.1",
@@ -75,7 +75,7 @@ class LiveSessionTest {
         session.say("how's your day")
 
         val request = server.takeRequest()
-        assertEquals("Bearer ek_test_short_lived_0001", request.headers["Authorization"])
+        assertEquals("Bearer test-credential", request.headers["Authorization"])
         assertTrue(provider.received.poll(5, TimeUnit.SECONDS)!!.contains(""""text":"how's your day""""))
         assertEquals("""{"type":"response.create"}""", provider.received.poll(5, TimeUnit.SECONDS))
 
@@ -85,6 +85,68 @@ class LiveSessionTest {
         assertEquals("said: pretty good", next())
         assertEquals("quiet", next())
         assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
+    }
+
+    @Test fun `the engine hears a reply in order, whichever frame comes first`() {
+        // PR #36 round 2 (Sonnet B2): the words came on the socket's thread and the audio on the player's, so the
+        // engine sometimes heard the words before the voice began. The provider sends the words first here.
+        session.open()
+        session.say("how's your day")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"pretty good"}""")
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio.done"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+
+        assertEquals(listOf("speaking", "said: pretty good", "quiet"), List(3) { next() })
+    }
+
+    @Test fun `a reply cut by a dropped connection reports the refusal before the voice stops`() {
+        // PR #36 round 3 (Opus 1, Sonnet 1): the engine must know live mode is lost before it hears the voice stop,
+        // or it takes the cut reply's turn as finished and the fallback never sends it to the bot.
+        session.open()
+        session.say("what's the weather")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+
+        provider.socket.close(1011, null)
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+    }
+
+    @Test fun `a reply cut by running out of credit reports the refusal before the voice stops`() {
+        session.open()
+        session.say("what's the weather")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+
+        provider.send(
+            """{"type":"response.done","response":{"status":"failed","status_details":""" +
+                """{"error":{"type":"invalid_request_error","code":"insufficient_quota"}}}}""",
+        )
+
+        assertEquals(listOf("refused: credit", "quiet"), List(2) { next() })
+    }
+
+    @Test fun `a player that fails ends live mode instead of the call`() {
+        // PR #36 round 2 (Sonnet N5): an exception on the player's thread took the process down.
+        player.failing = true
+        session.open()
+        session.say("hello")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+
+        reply("hi", byteArrayOf(1, 2))
+
+        // Nothing played, so the voice never started: only the refusal, and the engine carries on in direct mode.
+        assertEquals("refused: network", next())
+        assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
     }
 
     @Test fun `a turn said while the voice answers waits for that reply to end`() {
@@ -163,7 +225,7 @@ class LiveSessionTest {
         repeat(3) { next() }
 
         assertTrue(logs.isNotEmpty())
-        assertFalse(logs.any { "secret" in it || "noted" in it || "ek_test" in it })
+        assertFalse(logs.any { "secret" in it || "noted" in it || "test-credential" in it })
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
@@ -192,8 +254,12 @@ class LiveSessionTest {
     private class RecordingPlayer : LivePlayer {
         val played = CopyOnWriteArrayList<Byte>()
         @Volatile var stopped = false
+        @Volatile var failing = false
 
-        override fun write(pcm16: ByteArray) { played.addAll(pcm16.toList()) }
+        override fun write(pcm16: ByteArray) {
+            if (failing) throw IllegalStateException("no audio track")
+            played.addAll(pcm16.toList())
+        }
         override fun drain() = Unit
         override fun stop() { stopped = true }
         override fun close() = Unit

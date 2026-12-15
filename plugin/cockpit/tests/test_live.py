@@ -10,7 +10,7 @@ from pathlib import Path
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from cockpit import contract, live
+from cockpit import contract, live, live_routes
 from cockpit.history import MessageLog
 from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
@@ -145,8 +145,73 @@ def test_only_a_short_lived_credential_reaches_the_phone(tmp_path):
     (authorization, request), = fake.requests
     assert authorization == f"Bearer {OPENAI_KEY}"
     assert request["expires_after"] == {"anchor": "created_at", "seconds": live.DEFAULT_TTL}
+    # A minute: the phone opens its session within a second, and the secret can open others until it lapses
+    # (PR #36 round 2, Opus 1).
+    assert live.DEFAULT_TTL == 60
     assert request["session"]["model"] == live.DEFAULT_MODEL
     check_fixture("live-credential.json", {**body, "credential": "ek_…"})
+
+
+def test_minting_is_limited_per_device(tmp_path):
+    """A stolen device key can mint only a few credentials a minute (PR #36 round 2, Opus 2), enough for a call that
+    is restarted at once. It doesn't bound sessions: the live account caps what they spend (docs/dev.md)."""
+    fake = FakeOpenAI()
+
+    async def go():
+        openai = TestServer(fake.app())
+        await openai.start_server()
+        app, device_key, _hub, _bridge = _setup(tmp_path, openai_url=str(openai.make_url("/v1")))
+        other = DeviceKeyStore(tmp_path / "devices.json").issue("radio-other")
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            async def mint(key):
+                resp = await client.post("/cockpit/v0/live/credential", json={"bot": "otto"}, headers=auth(key))
+                return resp.status, (await resp.json()).get("error", {}).get("code"), resp.headers.get("Retry-After")
+            mine = [await mint(device_key) for _ in range(live_routes.MINTS_PER_MINUTE + 1)]
+            return mine, await mint(other)
+        finally:
+            await client.close()
+            await openai.close()
+
+    mine, other = run(go())
+    assert [m[0] for m in mine] == [200] * live_routes.MINTS_PER_MINUTE + [429]
+    assert mine[-1][1:] == ("rate_limited", "60")
+    assert other[0] == 200, "another device has its own allowance"
+    assert len(fake.requests) == live_routes.MINTS_PER_MINUTE + 1, "a refused mint never reaches the provider"
+
+
+def test_the_mint_limit_frees_up_after_a_minute(tmp_path, monkeypatch):
+    """The window slides (PR #36 round 3, Sonnet 2): a device that used its allowance can mint again a minute after
+    its oldest credential, rather than being locked out of live mode until the gateway restarts."""
+    now = [1_000.0]
+    monkeypatch.setattr(live_routes, "_now", lambda: now[0])
+    fake = FakeOpenAI()
+
+    async def go():
+        openai = TestServer(fake.app())
+        await openai.start_server()
+        app, device_key, _hub, _bridge = _setup(tmp_path, openai_url=str(openai.make_url("/v1")))
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            async def mint():
+                resp = await client.post("/cockpit/v0/live/credential", json={"bot": "otto"}, headers=auth(device_key))
+                return resp.status
+            statuses = []
+            for _ in range(live_routes.MINTS_PER_MINUTE):
+                statuses.append(await mint())
+                now[0] += 10
+            statuses.append(await mint())  # 40 s after the first: still within its minute
+            now[0] = 1_000.0 + 60          # the first credential's minute is over
+            statuses.append(await mint())
+            statuses.append(await mint())  # the second's minute isn't: 50 s ago
+            return statuses
+        finally:
+            await client.close()
+            await openai.close()
+
+    assert run(go()) == [200] * live_routes.MINTS_PER_MINUTE + [429, 200, 429]
 
 
 def test_the_live_voice_is_radio_and_knows_the_calls_bot(tmp_path):
@@ -160,6 +225,8 @@ def test_the_live_voice_is_radio_and_knows_the_calls_bot(tmp_path):
     assert "What Otto knows:\nNotes:\n- Tududi is the task list." in prompt  # the bot on the call
     assert "Hermes" not in prompt and "Custodian of Cockpit." not in prompt
     assert "Never say something is done" in prompt  # ADR 0002
+    # Nothing reaches the bot from a live call until T-226: the voice must not promise that it does (Sonnet N1).
+    assert "Nothing said on this call reaches Otto." in prompt and "will take it" not in prompt
 
 
 def test_the_name_and_the_bots_it_knows_are_one_setting(tmp_path):
@@ -200,6 +267,7 @@ def test_no_key_means_live_mode_is_off(tmp_path):
 
 def test_a_refusal_says_why_so_the_phone_falls_back(tmp_path):
     cases = [(429, {"type": "insufficient_quota", "code": "insufficient_quota"}, "credit"),
+             (429, {"type": "requests", "code": "project_spend_limit_exceeded"}, "credit"),
              (429, {"type": "requests", "code": "rate_limit_exceeded"}, "quota"),
              (401, {"type": "invalid_request_error", "code": "invalid_api_key"}, "key"),
              (500, {"type": "server_error"}, "network")]
@@ -294,10 +362,10 @@ def test_radio_keeps_its_own_conversation_and_no_bot_gets_it(tmp_path):
         body = {"client_message_id": "call1-live-1", "lines": LINES}
         first = await client.post("/cockpit/v0/live/transcript", json=body, headers=auth(device_key))
         again = await client.post("/cockpit/v0/live/transcript", json=body, headers=auth(device_key))
-        page = await client.get("/cockpit/v0/live/history", headers=auth(device_key))
+        page = await hub.log.page(contract.RADIO_CONVERSATION)
         bots = {b: (await (await client.get(f"/cockpit/v0/bots/{b}/history", headers=auth(device_key))).json())
                 for b in ("otto", "hermes")}
-        return first.status, await first.json(), again.status, await again.json(), await page.json(), bots
+        return first.status, await first.json(), again.status, await again.json(), page, bots
 
     status, body, again_status, again, page, bots = run(_with(app, None, go))
     assert status == 202 and body["duplicate"] is False and body["conversation"] == "radio"
@@ -305,7 +373,6 @@ def test_radio_keeps_its_own_conversation_and_no_bot_gets_it(tmp_path):
     rows = [(m["message_id"], m["role"], m["text"], m["kind"]) for m in page["messages"]]
     assert rows == [("call1-live-1.0", "user", "How was your morning?", "voice_turn"),
                     ("call1-live-1.1", "assistant", "Quiet, thanks. Yours?", "live_voice")]
-    assert page["conversation"] == "radio"
     # No bot's conversation has it, nothing went to a bot, and no turn ran.
     assert all(b["messages"] == [] for b in bots.values())
     assert bridge.sent == []
@@ -317,7 +384,8 @@ def test_radio_keeps_its_own_conversation_and_no_bot_gets_it(tmp_path):
     assert not any(r.resource.canonical.endswith("/transcript") and "/bots/" in r.resource.canonical
                    for r in app.router.routes())
     check_fixture("transcript-appended.json", body)
-    check_fixture("radio-history.json", page)
+    # No route reads it back: no client needs one yet (PR #36 round 2).
+    assert not any(r.resource.canonical.endswith("/live/history") for r in app.router.routes())
 
 
 def test_a_bad_transcript_is_refused(tmp_path):
@@ -333,11 +401,10 @@ def test_a_bad_transcript_is_refused(tmp_path):
         ]:
             resp = await client.post("/cockpit/v0/live/transcript", json=body, headers=auth(device_key))
             out.append((resp.status, (await resp.json())["error"]["code"]))
-        bad_page = await client.get("/cockpit/v0/live/history?limit=0", headers=auth(device_key))
-        return out, bad_page.status
+        return out
 
-    out, bad_page = run(_with(app, None, go))
-    assert out == [(400, "bad_request")] * 4 and bad_page == 400
+    out = run(_with(app, None, go))
+    assert out == [(400, "bad_request")] * 4
     assert hub.replay("radio") == []
 
 

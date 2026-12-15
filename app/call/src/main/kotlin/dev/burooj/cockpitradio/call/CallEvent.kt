@@ -93,7 +93,9 @@ sealed interface CallEvent {
     /** The network came or went. */
     data class Connectivity(override val at: Long, val online: Boolean) : CallEvent
 
-    /** Live mode became available or ran out of credit (T-225). */
+    /** Live mode became available or ran out of credit (T-225). Only the debug cue script sends it today (T-219's
+     *  `switched_to_direct`); a live session reports a refusal as [LiveVoiceEvent.Refused] instead. Kept for that
+     *  script and the cue tests, which predate live mode. */
     data class Credit(override val at: Long, val liveAvailable: Boolean) : CallEvent
 
     /**

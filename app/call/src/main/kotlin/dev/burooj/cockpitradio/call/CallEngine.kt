@@ -236,6 +236,9 @@ class CallEngine(private val callId: String) {
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
 
+    /** When the live voice last finished a reply: a turn queued behind it waits from here, not from when it was sent. */
+    private var liveQuietSince = 0L
+
     /** The provider refused: the call moves to direct mode at the next gap between turns. */
     private var liveLost = false
 
@@ -301,7 +304,8 @@ class CallEngine(private val callId: String) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     // With the own-voice gate, only once the stretch proves to be his ([segment]).
                     if (playing == null && gate == null) unanswered = null
-                    apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
+                    // A reply is audible, direct or live: a stretch that starts now may be its own voice coming back.
+                    apply(event.at, handsFree.speechStarted(event.at, replyPlaying = speaking))
                 } else emptyList()
             }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
@@ -310,7 +314,7 @@ class CallEngine(private val callId: String) {
                 // whether it comes before that stretch's segment or after it.
                 gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
                 event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
-                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null, cueSince = cueWindowStart(event.at)))
+                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = speaking, cueSince = cueWindowStart(event.at)))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
@@ -391,6 +395,10 @@ class CallEngine(private val callId: String) {
     private fun openHandsFreeGate(at: Long): List<CallAction> {
         if (gateOpen) return emptyList()
         gateOpen = true
+        // The gate's quiet clock runs only while the microphone is on, so the time it was off (a phone call's
+        // hold, hands-free switched on mid-call) is not quiet: the conversation carries on from here (T-283).
+        // This restarts the clock only; a gate the judge or the quiet closed stays closed until a name opens it.
+        gate?.heard(at)
         windowOpenedAt = at
         windowClosedAt = null
         heard.clear()
@@ -462,6 +470,8 @@ class CallEngine(private val callId: String) {
         val at = event.at
         return when (val live = event.event) {
             is LiveVoiceEvent.Speaking -> if (live.started) {
+                // Audio that trails the switch to direct mode is the closed session's: the call isn't speaking.
+                if (mode != CallMode.Live) return emptyList()
                 liveSpeaking = true
                 lastActiveAt = at
                 // Its first audio answers the oldest turn not yet answered: that turn's time to first audio.
@@ -471,7 +481,15 @@ class CallEngine(private val callId: String) {
             } else {
                 liveSpeaking = false
                 lastActiveAt = at
-                switchToDirectIfLost(at)
+                liveQuietSince = at
+                if (liveLost) return switchToDirectIfLost(at)
+                // A reply that ended without its words (cut short): its turn is released, so the next reply's words
+                // go with the turn they answer. Burooj's line is still kept in Radio's conversation.
+                val cut = liveTurns.firstOrNull()?.takeIf { it.heard } ?: return emptyList()
+                liveTurns.removeFirst()
+                // A relay that was cut has no line of Burooj's: the bot's result is already in the transcript.
+                if (cut.relay != null) return emptyList()
+                listOf(CallAction.KeepLiveExchange(cut.id, listOf(TranscriptLine(cut.timing?.turnEndedAt ?: cut.sentAt, Speaker.Burooj, cut.text))))
             }
             is LiveVoiceEvent.Said -> {
                 if (mode != CallMode.Live || live.text.isBlank()) return emptyList()
@@ -495,13 +513,14 @@ class CallEngine(private val callId: String) {
         return switchToDirectIfLost(at)
     }
 
-    /** Between turns, a lost live mode becomes direct mode, with the cue. A turn the live voice never began to
-     *  answer goes to the bot instead; one it was answering when it went is not asked twice. */
+    /** Between turns, a lost live mode becomes direct mode, with the cue. Every turn the live voice didn't answer in
+     *  words goes to the bot instead, in order: one it never began, and one whose reply was cut before its words came
+     *  (PR #36 round 2). Nothing Burooj said is lost. */
     private fun switchToDirectIfLost(at: Long): List<CallAction> {
         if (!liveLost || mode != CallMode.Live || liveSpeaking) return emptyList()
         liveLost = false
         mode = CallMode.Direct
-        val unanswered = liveTurns.filter { !it.heard }
+        val unanswered = liveTurns.toList()
         liveTurns.clear()
         val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
         actions += cue(Cue.SwitchedToDirect)
@@ -527,7 +546,9 @@ class CallEngine(private val callId: String) {
     /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
     private fun liveTimedOut(at: Long): List<CallAction> {
         val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
-        return if (!liveSpeaking && at - waiting.sentAt >= LIVE_REPLY_TIMEOUT_MS) liveLost(at) else emptyList()
+        // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
+        val since = maxOf(waiting.sentAt, liveQuietSince)
+        return if (!liveSpeaking && at - since >= LIVE_REPLY_TIMEOUT_MS) liveLost(at) else emptyList()
     }
 
     /** Live mode: give [turn] to the live voice, as text, instead of to [to], and ask the judge whether it is an ask

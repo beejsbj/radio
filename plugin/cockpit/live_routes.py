@@ -1,12 +1,15 @@
 """Live mode's routes (T-225), kept out of server.py: the credential, the bots' summaries, Radio's transcript.
 
 - ``POST /cockpit/v0/live/credential``: a short-lived credential for one live call. The provider's key stays here.
+  At most ``MINTS_PER_MINUTE`` a device: a stolen device key can mint at most that many credentials a minute. It
+  doesn't bound sessions (each credential opens any number for its minute); what they spend is capped by the
+  live account (``docs/dev.md``, "Before going live").
 - ``GET /cockpit/v0/bots/{bot}/summary``: what the bot's memory holds, capped. Read-only: the path has no
   other method, and nothing behind it writes.
 - ``POST /cockpit/v0/live/transcript``: a stretch of a live call (Burooj's lines and the live voice's) kept in
   the plugin's log as **Radio's own conversation** (ADR 0004's log, under the key ``radio``). It never goes into
-  a bot's history or a Hermes Agent session, and it starts nothing (ADR 0002). ``GET /cockpit/v0/live/history``
-  reads it back, a page at a time, as a bot's history route does.
+  a bot's history or a Hermes Agent session, and it starts nothing (ADR 0002). No route reads it back yet: no
+  client needs one (PR #36 round 2).
 
 Radio is the app, not a bot (Burooj, 2026-12-15): no bot may be called ``radio``, since its log key would be
 this conversation's. The transcript route refuses while one is.
@@ -18,18 +21,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Optional
+import time
+from collections import deque
+from typing import Any, Callable, Optional
 
 from aiohttp import web
 
 from . import contract
 from . import live as livemode
-from .history import DEFAULT_PAGE, MAX_POSITION
 
 MAX_LINES = 20
 MAX_LINE = 32_000
 MAX_KEY = 200  # leaves room for the ".<n>" each line's id adds, inside the contract's 255
 SPEAKERS = ("burooj", "live_voice")
+# A call mints one credential as it starts: a few a minute allows quick restarts (PR #36 round 2, Opus 2).
+MINTS_PER_MINUTE = 4
 
 
 def _json(body: dict[str, Any], status: int = 200, **headers: str) -> web.Response:
@@ -42,13 +48,33 @@ def _error(code: str, message: str, status: int, **extra: Any) -> web.Response:
     return _json(body, status)
 
 
+def _now() -> float:
+    """The mint limit's clock: the gateway's own, never the phone's or the wall's."""
+    return time.monotonic()
+
+
 def line_id(client_message_id: str, index: int) -> str:
     return f"{client_message_id}.{index}"
 
 
 def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Optional[livemode.Live],
-               unknown_bot: type[Exception]) -> None:
+               unknown_bot: type[Exception], device_key: Any = None,
+               clock: Optional[Callable[[], float]] = None) -> None:
+    clock = clock or _now
     in_flight: dict[str, asyncio.Lock] = {}
+    mints: dict[str, deque[float]] = {}
+
+    def may_mint(request: web.Request) -> bool:
+        """At most ``MINTS_PER_MINUTE`` credentials a device, over any minute."""
+        device = getattr(request.get(device_key) if device_key is not None else None, "device_id", "")
+        now = clock()
+        recent = mints.setdefault(device, deque())
+        while recent and now - recent[0] >= 60:
+            recent.popleft()
+        if len(recent) >= MINTS_PER_MINUTE:
+            return False
+        recent.append(now)
+        return True
 
     async def bot_named(bot_id: str) -> Optional[dict[str, Any]]:
         return next((b for b in await bridge.list_bots() if b["id"] == bot_id), None)
@@ -75,6 +101,10 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
         bot = await bot_named(bot_id)
         if bot is None:
             return _error("unknown_bot", f"No bot {bot_id!r} here.", 404)
+        if not may_mint(request):
+            response = _error("rate_limited", "Too many live credentials asked for: use direct mode for now.", 429)
+            response.headers["Retry-After"] = "60"
+            return response
         try:
             minted = await live.mint(bot_id, bot["name"], summary_of, await bridge.list_bots())
         except livemode.LiveOff:
@@ -142,20 +172,6 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
         hub.publish(radio, contract.MESSAGE_DELTA, {**data, "delta": line["text"]}, notify=False)
         hub.publish(radio, contract.MESSAGE_COMPLETED, data, notify=False)
 
-    async def history(request: web.Request) -> web.Response:
-        try:
-            before_raw = request.query.get("before")
-            before = int(before_raw) if before_raw else None
-            limit = int(request.query.get("limit", DEFAULT_PAGE))
-            if limit < 1 or (before is not None and not 1 <= before <= MAX_POSITION):
-                raise ValueError("before or limit")
-        except ValueError:
-            return _error("bad_request", "before and limit must be positive integers.", 400)
-        page = await hub.log.page(contract.RADIO_CONVERSATION, before=before, limit=limit)
-        return _json({"contract": contract.CONTRACT_VERSION, "conversation": contract.RADIO_CONVERSATION,
-                      "epoch": hub.epoch, **page})
-
     app.router.add_post(f"{base}/live/credential", credential)
     app.router.add_get(f"{base}/bots/{{bot}}/summary", summary)
     app.router.add_post(f"{base}/live/transcript", transcript)
-    app.router.add_get(f"{base}/live/history", history)

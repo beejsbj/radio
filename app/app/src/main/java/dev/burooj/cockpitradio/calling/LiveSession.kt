@@ -36,6 +36,12 @@ interface LivePlayer {
  * [player], and [listener] hears what the call engine needs: when the voice starts and stops speaking, what it
  * said, and a refusal (credit, quota, key, network), after which this session does nothing more.
  *
+ * What [listener] hears comes from one thread, the player's, in one order for each reply: the voice starts (at its
+ * first audio), what it said, the voice stops (once the audio has played). A refusal is reported before the end of
+ * the reply it cuts, so the engine never takes a cut reply for a finished one (PR #36 round 3). The provider's frames may carry the words
+ * before the audio; the call engine pairs each reply with its turn by this order (PR #36 round 2). A reply cut short
+ * reports no words. A player that fails ends live mode, not the call.
+ *
  * Hand-offs (T-226): the call's context goes in with [context], silently at once, or as a reply of its own in
  * turn. When the live voice calls a read tool, [listener] hears it ([Listener.onToolCall]); the reply waits until
  * every call of it has its output back ([toolResult]), then carries on. The live voice has no other tools.
@@ -83,18 +89,33 @@ class LiveSession(
     private val generation = AtomicInteger()
     private var speaking = false // the player's thread only
 
+    // The words of the reply under way, until its audio has played. The player's thread only.
+    private var said: String? = null
+
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray) : Op
-        class Drain(override val generation: Int) : Op
+        class Said(override val generation: Int, val text: String) : Op
+        /** The reply is over: its audio plays out, then its words and the voice's stop are reported. */
+        class End(override val generation: Int) : Op
         class Stopped(override val generation: Int) : Op
+        class Refused(override val generation: Int, val reason: LiveRefusal) : Op
     }
 
     init {
         audio.launch {
-            for (op in queue) play(op)
-            // The session closed: what was queued has been skipped, and the player is free to go.
-            player.close()
+            try {
+                for (op in queue) {
+                    try {
+                        play(op)
+                    } catch (e: Exception) {
+                        playerFailed(e)
+                    }
+                }
+            } finally {
+                // The session closed: what was queued has been skipped, and the player is free to go.
+                runCatching { player.close() }
+            }
         }
     }
 
@@ -165,7 +186,12 @@ class LiveSession(
 
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop() {
-        val ws = synchronized(lock) { if (replying) socket else null }
+        val ws = synchronized(lock) {
+            // A reply waiting on its tools doesn't carry on after a stop.
+            toolCalls.clear()
+            awaitingTools = false
+            if (replying) socket else null
+        }
         ws?.send(LiveProtocol.cancel())
         val gen = generation.incrementAndGet()
         player.stop()
@@ -198,8 +224,18 @@ class LiveSession(
     }
 
     private fun refuse(reason: LiveRefusal) {
+        if (!stopTaking(reason)) return
+        // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
+        // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
+        // was cut before its words goes to the bot instead of counting as answered (PR #36 round 3).
+        queue.trySend(Op.Refused(generation.get(), reason))
+        queue.trySend(Op.End(generation.get()))
+    }
+
+    /** Take nothing more from the provider. False if that was already so. */
+    private fun stopTaking(reason: LiveRefusal): Boolean {
         val ws = synchronized(lock) {
-            if (finished) return
+            if (finished) return false
             finished = true
             waiting.clear()
             toolCalls.clear()
@@ -207,30 +243,57 @@ class LiveSession(
         }
         log("live: refused reason=${reason.name.lowercase()}")
         ws?.cancel()
-        // What was already said still plays out; the engine switches modes when it ends.
-        queue.trySend(Op.Drain(generation.get()))
-        listener.onRefused(reason)
+        return true
+    }
+
+    /** The player threw (no audio track, a write that failed): report the voice quiet, and live mode lost. */
+    private fun playerFailed(e: Exception) {
+        log("live: the player failed (${e::class.simpleName})")
+        said = null
+        // No more frames are taken, and what was queued is skipped. Then, in the session's one order: the refusal, then
+        // the voice's stop (this is the player's thread).
+        val first = stopTaking(LiveRefusal.Network)
+        generation.incrementAndGet()
+        if (first) listener.onRefused(LiveRefusal.Network)
+        if (speaking) {
+            speaking = false
+            listener.onSpeaking(false)
+        }
+        runCatching { player.stop() }
     }
 
     private fun play(op: Op) {
+        // A refusal is always reported: the engine must hear it even after a stop or a failure.
+        if (op is Op.Refused) return listener.onRefused(op.reason)
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {
+                player.write(op.pcm16)
                 if (!speaking) {
                     speaking = true
                     listener.onSpeaking(true)
                 }
-                player.write(op.pcm16)
             }
-            is Op.Drain -> if (speaking) {
-                player.drain()
-                speaking = false
-                listener.onSpeaking(false)
+            // A reply that called tools speaks in parts: its words are all of them.
+            is Op.Said -> said = said?.let { "$it ${op.text}" } ?: op.text
+            is Op.End -> {
+                if (speaking) player.drain()
+                said?.let { listener.onSaid(it) }
+                said = null
+                if (speaking) {
+                    speaking = false
+                    listener.onSpeaking(false)
+                }
             }
-            is Op.Stopped -> if (speaking) {
-                speaking = false
-                listener.onSpeaking(false)
+            is Op.Stopped -> {
+                // Cut short: its words, if any came, are not what was heard.
+                said = null
+                if (speaking) {
+                    speaking = false
+                    listener.onSpeaking(false)
+                }
             }
+            is Op.Refused -> Unit
         }
     }
 
@@ -246,10 +309,12 @@ class LiveSession(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (synchronized(lock) { finished }) return
             when (val event = LiveProtocol.read(text)) {
                 is LiveServerEvent.Audio -> queue.trySend(Op.Play(generation.get(), event.pcm16))
-                LiveServerEvent.AudioDone -> queue.trySend(Op.Drain(generation.get()))
-                is LiveServerEvent.Said -> if (event.text.isNotBlank()) listener.onSaid(event.text)
+                // The reply's end (below) plays its audio out.
+                LiveServerEvent.AudioDone -> Unit
+                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
                 is LiveServerEvent.ToolCall -> {
                     synchronized(lock) {
                         if (finished) return
@@ -259,16 +324,23 @@ class LiveSession(
                     listener.onToolCall(event.callId, event.name, event.arguments)
                 }
                 is LiveServerEvent.ReplyDone -> {
-                    queue.trySend(Op.Drain(generation.get()))
                     if (event.refused != null) {
+                        // The refusal, then the reply's end (see [refuse]).
                         refuse(event.refused)
                     } else {
-                        // A reply that called tools carries on once their output is back; otherwise the next turn goes.
+                        // A reply that called tools carries on once their output is back, as the same reply: its audio
+                        // and words go on, and it ends (for the engine) only when the whole answer has. Otherwise it
+                        // ends now, and the next turn goes.
                         val tools = synchronized(lock) {
                             if (toolCalls.isEmpty()) replying = false else awaitingTools = true
                             awaitingTools
                         }
-                        if (tools) continueAfterTools() else next()
+                        if (tools) {
+                            continueAfterTools()
+                        } else {
+                            queue.trySend(Op.End(generation.get()))
+                            next()
+                        }
                     }
                 }
                 is LiveServerEvent.Failed -> refuse(event.reason)

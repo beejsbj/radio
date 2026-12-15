@@ -1,0 +1,7 @@
+FAILED cockpit/tests/test_spoken_reply_check.py::test_a_written_reply_fails[I can *plan* your day.]
+FAILED cockpit/tests/test_spoken_reply_check.py::test_a_written_reply_fails[I can _plan_ your day.]
+FAILED cockpit/tests/test_spoken_reply_check.py::test_a_malformed_stream_line_is_inconclusive_not_a_fail[data: {not json]
+FAILED cockpit/tests/test_spoken_reply_check.py::test_a_malformed_stream_line_is_inconclusive_not_a_fail[data: [1, 2]]
+FAILED cockpit/tests/test_spoken_reply_check.py::test_a_malformed_stream_line_is_inconclusive_not_a_fail[data: {"type": "message.completed", "data": "oops"}]
+FAILED cockpit/tests/test_spoken_reply_check.py::test_a_good_reply_after_a_malformed_line_is_still_inconclusive
+6 failed, 13 passed in 0.55s

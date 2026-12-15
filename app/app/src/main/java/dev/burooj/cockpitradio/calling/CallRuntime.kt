@@ -7,7 +7,6 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.LiveLine
 import dev.burooj.cockpitradio.backend.LiveSpeaker
-import dev.burooj.cockpitradio.backend.LiveUnavailable
 import dev.burooj.cockpitradio.backend.LiveUnavailableReason
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
@@ -186,6 +185,7 @@ class CallRuntime(
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
     private var begun = false
     private var endWanted = false
+    private val endedEarly = CompletableDeferred<Unit>()
 
     private val audioInput: AudioInput? = input?.invoke(::now) { end() }
 
@@ -252,38 +252,34 @@ class CallRuntime(
 
     fun start() {
         scope.launch { voice.prepare() }
-        // Direct mode, the default, starts at once; live mode first asks the backend for a credential.
-        if (modeChoice == ModeChoice.Direct || dryRun) begin(CallMode.Direct, null) else scope.launch { beginLive() }
+        // The money guard: Direct, the default, and a dry run never ask for a live credential ([LiveStart.asks]).
+        if (!LiveStart.asks(modeChoice, dryRun)) begin(CallMode.Direct, null) else scope.launch { beginLive() }
     }
 
-    /** Live mode's start (T-225): a credential and a session, or direct mode as [modeChoice] says. */
+    /** Live mode's start (T-225): a credential and a session, or direct mode as [modeChoice] says ([LiveStart]). */
     private suspend fun beginLive() {
-        val refused: LiveRefusal = try {
-            val credential = withTimeoutOrNull(LIVE_START_TIMEOUT_MS) { backend.liveCredential(bot.id) }
-            if (credential != null) {
+        when (val outcome = LiveStart({ backend.liveCredential(bot.id) }).start(modeChoice, dryRun, endedEarly)) {
+            is LiveStart.Outcome.Live -> {
                 Log.i(TAG, "live: credential in hand")
                 serially {
                     if (ended) return@serially
-                    live = liveSessions(credential, liveEvents).also { it.open() }
-                    _state.update { it.copy(liveName = credential.personaName) }
+                    live = liveSessions(outcome.credential, liveEvents).also { it.open() }
+                    _state.update { it.copy(liveName = outcome.credential.personaName) }
                 }
-                return begin(CallMode.Live, null)
+                begin(CallMode.Live, null)
             }
-            LiveRefusal.Network
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: LiveUnavailable) {
-            liveRefusal(e.reason)
-        } catch (e: Exception) {
-            LiveRefusal.Network
-        }
-        Log.i(TAG, "live: unavailable (${refused.name.lowercase()}), choice=${modeChoice.name.lowercase()}")
-        if (modeChoice == ModeChoice.Live) {
-            // Chosen outright: the call says it couldn't, as a call that loses live mode does.
-            _state.update { it.copy(problem = "Live mode isn't available (${refused.name.lowercase()}): direct mode.") }
-            begin(CallMode.Live, refused)
-        } else {
-            begin(CallMode.Direct, null)
+            is LiveStart.Outcome.LiveRefused -> {
+                Log.i(TAG, "live: unavailable (${outcome.reason.name.lowercase()}), choice=live")
+                // Chosen outright: the call says it couldn't, as a call that loses live mode does.
+                _state.update { it.copy(problem = "Live mode isn't available (${outcome.reason.name.lowercase()}): direct mode.") }
+                begin(CallMode.Live, outcome.reason)
+            }
+            is LiveStart.Outcome.Direct -> {
+                Log.i(TAG, "live: unavailable (${outcome.refused?.name?.lowercase()}), choice=auto")
+                begin(CallMode.Direct, null)
+            }
+            // Burooj ended the call while it waited: it never begins.
+            LiveStart.Outcome.Ended -> serially { finish() }
         }
     }
 
@@ -388,7 +384,13 @@ class CallRuntime(
     fun allowDownload() = serially { downloadConsent?.complete(true) }
 
     /** End the call. Before it has begun (live mode waits for its credential), once it begins. */
-    fun end() = post { if (begun) CallEvent.EndRequested(now()) else null.also { endWanted = true } }
+    fun end() = post {
+        if (begun) CallEvent.EndRequested(now()) else null.also {
+            endWanted = true
+            // Live mode's start stops waiting for its credential (PR #36 round 2).
+            endedEarly.complete(Unit)
+        }
+    }
 
     /** The bots whose switching cues to have: those last seen on the backend's list, and this call's own. */
     private fun cueBots(): List<CueCatalog.Named> =
@@ -714,8 +716,6 @@ class CallRuntime(
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
         private const val ROSTER_TIMEOUT_MS = 10_000L
-        /** How long a call waits for a live credential before it starts without one. Provisional (T-225). */
-        private const val LIVE_START_TIMEOUT_MS = 4_000L
 
         /** Why the backend had no live voice, as the engine hears it: each means direct mode. */
         fun liveRefusal(reason: LiveUnavailableReason): LiveRefusal = when (reason) {
