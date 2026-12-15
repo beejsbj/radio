@@ -136,6 +136,7 @@ class FakeCallVoice(
     val said = CopyOnWriteArrayList<Said>()
     @Volatile var holdPlayback = false
     @Volatile private var playing: String? = null
+    val playingId: String? get() = playing
     @Volatile private var gateOpen = false
     private val player = Executors.newSingleThreadExecutor()
 

@@ -16,8 +16,8 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     // A call reads approvals and questions out, and answers them by voice (T-218). Hermes Agent's own prompt text
     // is never spoken: an approval is read from its command, as the bot that asked.
     is ConversationEvent.ApprovalRequested ->
-        RunEvent.ApprovalRequested(botId, approvalId, SpokenApprovals.approvalWords(command, description), choices.map { it.choice })
-    is ConversationEvent.QuestionAsked -> RunEvent.QuestionAsked(botId, questionId, text.trim(), choices, multiSelect)
+        RunEvent.ApprovalRequested(botId, approvalId, SpokenApprovals.approvalWords(command, description), choices.map { it.choice }, turnId)
+    is ConversationEvent.QuestionAsked -> RunEvent.QuestionAsked(botId, questionId, text.trim(), choices, multiSelect, turnId)
     is ConversationEvent.ApprovalResolved -> RunEvent.CardClosed(botId, approvalId, choice?.takeIf { outcome == "answered" })
     is ConversationEvent.QuestionAnswered -> RunEvent.CardClosed(botId, questionId, answer?.takeIf { outcome == "answered" })
     is ConversationEvent.UserMessage,
