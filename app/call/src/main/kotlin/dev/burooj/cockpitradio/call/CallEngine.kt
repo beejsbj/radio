@@ -303,7 +303,7 @@ class CallEngine(private val callId: String) {
                 if (listening) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     // With the own-voice gate, only once the stretch proves to be his ([segment]).
-                    if (playing == null && gate == null) unanswered = null
+                    if (!speaking && gate == null) unanswered = null
                     // A reply is audible, direct or live: a stretch that starts now may be its own voice coming back.
                     apply(event.at, handsFree.speechStarted(event.at, replyPlaying = speaking))
                 } else emptyList()
@@ -660,7 +660,7 @@ class CallEngine(private val callId: String) {
                 // restarts the idle quiet. Talk the gate turns away (above) doesn't (T-293, #27 round 2).
                 lastActiveAt = event.at
                 g.heard(event.endedAt)
-                if (playing == null) unanswered = null
+                if (!speaking) unanswered = null
             }
         }
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
