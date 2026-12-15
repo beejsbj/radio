@@ -89,7 +89,8 @@ package dev.burooj.cockpitradio.call
  *    transcript, and the gate closes. A turn that names another bot, one said while the gate is closed or
  *    while the bot still works on a turn of the call (the gateway would hand that turn over to it), and a
  *    "bye" wait for the judge before they are sent. Verdicts apply in the order the lines were said.
- *  - A reply never cuts another: one that is in while another plays waits for it to end.
+ *  - A reply never cuts another: one that is in while another plays waits for it to end. After a stop that cut
+ *    what was playing, replies to turns sent before it wait out the stop's hold too ([StopHold], T-355).
  *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
  *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
  *
@@ -146,6 +147,9 @@ class CallEngine(private val callId: String) {
 
     /** Turns whose reply is in and may be spoken, waiting for the reply playing now to end (PR #34 round 2, N1). */
     private val readyReplies = ArrayDeque<String>()
+
+    /** After a stop, replies to turns sent before it wait for a gap (T-355): he stopped one, and likely wants quiet. */
+    private val replyHold = StopHold()
 
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
@@ -333,7 +337,7 @@ class CallEngine(private val callId: String) {
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
                 // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
-                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at) }
+                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at) + nextReply(event.at) }
                     .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
@@ -749,6 +753,8 @@ class CallEngine(private val callId: String) {
         turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
+        // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
+        replyHold.turn(spokenFrom ?: at, at)
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).
         if (Goodbye.isGoodbye(text, to, roster)) {
@@ -945,14 +951,16 @@ class CallEngine(private val callId: String) {
         if (playing != null && playing == decided.utterance) {
             playing = null
             actions += CallAction.StopPlayback
+            replyHold.stopped(at)
+            actions += CallAction.ScheduleTick(replyHold.until)
             // A card's reading he stopped is left on the phone, not read again (round 3).
             actions += decided.utterance?.let { cards.stopped(at, it, decided.stretch.startedAt) }.orEmpty()
         }
         val stretch = decided.stretch
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
         if (rest.isBlank() || !listening) return actions
-        handsFree.speechStarted(stretch.startedAt, replyPlaying = false)
-        return actions + apply(at, handsFree.segment(stretch.copy(transcript = rest)))
+        // Admitted apart from any newer stretch, which keeps its own state (T-355).
+        return actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, rest))
     }
 
     /** A watched line is decided (T-298): one the gate turns away is taken back; one it lets through is acknowledged
@@ -1154,10 +1162,11 @@ class CallEngine(private val callId: String) {
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
         val reply = replies[client] ?: return emptyList()
-        if (playing != null || talking()) {
+        val held = heldBack(at, client)
+        if (playing != null || talking() || held) {
             sentTurns[client]?.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
-            return emptyList()
+            return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
         val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
@@ -1304,16 +1313,40 @@ class CallEngine(private val callId: String) {
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
         while (playing == null && !talking()) {
-            val client = readyReplies.removeFirstOrNull() ?: break
+            // One held back by a stop keeps its place; a later one may play first (T-355).
+            val client = readyReplies.firstOrNull { it !in sentTurns || !heldBack(at, it) } ?: break
+            readyReplies.remove(client)
             if (client in sentTurns) return speakReply(at, client)
         }
         return emptyList()
+    }
+
+    /**
+     * Whether [client]'s reply waits out a stop's hold: its turn was sent before the stop (T-355). It waits, too, while
+     * a turn of his that began inside the hold is still being said, as a card does, but never past the hold's minute
+     * (PR #56 round 1): once that turn is sent, it renews the hold.
+     */
+    private fun heldBack(at: Long, client: String): Boolean =
+        (sentTurns[client]?.timing?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
+            (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
+
+    /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */
+    private fun turnUnderWaySince(): Long? = when {
+        !settings.handsFree -> null
+        handsFree.wordsPending -> turnFrom ?: handsFree.stretchSince
+        else -> handsFree.stretchSince
     }
 
     private fun end(at: Long, reason: EndReason): List<CallAction> {
         // Turns still waiting for the judge are not dropped: each goes where the phone's rules say,
         // before the call ends, without moving the call (Haiku review 8, PR #25).
         val actions = settleForTheEnd(at).toMutableList()
+        // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
+        // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
+        readyReplies.forEach { client ->
+            val bot = sentTurns[client]?.bot ?: return@forEach
+            replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it)) }
+        }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }
         liveTurns.filter { !it.heard }.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }
@@ -1331,7 +1364,8 @@ class CallEngine(private val callId: String) {
             actions += CallAction.StopPlayback
         }
         actions += CallAction.EndCall(reason)
-        // Replies held for Talk are dropped with the call: the engine says nothing after the end (Opus on #53, N1).
+        // Replies held for Talk or a stop are dropped with the call, their words already in the transcript above: the
+        // engine says nothing after the end (Opus on #53, N1).
         readyReplies.clear()
         ended = true
         active = false
