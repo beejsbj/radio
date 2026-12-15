@@ -64,10 +64,11 @@ check "radio_log: another app's crash with a later line exactly like Radio's Pro
 #   - logcat -c (clears, reads nothing);
 #   - logcat with -s and Radio's tags only (Radio..., CockpitRadio...); radio_log reads crashes;
 #   - dumpsys package, activity services or activity processes, for "$package" or "$pkg" alone;
-#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or sh -c "..."), in which every read is piped to grep
-#     (not an inverted one) before the next command, and that grep only counts (-c), prints only what matched (-o),
-#     names Radio, or reads the phone's own state (window, power, battery, thermalservice, connectivity); or which
-#     hands the dump to a case.
+#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or sh -c "..."), in which every read is followed only
+#     by greps, none inverted (-v, --invert-match), with context (-A, -B, -C), a pattern file (-f) or a second -e; and
+#     one of them counts (-c), names Radio ($package, $uid, cockpitradio, Radio), or, on the phone's own state (window,
+#     power, battery, thermalservice, connectivity), names one of its listed fields. -o alone narrows nothing (T-364).
+#     Or the command hands the dump to a case.
 # What it can't see: a command built in a variable first (shell "$cmd"), a script pushed to the phone and run there,
 # a grep that keeps everything (grep .), a read through run-as, adb pull, or any read not named above. No proof script
 # does those today.
