@@ -117,6 +117,7 @@ def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
     a.gateway_redirects = False
     a.gateway_delay = 0.0
     a.redirects = []
+    a.queued = []
     a.turns = []
 
     async def fake_gateway(event):
@@ -128,6 +129,13 @@ def _build_adapter(test_home, tmp_path, *, fixed_hub: bool = True, **extra):
             # Draining for a restart: admitted, then dropped with a notice. Nothing was acted on.
             event._bot_loop_admitted = True
             event._gateway_accepted = False
+            return
+        if getattr(a, "gateway_queues_during_drain", False):
+            # Draining for a restart, with queueing during a drain on (queue or steer mode): the busy handler admits
+            # the message and queues it for after the restart, which marks it accepted (``_enqueue_fifo``).
+            event._bot_loop_admitted = True
+            event._gateway_accepted = True
+            a.queued.append(event)
             return
         if a.gateway_redirects:
             # A bot that is busy, in interrupt mode (T-267): the gateway's busy-session handler admits the
@@ -574,6 +582,51 @@ def test_a_busy_bot_that_is_draining_for_a_restart_has_not_taken_the_message_so_
     assert history_during["messages"] == [], "nothing was recorded while the gateway was draining"
     assert [a[0] for a in after] == [202, 202] and "duplicate" not in after[0][1] and after[1][1]["duplicate"] is True
     assert len(adapter.redirects) == 1, "after the drain the message reached the busy bot once"
+
+
+def test_a_message_the_gateway_queued_while_draining_is_taken_and_not_sent_again(adapter):
+    """T-276 (Opus re-check of T-267, finding 1): a drain turns away only what it did not keep. With queueing during a
+    drain on, the busy handler queues the message for after the restart and marks it accepted; answering 503 would
+    have Radio send it again, and the bot would get it twice after the restart."""
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            headers = {"Authorization": f"Bearer {key}"}
+
+            async def send():
+                resp = await client.post("/cockpit/v0/bots/otto/messages", headers=headers,
+                                         json={"text": "maybe ask librarian?", "client_message_id": "c_queued"})
+                return resp.status, await resp.json()
+
+            adapter.gateway_runner._draining = True
+            adapter.gateway_queues_during_drain = True
+            answers = [await send(), await send()]
+            history = await (await client.get("/cockpit/v0/bots/otto/history", headers=headers)).json()
+            return answers, history
+        finally:
+            await client.close()
+
+    answers, history = run(go())
+    assert [a[0] for a in answers] == [202, 202], answers
+    assert "duplicate" not in answers[0][1] and answers[1][1]["duplicate"] is True
+    assert [e.message_id for e in adapter.queued] == ["c_queued"], "queued for after the restart, once"
+    assert [m["text"] for m in history["messages"]] == ["maybe ask librarian?"]
+
+
+def test_hermes_agents_runner_still_has_the_drain_flag_the_adapter_reads():
+    """T-276 (finding 2): the adapter reads the runner's ``_draining`` to tell a message dropped by a restart's drain
+    from one the busy bot acted on. If Hermes Agent renames it, ``getattr(..., False)`` reads False for ever, a message
+    dropped by a drain is answered "accepted", and it is lost again. This goes red first."""
+    import inspect
+    from gateway.run import GatewayRunner
+    from gateway.run_busy import GatewayBusySessionMixin
+    assert "_draining" in vars(GatewayRunner), "the runner no longer declares _draining"
+    assert GatewayRunner._draining is False
+    busy = inspect.getsource(GatewayBusySessionMixin._handle_active_session_busy_message)
+    assert "if self._draining:" in busy and "_send_busy_drain_notice" in busy, "the busy handler no longer reads it"
 
 
 def test_hermes_agents_busy_handler_still_marks_the_messages_it_admits():
