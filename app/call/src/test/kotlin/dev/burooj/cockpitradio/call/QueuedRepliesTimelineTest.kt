@@ -168,6 +168,68 @@ class QueuedRepliesTimelineTest {
     }
 
     @Test
+    fun `a room line is stopped when its run started before the failure report, the usual order`() {
+        // The backend takes the turn and streams turn.started within a moment; the send's response is lost and reported
+        // failed up to 60 s later (Opus on #53, B1).
+        val call = sendFailedButTheBackendRan(startedAt = 3_100)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf(5_550L to "call-1-turn-1"), call.backend.stopped)
+    }
+
+    // Round 1 of #53 (Opus): what a held reply does to the rest of the call.
+
+    private fun pushToTalkWithAHeldReply(): CallTimeline = pushToTalkWithAReplyQueued().apply {
+        // Talk pressed over the first reply at 7 s, with the second queued.
+        at(7_000) { CallEvent.TalkPressed(it) }
+    }
+
+    @Test
+    fun `a reply held while Talk is down does not stop a forgotten Talk from ending the call`() {
+        val call = CallTimeline(CallEngine("call-1")).apply { at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct) } }
+        call.backend.answers("otto", "Here you go.", afterMs = 2_500)
+        call.burooj.says("first question", fromMs = 1_100, toMs = 1_800)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(1_900) { CallEvent.TalkReleased(it) }
+        // Talk pressed again at 4 s and never released; the reply comes in at about 5 s and is held.
+        call.at(4_000) { CallEvent.TalkPressed(it) }
+        call.ticks(untilMs = 2_000_000)
+
+        call.run(untilMs = 2_000_000)
+
+        assertEquals("the reply was held the whole time", emptyList<SpokenLine>(), call.speaker.spoken)
+        val ends = call.actions.filter { it.value is CallAction.EndCall }
+        assertEquals("the forgotten Talk ends the call once, 30 minutes after the press", listOf(4_000L + CallEngine.TALK_ON_CEILING_MS), ends.map { it.at })
+        assertEquals(CallAction.EndCall(EndReason.Idle), ends.single().value)
+    }
+
+    @Test
+    fun `a reply held for Talk plays when the call is switched to hands-free`() {
+        val call = pushToTalkWithAHeldReply()
+        call.at(8_000) { CallEvent.SettingsChanged(it, CallSettings(handsFree = true)) }
+
+        call.run(untilMs = 30_000)
+
+        val second = call.speaker.spoken.filter { it.text == "Second." }
+        assertEquals("spoken once", 1, second.size)
+        assertTrue("when the switch freed it (${second.single().at})", second.single().at in 8_000L..8_500L)
+    }
+
+    @Test
+    fun `saying bye over a held reply ends the call and the engine says nothing after the end`() {
+        val call = pushToTalkWithAHeldReply()
+        call.burooj.says("bye", fromMs = 7_100, toMs = 7_500)
+        call.at(8_000) { CallEvent.TalkReleased(it) }
+
+        call.run(untilMs = 30_000)
+
+        val afterEnd = call.actions.map { it.value }.dropWhile { it !is CallAction.EndCall }.drop(1)
+        assertTrue("the call ended", call.actions.any { it.value is CallAction.EndCall })
+        assertEquals("nothing after EndCall", emptyList<CallAction>(), afterEnd)
+    }
+
+    @Test
     fun `a taken-back line leaves no timing, but a failed turn the judge let through keeps its own`() {
         fun timings(call: CallTimeline) = call.actions.filter { it.value is CallAction.RecordTiming && (it.value as CallAction.RecordTiming).timing.clientTurnId == "call-1-turn-1" }
 

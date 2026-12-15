@@ -433,7 +433,8 @@ class CallEngine(private val callId: String) {
         handsFree.settings = settings
         ownVoice?.quietMs = settings.gateQuietMs
         return when {
-            settings.handsFree && !was -> openHandsFreeGate(event.at)
+            // Replies held for push-to-talk's Talk are free to play now (Opus on #53, N2).
+            settings.handsFree && !was -> openHandsFreeGate(event.at) + nextReply(event.at)
             !settings.handsFree && was && gateOpen -> {
                 gateOpen = false
                 windowOpenedAt = null
@@ -854,6 +855,7 @@ class CallEngine(private val callId: String) {
         if (gate?.admitsTurn(answer, at) == false) return takeBack(sent)
         val heard = if (line.quiet) emptyList() else cue(Cue.HeardYou)
         val timing = heldTimings.remove(sent.clientTurnId)?.let { listOf(CallAction.RecordTiming(it)) }.orEmpty()
+        untrackedStarts.remove(sent.clientTurnId)
         return heard + timing + if (sentTurns[sent.clientTurnId]?.parked == true) speakReply(at, sent.clientTurnId) else emptyList()
     }
 
@@ -1096,7 +1098,9 @@ class CallEngine(private val callId: String) {
             talkOn -> talkOnFor < TALK_ON_CEILING_MS
             else -> windowOpenedAt != null
         }
-        if (sentTurns.isNotEmpty() || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
+        // With Talk on, a reply held for it is not use of the call: a forgotten Talk still ends it (T-293).
+        val sentInUse = sentTurns.values.any { !(talkOn && it.parked) }
+        if (sentInUse || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
             return emptyList()
@@ -1144,6 +1148,8 @@ class CallEngine(private val callId: String) {
 
     private fun noAnswer(at: Long, client: String): List<CallAction> {
         lastActiveAt = at
+        // A turn the judge still watches may yet be taken back, and forgetting it forgets its run's id: keep the id (B1).
+        if (verdicts.watching(client)) backendTurns.entries.firstOrNull { it.value == client }?.key?.let { untrackedStarts[client] = it }
         // A quiet turn (likely a cue's echo) plays no cue at all: its "no signal" would leak back as the next
         // quiet turn, and so on for as long as the backend keeps failing.
         val quiet = sentTurns[client]?.quiet == true
@@ -1185,7 +1191,7 @@ class CallEngine(private val callId: String) {
     }
 
     /** Push-to-talk, and Burooj has the talk control down or the turn he said is still being recognised: no reply plays over
-     *  him; the ones in wait until [endOfTurn] (T-342, N4). Hands-free ducks instead (T-217). */
+     *  him; the ones in wait until [endOfTurn] (T-342, N4). Hands-free is not held: its gate stays open the whole call, and a playing reply is ducked when he speaks (T-217). */
     private fun talking(): Boolean = !settings.handsFree && (gateOpen || windowOpenedAt != null)
 
     /** The next reply that was waiting for the one playing to end (N1). */
@@ -1218,6 +1224,8 @@ class CallEngine(private val callId: String) {
             actions += CallAction.StopPlayback
         }
         actions += CallAction.EndCall(reason)
+        // Replies held for Talk are dropped with the call: the engine says nothing after the end (Opus on #53, N1).
+        readyReplies.clear()
         ended = true
         active = false
         return actions
