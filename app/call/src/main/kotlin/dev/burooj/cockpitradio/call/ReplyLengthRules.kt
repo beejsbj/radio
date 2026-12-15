@@ -5,9 +5,11 @@ package dev.burooj.cockpitradio.call
  * so no judge is waited on and nothing carries over to the next turn. It is also the judge's answer when the chain
  * doesn't give one ([FallbackJudge]).
  *
- * One turn-wide rule, in this order (#44 rounds 6 and 7). **Long is earned**: only a listed depth phrase ([DEPTH],
- * "in detail", "step by step", "the long version") gives it, and never beside a word that sounds like brevity or a
- * refusal, listed or not as an ask. A bare "explain" or "walk me through" asks for nothing.
+ * One turn-wide rule, in this order (#44 rounds 6 to 8). **Long is earned**: only a listed depth phrase ([DEPTH], "in
+ * detail", "step by step", "the long version") after an asking verb in its clause ([ASKING], "explain it in detail",
+ * "give me the long version") gives it, and never beside a word that sounds like brevity or a refusal, listed or not
+ * as an ask. A bare "explain" asks for nothing, and neither does a depth phrase with no asking verb before it: "is my
+ * phone fully charged", "the long version can wait", "what's the detailed forecast".
  *  1. **A whole-turn limit anywhere gives Short** ([LIMITS], or "keep", "make" or "be" with "short", "brief",
  *     "quick" or "concise" a few words after it: "keep your answer short", "be brief"), whatever else the turn says.
  *     Not a limit a negation turns down: one in the four words before a limit by name ("don't give me the short
@@ -17,9 +19,10 @@ package dev.burooj.cockpitradio.call
  *  3. **Otherwise** a brevity ask ([BRIEF]) with no depth gives Short; depth gives Long unless a word of brevity
  *     ([VETO], [VETO_STEMS]: "in a hurry", "a few words", "real quick") vetoes it; everything else gives Usual.
  * Every veto and negation is broad on purpose: a false one only gives Usual, the short spoken style main always had.
- * A depth ask counts for nothing when he reports it from someone else ("Sam wants the long version"), when it is a
+ * A depth ask counts for nothing when he reports it from someone else ("Sam said explain it in detail"), when it is a
  * reminder's or a note's content ("remind me to explain the backup in detail"), a message for someone else ("tell
- * Sam to explain it in detail"), or put off ("tell me everything about it later").
+ * Sam to explain it in detail"), something to send in text ("go ahead and text me the long version"), or put off
+ * ("tell me everything about it later").
  * Every entry in these lists has a row in `ReplyLengthRulesTest` that goes red without it (`docs/proof/T-311/sweep.py`).
  * Provisional (T-311): Burooj's own phrasings will decide the lists.
  */
@@ -41,28 +44,49 @@ object ReplyLengthRules {
     /** Asks for brevity that aren't a limit on the whole turn: Short when nothing asks for depth. */
     internal val BRIEF = listOf("briefly", "quickly", "concisely", "quick explanation").map(::words)
 
-    /** The only asks for depth: a way of answering or a length by name. A bare verb ("explain") is none. */
+    /** The only asks for depth, with [LONG_NAMES]: a way of answering, after a word of [ASKING] in its clause. */
     internal val DEPTH = listOf(
         "in detail", "into detail", "in depth", "detailed", "more detail", "more details", "step by step",
-        "your reasoning", "the reasoning", "more depth", "fully", "thoroughly", "everything about", "long version",
-        "longer version", "full version", "full explanation", "whole explanation", "full story", "long answer",
-        "longer answer", "full answer",
+        "your reasoning", "the reasoning", "more depth", "fully", "thoroughly", "everything about",
     ).map(::words)
+
+    /** Long length names: asks for depth too, but not when they are to be sent in text ([TEXTING]). */
+    internal val LONG_NAMES = listOf(
+        "long version", "longer version", "full version", "full explanation", "whole explanation", "full story",
+        "long answer", "longer answer", "full answer",
+    ).map(::words)
+
+    /** Verbs that ask for an answer: a depth phrase counts only after one of them, in its clause, and not straight after
+     *  a subject other than "you" ("did she go into detail"). */
+    internal val ASKING = setOf(
+        "explain", "walk", "tell", "give", "go", "talk", "describe", "break", "run", "take", "expand", "elaborate", "cover",
+    )
+
+    /**
+     * Subjects that make an asking verb a statement about someone: "did she go into detail". Not "we": "can we go into
+     * detail" is an ask.
+     */
+    private val SUBJECTS = setOf("i", "he", "she", "they", "it")
+
+    /** Verbs that ask for a length name in text, not spoken: "go ahead and text me the long version". */
+    private val TEXTING = setOf("text", "send", "post", "write", "email")
 
     /** Words of brevity that veto Long, listed or not as asks: "explain it in detail, I'm in a hurry" is usual. */
     internal val VETO = setOf(
-        "fast", "hurry", "rush", "few", "gist", "nutshell", "minute", "minutes", "sec", "second", "seconds", "sentence",
-        "sentences", "line", "word", "words", "snappy", "tight", "highlights",
+        "fast", "hurry", "rush", "few", "gist", "nutshell", "minute", "minutes", "min", "mins", "sec", "secs", "second",
+        "seconds", "sentence", "sentences", "line", "lines", "liner", "word", "words", "snappy", "tight", "highlights",
+        "busy", "overview", "recap", "digest", "sum", "compact", "crisp", "abridged",
     )
 
     /** Word beginnings that veto Long: "shorter", "briefest", "quickie", "concise", "succinctly", "summary", "simply". */
-    internal val VETO_STEMS = listOf("short", "brief", "quick", "concis", "succinct", "summar", "simpl")
+    internal val VETO_STEMS = listOf("short", "brief", "quick", "concis", "succinct", "summar", "simpl", "terse", "condens")
 
     /** Negations, with any word ending in "n't". */
     internal val NEGATIONS = setOf(
         "dont", "doesnt", "didnt", "wont", "cant", "isnt", "wouldnt", "no", "not", "never", "without", "skip", "spare",
         "nothing", "none", "less", "fewer", "stop", "nah", "nope", "forget", "instead", "rather", "avoid", "cut", "drop",
-        "save", "enough", "except", "minus", "hate", "leave", "easy", "light", "too",
+        "save", "enough", "except", "minus", "hate", "leave", "easy", "light", "too", "cannot", "nay", "nor", "neither",
+        "nobody",
     )
 
     /** Verbs that report someone else's ask: "Sam asked me to explain it in detail", "my boss wants the long version". */
@@ -122,7 +146,8 @@ object ReplyLengthRules {
         if (limits.any { (at, reach) -> !negated(turn, at, reach) }) return JudgeAnswer.ReplyLength.Short
         if (turn.words.any(::negation)) return JudgeAnswer.ReplyLength.Usual
         val brief = turn.find(BRIEF).isNotEmpty()
-        val depth = turn.find(DEPTH).any { !framed(turn, it) }
+        val depth = turn.find(DEPTH).any { asked(turn, it) && !framed(turn, it) } ||
+            turn.find(LONG_NAMES).any { asked(turn, it) && !framed(turn, it) && !texted(turn, it) }
         return when {
             brief && !depth -> JudgeAnswer.ReplyLength.Short
             depth && !vetoed(turn) -> JudgeAnswer.ReplyLength.Long
@@ -142,6 +167,16 @@ object ReplyLengthRules {
 
     /** A negation stands in the [reach] words before word [i], in its clause: "not in one sentence". */
     private fun negated(turn: Turn, i: Int, reach: Int) = (i - reach until i).any { turn.joined(it, i) && negation(turn.words[it]) }
+
+    /** An asking verb stands before the depth phrase at [at], in its clause, not straight after a subject other than
+     *  "you": "explain it in detail", "can you give me the long version". */
+    private fun asked(turn: Turn, at: Int) =
+        (0 until at).any { v ->
+            turn.joined(v, at) && turn.words[v] in ASKING && !(turn.joined(v - 1, v) && turn.words[v - 1] in SUBJECTS)
+        }
+
+    /** A word of [TEXTING] stands in the clause of the length name at [at]: "give me the long version in a text". */
+    private fun texted(turn: Turn, at: Int) = turn.words.indices.any { turn.joined(it, at) && turn.words[it] in TEXTING }
 
     /** The depth ask at word [at] is not his own ask of the bot: reported, a task's content, relayed or put off. */
     private fun framed(turn: Turn, at: Int): Boolean =
