@@ -167,6 +167,8 @@ internal fun CallContent(
             val lines = transcriptLines(state, bot, hermes, live)
             // A phone on its side, as in a car mount (T-294), is too short for one column: End call would be squeezed
             // to nothing. Who and how go on the left, the transcript and the controls on the right.
+            // shortcut: a portrait window under about 600 dp tall (split screen) still gets the one column, which can
+            // squeeze End call; give that case the two panes, or a smaller face, if Radio is ever used split.
             if (maxWidth > maxHeight) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(0.42f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
