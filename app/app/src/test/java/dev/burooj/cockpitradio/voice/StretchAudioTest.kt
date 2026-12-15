@@ -60,13 +60,16 @@ class StretchAudioTest {
     }
 
     // PR #45 round 2 (Sonnet F2).
-    @Test fun `a stretch longer than the audio kept for it has no audio`() {
+    // T-283 item 2: its first part is kept, to say whether that part is Burooj's; the stretch is marked, so it never passes.
+    @Test fun `a stretch longer than the audio kept for it keeps its first part and is marked too long`() {
         val audio = StretchAudio(maxSamples = 10_000)
         audio.begin(0, heard = true)
         frames(audio, 0, 25_000)
-        audio.end(1_000, 0)
+        audio.end(1_000, 4_800)
         val taken = audio.take().own!!
-        assertNull("not judged on its start alone", taken.audio)
+        assertTrue(taken.tooLong)
+        assertEquals("only what fits, none of it trimmed as the pause", 10_000, taken.audio!!.size)
+        assertEquals("the start of it", 9_999f, taken.audio!!.last())
         assertEquals(1_000L, taken.endedAt)
     }
 
@@ -145,7 +148,7 @@ class StretchAudioTest {
         assertEquals(listOf(300L), pairing.waiting.map { it.endedAt })
     }
 
-    @Test fun `a stretch that has waited ten seconds for its transcript is let go`() {
+    @Test fun `a stretch that has waited past the limit for its transcript is let go`() {
         val audio = StretchAudio()
         audio.begin(0, heard = true)
         frames(audio, 0, 1_000)
@@ -156,6 +159,67 @@ class StretchAudioTest {
         audio.end(10_600, 0)
 
         assertEquals("the stretch that never got its transcript is gone", 10_600L, audio.take(now = 10_700).own!!.endedAt)
+    }
+
+    // T-283 item 1 (Sonnet 2): a transcript that never comes puts every later one a stretch off, and during
+    // continuous talk no waiting stretch ever gets old enough to be let go: the slip lasted until a lull.
+    // Here Burooj talks on in 5 s stretches; transcripts follow each pause by half a second.
+    @Test fun `continuous talk after a missing transcript is paired again within one stretch`() {
+        val audio = StretchAudio()
+        audio.begin(0, heard = true)
+        frames(audio, 0, 1_000)
+        audio.end(2_000, 0) // its transcript never comes
+        val starts = (0 until 4).map { 2_300L + it * 5_300L }
+        val own = starts.map { start ->
+            gap(audio)
+            audio.begin(start, heard = true)
+            frames(audio, 0, 1_000)
+            audio.end(start + 5_000, 0)
+            audio.take(now = start + 5_500)
+        }
+
+        assertEquals("every transcript from the first one on gets its own stretch, and none is left waiting",
+            starts.map { it to emptyList<Long>() },
+            own.map { it.own!!.startedAt to it.waiting.map { w -> w.startedAt } })
+    }
+
+    @Test fun `a transcript that comes in time is not let go`() {
+        val audio = StretchAudio()
+        audio.begin(0, heard = true)
+        frames(audio, 0, 1_000)
+        audio.end(2_000, 0)
+
+        assertEquals(0L, audio.take(now = 2_000 + StretchAudio.STALE_MS).own!!.startedAt)
+    }
+
+    // T-283 item 3 (whatever is decided): each time stretches are let go, a count is reported, so a slip can be counted
+    // on the phone. Only a number: what the stretch said or sounded like never leaves this class.
+    @Test fun `stretches let go for want of a transcript are counted when they go`() {
+        val gone = mutableListOf<Int>()
+        val audio = StretchAudio(onLetGo = { gone += it })
+        for (end in listOf(100L, 200L, 10_600L)) {
+            gap(audio)
+            audio.begin(end - 50, heard = true)
+            frames(audio, 0, 1_000)
+            audio.end(end, 0)
+        }
+        assertEquals("nothing is let go yet", emptyList<Int>(), gone)
+
+        audio.take(now = 10_700)
+
+        assertEquals("the two that waited past the limit, in one report", listOf(2), gone)
+    }
+
+    @Test fun `a stretch pushed out for want of room is counted too`() {
+        val gone = mutableListOf<Int>()
+        val audio = StretchAudio(onLetGo = { gone += it })
+        repeat(StretchAudio.MAX_PLACES + 1) { i ->
+            audio.begin(i * 100L, heard = true)
+            frames(audio, 0, 100)
+            audio.end(i * 100L + 50, 0)
+        }
+
+        assertEquals(listOf(1), gone)
     }
 
     @Test fun `the call ending keeps nothing`() {
