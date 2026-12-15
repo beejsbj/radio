@@ -2,12 +2,6 @@
 
 One guard removed at a time, in the same Mac lock as the red and green runs and the full suites, then :call:test for BargeInTimelineTest, InterruptionRulesTest and BargeInCardsTimelineTest. Each source was put back after its run. 6 of 6 caught. R1-R3 are the three rules that clear a stop's mark on a card: its own stretch only, the card closing, its bot restarting.
 
-    BargeInCardsTimelineTest > "stop, yes" over a card with a second one waiting goes to no one, and the second waits for a gap FAILED
-    BargeInCardsTimelineTest > the stop's mark goes when its bot restarts FAILED
-    BargeInCardsTimelineTest > after a stop, the next card waits until his turns have left a gap FAILED
-    BargeInCardsTimelineTest > after a bare "stop" over a card, a later yes or no is an ordinary turn for the bot FAILED
-    BargeInCardsTimelineTest > the stop's mark goes when its card closes FAILED
-    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
 mut-R1: caught
     BargeInCardsTimelineTest > after a bare "stop" over a card, a later yes or no is an ordinary turn for the bot FAILED
   ^ R1 the stop mark not tied to its stretch
@@ -27,7 +21,6 @@ mut-R5: caught
 mut-R6: caught
     InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
   ^ R6 tails stripped anywhere
-    CallFeedbackTest > a delayed reply's wait, cues, progress and stall reach the intake as the contract's record FAILED
 
 Full suites at this head (after the fixture fix below): :call:test 471 tests, 0 failures; :app:testDebugUnitTest 1301 tests, 0 failures; plugin/test.sh 682 passed, 1 skipped.
 
