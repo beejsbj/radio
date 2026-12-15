@@ -1,0 +1,23 @@
+# T-354: a take-back stop and a pending verdict outlive the call (bounded, 60 s)
+# Command: radio-mac-gradle <worktree> :call:test --tests dev.burooj.cockpitradio.call.TakeBackAfterEndTimelineTest
+
+## Red against its base 548e520 (the new action types added, no behavior): 5 tests, 3 failed
+a stop waiting for its turn's id is sent when the turn starts after the call has ended FAILED
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+5 tests completed, 3 failed
+
+## With the watch (merged with #53 round 1 at 9878d28 and main): :call:test 488 tests, 0 failed; :app:testDebugUnitTest 1302 tests, 0 failed
+
+## Switch-off, each removed alone
+== hand-off
+a stop waiting for its turn's id is sent when the turn starts after the call has ended FAILED
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+5 tests completed, 3 failed
+== limit
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+5 tests completed, 1 failed
+== re-ask
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+5 tests completed, 1 failed

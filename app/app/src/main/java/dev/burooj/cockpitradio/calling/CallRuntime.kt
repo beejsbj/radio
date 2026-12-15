@@ -705,6 +705,8 @@ class CallRuntime(
      * call's own follows left off, for as long as the engine's watch needs them, on the scope that outlives the call. No
      * call, no audio, no transcript: events only reach the engine's [TakeBackWatch]. Serial queue only.
      */
+    // shortcut: the runtime's wiring of this (the scope routing in serially/AskJudge/ScheduleTick, and this follow) has no test;
+    // the engine's watch and the follower's startAt do. Upgrade with the CallRuntime harness T-352/T-345's lane builds (R3).
     private fun followAfterEnd(bots: List<CallBot>) {
         for (bot in bots) {
             val resume = followers[bot.id]?.cursor
