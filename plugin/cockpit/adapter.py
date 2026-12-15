@@ -514,12 +514,10 @@ class CockpitAdapter(BasePlatformAdapter):
         # A message the drain kept (queued for after the restart, which marks it accepted) is taken (T-276).
         # Known and left alone: a full busy queue (32 waiting) also drops an admitted message; a muted bot
         # drops one on purpose, and is answered accepted.
-        # Known and accepted (T-276): the drain flag is read once handle_message has returned, not when the busy
-        # handler looked at it. A drain that starts in between, after the handler redirected the running turn onto
-        # the message, reads here as a drain's drop: 503, and Radio's retry after the restart delivers the message a
-        # second time. A duplicate, never a loss: the other way round (the handler saw the drain and dropped it) looks
-        # the same from here, and answering accepted to that loses the message. The window is the busy handler's own
-        # run, well under a second, and only as a restart begins.
+        # T-276 accepts a possible duplicate. If a drain starts after the busy handler redirects a turn
+        # but before handle_message returns, the flag below makes Radio see a 503. Radio's retry after
+        # restart delivers the message again. A message dropped during a drain has the same markers here
+        # and needs the 503 so Radio retries it.
         # shortcut: reads two private markers of Hermes Agent's event; a test pins that the busy handler
         # still sets the second, and the day Hermes Agent marks redirects accepted this can go.
         draining = getattr(self.gateway_runner, "_draining", False) is True
