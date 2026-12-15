@@ -24,7 +24,7 @@ unit test, a script test against a stand-in `adb`, a dry run, or shellcheck. The
   - `dumpsys deviceidle whitelist` and `dumpsys activity oom` in the probe.
   - `test-phone-checks.sh` tests `radio_log`, and fails if any proof script reads either of those on bjslab again.
 - **The mic record's "none" (Sonnet 2).** It means the recording record was read and holds nothing of Radio's. A dump that fails, or one without the record (a changed format), says so instead, and only that marker word leaves the phone.
-- **Merge danger (Opus 3).** The phone runs a debug build day to day, so what keeps the skip safe is that a call without the gate plays files and is a dry run. `Proof` now carries `dryRun` itself (`files != null`), and `begin()` takes it from there. `ProofOwnVoiceTest` builds a `Proof` every way it can be built and checks that each one that skips the gate reads files and is a dry run.
+- **Merge danger (Opus 3).** The phone runs a debug build day to day, so what keeps the skip safe is that a call without the gate plays files and is a dry run. `Proof` now carries `dryRun` itself (`files != null`), and `begin()` takes it from there. `ProofOwnVoiceTest` builds a `Proof` every way it can be built and checks that each one that skips the gate reads files and is a dry run. `CardAnswersTest` checks that a dry run answers no card.
 - **The bake-off's cleanup (Sonnet 1, Opus 4)** and **`ab-run.sh` (Sonnet 3, 4)**: see items 5 and 8.
 
 ## Item 1's switch-offs

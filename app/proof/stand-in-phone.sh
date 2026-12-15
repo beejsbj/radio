@@ -70,7 +70,9 @@ stand_in_phone() {
   local line
   if [ "$1" = shell ]; then shift; fi
   line="$*"
+  # shellcheck disable=SC2329  # called by the line eval runs
   dumpsys() { stand_in_dumpsys "$@"; }
+  # shellcheck disable=SC2329
   logcat() { stand_in_logcat "$@"; }
   eval "$line" | tee -a "${STAND_IN_EGRESS:-/dev/null}"
   return "${PIPESTATUS[0]}"

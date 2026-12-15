@@ -44,6 +44,7 @@ case $out in *"Battery Saver is on"*) check "turn latency, Battery Saver on: say
 # shellcheck source=app/proof/stand-in-phone.sh
 source "$here/stand-in-phone.sh"
 phone_adb() { [ "$1" = -s ] && shift 2; stand_in_phone "$@"; }
+# shellcheck disable=SC2034  # read by radio_log
 adb=(phone_adb -s fake)
 export STAND_IN_EGRESS="$work/egress"; : >"$STAND_IN_EGRESS"
 out=$(radio_log dev.burooj.cockpitradio RadioCall RadioBench)
@@ -54,6 +55,7 @@ check "radio_log: nothing of another app left the phone" 0 "$(grep -c 'messenger
 # Every proof script (PR #50 round 1): no read of every app's crashes, and no whole dump about other apps brought to
 # bjslab to be filtered there. A new script that does either fails here.
 scripts=$(cd "$here/../.." && git ls-files 'app/proof/*.sh' 'docs/proof/*.sh' | grep -v -e '/test-' -e 'stand-in-phone.sh' -e 'phone-checks.sh')
+# shellcheck disable=SC2086  # one word per script path
 offenders=$(cd "$here/../.." && grep -nE 'logcat[^|"]*AndroidRuntime|shell dumpsys (audio|deviceidle|activity oom)' $scripts)
 check "no proof script reads other apps' crashes or dumps on bjslab" "" "$offenders"
 
