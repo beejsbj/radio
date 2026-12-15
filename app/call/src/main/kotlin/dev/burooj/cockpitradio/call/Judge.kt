@@ -68,7 +68,12 @@ class FallbackJudge(
                 onFallback(failure)
                 AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
             }
-            // The phone has rules for addressing only; the other questions arrive with later tickets.
+            // Was that a clear yes or no (T-218)? The chain doesn't answer it yet, so the phone's rule usually does.
+            is JudgeQuestion.YesOrNo -> {
+                onFallback(failure)
+                YesOrNoRules.judge(question.transcript)
+            }
+            // The phone has rules for addressing and yes-or-no only; the other questions arrive with later tickets.
             else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")
         }
     }
