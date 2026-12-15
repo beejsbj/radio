@@ -87,4 +87,26 @@ class MicCaptureTest {
         assertEquals("not reported: the listener closed it", emptyList<MicCapture>(), stopped)
         assertFalse("stopped once", recorder.stops.get() > 1)
     }
+
+    // T-293 part 3 (#25 reviews): the listener takes a hit only from the capture it holds, so the capture must name
+    // itself; were it to pass anything else, every wake phrase would be dropped without a word.
+    @Test
+    fun `a hit names the capture that heard it`() {
+        val target = WakeTarget("otto", "Otto")
+        val spotter = object : MicCapture.Spotting {
+            var heard = false
+            override fun push(samples: FloatArray, count: Int) = if (heard) emptyList() else listOf(target).also { heard = true }
+            override fun reset() = Unit
+        }
+        val hits = mutableListOf<Pair<MicCapture, WakeTarget>>()
+        val got = CountDownLatch(1)
+        val made = MicCapture(FakeRecorder(emptyList()), spotter, { from, t -> hits += from to t; got.countDown() }, onStopped = {})
+
+        made.begin()
+        assertTrue(got.await(5, TimeUnit.SECONDS))
+        made.close()
+
+        assertTrue("the hit came from this capture", hits.single().first === made)
+        assertEquals(target, hits.single().second)
+    }
 }

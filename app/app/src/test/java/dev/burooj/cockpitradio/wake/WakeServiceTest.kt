@@ -28,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import java.time.Duration
 
 /**
@@ -43,8 +44,8 @@ class WakeServiceTest {
     private val manager get() = context.getSystemService(NotificationManager::class.java)
     private var controller: ServiceController<WakeService>? = null
 
-    /** A capture the test can see: whether it was closed, and how to report it failing. */
-    private inner class FakeCapture(val onStopped: (WakeCapture) -> Unit) : WakeCapture {
+    /** A capture the test can see: whether it was closed, and how to report a hit or it failing. */
+    private inner class FakeCapture(val onHit: (WakeCapture, WakeTarget) -> Unit, val onStopped: (WakeCapture) -> Unit) : WakeCapture {
         var closed = false
         override fun close() { closed = true }
     }
@@ -53,6 +54,9 @@ class WakeServiceTest {
 
     /** What the next opens answer: a capture, or null (Android refused the microphone). */
     private val refusals = ArrayDeque<Boolean>()
+
+    /** Every time the service tried to open the microphone. */
+    private var attempts = 0
 
     private object FakeSpotter : LoadedSpotter {
         override fun push(samples: FloatArray, count: Int) = emptyList<WakeTarget>()
@@ -64,10 +68,12 @@ class WakeServiceTest {
     fun running() {
         // A bundle and a microphone stand in for the native ones, so the service really listens here.
         WakeService.loadSpotter = { _, _ -> FakeSpotter }
-        WakeService.openMic = { _, _, onStopped ->
-            if (refusals.removeFirstOrNull() == true) null else FakeCapture(onStopped).also { captures += it }
+        WakeService.openMic = { _, onHit, onStopped ->
+            attempts++
+            if (refusals.removeFirstOrNull() == true) null else FakeCapture(onHit, onStopped).also { captures += it }
         }
         Calls.startAbandoned(); Calls.ended()
+        ShadowLog.clear()
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(manager).setNotificationsEnabled(true)
         FeelStore.get(context).update { it.copy(wakeListening = WakeListening.Always) }
@@ -287,5 +293,93 @@ class WakeServiceTest {
 
         assertFalse("the new capture is still open", second.closed)
         assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 part 3 (#25 reviews): a healthy run starts the back-off over, so a refusal after it is tried again in 2 s,
+    // not at the 2-minute step that earlier refusals had reached.
+    @Test
+    fun `after a healthy run a new refusal is tried again in two seconds`() {
+        refusals += listOf(true, true, true, false, true)
+        start()
+        for (wait in listOf(3L, 11L, 31L)) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(wait))
+        assertEquals("listening after three refusals", 1, openCaptures)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+        wake(WakeListening.WithHeadset)
+        wake(WakeListening.Always)
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 part 3 (#25 reviews): with nothing to listen for (no headset), there is nothing to retry: not "Paused".
+    @Test
+    fun `paused, then the policy stops wanting the microphone, it says Ready at once`() {
+        refusals += true
+        start()
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        wake(WakeListening.WithHeadset)
+
+        assertEquals("Ready", shownText)
+    }
+
+    // T-293 part 3 (#25 reviews): stop() leaves nothing paused or counted, so a start before onDestroy() listens at once.
+    @Test
+    fun `a start after stop begins again with no pause and no failures counted`() {
+        refusals += listOf(true, true)
+        val controller = start()
+        assertEquals("Paused: microphone unavailable", shownText)
+        wake(WakeListening.Off)
+        wake(WakeListening.Always)
+
+        controller.startCommand(0, 2)
+        idle()
+
+        assertEquals("tried at once, not held by the old pause", 2, attempts)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        assertEquals("and again 2 s later, the first step", 1, openCaptures)
+    }
+
+    // #29 round 2 (Opus, Sonnet): the run most often ends in a wake phrase, not a stop. After a healthy one ends in
+    // "Hey Otto", a refusal when the call is over is tried again in 2 s, not at the 2-minute step.
+    @Test
+    fun `after a healthy run that ends in a wake phrase, a refusal after the call is tried again in two seconds`() {
+        refusals += listOf(true, true, true, false, true)
+        start()
+        for (wait in listOf(3L, 11L, 31L)) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(wait))
+        val healthy = captures.single { !it.closed }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+
+        healthy.onHit(healthy, WakeTarget("otto", "Otto"))
+        Calls.startAccepted()
+        idle()
+        assertEquals("the phrase took the microphone for the call", 0, openCaptures)
+        Calls.startAbandoned()
+        idle()
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // #29 round 2 (Sonnet): a start Android refuses while the service is already in the foreground leaves the plain
+    // notification behind, as stop() does, and nothing listening.
+    @Test
+    fun `a start Android refuses after the service is in the foreground keeps the notification and listens no more`() {
+        val controller = start()
+        assertEquals(1, openCaptures)
+        shadowOf(controller.get()).setThrowInStartForeground(IllegalStateException("refused for the test"))
+
+        controller.startCommand(0, 2)
+        idle()
+        assertEquals("the microphone is released before onDestroy()", 0, openCaptures)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+        controller.destroy()
+        this.controller = null
+
+        assertEquals("the plain notification stays", "Ready", shownText)
     }
 }
