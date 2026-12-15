@@ -47,6 +47,8 @@ package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 probe=$package/.calling.CallProbeService
 adb=(adb -s "$serial")
+# shellcheck source=app/proof/phone-checks.sh
+source "$(dirname "$0")/phone-checks.sh"
 settings_log=${PHONE_SETTINGS_LOG:-/home/admin/.cache/cockpit-radio/phone-settings.log}
 mkdir -p "$out"
 
@@ -115,6 +117,7 @@ lock_state=$(locked)
 echo "$lock_state"
 "${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
+check_battery_saver || exit 7
 # A call of Burooj's own is running: START_CALL would do nothing, and the end of this run would hang up
 # his call; installing would end it too. Stop before anything is touched. CallService's record is in the
 # dump for as long as a call is, and goes when it ends; the probe's own service is another name.

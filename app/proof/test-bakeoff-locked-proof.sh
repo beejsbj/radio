@@ -19,6 +19,8 @@ cat >"$work/bin/adb" <<'SH'
 [ "$1" = -s ] && shift 2
 case "$*" in
   get-state) echo device ;;
+  "shell settings get global low_power") echo "${FAKE_LOW_POWER-0}" ;;
+  "install "*) echo installed >>"${FAKE_LOG:-/dev/null}" ;;
   "shell dumpsys window") echo "isKeyguardShowing=true" ;;
   "shell dumpsys power") echo "  mWakefulness=Asleep" ;;
   "shell dumpsys connectivity") echo "NetworkAgentInfo{ WIFI CONNECTED }" ;;
@@ -51,6 +53,15 @@ status=${PIPESTATUS[0]}
 check "never finished: exit 6 at the cap" 6 "$status"
 check "never finished: says it gave up" yes "$(grep -q "gave up after" "$work/run2.log" && echo yes || echo no)"
 check "never finished: done within 15 s (no orphan holding the output)" yes "$( (( SECONDS - start < 15 )) && echo yes || echo no)"
+
+# T-347 item 6: Battery Saver on stops the run before it installs anything; BATTERY_SAVER_OK=yes runs it anyway.
+FAKE_LOW_POWER=1 FAKE_LOG="$work/installs5" bash "$script" "$work/app.apk" "$work/spec.json" "$work/out5" >"$work/run5.log" 2>&1
+check "Battery Saver on: exit 7" 7 $?
+check "Battery Saver on: nothing installed" no "$([ -s "$work/installs5" ] && echo yes || echo no)"
+check "Battery Saver on: says why" yes "$(grep -q "Battery Saver is on" "$work/run5.log" && echo yes || echo no)"
+FAKE_LOW_POWER=1 BATTERY_SAVER_OK=yes FAKE_BENCH_STATUS="done" bash "$script" "$work/app.apk" "$work/spec.json" "$work/out6" >"$work/run6.log" 2>&1
+check "Battery Saver on, BATTERY_SAVER_OK=yes: runs" 0 $?
+check "Battery Saver on, BATTERY_SAVER_OK=yes: the log marks it" yes "$(grep -q "not comparable" "$work/out6/bakeoff-proof.log" && echo yes || echo no)"
 
 set -m # each run in its own process group, as a run under flock from a terminal is
 

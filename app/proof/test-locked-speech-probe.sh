@@ -28,6 +28,7 @@ cat > "$work/bin/adb" <<SH
 echo "\$*" >> "$work/log"
 case "\$*" in
   get-state) echo device ;;
+  *"settings get global low_power"*) echo "\${FAKE_LOW_POWER-0}" ;;
   *"dumpsys window"*) echo "  isKeyguardShowing=\${FAKE_KEYGUARD:-true}" ;;
   *"media_session volume --stream 3 --get"*) echo "volume is \$(cat "$work/volume")" ;;
   *"media_session volume --stream 3 --set"*) [ -n "\${FAKE_VOLUME_STUCK:-}" ] || { args="\$*"; echo "\${args##* }" > "$work/volume"; } ;;
@@ -107,6 +108,11 @@ early() { # name, then env assignments for the run
 probe_args=(- "$work/plan" "$work/out")
 early "an unlocked phone" FAKE_KEYGUARD=false
 check "an unlocked phone: the volume was not touched" "0" "$(grep -c 'media_session volume --stream 3 --set' "$work/log")"
+# T-347: Battery Saver on, or unreadable, makes the timings meaningless: the probe stops before touching anything.
+early "Battery Saver on" FAKE_LOW_POWER=1
+check "Battery Saver on: the volume was not touched" "0" "$(grep -c 'media_session volume --stream 3 --set' "$work/log")"
+check "Battery Saver on: says why" "yes" "$(grep -q 'Battery Saver is on' "$work/stdout" && echo yes || echo no)"
+early "Battery Saver unreadable" FAKE_LOW_POWER=
 probe_args=("$work/fake.apk" "$work/plan" "$work/out")
 early "an install not agreed to" FAKE_KEYGUARD=true
 probe_args=(- "$work/plan" "$work/out")

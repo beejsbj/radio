@@ -6,6 +6,7 @@
 #   FAKE_OFFLINE=1        get-state fails
 #   FAKE_LIST_FAIL=1      the cleanup's run-as delete-and-list fails
 #   FAKE_DONE=1           the proof call reports done at once
+#   FAKE_LOW_POWER=1      Battery Saver is on (default 0)
 st=$FAKE_STATE
 echo "adb $*" >> "$st/calls"
 shift 2  # -s SERIAL
@@ -15,6 +16,7 @@ case "$*" in
   "shell dumpsys power")
     n=$(( $(cat "$st/power" 2>/dev/null || echo 0) + 1 )); echo $n > "$st/power"
     if (( n >= ${FAKE_WAKE_AT:-9999} )); then echo "mWakefulness=Awake"; else echo "mWakefulness=${FAKE_SCREEN:-Asleep}"; fi ;;
+  "shell settings get global low_power") echo "${FAKE_LOW_POWER-0}" ;;
   "shell dumpsys connectivity") echo "NetworkAgentInfo{ ni{WIFI CONNECTED} }" ;;
   *"volume --stream 3 --get"*) echo "volume is $(cat "$st/vol" 2>/dev/null || echo 7) in range [0..15]" ;;
   *"volume --stream 3 --set"*) echo "${@: -1}" > "$st/vol" ;;

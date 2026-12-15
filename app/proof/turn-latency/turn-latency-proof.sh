@@ -26,6 +26,8 @@ serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../../tools/local-config.sh" radi
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 adb=(adb -s "$serial")
+# shellcheck source=app/proof/phone-checks.sh
+source "$(dirname "$0")/../phone-checks.sh"
 export ANDROID_SERIAL=$serial
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -86,6 +88,7 @@ echo "$(locked) $(awake)"
 lock_state=$(locked)
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 screen_off "$(awake)" || { echo "phone's screen is on: stopping without touching it"; exit 3; }
+check_battery_saver || exit 7
 wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
 echo "Wi-Fi networks connected: $wifi"
 [[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before any model download"; exit 4; }

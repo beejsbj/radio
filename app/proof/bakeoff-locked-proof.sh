@@ -27,6 +27,8 @@ serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.a
 package=dev.burooj.cockpitradio
 service=$package/.voice.VoiceBenchmarkService
 adb=(adb -s "$serial")
+# shellcheck source=app/proof/phone-checks.sh
+source "$(dirname "$0")/phone-checks.sh"
 mkdir -p "$out"
 
 # The log: everything below goes to the terminal and to the log file, through a tee this script owns and ends.
@@ -71,6 +73,7 @@ echo "$lock_state"
 if [[ ${BAKEOFF_AWAKE:-0} != 1 ]]; then
   [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 fi
+check_battery_saver || exit 7
 wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
 echo "Wi-Fi networks connected: $wifi"
 [[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before the model download"; exit 4; }
