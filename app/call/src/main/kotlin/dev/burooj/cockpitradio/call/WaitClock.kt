@@ -14,9 +14,12 @@ package dev.burooj.cockpitradio.call
  *   first audio; the clock holds it until the reply stops, so what happened while it played is in it.
  *   A call that ends while a reply plays records it then, as [PlaybackEnd.CallEnded].
  * - For a mark: the turn it is about, whether Burooj was waiting for an answer or hearing one, and
- *   the call's mode. These are placed by when he said it (the spotter's hit, or the start of the stretch
- *   it was said in, where the marker comes: T-261), against when each turn was sent, began to play and stopped, not by the call's
- *   state when the transcript arrived; turns sent in the same step come after the mark.
+ *   the call's mode. These are placed by when he said it (the spotter's hit whenever there was one; only a
+ *   marker the transcript alone heard is placed at the start of its stretch, where the marker comes: T-261),
+ *   against when each turn was sent, began to play and stopped, not by the call's state when the transcript
+ *   arrived; turns sent in the same step come after the mark.
+ * - A turn the judge takes back ([CallAction.TakeBackTurn], T-298) was never a turn for the bot: it leaves every
+ *   list here, so no mark, cue or timing is ever put on it.
  *
  * It never invents a value: what it didn't see stays null, and [TurnTiming.missing] says why.
  */
@@ -56,6 +59,8 @@ internal class WaitClock {
     private val spans = ArrayDeque<Span>()
 
     fun saw(event: CallEvent, actions: List<CallAction>): List<CallAction> {
+        // A turn taken back in this step is gone before anything of the step is placed.
+        actions.forEach { if (it is CallAction.TakeBackTurn) forget(it.clientTurnId) }
         when (event) {
             is CallEvent.CallStarted -> mode = event.mode
             is CallEvent.Run -> run(event.at, event.event)
@@ -64,8 +69,12 @@ internal class WaitClock {
         }
         // Marks first, among the turns sent before this step: "that felt off. What about tomorrow?" in
         // one breath is about what came before the question, not the question.
+        // The stretch's start stands in only for a marker the transcript alone heard, which the engine stamps with
+        // the transcript's own time; a spotter's hit, held for the transcript or not, keeps its time (PR #43 round 4).
         val saidBy = (event as? CallEvent.SpeechSegment)?.startedAt
-        val marks = ArrayDeque(actions.filterIsInstance<CallAction.MarkFeltOff>().map { placed(it.mark, saidBy) })
+        val marks = ArrayDeque(actions.filterIsInstance<CallAction.MarkFeltOff>().map {
+            placed(it.mark, saidBy?.takeIf { _ -> it.mark.at == event.at })
+        })
         // Turns sent in this step are waiting before any cue of the step is asked: "heard you" comes
         // just ahead of the turn it acknowledges.
         for (action in actions) {
@@ -182,12 +191,21 @@ internal class WaitClock {
 
     private fun span(turnId: String): Span? = spans.lastOrNull { it.turnId == turnId }
 
+    /** [turnId] was taken back: out of every list, as if it had never been sent. */
+    private fun forget(turnId: String) {
+        waiting.remove(turnId)
+        backendTurns.values.removeAll { it == turnId }
+        spans.removeAll { it.turnId == turnId }
+        playing.entries.removeAll { (utterance, timing) -> (timing.clientTurnId == turnId).also { if (it) speakAt.remove(utterance) } }
+    }
+
     /**
      * Which turn [mark] is about, at the moment it was said: the mark's own time, or the start of the
-     * stretch it was said in ([saidBy]) if that is earlier. A marker heard only in the transcript is
-     * stamped when the transcript arrived; the marker opens its stretch (T-261), so the stretch's start
-     * is when it was said, even when he goes on talking past the answer's start (PR #43 round 3). The reply playing then, else the newest turn waiting then,
-     * else the newest turn sent before.
+     * stretch it was said in ([saidBy], given only for a marker the transcript alone heard) if that is
+     * earlier. Such a marker is stamped when the transcript arrived; the marker opens a clause (T-261), so
+     * the stretch's start is the best guess at when it was said (PR #43 round 3). A spotter's hit is its
+     * own time (round 4). The reply playing then, else the newest turn waiting then, else the newest turn
+     * sent before.
      */
     private fun placed(mark: FeltOffMark, saidBy: Long?): FeltOffMark {
         val t = saidBy?.let { minOf(mark.at, it) } ?: mark.at
