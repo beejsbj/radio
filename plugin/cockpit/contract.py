@@ -64,6 +64,12 @@ SPOKEN_KINDS = (VOICE_TURN, VOICE_MESSAGE)
 # The kind of a bot's message that answers a voice message, on the stream, in history, and as the
 # push's ``voice`` flag. A bot's other messages have no kind on the stream and read back as ``text``.
 VOICE_REPLY = "voice_reply"
+# T-225: a line the live voice said in a live call, kept in Radio's own conversation. It is no bot's words.
+# Clients that don't know it show it as text.
+LIVE_VOICE = "live_voice"
+# T-225: the log key of Radio's own conversation, its live calls' transcripts (ADR 0004's log). Radio is the
+# app, not a bot or a Hermes Agent profile, so no bot may take this id.
+RADIO_CONVERSATION = "radio"
 
 # The id the default profile is listed under. Hermes Agent's own api_server uses the same handle.
 DEFAULT_PROFILE_BOT_ID = "hermes"

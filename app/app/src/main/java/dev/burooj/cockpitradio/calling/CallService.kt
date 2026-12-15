@@ -271,6 +271,8 @@ class CallService : Service() {
             dryRun = proofFiles != null,
             feedbackInDryRun = proof.feedback,
             ownVoice = ownVoice,
+            // Live or direct (T-225): the Feel page's choice, direct by default.
+            modeChoice = FeelStore.get(this).current.mode,
             startedLocked = proof.startedLocked,
         )
         Calls.started(runtime)
