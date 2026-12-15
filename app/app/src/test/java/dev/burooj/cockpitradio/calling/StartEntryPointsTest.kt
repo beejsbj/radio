@@ -6,8 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Looper
+import android.service.quicksettings.Tile
 import androidx.test.core.app.ApplicationProvider
 import dev.burooj.cockpitradio.MainActivity
+import dev.burooj.cockpitradio.R
 import dev.burooj.cockpitradio.wake.QuickStart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -198,6 +201,27 @@ class StartEntryPointsTest {
         val action = QuickStart.notification(context, "Ready").actions.single()
 
         assertTrue("the action asks Android to require authentication", action.isAuthenticationRequired)
+    }
+
+    // T-293 (CodeRabbit a, PR #8): the tile keeps the name it is added under in the tile editor, lit or not.
+    @Test
+    fun `the tile is labelled Radio call whether a call is open or not`() {
+        val tile = Robolectric.setupService(CallTileService::class.java)
+        try {
+            tile.onStartListening()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(Tile.STATE_INACTIVE, tile.qsTile.state)
+            assertEquals(context.getString(R.string.tile_label), tile.qsTile.label)
+
+            Calls.startAccepted()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(Tile.STATE_ACTIVE, tile.qsTile.state)
+            assertEquals(context.getString(R.string.tile_label), tile.qsTile.label)
+        } finally {
+            tile.onStopListening()
+            Calls.startAbandoned()
+        }
     }
 
     @Test

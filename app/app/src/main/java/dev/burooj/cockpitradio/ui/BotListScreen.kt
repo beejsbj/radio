@@ -379,7 +379,7 @@ internal fun homeSubtitle(state: BotsState, summaries: Map<String, BotSummary>):
  * Material 3 Expressive's segmented list: the rows sit in one rounded group, 2 dp apart, the group's outer
  * corners large and the inner ones small.
  */
-private fun segmentShape(index: Int, count: Int): RoundedCornerShape {
+internal fun segmentShape(index: Int, count: Int): RoundedCornerShape {
     val outer = 24.dp
     val inner = 6.dp
     return RoundedCornerShape(

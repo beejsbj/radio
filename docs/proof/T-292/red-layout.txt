@@ -1,0 +1,19 @@
+FeelLayoutTest at main (before the rebuild): each assertion fails for the stated reason.
+
+the choices are connected button groups, at 1_3x font
+  java.lang.AssertionError: the Talking group draws one button per option expected:<2> but was:<0>
+
+every touch target on the Feel page is at least 48 dp, at 1_3x font
+  java.lang.AssertionError: touch targets under 48 dp at 1.3×: ["?" 334.5×44.0 dp]
+
+every touch target on the Feel page is at least 48 dp, at 1x font
+  java.lang.AssertionError: touch targets under 48 dp at 1.0×: ["?" 343.0×44.0 dp]
+
+the choices are connected button groups, at 1x font
+  java.lang.AssertionError: the Talking group draws one button per option expected:<2> but was:<0>
+
+the sections are surfaceContainer cards, dark
+  java.lang.AssertionError: the page draws its rows as cards, found 0
+
+the sections are surfaceContainer cards, light
+  java.lang.AssertionError: the page draws its rows as cards, found 0

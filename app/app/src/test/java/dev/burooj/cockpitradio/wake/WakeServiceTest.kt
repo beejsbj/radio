@@ -2,16 +2,20 @@ package dev.burooj.cockpitradio.wake
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import dev.burooj.cockpitradio.call.WakeCapture
 import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.call.WakeTarget
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.feel.FeelStore
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -24,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /**
  * PR #8 rounds 3 and 4 (Haiku, Opus): wake listening never holds the microphone without its notification, so the
@@ -38,8 +43,30 @@ class WakeServiceTest {
     private val manager get() = context.getSystemService(NotificationManager::class.java)
     private var controller: ServiceController<WakeService>? = null
 
+    /** A capture the test can see: whether it was closed, and how to report it failing. */
+    private inner class FakeCapture(val onStopped: (WakeCapture) -> Unit) : WakeCapture {
+        var closed = false
+        override fun close() { closed = true }
+    }
+
+    private val captures = mutableListOf<FakeCapture>()
+
+    /** What the next opens answer: a capture, or null (Android refused the microphone). */
+    private val refusals = ArrayDeque<Boolean>()
+
+    private object FakeSpotter : LoadedSpotter {
+        override fun push(samples: FloatArray, count: Int) = emptyList<WakeTarget>()
+        override fun reset() = Unit
+        override fun close() = Unit
+    }
+
     @Before
     fun running() {
+        // A bundle and a microphone stand in for the native ones, so the service really listens here.
+        WakeService.loadSpotter = { _, _ -> FakeSpotter }
+        WakeService.openMic = { _, _, onStopped ->
+            if (refusals.removeFirstOrNull() == true) null else FakeCapture(onStopped).also { captures += it }
+        }
         Calls.startAbandoned(); Calls.ended()
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(manager).setNotificationsEnabled(true)
@@ -50,6 +77,8 @@ class WakeServiceTest {
     fun stopped() {
         controller?.let { runCatching { it.destroy() } }
         controller = null
+        WakeService.loadSpotter = { dir, onFailure -> WakeSpotter.load(dir, onFailure) }
+        WakeService.openMic = { spotter, onHit, onStopped -> MicCapture.open(spotter, onHit, onStopped) }
         // The Feel setting is the process's; leaving Always on would reach the next class (PR #8, round 5).
         FeelStore.get(context).update { it.copy(wakeListening = WakeListening.WithHeadset) }
         shadowOf(manager).setNotificationsEnabled(true)
@@ -58,9 +87,37 @@ class WakeServiceTest {
     private fun start(): ServiceController<WakeService> =
         Robolectric.buildService(WakeService::class.java, Intent(context, WakeService::class.java)).create().startCommand(0, 1)
             .also { controller = it }
-            // The service's first refreshes (the settings and calls flows) arrive on the main looper: let them in
-            // before a test blocks anything, or one of them, not the broadcast under test, would stop the service.
-            .also { shadowOf(Looper.getMainLooper()).idle() }
+            // The service's first refreshes (the settings and calls flows, and the bundle's load, which finishes off the
+            // main thread) arrive on the main looper: let them all in before a test blocks anything, or one of them, not
+            // the broadcast under test, would stop the service (PR #8 round 4, Opus (a)).
+            .also { awaitLoaded(it.get()) }
+
+    private fun awaitLoaded(service: WakeService) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!service.spotterReady && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("the bundle's load came back", service.spotterReady)
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun wake(setting: WakeListening) {
+        FeelStore.get(context).update { it.copy(wakeListening = setting) }
+        idle()
+    }
+
+    private fun swipe() {
+        manager.cancel(QuickStart.NOTIFICATION_ID)
+        QuickStartReceiver().onReceive(context, Intent(QuickStartReceiver.ACTION_DISMISSED))
+    }
+
+    private val shownText: String?
+        get() = shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID)?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+
+    private val openCaptures get() = captures.count { !it.closed }
 
     private fun block(channel: Boolean) {
         if (channel) {
@@ -89,9 +146,12 @@ class WakeServiceTest {
         val service = start().get()
         block(channel = true)
 
+        assertEquals("listening before the block", 1, openCaptures)
+
         send(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
 
-        assertTrue("the service stopped, so the microphone is released", shadowOf(service).isStoppedBySelf)
+        assertEquals("the microphone is released", 0, openCaptures)
+        assertTrue("the service stopped", shadowOf(service).isStoppedBySelf)
     }
 
     @Test
@@ -101,6 +161,7 @@ class WakeServiceTest {
 
         send(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
 
+        assertEquals("the microphone is released", 0, openCaptures)
         assertTrue(shadowOf(service).isStoppedBySelf)
     }
 
@@ -151,10 +212,80 @@ class WakeServiceTest {
         assertNull(shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID))
     }
 
+    // PR #8 round 4 (Opus (b)): not only that a delete intent exists, but that it is the one that brings the notification back.
     @Test
-    fun `the notification carries the delete intent that brings it back`() {
-        val notification = QuickStart.notification(context, "Ready")
+    fun `the notification's delete intent is the swipe broadcast, and delivering it brings the notification back`() {
+        start()
+        val sent = shadowOf(checkNotNull(shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID).deleteIntent)).savedIntent
+        assertEquals(QuickStartReceiver::class.java.name, sent.component?.className)
+        assertEquals(QuickStartReceiver.ACTION_DISMISSED, sent.action)
+        manager.cancel(QuickStart.NOTIFICATION_ID)
 
-        assertNotNull(notification.deleteIntent)
+        QuickStartReceiver().onReceive(context, sent)
+
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 item 1 (Haiku, PR #8 round 5): the same instance started again before onDestroy() listens again, and its
+    // notification must come back after a swipe as it did the first time.
+    @Test
+    fun `switched Off then Always again before the service is gone, a swipe brings the notification back`() {
+        val controller = start()
+        wake(WakeListening.Off)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+        wake(WakeListening.Always)
+        // What the Feel page's change does: WakeStarter.sync starts the service, the same instance, not destroyed yet.
+        controller.startCommand(0, 2)
+        idle()
+        assertEquals("listening again", 1, openCaptures)
+
+        swipe()
+
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 (Opus (g), PR #8 round 5): between stop() and onDestroy() nothing may reopen the microphone.
+    @Test
+    fun `a change that comes after the service stopped itself opens no microphone`() {
+        start()
+        wake(WakeListening.Off)
+        assertEquals(0, openCaptures)
+
+        wake(WakeListening.Always)
+
+        assertEquals("nothing opened without a start", 1, captures.size)
+        assertEquals(0, openCaptures)
+    }
+
+    // T-293 (CodeRabbit c, PR #8): Android refusing the microphone is retried, and the notification doesn't say "Ready".
+    @Test
+    fun `a microphone Android refuses is tried again, and the notification says it is paused`() {
+        refusals += true
+        start()
+        assertEquals(0, captures.size)
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
+        assertEquals("tried again", 1, openCaptures)
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 (CodeRabbit d, PR #8): a failure reported late by a capture already replaced must not close the new one.
+    @Test
+    fun `a late failure from an old capture leaves the new one open`() {
+        start()
+        val first = captures.single()
+        first.onStopped(first)
+        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        val second = captures.last()
+        assertFalse("a new capture opened after the retry", second === first || second.closed)
+
+        first.onStopped(first)
+        idle()
+
+        assertFalse("the new capture is still open", second.closed)
+        assertEquals("Listening for wake phrases", shownText)
     }
 }

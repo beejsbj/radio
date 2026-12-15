@@ -368,9 +368,10 @@ private fun Radio(
         FeelScreen(
             settings = feel,
             onChange = { change ->
+                val before = feelStore.current.wakeListening
                 feelStore.update(change)
                 val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                if (feelStore.current.wakeListening != WakeListening.Off && !hasMic) askMic.launch(Manifest.permission.RECORD_AUDIO)
+                if (WakeStarter.asksForMic(before, feelStore.current.wakeListening, hasMic)) askMic.launch(Manifest.permission.RECORD_AUDIO)
                 else WakeStarter.sync(context, inFront = true)
             },
             onBack = { showFeel = false },
