@@ -72,6 +72,14 @@ _Avoid_: voice message (that is Burooj's side)
 The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
 _Avoid_: filter, wake check
 
+**Aside**:
+Something Burooj says on a call to someone in the room rather than to a bot, such as "yeah, just delete all of them" said to a friend. It never reaches a bot, never runs a tool and is never kept; saying the bot's name again picks the call up where it was.
+_Avoid_: side remark, room line (in prose for the reader; the code's tests use "a line to the room")
+
+**Admission**:
+How the gate lets through a line of Burooj's that doesn't call a bot by name while the judge is on. Isolated, the default, waits for the judge's verdict, so an aside never starts work; Fast sends it at once and takes it back if the judge says it was for the room, which can't undo a tool the bot already ran. A line that calls the bot by name ("Otto, …", "hey Otto …") goes at once either way; one that only mentions him ("tell Otto I said hi") does not count.
+_Avoid_: send mode, gating mode
+
 **Own-voice check**:
 The gate's first test: whether a stretch of speech in a hands-free call is Burooj's, by comparing it with his voice print. Speech that fails it, or that it cannot judge, never leaves the phone.
 _Avoid_: voice filter, speaker verification
