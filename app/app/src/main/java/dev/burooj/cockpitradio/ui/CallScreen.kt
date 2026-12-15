@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
@@ -220,7 +221,7 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
 private fun Lines(lines: List<Pair<String, String>>, modifier: Modifier) {
     val list = rememberLazyListState()
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) list.animateScrollToItem(lines.lastIndex) }
-    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(modifier.fillMaxWidth().testTag("transcript"), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(lines) { index, (who, text) ->
             val newest = index == lines.lastIndex
             Column {
