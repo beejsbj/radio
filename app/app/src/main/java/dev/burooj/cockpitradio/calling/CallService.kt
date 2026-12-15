@@ -269,6 +269,8 @@ class CallService : Service() {
             dryRun = proofFiles != null,
             feedbackInDryRun = proof.feedback,
             ownVoice = ownVoice,
+            // Live or direct (T-225): the Feel page's choice, direct by default.
+            modeChoice = FeelStore.get(this).current.mode,
         )
         Calls.started(runtime)
         // A switch moves the call to another bot (the call screen follows); the notification does too.

@@ -125,6 +125,23 @@ class LiveModeTimelineTest {
     }
 
     @Test
+    fun `live mode chosen but refused as the call starts goes direct at once, with the cue`() {
+        // The runtime's start when the Feel page says Live and the backend mints no credential (T-225).
+        val call = call()
+        call.at(1) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Key)) }
+        call.backend.answers("otto", "Morning.")
+        call.burooj.says("good morning", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 15_000)
+
+        val switch = call.modeSwitches().single()
+        assertEquals(1L, switch.at)
+        assertTrue("with the cue", call.actions.any { it.at == 1L && it.value == CallAction.PlayCue(Cue.SwitchedToDirect) })
+        assertTrue("nothing reached a live voice", call.toLiveVoice().isEmpty())
+        assertEquals(listOf("good morning"), call.backend.received.map { it.text })
+    }
+
+    @Test
     fun `a live voice that never answers counts as a network refusal`() {
         val call = call()
         call.liveVoice.ignores()

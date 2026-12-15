@@ -163,6 +163,8 @@ internal fun CallContent(
     hermes: Bot = HERMES,
 ) = BotTheme(bot) {
     val live = state.mode == CallMode.Live
+    // The live voice's name, as the backend's live setting has it (T-225).
+    val hermes = state.liveName?.let { hermes.copy(name = it) } ?: hermes
     val accent = MaterialTheme.colorScheme.primary
     Surface(
         Modifier.fillMaxSize().testTag("call").semantics { set(CallAccentKey, accent) },
