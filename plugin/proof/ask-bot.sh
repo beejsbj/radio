@@ -4,6 +4,7 @@
 #
 #   plugin/proof/ask-bot.sh KEY_FILE BOT "text" [BASE_URL]
 #   RAW_OUT=stream.sse plugin/proof/ask-bot.sh ...   # also keep the raw event stream (no key in it)
+#   KIND=voice_turn plugin/proof/ask-bot.sh ...      # send it as a call turn (or voice_message); default is typed text
 set -euo pipefail
 key_file="${1:?key file}"; bot="${2:?bot}"; text="${3:?text}"
 base="${4:-$("$(dirname "$0")/../../tools/local-config.sh" cockpit.backendUrl)}"
@@ -12,7 +13,9 @@ out="$(mktemp)"; trap 'rm -f "$out"; kill "$curl_pid" 2>/dev/null || true' EXIT
 curl -sN -m 180 -H @<(auth) "$base/bots/$bot/events" > "$out" &
 curl_pid=$!
 sleep 1
-body="$(python3 -c 'import json,sys,uuid; print(json.dumps({"text": sys.argv[1], "client_message_id": "proof-"+uuid.uuid4().hex[:8]}))' "$text")"
+body="$(python3 -c 'import json,sys,uuid; b = {"text": sys.argv[1], "client_message_id": "proof-"+uuid.uuid4().hex[:8]}
+if sys.argv[2]: b["kind"] = sys.argv[2]
+print(json.dumps(b))' "$text" "${KIND:-}")"
 echo "POST $base/bots/$bot/messages -> $(curl -s -m 20 -o /dev/null -w '%{http_code}' -H @<(auth) -H 'Content-Type: application/json' -d "$body" "$base/bots/$bot/messages")"
 for _ in $(seq 1 170); do
   grep -q '"type":"turn.completed"' "$out" && break

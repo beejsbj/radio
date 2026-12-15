@@ -1,0 +1,24 @@
+# T-296: red runs on the Mac lane (radio-mac-gradle), main 4ad374f
+
+## 1. Call screen at large text (LargeTextTest, native graphics), against main's CallScreen.kt
+
+- a 360 by 360 window at 1_3x text :: java.lang.AssertionError: Listening at 1.3×: the error message is shown whole: Drawn(text=Not sent: the connection dropped, ellipsized=true, cut=false, hidden=true)
+- a 360 by 360 window at 2x text :: java.lang.AssertionError: Listening at 2.0×: cut glyphs in [Otto]
+- the Feel page at 360 dp and 2x text :: java.lang.AssertionError: Feel at 2.0×: cut glyphs in [Make Radio the default assistant, Voice, Voice engine, What speaks the bots' replies on the phone. The first call with an engine downloads its models., Kokoro 82M, Supertonic 3]
+- a 320 by 480 window at 1_3x text :: java.lang.AssertionError: Listening at 1.3×: the error message is shown whole: Drawn(text=Not sent: the connection dropped, ellipsized=true, cut=false, hidden=false)
+- a 360 by 300 window at 1_3x text :: java.lang.AssertionError: Listening at 1.3×: the error message is shown whole: Drawn(text=Not sent: the connection dropped, ellipsized=true, cut=false, hidden=false)
+- a portrait call at 2x text :: java.lang.AssertionError: Listening at 2.0×: the error message is shown whole: Drawn(text=Not sent: the connection dropped, ellipsized=true, cut=false, hidden=false)
+- a landscape call at 2x text :: java.lang.AssertionError: Listening at 2.0×: cut glyphs in [Not sent: the connection dropped]
+
+(The Feel line in section 1 was the 3200 dp viewport cutting the page at 2x, not the app: the viewport is 5000 dp since. Section 2 is the Feel page's real red.)
+
+## 2. Feel's row-or-stack rule at 360 dp, against the rule as it was (e645424)
+
+- the Feel page at 360 dp and 2x text :: java.lang.AssertionError: Feel at 2.0×: "Hands-free" is not split mid-word: "Hands-free" (ellipsized=false cut=false hidden=false; lines 2 of 150.0 px in a 230 x 150 box, node 230 x 150, shown 150.0 px tall)
+
+## 3. Missing tests, green on main: each broken on purpose, each goes red
+
+- LoadingMark drawn as its still ring always; slider sending a change on every move; FollowEnd.following not saved:
+  - ReducedMotionTest > with animations on, the loading mark moves while animations are on :: java.lang.AssertionError: the loading mark should change the picture
+  - CallScreenRecreateTest > turning the phone recreates the activity and keeps the transcript where Burooj is reading :: java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'line 003 of the call' (ignoreCase: false) is not displayed!
+  - FeelScreenTest > dragging the pause slider keeps one change, on its 100 ms steps, when the drag ends :: java.lang.AssertionError: one drag is one change expected:<1> but was:<11>

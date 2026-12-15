@@ -1,0 +1,13 @@
+FlowingTurnsOrderTimelineTest > a later line's verdict that comes first waits for the room line's, so naming Rose keeps the gate open FAILED
+    java.lang.AssertionError: the room line is taken back first; then Rose's line opens the gate again, and the follow-up goes to her expected:<[(otto, honey, can you grab the door), (rose, Rose, what's for dinner), (rose, and for dessert)]> but was:<[(otto, honey, can you grab the door), (rose, Rose, what's for dinner)]>
+FlowingTurnsOrderTimelineTest > a line said while Otto is still working waits for the judge, so a room line never reaches him FAILED
+    java.lang.AssertionError: the room line never leaves the phone but for the judge expected:<[(otto, summarise those reports)]> but was:<[(otto, summarise those reports), (otto, honey, can you grab the door)]>
+FlowingTurnsOrderTimelineTest > a reply that comes while another plays waits for it instead of cutting it FAILED
+    java.lang.AssertionError: Otto's reply starts after Rose's has ended (7370 ms)
+FlowingTurnsOrderTimelineTest > a run that took over a later turn after a take-back is never spoken under the taken-back turn's ids FAILED
+    java.lang.AssertionError: the named line waited for its own verdict, after the room line's expected:<7550> but was:<5050>
+FlowingTurnsOrderTimelineTest > a "bye" whose verdict comes first doesn't end the call ahead of an earlier room line FAILED
+    java.lang.AssertionError: the room line closed the gate first, so an unnamed "bye" doesn't end the call
+FlowingTurnsOrderTimelineTest > a line said while Otto works on another goes when the judge says it's for him FAILED
+    java.lang.AssertionError: sent at its verdict, 2.5 s after it ended expected:<8550> but was:<6050>
+6 tests completed, 6 failed

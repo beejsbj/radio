@@ -46,6 +46,10 @@ class CallTimeline(val engine: CallEngine) {
     var judge: Judge = ScriptedJudge()
     var judgeLatencyMs: Long? = null
 
+    /** A latency for one question in particular (PR #34 round 2: verdicts that come back out of order); null
+     *  leaves it to [judgeLatencyMs]. */
+    var judgeLatencyFor: (JudgeQuestion) -> Long? = { null }
+
     /** The call's transcript as the screen shows it: lines appended, less any taken back (T-298). */
     val transcript: List<TranscriptLine>
         get() {
@@ -101,7 +105,7 @@ class CallTimeline(val engine: CallEngine) {
             CallAction.ResumePlayback -> speaker.resume(now)
             is CallAction.AskJudge -> {
                 val answer = answerNow(judge, action.question)
-                at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
+                at(now + (judgeLatencyFor(action.question) ?: latencyOf(judge))) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
