@@ -55,9 +55,13 @@ class VoiceFrontGapTest {
     private val playbackEnded = CountDownLatch(1)
     /** How long making the reply's track takes, on the test's clock. */
     @Volatile private var trackTakes = 0L
+    /** Runs on every read of the front's clock; a time it returns is the read's (T-351's races). */
+    @Volatile private var clockHook: (() -> Long?)? = null
+    /** Runs on a reply's own thread before it asks for focus (T-351's races). */
+    @Volatile private var focusHook: ((String) -> Unit)? = null
 
     private val voice = VoiceFront(
-        app, scope, { now.get() },
+        app, scope, { clockHook?.invoke() ?: now.get() },
         object : VoiceFront.Listener {
             override fun onModelsProgress(percent: Int) {}
             override suspend fun onDownloadNeedsConsent(bytes: Long, mobile: Boolean) = false
@@ -75,6 +79,7 @@ class VoiceFrontGapTest {
             override fun onProblem(message: String) {}
         },
         trackFactory = { now.addAndGet(trackTakes); track },
+        beforeFocus = { id -> focusHook?.invoke(id) },
         openPrimer = { openPrimer() },
     )
 
@@ -201,6 +206,8 @@ class VoiceFrontGapTest {
         @Volatile var chunks: List<Pair<Long, Int>> = emptyList()
         /** When synthesis throws, after its last chunk, if it does (T-351). */
         @Volatile var throwsAt: Long? = null
+        /** Runs before chunk number i (from 0) arrives (T-351). */
+        @Volatile var beforeChunk: ((Int) -> Unit)? = null
 
         override val events: SharedFlow<SpeechEvent> = MutableSharedFlow()
         override val state = PipelineState.Idle
@@ -217,6 +224,7 @@ class VoiceFrontGapTest {
         ) {
             val start = now.get()
             chunks.forEachIndexed { i, (at, bytes) ->
+                beforeChunk?.invoke(i)
                 now.set(start + at)
                 onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = ByteArray(bytes)), i == chunks.lastIndex)
             }
@@ -337,6 +345,87 @@ class VoiceFrontGapTest {
 
         assertTrue(playbackEnded.await(10, TimeUnit.SECONDS))
         assertEquals(Triple("u1", false, Stalls(1, 800)), stopped.single())
+    }
+
+    // T-351 (CodeRabbit on #43): a stop reads the stalls as they were when it stopped. A chunk that arrives while the
+    // stop is being reported, from a callback that had already found its reply current, isn't counted in them.
+    @Test fun `a chunk that arrives while a stop is reported is not in that stop's stalls`() {
+        // 500 ms chunks; the second arrives at 800 ms, 300 ms after the first played out. The stop comes at 600 ms,
+        // 100 ms into that stall, just after the second chunk's callback found the reply still playing.
+        pipeline.chunks = listOf(0L to 24_000, 800L to 24_000)
+        val synthArmed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val passedCheck = CountDownLatch(1)
+        val stopSampled = CountDownLatch(1)
+        val chunkIn = CountDownLatch(1)
+        var base = 0L
+        var writes = 0
+        val stopThread = java.util.concurrent.atomic.AtomicReference<Thread?>(null)
+        pipeline.beforeChunk = { i -> if (i == 1) synthArmed.set(true) }
+        track.inWrite = {
+            writes++
+            if (writes == 1) base = now.get()
+            if (writes == 2) chunkIn.countDown()
+        }
+        clockHook = {
+            when {
+                Thread.currentThread() === stopThread.get() -> {
+                    stopSampled.countDown()
+                    // The chunk's callback goes on meanwhile; given a second to count its chunk, if it can.
+                    chunkIn.await(1, TimeUnit.SECONDS)
+                    base + 600
+                }
+                synthArmed.getAndSet(false) -> {
+                    // The second chunk's callback: past its check that the reply is current, at its arrival time.
+                    passedCheck.countDown()
+                    stopSampled.await(5, TimeUnit.SECONDS)
+                    null
+                }
+                else -> null
+            }
+        }
+        assertTrue(voice.adopt(pipeline))
+        voice.speak("u1", "A reply.", "")
+        assertTrue("the second chunk's callback found the reply current", passedCheck.await(5, TimeUnit.SECONDS))
+        Thread { voice.stopPlayback() }.also { stopThread.set(it); it.start() }
+        assertTrue("the stop was reported", playbackEnded.await(5, TimeUnit.SECONDS))
+
+        assertEquals(Triple("u1", false, Stalls(1, 100)), stopped.first())
+    }
+
+    // T-351 (CodeRabbit on #43): a reply replaced before it began must not leave its counter in place of the reply
+    // that replaced it, whose stop would then report no stalls counted.
+    @Test fun `a reply replaced before it began leaves the stalls of the reply that replaced it`() {
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000)
+        val u1Held = CountDownLatch(1)
+        val u1MayGo = CountDownLatch(1)
+        val u1Gone = CountDownLatch(1)
+        val u2Writing = CountDownLatch(1)
+        val u2MayGo = CountDownLatch(1)
+        focusHook = { id ->
+            if (id == "u1") {
+                u1Held.countDown()
+                u1MayGo.await(5, TimeUnit.SECONDS)
+            }
+        }
+        track.inWrite = {
+            u2Writing.countDown()
+            u2MayGo.await(5, TimeUnit.SECONDS)
+        }
+        assertTrue(voice.adopt(pipeline))
+        voice.speak("u1", "A reply.", "")
+        assertTrue("u1 reached its focus request", u1Held.await(5, TimeUnit.SECONDS))
+        voice.speak("u2", "Another reply.", "")
+        assertTrue("u2 is playing", u2Writing.await(5, TimeUnit.SECONDS))
+        // u1 goes on now, and gives up at its focus request: u2 has the call.
+        Thread { u1MayGo.countDown(); Thread.sleep(300); u1Gone.countDown() }.start()
+        assertTrue(u1Gone.await(5, TimeUnit.SECONDS))
+        val stops = stopped.size
+        Thread { voice.stopPlayback() }.start()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (stopped.size == stops && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        u2MayGo.countDown()
+
+        assertEquals("u2's stop reports what its counter counted", Triple("u2", false, Stalls(0, 0)), stopped.last())
     }
 
     /** Speak, and stop the reply at [atMs] after its start: inside write number [write], or (null) in the drain. */
