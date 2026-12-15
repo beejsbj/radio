@@ -46,8 +46,12 @@ class CallTimeline(val engine: CallEngine) {
     var judge: Judge = ScriptedJudge()
     var judgeLatencyMs: Long? = null
 
+    /** The call's transcript as the screen shows it: lines appended, less any taken back (T-298). */
     val transcript: List<TranscriptLine>
-        get() = actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }
+        get() {
+            val takenBack = actions.mapNotNull { (it.value as? CallAction.TakeBackTurn)?.line }
+            return actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }.filter { it !in takenBack }
+        }
 
     private var order = 0L
     private val queue = PriorityQueue<Pending>(compareBy<Pending>({ it.at }, { it.order }))
@@ -88,6 +92,7 @@ class CallTimeline(val engine: CallEngine) {
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
             is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.TakeBackTurn -> backend.stop(now, action.clientTurnId)
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
@@ -259,6 +264,13 @@ class ScriptedBackend {
     private var turns = 0
 
     val received = mutableListOf<ReceivedTurn>()
+
+    /** Turns the call asked to stop, by client turn id, with when (T-298). */
+    val stopped = mutableListOf<Pair<Long, String>>()
+
+    internal fun stop(now: Long, clientTurnId: String) {
+        stopped += now to clientTurnId
+    }
 
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
     fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {

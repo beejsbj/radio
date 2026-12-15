@@ -26,6 +26,13 @@ sealed interface CallAction {
      */
     data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
 
+    /**
+     * A turn sent at once while the judge was still deciding about it, which the judge then heard as meant
+     * for someone in the room (T-298): stop its run, and take its [line] out of the call's transcript. Its
+     * reply is never spoken.
+     */
+    data class TakeBackTurn(val bot: CallBot, val clientTurnId: String, val line: TranscriptLine) : CallAction
+
     /** Live mode: the app passes a job to [bot], because the judge heard an ask or a change
      *  (ADR 0002; T-226). */
     data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
