@@ -24,7 +24,7 @@ Every result below is for the PR's final commit unless it says otherwise. Nothin
 
 ## What covers each behaviour
 
-Named tests, not counts: a count goes stale when a test is added, a name does not. "Covered by" means the tests exercise the behaviour; it is not a claim that turning the behaviour off turns each of them red. The one switch-off result recorded here was run, and says so.
+Named tests, not counts: a count goes stale when a test is added, a name does not. "Covered by" means the tests exercise the behaviour; it is not a claim that turning the behaviour off turns each of them red. The two switch-off results recorded here (`Calls.active` and the blocked-notification check) were run, and say so.
 
 | Behaviour | Covered by |
 |---|---|

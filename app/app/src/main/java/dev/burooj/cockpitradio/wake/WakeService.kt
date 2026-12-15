@@ -326,6 +326,13 @@ class WakeService : Service() {
 /** Starts and stops [WakeService] to match the Feel switch (T-220). */
 object WakeStarter {
     /**
+     * Whether a Feel edit should ask for the microphone: one made with the wake-phrase control, turning listening on
+     * while Radio may not use the microphone. Any other edit (Push-to-talk, the pause) asks nothing (CodeRabbit, PR #8).
+     */
+    fun asksForMic(before: WakeListening, after: WakeListening, micAllowed: Boolean): Boolean =
+        !micAllowed && after != WakeListening.Off && after != before
+
+    /**
      * Bring the service in line with the switch. Call it while Radio is in front (the app starting, the
      * switch changing): Android refuses to start a microphone service from the background. Anywhere else,
      * only the plain quick-start notification is put back.
