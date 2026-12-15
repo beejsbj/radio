@@ -430,8 +430,11 @@ class CallRuntime(
             // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
             // engine never speaks its reply. Ids only in the log.
             // shortcut: the bot's run is not stopped, nor the line taken out of its conversation: the plugin has no route
-            // to stop one turn (Hermes Agent's /stop also ends the session's subagents and processes). Upgrade when a
-            // plugin route that interrupts only this client turn lands (noted on T-298).
+            // to stop one turn (Hermes Agent's /stop also ends the session's subagents and processes). Until then, with the
+            // judge chain on, the bot acts on a line meant for the room (tools that need no approval, memory) and keeps it.
+            // The engine never sends such a line at once while the bot works on one of the call's turns, since the
+            // gateway's interrupt mode would hand that turn over to it; work the bot does for anyone else, Radio can't see.
+            // Upgrade with T-301's per-turn stop route (noted on T-298).
             is CallAction.TakeBackTurn -> {
                 Log.i(TAG, "taken back: ${action.clientTurnId} to ${action.bot.id}, meant for the room")
                 _state.update { state -> state.copy(lines = state.lines - action.line) }

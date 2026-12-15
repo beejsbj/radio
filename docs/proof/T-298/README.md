@@ -4,15 +4,36 @@ Branch `t-298-flowing-turns`. Built and tested on the Mac with `radio-mac-gradle
 
 ## What changed
 
-With Burooj's voice enrolled, every hands-free turn used to wait for the judge before it was sent (`mustAsk` was true whenever the own-voice gate existed). Now, with the gate open, a turn that names no other bot is sent the moment it ends, and the judge is asked about it at the same time (`WatchedTurns`). The judge is still waited on where waiting buys something: a turn that names another bot, and a turn said while the gate is closed. A "bye" still waits too, because it ends the call.
+With Burooj's voice enrolled, every hands-free turn used to wait for the judge before it was sent (`mustAsk` was true whenever the own-voice gate existed). Now, with the gate open, a turn that names no other bot is sent the moment it ends, and the judge is asked about it at the same time. The judge is still waited on where waiting buys something:
+- a turn that names another bot;
+- a turn said while the gate is closed;
+- a "bye", because it ends the call;
+- (round 2) any line said while the bot is still working on one of the call's turns. The gateway's interrupt mode would hand that turn over to it.
 
-A watched turn's reply waits for the judge's answer before it is spoken, for at most `JUDGE_TIMEOUT_MS` (4 s), after which the phone's rules decide. A "meant for the room" answer takes the turn back (`CallAction.TakeBackTurn`): its reply is never spoken, its line leaves the call screen and the engine's mark window, it gets no timing, and the gate closes. An unnamed line sent after it, before its answer came, is taken back too, as the old in-order judging would have dropped it.
+All the lines that wait on the judge, sent or not, sit in one queue (`JudgeQueue`). Verdicts are applied from its front only, in the order the lines were said, whatever order the answers come back in (round 2).
+
+A sent line's reply waits for its verdict before it is spoken, for at most `JUDGE_TIMEOUT_MS` (4 s), after which the phone's rules decide. A reply never cuts another one: it waits for the one playing to end (round 2).
+
+A "meant for the room" answer takes the turn back (`CallAction.TakeBackTurn`). Its reply is never spoken, its line leaves the call screen and the engine's mark window, it gets no timing, and the gate closes. "Working" isn't cued for a line still being judged.
+
+## Round 2 (Opus's review of 3f1632a)
+
+| Finding | Here |
+| --- | --- |
+| B1: a held line's verdict was applied before an older sent line's, so naming Rose could leave the gate closed, and a "bye" could end the call ahead of a room line | Fixed: one ordered queue (`JudgeQueue`). Tests: `a later line's verdict that comes first waits for the room line's, …`, `a "bye" whose verdict comes first doesn't end the call ahead of an earlier room line` |
+| B2: a room line said while Otto works takes his turn over (interrupt mode) | Fixed by a provisional rule: a line said while the bot works on one of the call's turns waits for the judge. Tests: `a line said while Otto is still working waits for the judge, …`, `… goes when the judge says it's for him`. Where a taken-over run's reply lands: under the turn that started the run (the plugin publishes completion with the run's first message id), so after a take-back it is ignored, never spoken as another line's answer. Test: `a run that took over a later turn after a take-back is never spoken under the taken-back turn's ids` |
+| N1: two replies let go at once, the second cut the first | Fixed: a reply waits for the one playing. Test: `a reply that comes while another plays waits for it instead of cutting it` |
+| N2: cues for a line still being judged | "Working" is muted while a line is judged. "Needs a yes or no" can't be linked to a turn (the approval event carries no turn id); noted on T-218 for lane B |
+| N3: a line pending at the end stayed in the transcript | A verdict that is in but not yet applied is applied as the call ends, so a room line is taken back. One with no verdict yet keeps its line |
+
+Red first: `round2/red-before.txt`, the 6 timelines against 3f1632a with main merged: all 6 failed on their assertions.
 
 ## Criteria
 
 | Criterion | Proof | Result |
 | --- | --- | --- |
 | A flowing turn isn't held | `FlowingTurnsTimelineTest`: `a flowing turn that names no bot is sent before the judge answers` (sent at 3,050 ms; the judge answers at 5,550 ms), `follow-ups in a flowing conversation are each sent at once`. Switch-off: with the old `mustAsk` restored, 8 of the 11 tests go red | passed |
+| Verdicts in order; lines said while the bot works wait; replies never cut each other (round 2) | `FlowingTurnsOrderTimelineTest`, 6 timelines | passed |
 | Switching still waits | `a turn that names another bot still waits for the judge` (sent at the judge's answer, 5,550 ms), `… goes by the phone's rules when the judge is too slow` (at the 4 s limit), `a turn that reopens a closed gate waits for the judge`; `SwitchingBotsTimelineTest` (T-215) unchanged and green | passed |
 | Turning away still closes the gate | `turning away to the room after the turn went takes it back and closes the gate` (the run is stopped at the judge's answer, no reply plays, the line leaves the transcript, the gate is closed); `… even when the judge answers before the bot`; `an unnamed line sent after turning away, before the judge said so, is taken back too` | passed (engine). The backend run is not stopped yet: see "Remaining cost" |
 | The own-voice check still applies | `the own-voice check still applies to flowing turns`; all of `OwnVoiceGateTimelineTest` | passed |
@@ -28,9 +49,13 @@ Two older T-216 timelines changed on purpose, each marked `T-298` in the test:
 
 ## Remaining cost (for Burooj)
 
-- **A line meant for the room reaches the bot before the judge can say so.** Before, it went only to the judge. Now Otto receives it, may start acting on it during the judge's up to 2.5 s, and keeps it in his conversation. The bot's run isn't stopped yet: the plugin has no route that stops one turn, and Hermes Agent's `/stop` also ends the session's subagents and background processes, which is too much to send after every line to the room (`shortcut:` in `CallRuntime`). Approvals still guard anything that needs one.
-- **With the chain off (the default), nothing changes but the wait.** The phone's rules never hear a turn away (their answer is always "for a bot"), so the old wait bought nothing there: one round trip to bjslab per turn, for an answer that was always yes.
-- **A reply can wait for the judge.** When the bot answers faster than the judge, its reply waits for the answer: up to 2.5 s with the chain on, at most 4 s if the judge never answers. With the chain off, the judge answers in one round trip, well before any bot's reply.
+With the judge chain off (the default), nothing changes but the wait. The phone's rules never hear a turn away (their answer is always "for a bot"), so the old wait bought nothing there: one round trip to bjslab per turn, for an answer that was always yes. The costs below apply only once the chain is on.
+
+- **A line meant for the room reaches the bot before the judge can say so**, when the bot isn't working on one of the call's turns. Before, it went only to the judge. Now the bot receives it and may act on it: tools that need no approval run, memory is written, and the bot's conversation keeps the line and its reply. The bot's run isn't stopped: the plugin has no route that stops one turn, and Hermes Agent's `/stop` also ends the session's subagents and background processes (`shortcut:` in `CallRuntime`; T-301 builds the route). Approvals still guard anything that needs one.
+- **Work Radio can't see.** If the bot is busy with something from elsewhere (Telegram, a scheduled job, a Bot Chat delivery), the line takes that work over, as any turn Radio sends would. The difference is that this line wasn't meant for him.
+- **A named line right after a take-back.** If Burooj names the bot while the room line's run is still going, his line takes that run over. Its answer comes back under the room line's turn, so it isn't spoken; the call plays "no signal" for his line, and the answer is in the conversation.
+- **Lines said while the bot works wait for the judge**, up to 2.5 s with the chain on, as before T-298. The common case, a follow-up after the reply has ended, keeps the win.
+- **A reply can wait.** It waits for its line's verdict when the bot answers faster than the judge (up to 2.5 s with the chain on, at most 4 s), and for any reply already playing.
 - **Billing is unchanged.** The judge is still asked about every hands-free turn with a voice enrolled, as under T-216.
 
 ## Recipe 1: flowing turns aren't held (device runner)
