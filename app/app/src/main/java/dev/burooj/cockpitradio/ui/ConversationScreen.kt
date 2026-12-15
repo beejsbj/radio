@@ -234,8 +234,12 @@ fun ConversationContent(
     /** False until a catch-up has answered for this bot once: before that, empty is not yet "nothing said". */
     synced: Boolean = true,
 ) = BotTheme(bot) { // the bot's own colour on its conversation's accents (T-269 wave 2)
-    // Held once for the whole screen: the face, the status line and the empty state say the same thing.
-    val presence = rememberHeldPresence(presenceOf(stream, messages))
+    // Held once for the whole screen: the face, the status line, the empty state and the pill say the same thing.
+    // Offline counts only once the stream has been down OFFLINE_ENTRY_MS (T-286).
+    val offline = rememberOfflineShown(stream)
+    val presence = rememberHeldPresence(presenceOf(stream, messages, offline))
+    // Whether the activity line is still on screen, fading after the work ends: the empty state waits for it (T-286 N3).
+    var activityShown by remember { mutableStateOf(false) }
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -260,6 +264,7 @@ fun ConversationContent(
                     loaded = loaded,
                     modifier = Modifier.weight(1f),
                     working = stream.working,
+                    onActivityShown = { activityShown = it },
                 )
                 }
             }
@@ -272,12 +277,13 @@ fun ConversationContent(
         // The empty and offline states (T-269 wave 2): designed, never a blank screen.
         // Only once the stored copy is read and a catch-up has answered: an empty list before that is not yet an
         // empty conversation (a bot this phone has never synced may have a long history on bjslab).
-        // While the bot is working the activity line says so alone (T-286).
-        if (loaded && messages.isEmpty() && !hasOlder && !stream.working) {
+        // While the bot is working the activity line says so alone, and the empty state comes back only once that
+        // line has faded and gone, so the two are never on screen together (T-286).
+        if (loaded && messages.isEmpty() && !hasOlder && !stream.working && !activityShown) {
             if (synced) EmptyConversation(bot, Modifier.align(Alignment.Center), presence = presence)
             else CatchingUp(bot, Modifier.align(Alignment.Center), presence = presence)
         }
-        OfflinePill(presence, stream, Modifier.align(Alignment.TopCenter))
+        OfflinePill(presence, offline, Modifier.align(Alignment.TopCenter))
         }
     }
 }
@@ -303,6 +309,8 @@ internal fun Messages(
     modifier: Modifier,
     working: Boolean = false,
     speakerOf: (ChatMessage) -> Bot? = { null },
+    /** Told whether the activity line is on screen, including while it fades after the work ends. */
+    onActivityShown: (Boolean) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
@@ -319,6 +327,8 @@ internal fun Messages(
             activity = null
         }
     }
+    val activityOnScreen = activity != null
+    LaunchedEffect(activityOnScreen) { onActivityShown(activityOnScreen) }
     // Burooj's own message is pinned just under the top bar while the reply grows into the room below it
     // (gap slice 4; OpenBot's idea, from the clean-room description). The room is a spacer at the list's end.
     var pinned by remember { mutableStateOf<String?>(null) }

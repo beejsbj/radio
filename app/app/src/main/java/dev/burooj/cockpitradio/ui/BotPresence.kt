@@ -68,6 +68,25 @@ val FacePresenceKey = SemanticsPropertyKey<BotPresence>("FacePresence")
 val FaceDrawnKey = SemanticsPropertyKey<String>("FaceDrawn")
 
 /**
+ * Whether the conversation shows Offline: the stream has been down (not connected, with a problem) for
+ * [OFFLINE_ENTRY_MS], or was already down when the screen opened (T-286). Coming back clears it in the same frame.
+ * Read once per screen, so the face, the status line and the pill go offline together.
+ */
+@Composable
+fun rememberOfflineShown(stream: SyncStatus): Boolean {
+    val down = !stream.connected && stream.problem != null
+    var waited by remember { mutableStateOf(down) }
+    LaunchedEffect(down) {
+        waited = false
+        if (down) {
+            delay(OFFLINE_ENTRY_MS)
+            waited = true
+        }
+    }
+    return down && waited
+}
+
+/**
  * [presence] as it should show: each change held a beat ([holdStep]), a failure settling after a few seconds.
  * Computed once per screen, so the face, the status line and the empty state all read the same value.
  */
@@ -92,12 +111,17 @@ fun rememberHeldPresence(presence: BotPresence): BotPresence {
  * open conversation is followed, so only it has a live presence; the bot list shows the rest as they were
  * stored (see BotSummary).
  */
-fun presenceOf(status: SyncStatus, messages: List<ChatMessage>): BotPresence {
+fun presenceOf(
+    status: SyncStatus,
+    messages: List<ChatMessage>,
+    /** Whether to show Offline: a screen passes [rememberOfflineShown], so a blip doesn't count (T-286). */
+    offline: Boolean = !status.connected && status.problem != null,
+): BotPresence {
     if (messages.any { it.card?.state == CardState.Open && (it.kind == MessageKind.Approval || it.kind == MessageKind.Question) }) {
         return BotPresence.Waiting
     }
     // Not yet connected with nothing wrong is the stream opening, a moment's catching up; only a problem is offline.
-    if (!status.connected && status.problem != null) return BotPresence.Offline
+    if (offline) return BotPresence.Offline
     val last = messages.lastOrNull { it.author != Author.Burooj }
     if (last != null && last.streaming) {
         return if (last.kind == MessageKind.Tool) BotPresence.Working else BotPresence.Replying

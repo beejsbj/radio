@@ -107,6 +107,9 @@ class HeldPresenceTest {
 
     private val dropped = SyncStatus(connected = false, problem = "No signal")
 
+    /** Longer than the pill's slide out (Material's fast spatial spring), shorter than the face's HOLD_MS. */
+    private val PILL_EXIT_MS = 600L
+
     @Test fun `a drop shorter than the hold never shows the offline pill while the face is holding another change`() {
         show(listOf(asked))
         stream.value = online.copy(working = true)
@@ -174,9 +177,15 @@ class HeldPresenceTest {
         assertEquals(true, pillShown())
 
         stream.value = online
-        advance(16)
-        assertEquals(false, pillShown())
+        assertTrue("the pill slides out at once, gone within its exit", pillGoneWithin(PILL_EXIT_MS) )
         assertEquals(BotPresence.Waiting, face("top-bar-face"))
+    }
+
+    /** True once the pill's node is gone within [ms] of 16 ms frames: it slides out, so it lingers for its exit. */
+    private fun pillGoneWithin(ms: Long): Boolean {
+        var at = 0L
+        while (pillShown() && at < ms) { advance(16); at += 16 }
+        return !pillShown()
     }
 
     /** Steps [ms] in 16 ms frames, checking [each] with the time into the run. */
@@ -229,7 +238,7 @@ class HeldPresenceTest {
         stream.value = online
         advance(16)
         assertEquals("the face leaves Offline at once", BotPresence.Idle, face("top-bar-face"))
-        assertEquals("and the pill goes with it", false, pillShown())
+        assertTrue("and the pill slides out with it, gone within its exit, not the face's hold", pillGoneWithin(PILL_EXIT_MS))
     }
 
     @Test fun `an empty conversation while the bot is working shows the activity line and not the empty state`() {
