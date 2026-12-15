@@ -120,6 +120,9 @@ private val CALM = setOf("idle", "drowsy", "sleeping")
 /** Folded states pull the body down to a small planet and hand the frame to an effect. */
 private val FOLDS = setOf("thinking", "writing", "alerting")
 
+/** Whether [state] folds the body into a small planet and hands the frame to an effect, hiding the character. */
+internal fun isFold(state: String) = state in FOLDS
+
 private fun pose(state: String) = POSES[state] ?: POSES.getValue("idle")
 
 /** Each pose's numbers, made once, so a frame reads them without building an array. */

@@ -116,10 +116,11 @@ fun BotFace(
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .then(
                 // In a row that says who and how, the face adds nothing for TalkBack; on its own it says both.
-                if (decorative) Modifier.semantics { set(FacePresenceKey, shown) } else Modifier.semantics {
+                if (decorative) Modifier.semantics { set(FacePresenceKey, shown); set(FaceDrawnKey, shown.faceState) } else Modifier.semantics {
                     contentDescription = bot.name
                     stateDescription = shown.spoken
                     set(FacePresenceKey, shown)
+                    set(FaceDrawnKey, shown.faceState)
                 },
             ),
     ) {

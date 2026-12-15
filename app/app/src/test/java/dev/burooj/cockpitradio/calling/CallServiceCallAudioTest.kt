@@ -11,6 +11,7 @@ import android.os.Looper
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -171,6 +172,12 @@ class CallServiceCallAudioTest {
 
             val runtime = checkNotNull(Calls.current.value) { "the call never began" }
             assertTrue("the call that began is held", runtime.phoneHeld)
+            // T-294: the screen hears it too (CallUiState.held draws "On hold: phone call"), and hears it end.
+            assertTrue("the screen's state says held", runtime.state.value.held)
+            runtime.resumeAfterHold()
+            assertFalse("the screen's state says no longer held", runtime.state.value.held)
+            runtime.holdBegan()
+            assertTrue("held again by the next phone call", runtime.state.value.held)
         } finally {
             CallService.startRuntime = { it.start() }
         }

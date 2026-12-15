@@ -225,7 +225,7 @@ private const val HELD_LINE = "On hold: phone call"
 private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean) {
     val presence = rememberHeldPresence(callPresence(state.phase, state.held))
     if (!live) {
-        BotFace(bot, size = FACE, presence = presence)
+        BotFace(bot, size = FACE, presence = presence, modifier = Modifier.testTag(FACE_TAG))
         return
     }
     // While the bot works on a hand-off it is the one thinking; Hermes waits with Burooj.
@@ -239,15 +239,19 @@ private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean) {
         },
     )
     Box(Modifier.size(FACE.dp + 24.dp)) {
-        BotFace(hermes, size = FACE, presence = hermesPresence, modifier = Modifier.align(Alignment.Center))
+        BotFace(hermes, size = FACE, presence = hermesPresence, modifier = Modifier.align(Alignment.Center).testTag(FACE_TAG))
         // The page's own colour around the small face, so it reads as beside Hermes, not on him.
         Box(
             Modifier.align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface, CircleShape).padding(4.dp),
         ) {
-            BotFace(bot, size = SMALL_FACE, presence = botPresence)
+            BotFace(bot, size = SMALL_FACE, presence = botPresence, modifier = Modifier.testTag(SMALL_FACE_TAG))
         }
     }
 }
+
+/** The large face, and in live mode the bot's small one beside it, for tests. */
+internal const val FACE_TAG = "call face"
+internal const val SMALL_FACE_TAG = "call small face"
 
 private const val FACE = 152
 private const val SMALL_FACE = 56

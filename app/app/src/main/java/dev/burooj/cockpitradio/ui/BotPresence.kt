@@ -57,6 +57,9 @@ val LocalPresenceClock = staticCompositionLocalOf<() -> Long> { { SystemClock.el
 /** The presence a face is showing, for tests (screen readers get its words as the state description). */
 val FacePresenceKey = SemanticsPropertyKey<BotPresence>("FacePresence")
 
+/** The character state the face is drawing (a pose, or one of the folds that hide the character), for tests. */
+val FaceDrawnKey = SemanticsPropertyKey<String>("FaceDrawn")
+
 /**
  * [presence] as it should show: each change held a beat ([holdStep]), a failure settling after a few seconds.
  * Computed once per screen, so the face, the status line and the empty state all read the same value.
