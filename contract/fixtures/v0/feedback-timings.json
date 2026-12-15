@@ -5,6 +5,7 @@
   "kind": "timings",
   "record_id": "fb_time_0001",
   "settings": {
+    "barge_in": "duck_then_judge",
     "end_of_turn": "turn_model",
     "hands_free": true,
     "hold_on_max_ms": 30000,

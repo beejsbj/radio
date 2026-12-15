@@ -28,6 +28,5 @@ class UnhandledActionLogTest {
 
     @Test fun `the log line names the kind of action`() {
         assertEquals("no adapter for StartHandOff yet", CallRuntime.unhandled(CallAction.StartHandOff(otto, said, "c1")))
-        assertEquals("no adapter for DuckPlayback yet", CallRuntime.unhandled(CallAction.DuckPlayback))
     }
 }

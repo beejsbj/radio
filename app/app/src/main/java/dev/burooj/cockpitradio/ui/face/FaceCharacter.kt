@@ -471,7 +471,7 @@ data class Hold(val shown: BotPresence, val since: Long, val lockedUntil: Long, 
 /**
  * Moves the shown presence toward the [wanted] one. Every change stays at least [HOLD_MS], so a flicker from
  * working to idle and back never shows; waiting and failure skip the queue, because Burooj needs to see them
- * now. The first presence is not held: it may be a moment stale (the last conversation's), and the next one
+ * now, and leaving Offline isn't held either. The first presence is not held: it may be a moment stale (the last conversation's), and the next one
  * corrects it at once. [now] is a monotonic clock, so a wall-clock step can't lengthen or end a hold.
  */
 fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold {
@@ -484,7 +484,9 @@ fun holdStep(previous: Hold?, wanted: BotPresence, now: Long): Hold {
         if (wanted == BotPresence.Failed && now >= previous.since + FAILED_SHOW_MS) return Hold(BotPresence.Idle, now, now, quieted = wanted)
         return previous
     }
-    if (!wanted.urgent && now < previous.lockedUntil) return previous
+    // Leaving Offline isn't held: it showed only after the stream had been down a while (T-286), so coming back
+    // clears it at once, with the pill.
+    if (!wanted.urgent && previous.shown != BotPresence.Offline && now < previous.lockedUntil) return previous
     return Hold(wanted, now, now + HOLD_MS)
 }
 

@@ -109,6 +109,8 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
+            CallAction.DuckPlayback -> speaker.duck(now)
+            CallAction.ResumePlayback -> speaker.resume(now)
             is CallAction.AskJudge -> {
                 val answer = answerNow(judge, action.question)
                 at(now + (judgeLatencyFor(action.question) ?: latencyOf(judge))) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
@@ -441,6 +443,11 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
         )
     }
 
+    /** Volume changes while a reply played (T-217): when, and whether it was ducked. */
+    val volume = mutableListOf<Pair<Long, Boolean>>()
+
+    /** Whether the reply playing now is ducked. */
+    val ducked: Boolean get() = volume.lastOrNull()?.second == true
     /** The stalls heard by [now] in the reply playing since [playingFrom]. */
     private fun stallsAt(now: Long): Stalls? {
         if (!countsStalls) return null
@@ -451,6 +458,14 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
 
     /** When playback was last stopped, cut short. */
     val stoppedAt = mutableListOf<Long>()
+
+    internal fun duck(now: Long) {
+        volume += now to true
+    }
+
+    internal fun resume(now: Long) {
+        volume += now to false
+    }
 
     internal fun stop(now: Long): ((Long) -> CallEvent)? {
         val id = playing?.takeIf { now < playingUntil } ?: return null
