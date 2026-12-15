@@ -485,7 +485,7 @@ class ScriptedBackend {
                 val job = Running(botId, turnId, answer).also { running[turnId] = it }
                 listOf(started) + if (answer.asks != null) {
                     job.cardId = "a_$turnId"
-                    listOf(now + 500 to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks))
+                    listOf(now + 500 to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks, turnId = turnId))
                 } else {
                     listOf(now + answer.effectAfterMs to RunEvent.Tool(botId, turnId, EFFECT, finished = true))
                 }

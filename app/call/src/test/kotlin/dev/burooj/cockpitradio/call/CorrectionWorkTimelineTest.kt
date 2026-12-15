@@ -281,4 +281,112 @@ class CorrectionWorkTimelineTest {
         assertEquals(15_270L, call.backend.received.last().at)
         assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
     }
+
+    @Test fun `an enrolled correction waiting for the judge cannot be overtaken by a yes to the old card`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(chain = null)
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript.startsWith("actually")) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto), ownVoice = true, startedLocked = false) }
+            ticks(untilMs = 40_000)
+            backend.works("otto", "Sam", asks = "send the report to Sam")
+            backend.works("otto", "Alex", asks = "send the report to Alex")
+            burooj.says("email Sam the report", fromMs = 1_000, toMs = 2_000)
+            burooj.says("actually, send it to Alex instead", fromMs = 9_000, toMs = 10_000)
+            burooj.says("yes", fromMs = 11_000, toMs = 11_600)
+        }
+        call.run(untilMs = 40_000)
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.backend.effects.isEmpty())
+        assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
+        assertTrue(call.spoken().any { "to Alex" in it })
+    }
+
+    @Test fun `a delayed yes verdict has no card to approve after a correction`() {
+        val call = call()
+        call.judgeLatencyFor = { if (it is JudgeQuestion.YesOrNo) 3_900L else null }
+        call.backend.works("otto", "Sam", asks = "send the report to Sam")
+        call.backend.works("otto", "Alex", asks = "send the report to Alex")
+        call.says("email Sam the report", pressAt = 1_000)
+        call.says("yes", pressAt = 7_500)
+        call.says("actually, send it to Alex instead", pressAt = 9_000)
+        call.run(untilMs = 40_000)
+
+        assertTrue(call.actions.any { (it.value as? CallAction.AskJudge)?.question is JudgeQuestion.YesOrNo })
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.backend.effects.isEmpty())
+        assertTrue(call.spoken().any { "to Alex" in it })
+    }
+
+    @Test fun `a stop answer for the wrong bot cannot release a replacement`() {
+        val call = call()
+        call.backend.stopUnavailable = true
+        call.backend.stopAnswerLost = true
+        call.emailSam()
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(5_300) { CallEvent.TurnStopped(it, "rose", "t_1", TurnStopOutcome.Stopping) }
+        call.run(untilMs = 30_000)
+
+        assertEquals(9_270L, call.backend.received.last().at)
+        assertTrue(unknown in call.spoken())
+        assertFalse(stopped in call.spoken())
+    }
+
+    @Test fun `a queued reply corrected after it finished never resumes`() {
+        val call = call()
+        call.backend.answers("otto", "Stale reply.", afterMs = 2_700)
+        call.says("email Sam the report", pressAt = 1_000)
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.run(untilMs = 30_000)
+
+        assertTrue(finished in call.spoken())
+        assertTrue("Stale reply." !in call.spoken())
+        assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
+        assertTrue(call.stoppedTurns().isEmpty())
+    }
+
+    @Test fun `a failed send report without a run id is not proof the run stopped`() {
+        val call = call()
+        call.backend.stopUnavailable = true
+        call.emailSam()
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(5_300) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, "call-1-turn-1", "failure")) }
+        call.run(untilMs = 30_000)
+
+        assertEquals(9_270L, call.backend.received.last().at)
+        assertTrue(unknown in call.spoken())
+        assertFalse(stopped in call.spoken())
+        assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+    }
+
+    @Test fun `a replayed stop and completion cannot start a second replacement`() {
+        val call = call()
+        call.emailSam()
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(5_500) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.Stopping) }
+        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "cancelled")) }
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
+        assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+        assertEquals(1, call.spoken().count { it == stopped })
+    }
+
+    @Test fun `correcting one job keeps the other job's pending approval with the same bot`() {
+        val call = call()
+        call.emailSam(effectAfterMs = 15_000)
+        call.backend.works("otto", "timer", asks = "set a timer")
+        call.says("set a timer", pressAt = 3_000)
+        call.says("actually, email Alex instead", pressAt = 10_000)
+        call.says("yes", pressAt = 20_000)
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_t_2", true)), call.backend.cardAnswers)
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+        assertTrue(call.spoken().count { "set a timer" in it } >= 2)
+    }
 }
