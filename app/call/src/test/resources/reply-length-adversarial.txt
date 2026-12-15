@@ -1,0 +1,96 @@
+# T-311 #44 round 7: every brevity or refusal turn the round-6 re-checks (Sonnet 6351308496, Opus 6351345186)
+# quote in their reviews, one per line. All synthetic. None may come out Long (ReplyLengthAdversarialTest).
+explain it quick
+walk me through it quick
+explain it concisely
+explain it simply
+explain it in one line
+explain it in a few words
+explain it in a minute
+explain the backup, keep your answer short
+keep the answer short, explain the backup
+keep it concise
+keep it tight
+keep it simple
+keep it snappy
+keep it pretty short
+keep it as short as you can
+keep it shortish
+tell me more, keep it to a sentence
+tell me more but short
+tell me more but quick
+real quick, explain how the backup works
+I'm in a hurry, explain it
+I'm driving, explain the backup
+I only have a minute, walk me through the backup
+short and sweet, explain the backup
+in a nutshell, walk me through the backup
+just the highlights, walk me through it
+just the main points, explain
+a brief overview, explain it
+quick rundown, explain the backup
+be brief, explain the backup
+be concise and explain the backup
+I'd hate the long version, explain it
+don`t give me the long version, explain it
+don‘t give me the long version, explain it
+nah, explain it in detail
+nope, explain it in detail
+that was too long, explain it again
+you ramble, explain it
+you talk too much, explain the backup
+quick, explain how it works
+skip the long version, explain it
+spare me the details, explain
+keep this short, explain it
+keep your answer short, explain it
+keep it shorter, explain it
+keep it concise, explain it
+keep it extremely short, explain it
+keep it pretty short and explain it
+keep it really really short and explain it
+keep it nice and short, explain the backup
+make it short, explain it
+make it quick and explain it
+explain it, be brief
+explain it fast
+walk me through it real quick
+real quick, explain the backup
+tell me more but be quick
+tell me more, short please
+explain it in 30 seconds
+explain it in under a minute
+explain in a couple of sentences
+explain it in three sentences
+explain it in a single sentence
+explain it in one short sentence
+explain it in 1 sentence
+in a word, explain it
+in a nutshell, explain it
+long story short, explain it
+the brief version, explain it
+the quick answer, explain it
+the condensed version, explain it
+the cliff notes, explain it
+just the key points, explain it
+headline only, explain it
+summarize and explain it
+a quick walk through
+a short walk through
+I'm in a hurry, explain the backup
+I only have a minute, explain the backup
+keep this short, explain the backup
+forget the details, explain it
+cut the details, explain it
+drop the details and explain it
+leave out the details, explain it
+avoid the details, explain it
+explain it minus the details
+everything except the details, explain it
+instead of the long version, just explain it
+rather than the long version, explain it
+the long version is too much, explain it
+explain it but go easy on the detail
+explain it but light on detail
+I hate long answers, explain it
+I wont need the long version
