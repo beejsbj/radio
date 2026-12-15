@@ -442,6 +442,11 @@ class CockpitAdapter(BasePlatformAdapter):
         # A voice turn, and a voice message (T-224), is a voice message holding only its transcript: no
         # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
         # and the auxiliary.voice_chat route read.
+        #
+        # Spoken words are the person's literal text, never a gateway control (T-218): Hermes Agent would otherwise
+        # take a bare "yes" or "always" as /approve while an approval blocks, and the next message as the answer to
+        # an open question. A call may have started on a locked phone, with anyone near the microphone, so a spoken
+        # answer reaches a card only through the card routes, which the call guards.
         event = MessageEvent(
             text=text,
             message_type=MessageType.VOICE if kind in contract.SPOKEN_KINDS else MessageType.TEXT,
@@ -449,6 +454,7 @@ class CockpitAdapter(BasePlatformAdapter):
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
+            allow_gateway_control=kind not in contract.SPOKEN_KINDS,
         )
         if attachments:
             await self._attach(event, attachments)
