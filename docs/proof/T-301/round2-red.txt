@@ -1,0 +1,6 @@
+>       assert published == [], f"a failed stop published {published}"
+E       AssertionError: a failed stop published ['idle']
+FAILED cockpit/tests/test_turn_stop_hermes.py::test_a_stop_for_a_finished_turn_never_reaches_the_follow_up_that_runs_in_its_task
+FAILED cockpit/tests/test_turn_stop_hermes.py::test_stopping_a_turn_that_has_a_follow_up_queued_stops_that_turn_only
+FAILED cockpit/tests/test_turn_stop_hermes.py::test_a_stop_that_took_effect_says_idle_and_one_that_could_not_signal_does_not
+3 failed, 10 passed in 1.23s
