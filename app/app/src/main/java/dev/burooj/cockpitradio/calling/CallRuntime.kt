@@ -836,9 +836,11 @@ class CallRuntime(
 
         /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
-         * phone is locked or its screen dark ([lockedNow]), whenever the call started.
+         * phone is locked or its screen dark ([lockedNow]), whenever the call started, unless it only [denies] an
+         * approval: a deny is safe whoever says it (T-345 item 3, Burooj's call).
          */
-        fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean): Boolean = !startedLocked && !lockedNow
+        fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean, denies: Boolean = false): Boolean =
+            !startedLocked && (denies || !lockedNow)
 
         /**
          * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would

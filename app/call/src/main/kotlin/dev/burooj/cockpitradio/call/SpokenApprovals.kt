@@ -25,8 +25,10 @@ package dev.burooj.cockpitradio.call
  *    yes or no, or a choice named): that is kept from the bot, and the card is read again (T-345). A question without
  *    choices has no answer to tell apart from talk: his words in that gap go to the bot as an ordinary turn, even when
  *    he meant them as the answer, and the card is still read again.
- *  - While the phone is locked or its screen dark ([lockedNow]) a card is read out as being on the phone, without
- *    "Yes or no?": no spoken answer would be sent then (T-345).
+ *  - While the phone is locked or its screen dark ([lockedNow]) an approval is read as needing the phone, and invites
+ *    only a no: "…It needs the phone to approve. Say no to turn it down." A no denies it, since a deny is safe whoever
+ *    says it; a yes approves nothing, even once the phone is unlocked, and the card stays on the phone (T-345 item 3).
+ *    A question is read as being on the phone and asks nothing: no spoken answer to it would be sent then (T-345).
  *  - A question whose choices are Yes and No is an approval in all but name: it takes only a clear yes or no.
  *  - What this class says waits for quiet: nothing playing, and Burooj not mid-turn ([quiet]). One line at a time,
  *    so a confirmation never cuts the next card's read-out, nor a read-out his turn.
@@ -55,8 +57,10 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * when its latest reading was said ([readAt]) and played out whole ([heardAt]), by utterance [readId]: it
      * [started] playing, then finished. [cut]: it never played, or stopped short, so it must be read again.
      */
-    private class Asking(val card: Card, val question: String, val onPhone: String) {
+    private class Asking(val card: Card, val question: String, val onPhone: String, val noOnly: String?) {
         var reasks = 0
+        /** Its latest reading was [noOnly], said while the phone was locked: a yes to it approves nothing. */
+        var readLocked = false
         var judging: Judging? = null
         var readAt: Long? = null
         var heardAt: Long? = null
@@ -138,7 +142,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             is Approval -> "$name wants to ${card.words}. Approve it on the phone."
             is Question -> "$name asks: ${card.text} Answer it on the phone."
         }
-        val a = Asking(card, text, onPhone)
+        // An approval read while the phone is locked invites only a no (T-345 item 3); a question asks nothing then.
+        val noOnly = (card as? Approval)?.let { "$name wants to ${it.words}. It needs the phone to approve. Say no to turn it down." }
+        val a = Asking(card, text, onPhone, noOnly)
         asking = a
         lines.addLast(Line(card.bot, text, cue, reading = a, cardId = card.id))
         return emptyList()
@@ -208,7 +214,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         if (startedLocked) return emptyList()
         return when (val card = a.card) {
             is Approval -> when (answer) {
-                JudgeAnswer.YesOrNo.Yes -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = true))
+                // Read while locked, it asked only for a no: a yes is refused, even if the phone was unlocked since.
+                JudgeAnswer.YesOrNo.Yes -> if (a.readLocked) refusedYes(at, a) else send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = true))
                 JudgeAnswer.YesOrNo.No -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = false))
                 JudgeAnswer.YesOrNo.Unclear -> askAgain(at, a, "Sorry, was that a yes or a no? ${card.bot.name} wants to ${card.words}.")
             }
@@ -221,6 +228,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
                 }
             }
         }
+    }
+
+    /** A yes to an approval read while the phone was locked: nothing is sent, and the card stays on the phone. */
+    private fun refusedYes(at: Long, a: Asking): List<CallAction> {
+        asking = null
+        lines.addLast(Line(a.card.bot, "The phone is locked, so I didn't approve it. It's on the phone."))
+        return next(at)
     }
 
     /** Send [answer]. The next card waits for the confirmation, or [CLOSE_WAIT_MS] without one. */
@@ -277,15 +291,19 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         val again = cutReading?.let { askAgain(at, it, it.question) }.orEmpty()
         val line = lines.removeFirstOrNull() ?: return again
         val reading = line.reading?.takeIf { it === asking }
-        if (reading != null && lockedNow) {
-            // Locked or dark as it is read: say it is on the phone, and ask nothing a spoken answer couldn't answer.
+        val noOnly = reading?.noOnly?.takeIf { lockedNow }
+        if (reading != null && lockedNow && noOnly == null) {
+            // A question, locked or dark as it is read: say it is on the phone, and ask nothing a spoken answer couldn't
+            // answer.
             asking = null
             return again + line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, reading.onPhone) + next(at)
         }
-        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, line.text, reading = reading != null)
-        line.reading?.takeIf { it === asking }?.let { a ->
+        // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
+        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.text, reading = reading != null)
+        reading?.let { a ->
             a.readAt = at
             a.readId = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+            a.readLocked = noOnly != null
         }
         return again + actions
     }
