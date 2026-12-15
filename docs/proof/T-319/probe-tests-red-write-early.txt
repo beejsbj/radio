@@ -1,0 +1,6 @@
+cockpit/tests/test_scripts.py:596: AssertionError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_scripts.py::test_a_profile_display_failure_does_not_claim_the_commit_either
+FAILED cockpit/tests/test_scripts.py::test_a_tightening_failure_keeps_the_old_installed_from
+FAILED cockpit/tests/test_scripts.py::test_a_core_change_during_install_keeps_the_old_installed_from
+3 failed, 2 passed, 21 deselected in 10.69s

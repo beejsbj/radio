@@ -160,7 +160,10 @@ class VoiceFront(
     private val turnAudio = TurnAudio(TurnModel.WINDOW)
     // Own voice (T-216). The check's printer is native, guarded by [native] like the turn model.
     private val checksVoice = handsFree && ownVoice != null
-    @androidx.annotation.VisibleForTesting internal val stretch = StretchAudio()
+    // A count of stretches let go, never anything about them (T-283 item 3): how often the pairing slips.
+    @androidx.annotation.VisibleForTesting internal val stretch = StretchAudio(onLetGo = { n ->
+        Log.i(TAG, "own voice: $n stretch(es) let go without a transcript")
+    })
     private var voiceCheck: OwnVoiceCheck? = null
     private var printer: VoicePrinter? = null
     @Volatile private var pausedAt: Long? = null
@@ -465,6 +468,10 @@ class VoiceFront(
         val now = clock()
         val pairing = stretch.take(now)
         val own = pairing.own
+        // How old the stretch this transcript is paired with is: what STALE_MS is checked against (T-283, Recipe 3).
+        // A number only, never words.
+        Log.i(TAG, if (own != null) "own voice: transcript paired with a stretch whose pause was ${now - own.endedAt} ms ago"
+            else "own voice: transcript with no finished stretch")
         val pause = pendingJudgement
         pendingJudgement = null
         // Its own stretch's span; without one, from when speech began to now, never backwards.
@@ -472,7 +479,8 @@ class VoiceFront(
         val end = maxOf(start, own?.endedAt ?: now)
         scope.launch(turnModelThread) {
             val voice = if (text.isEmpty() || own == null) OwnVoice.Unjudged else voiceOf(listOf(own) + pairing.waiting)
-            if (own?.tooLong == true && text.isNotEmpty()) tooLong(own)
+            // Told it was too long only when the start of it is his; another voice's long stretch is just dropped.
+            if (own?.tooLong == true && text.isNotEmpty() && own.voice == OwnVoice.Burooj) tooLong(own)
             own?.audio?.fill(0f)
             if (gateOpen && !closing) listener.onSegment(start, end, text, voice)
             pause?.let { (at, turn) -> judge(at, turn) }
@@ -486,7 +494,13 @@ class VoiceFront(
      */
     private fun voiceOf(stretches: List<StretchAudio.Stretch>): OwnVoice {
         val voices = stretches.map { s ->
-            s.voice ?: (s.audio?.let { checkVoice(it) } ?: OwnVoice.Unjudged).also { s.voice = it }
+            // A too-long stretch can't pass whatever its first part says, so only that decides the message: one window,
+            // not the five a 30 s stretch would cost the turn model's thread ahead of Burooj's next line (T-283).
+            val voice = s.voice ?: (s.audio?.let { a ->
+                checkVoice(if (s.tooLong) a.copyOf(minOf(a.size, OwnVoiceCheck.WINDOW_SAMPLES)) else a)
+            } ?: OwnVoice.Unjudged).also { s.voice = it }
+            // A stretch too long to check has only its first part's voice: whatever came after was never checked.
+            if (s.tooLong && voice == OwnVoice.Burooj) OwnVoice.Unjudged else voice
         }
         return when {
             OwnVoice.SomeoneElse in voices -> OwnVoice.SomeoneElse

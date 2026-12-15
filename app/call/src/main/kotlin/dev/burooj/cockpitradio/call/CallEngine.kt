@@ -112,6 +112,8 @@ class CallEngine(private val callId: String) {
     private val verdicts = JudgeQueue()
     /** Speech over a reply, being decided (T-217). */
     private val bargeIn = BargeIn()
+    /** Turns taken back before the backend started them: stopped once their TurnStarted gives their id (T-301). */
+    private val takenBack = mutableMapOf<String, CallBot>()
     private var questionCount = 0
 
     /** Turns whose reply is in and may be spoken, waiting for the reply playing now to end (PR #34 round 2, N1). */
@@ -343,6 +345,10 @@ class CallEngine(private val callId: String) {
     private fun openHandsFreeGate(at: Long): List<CallAction> {
         if (gateOpen) return emptyList()
         gateOpen = true
+        // The gate's quiet clock runs only while the microphone is on, so the time it was off (a phone call's
+        // hold, hands-free switched on mid-call) is not quiet: the conversation carries on from here (T-283).
+        // This restarts the clock only; a gate the judge or the quiet closed stays closed until a name opens it.
+        gate?.heard(at)
         windowOpenedAt = at
         windowClosedAt = null
         heard.clear()
@@ -764,11 +770,20 @@ class CallEngine(private val callId: String) {
     /** [sent]'s turn was meant for someone in the room: stop its run, drop its reply and its line (T-298). Not a
      *  turn for a bot, so it has no timing. */
     private fun takeBack(sent: JudgeQueue.Sent): List<CallAction> {
+        // Its run is stopped by its id (T-301). Even once completed: a completion may be a follow-up's (T-320), and
+        // "already finished" is the route's own answer. Not yet started: stopped when it starts.
+        val turnId = backendTurns.entries.firstOrNull { it.value == sent.clientTurnId }?.key
+        val tracked = sent.clientTurnId in sentTurns
+        val stop = when {
+            turnId != null -> listOf(CallAction.StopBotTurn(sent.bot, turnId))
+            tracked -> emptyList<CallAction>().also { takenBack[sent.clientTurnId] = sent.bot }
+            else -> emptyList()
+        }
         forget(sent.clientTurnId)
         lines.remove(sent.line)
         // Its own "no answer" goes with it: the line it was about is off the screen (N5).
         if (unansweredTurn == sent.clientTurnId) unanswered = null
-        return listOf(CallAction.TakeBackTurn(sent.bot, sent.clientTurnId, sent.line))
+        return listOf(CallAction.TakeBackTurn(sent.bot, sent.clientTurnId, sent.line)) + stop
     }
 
     /** [head], held, was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another bot of
@@ -848,6 +863,11 @@ class CallEngine(private val callId: String) {
         when (val run = event.event) {
             is RunEvent.TurnStarted -> {
                 val client = run.clientTurnId
+                // A turn taken back before it started: stop it now that it has an id (T-301).
+                client?.let { takenBack.remove(it) }?.let { bot ->
+                    earlyMessages.remove(run.turnId)
+                    return listOf(CallAction.StopBotTurn(bot, run.turnId))
+                }
                 val turn = client?.let { sentTurns[it] }
                 if (turn != null) {
                     backendTurns[run.turnId] = client

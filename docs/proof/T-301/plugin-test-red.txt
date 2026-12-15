@@ -1,0 +1,12 @@
+   1 7 failed, 1 warning in 4.64s
+   1 E       AssertionError: turn did not end
+   4 E       AttributeError: 'CockpitAdapter' object has no attribute 'stop_turn'
+   1 E       ImportError: cannot import name 'StopUnavailable' from 'cockpit.server' (/Users/burooj/.t3/worktrees/cockpit-radio/t3-61827c6e-411c9d8304a8d783/plugin/cockpit/server.py)
+   1 E       ImportError: cannot import name 'UnknownTurn' from 'cockpit.server' (/Users/burooj/.t3/worktrees/cockpit-radio/t3-61827c6e-411c9d8304a8d783/plugin/cockpit/server.py)
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_a_turn_whose_session_cannot_be_signalled_is_unavailable_not_stopped
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_an_unknown_turn_is_refused_and_so_is_another_bots_turn
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_stopping_a_finished_turn_is_a_no_op_and_leaves_the_next_turn_alone
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_stopping_turn_a_ends_it_and_leaves_turn_b_and_the_sessions_other_work_running
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_the_http_route_answers_with_the_contracts_shapes
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_the_log_names_the_bot_and_never_the_words
+   1 FAILED cockpit/tests/test_turn_stop_hermes.py::test_the_route_never_uses_the_blunt_session_calls
