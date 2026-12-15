@@ -309,7 +309,7 @@ def test_install_says_a_tightening_failure_at_once_so_a_later_stop_does_not_hide
     result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
 
     assert result.returncode != 0  # the later `hermes config set` stopped it
-    assert "could not make everything private" in result.stderr and "run it again: plugin/tighten-data.sh" in result.stderr
+    assert "could not make everything private" in result.stderr and "run plugin/install.sh again" in result.stderr
 
 
 # T-246: profile-display.sh and uninstall.sh ------------------------------------------------------
@@ -559,4 +559,38 @@ def test_a_profile_display_failure_does_not_claim_the_commit_either(tmp_path):
     result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=env, capture_output=True, text=True)
 
     assert result.returncode != 0, result.stdout + result.stderr
+    assert marker.read_text() == "0ldc0mmit\n"
+
+
+def test_a_tightening_failure_keeps_the_old_installed_from(tmp_path):
+    """T-319: a step that does not stop the install but makes it exit non-zero (tighten-data.sh) must not let
+    the marker claim the new commit either."""
+    repo, home = _install_setup(tmp_path)
+    marker = home / "plugins" / "cockpit" / "INSTALLED_FROM"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("0ldc0mmit\n")
+    (repo / "plugin" / "tighten-data.sh").write_text("#!/usr/bin/env bash\necho 'tighten-data: could not tighten: x' >&2\nexit 1\n")
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=_installed_from_env(tmp_path, home),
+                            capture_output=True, text=True)
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert marker.read_text() == "0ldc0mmit\n"
+    assert "installed cockpit plugin from" not in result.stdout
+
+
+def test_a_core_change_during_install_keeps_the_old_installed_from(tmp_path):
+    """T-319: the core-checkout check runs after the steps; the marker is written after that check."""
+    repo, home = _install_setup(tmp_path)
+    marker = home / "plugins" / "cockpit" / "INSTALLED_FROM"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("0ldc0mmit\n")
+    (repo / "plugin" / "profile-display.sh").write_text(
+        f"#!/usr/bin/env bash\necho changed > {home / 'hermes-agent' / 'hermes_cli' / 'stray.py'}\n")  # a step that touches the core
+
+    result = subprocess.run(["bash", str(repo / "plugin" / "install.sh")], env=_installed_from_env(tmp_path, home),
+                            capture_output=True, text=True)
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "core checkout changed during install" in result.stderr
     assert marker.read_text() == "0ldc0mmit\n"

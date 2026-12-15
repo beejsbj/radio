@@ -49,7 +49,7 @@ rsync -a --delete --exclude tests --exclude __pycache__ --exclude '*.pyc' --excl
 tighten_status=0
 "$here/tighten-data.sh" "$hermes_home/plugin-data/cockpit" || {
   tighten_status=$?
-  echo "the plugin is being installed, but plugin/tighten-data.sh could not make everything private (see above). Fix that and run it again: plugin/tighten-data.sh $hermes_home/plugin-data/cockpit" >&2
+  echo "the plugin is being installed, but plugin/tighten-data.sh could not make everything private (see above). Fix that and run plugin/install.sh again: it is the only thing that updates INSTALLED_FROM. (plugin/tighten-data.sh $hermes_home/plugin-data/cockpit alone tightens the data but does not.)" >&2
 }
 
 hermes plugins enable cockpit --no-allow-tool-override
@@ -74,7 +74,7 @@ if [ -n "$(core_dirty)" ]; then
   exit 1
 fi
 if [ "$display_status" -ne 0 ]; then
-  echo "the plugin is installed, but plugin/profile-display.sh failed (see above): Radio's tool lines may show twice in some bot profiles. Fix it and run plugin/profile-display.sh again." >&2
+  echo "the plugin files are copied, but plugin/profile-display.sh failed (see above): Radio's tool lines may show twice in some bot profiles. Fix it and run plugin/install.sh again: it is the only thing that updates INSTALLED_FROM (plugin/profile-display.sh alone does not)." >&2
 fi
 if [ "$display_status" -ne 0 ] || [ "$tighten_status" -ne 0 ]; then
   exit $((display_status != 0 ? display_status : tighten_status))
