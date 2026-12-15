@@ -24,11 +24,21 @@ SH
 cat > "$work/bin/adb" <<SH
 #!/usr/bin/env bash
 # A locked phone whose media volume is $work/volume. adb -s SERIAL ...
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$here/stand-in-phone.sh"
 [ "\$1" = "-s" ] && shift 2
 echo "\$*" >> "$work/log"
 case "\$*" in
   get-state) echo device ;;
-  *"dumpsys window"*) echo "  isKeyguardShowing=\${FAKE_KEYGUARD:-true}" ;;
+  *"list packages -U dev.burooj.cockpitradio"*) [ -n "\${FAKE_NO_UID:-}" ] || echo "package:dev.burooj.cockpitradio uid:10345" ;;
+  # The phone's shell runs the line it is given, on a phone where another app records, crashes and is allowlisted;
+  # what comes back is in \$STAND_IN_EGRESS (T-347, PR #50 round 1).
+  # FAKE_AUDIO_LOST: adb loses the phone during the audio read, so nothing comes back and adb exits 1.
+  *"dumpsys audio"*) [ -z "\${FAKE_AUDIO_LOST:-}" ] || exit 1; stand_in_phone "\$@" ;;
+  *"dumpsys deviceidle"*|*"dumpsys activity oom"*|*"logcat -d"*) stand_in_phone "\$@" ;;
+  *"settings get global low_power"*) echo "\${FAKE_LOW_POWER-0}" ;;
+  *"dumpsys window"*) STAND_IN_KEYGUARD=\${FAKE_KEYGUARD:-true} stand_in_phone "\$@" ;;
+  *"dumpsys power"*|*"dumpsys battery"*|*"dumpsys thermalservice"*|*"dumpsys connectivity"*) stand_in_phone "\$@" ;;
   *"media_session volume --stream 3 --get"*) echo "volume is \$(cat "$work/volume")" ;;
   *"media_session volume --stream 3 --set"*) [ -n "\${FAKE_VOLUME_STUCK:-}" ] || { args="\$*"; echo "\${args##* }" > "$work/volume"; } ;;
   "install "*) [ -z "\${FAKE_INSTALL_FAILS:-}" ] || exit 1 ;;
@@ -82,6 +92,10 @@ exit 0
 SH
 chmod +x "$work/bin/adb" "$work/bin/sleep"
 export PATH="$work/bin:$PATH"
+# Everything the stand-in phone gave back to bjslab (stand-in-phone.sh).
+export STAND_IN_EGRESS="$work/egress"
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$here/stand-in-phone.sh"
 export PHONE_SETTINGS_LOG="$work/settings.log"
 echo "run cut-short --ei replies 1" > "$work/plan"
 echo apk > "$work/fake.apk"
@@ -93,7 +107,41 @@ restore_line=$(grep -n 'media_session volume --stream 3 --set 7' "$work/log" | h
 check "the script was cut short mid-run" "yes" "$(grep -q 'CallProbeService' "$work/log" && echo yes || echo no)"
 check "the volume was put back to what was found" "7" "$(cat "$work/volume")"
 check "the call was ended" "yes" "$([ -n "$end_line" ] && echo yes || echo no)"
+check "mic record: Radio's own session is logged" "yes" "$(grep -q 'session:57' "$work/stdout" && echo yes || echo no)"
+check "mic record: another app's session is never read" "0" "$(grep -c 'messenger\|10111' "$work/stdout")"
+check "mic record: a uid or package that only begins like Radio's is not Radio's" "0" "$(grep -c 'session:58' "$work/stdout")"
 check "the call was ended before the volume was put back" "yes" "$([ -n "$end_line" ] && [ -n "$restore_line" ] && [ "$end_line" -lt "$restore_line" ] && echo yes || echo no)"
+
+# T-347 item 7 and PR #50 round 1 (Opus 1, 2): a whole run, on a phone where a messenger records, has crashed and is
+# allowlisted. Each read about another app is filtered on the phone: nothing of the messenger's, or of a look-alike
+# package's, reaches bjslab, and Radio's own lines do (the control: a filter that passed nothing would pass too).
+echo "restart-call" > "$work/whole-plan"
+: > "$work/log"; : > "$work/egress"; echo 7 > "$work/volume"
+bash "$probe" - "$work/whole-plan" "$work/out" > "$work/stdout" 2>&1
+check "a whole run: it got to Radio's log" "yes" "$(grep -q "Radio's log" "$work/stdout" && echo yes || echo no)"
+check "a whole run: every line that left the phone is Radio's or the phone's own state (allowlist)" "0" "$(stand_in_foreign "$work/egress" | wc -l | tr -d ' ')"
+check "a whole run: the egress was recorded (control)" "yes" "$([ -s "$work/egress" ] && echo yes || echo no)"
+check "a whole run: Radio's own recording session came back" "yes" "$(grep -q 'session:57' "$work/stdout" && echo yes || echo no)"
+check "a whole run: Radio's own allowlist entry came back" "yes" "$(grep -q 'user,dev.burooj.cockpitradio,10345' "$work/stdout" && echo yes || echo no)"
+check "a whole run: Radio's own process came back" "yes" "$(grep -q '2345:dev.burooj.cockpitradio/' "$work/stdout" && echo yes || echo no)"
+check "a whole run: Radio's own crash came back" "yes" "$(grep -q "radio's own crash" "$work/stdout" && echo yes || echo no)"
+
+# PR #50 round 1 (Sonnet 2): "none" is a record read with nothing of Radio's in it. A dump that fails, or that has no
+# recording record (a changed format), says so, rather than reading as "Radio wasn't recording".
+# Round 4 (Codex): adb losing the phone during the read gives no output at all, which must not read as "none".
+for audio in notradio nosection fail lost; do
+  : > "$work/egress"; echo 7 > "$work/volume"
+  if [ "$audio" = lost ]; then FAKE_AUDIO_LOST=1 bash "$probe" - "$work/plan" "$work/out" > "$work/stdout" 2>&1
+  else STAND_IN_AUDIO=$audio bash "$probe" - "$work/plan" "$work/out" > "$work/stdout" 2>&1; fi
+  case $audio in
+    notradio) want="Radio's recording sessions (uid 10345): none" ;;
+    nosection) want="the audio dump has no recording record (has its format changed?): Radio's recording sessions were not read" ;;
+    fail) want="the audio dump failed: Radio's recording sessions were not read" ;;
+    lost) want="the audio read failed over adb: Radio's recording sessions were not read" ;;
+  esac
+  check "mic record, $audio: says what it found" "yes" "$(grep -qxF "$want" "$work/stdout" && echo yes || echo no)"
+  check "mic record, $audio: every line that left the phone is allowed" "0" "$(stand_in_foreign "$work/egress" | wc -l | tr -d ' ')"
+done
 
 # T-237 PR #36 round 2 (Opus, Haiku): on every exit before a call has started, nothing is hung up. A queued
 # run that stops on an unlocked phone must not end Burooj's own live call. Each case starts a fresh log.
@@ -107,6 +155,11 @@ early() { # name, then env assignments for the run
 probe_args=(- "$work/plan" "$work/out")
 early "an unlocked phone" FAKE_KEYGUARD=false
 check "an unlocked phone: the volume was not touched" "0" "$(grep -c 'media_session volume --stream 3 --set' "$work/log")"
+# T-347: Battery Saver on, or unreadable, makes the timings meaningless: the probe stops before touching anything.
+early "Battery Saver on" FAKE_LOW_POWER=1
+check "Battery Saver on: the volume was not touched" "0" "$(grep -c 'media_session volume --stream 3 --set' "$work/log")"
+check "Battery Saver on: says why" "yes" "$(grep -q 'Battery Saver is on' "$work/stdout" && echo yes || echo no)"
+early "Battery Saver unreadable" FAKE_LOW_POWER=
 probe_args=("$work/fake.apk" "$work/plan" "$work/out")
 early "an install not agreed to" FAKE_KEYGUARD=true
 probe_args=(- "$work/plan" "$work/out")

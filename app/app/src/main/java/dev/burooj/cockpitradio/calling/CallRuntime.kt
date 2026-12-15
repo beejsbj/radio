@@ -36,6 +36,7 @@ import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.AudioInput
+import dev.burooj.cockpitradio.voice.CallVoice
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -156,6 +157,10 @@ class CallRuntime(
     val startedLocked: Boolean = true,
     /** Whether the phone is locked, or its screen dark, now: a spoken answer is sent only when it isn't (T-218). */
     private val lockedNow: () -> Boolean = { CallService.phoneLocked(context) },
+    /** Makes the call's audio front around the runtime's own listener. Null, always outside tests: the real
+     *  [VoiceFront]. Tests give a stand-in ([CallVoice]), so a whole runtime runs with no native speech library, and
+     *  drive the listener as the microphone and the speaker would (T-345; `CallRuntimeHarness` in the tests). */
+    voiceFront: ((VoiceFront.Listener) -> CallVoice)? = null,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -218,7 +223,7 @@ class CallRuntime(
     /** The own-voice gate runs in hands-free calls only, once Burooj has enrolled (T-216). */
     private val checksVoice = ownVoice != null && settings.handsFree
 
-    private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
+    private val voiceListener = object : VoiceFront.Listener {
         // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
         override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
 
@@ -271,7 +276,10 @@ class CallRuntime(
             val at = now()
             post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty()) }
         }
-    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
+    }
+
+    private val voice: CallVoice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
+        engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
         ownVoice = ownVoice.takeIf { checksVoice })
 
     fun start() {
@@ -624,6 +632,9 @@ class CallRuntime(
         // The end of the turn, for the Feel page's timings (T-214) and T-213's proof.
         Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length}")
         voice.turnEnded(at, action.text)
+        // shortcut: no test drives this return; it is read, not run (PR #50). A dry run's turn reaches no bot only
+        // because of it. Upgrade to a test that sends a turn through a dry-run call when a CallRuntime harness exists.
+        // A dry run still asks the judge (AskJudge above), which sends the heard text when the judge chain is on.
         if (dryRun) {
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
             proofReply?.let { reply ->
