@@ -76,7 +76,8 @@ class SpokenApprovalsWordsTest {
     fun `two choices named by number name none, so the card is asked again`() {
         val shifts = listOf("Afternoon 12-5", "Evening 5-9", "Full day")
         assertEquals(null, SpokenApprovals.choiceIn("option two or option three", shifts))
-        assertEquals(null, SpokenApprovals.choiceIn("number 1, no wait, number 3", shifts))
+        // No negation in it ("no wait" would name none by the negation rule alone): only the number rule decides.
+        assertEquals(null, SpokenApprovals.choiceIn("number 1, actually number 3", shifts))
         assertEquals("the same number twice is one choice", "Evening 5-9", SpokenApprovals.choiceIn("option two, yes option two", shifts))
     }
 }

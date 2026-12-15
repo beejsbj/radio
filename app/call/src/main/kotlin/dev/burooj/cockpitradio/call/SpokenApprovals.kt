@@ -22,7 +22,9 @@ package dev.burooj.cockpitradio.call
  *    it is read again once the call is quiet and [REREAD_PAUSE_MS] have passed, so it doesn't talk over whatever cut
  *    it, [MAX_REASKS] times at most. A one-way action needs an answer to the question as heard. A turn begun after the
  *    reading was cut and before it is read again goes to the bot, unless it reads as an answer to the card (a clear
- *    yes or no, or a choice named): that is kept from the bot, and the card is read again (T-345).
+ *    yes or no, or a choice named): that is kept from the bot, and the card is read again (T-345). A question without
+ *    choices has no answer to tell apart from talk: his words in that gap go to the bot as an ordinary turn, even when
+ *    he meant them as the answer, and the card is still read again.
  *  - While the phone is locked or its screen dark ([lockedNow]) a card is read out as being on the phone, without
  *    "Yes or no?": no spoken answer would be sent then (T-345).
  *  - A question whose choices are Yes and No is an approval in all but name: it takes only a clear yes or no.

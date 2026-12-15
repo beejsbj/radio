@@ -153,6 +153,10 @@ class CallRuntime(
     val startedLocked: Boolean = true,
     /** Whether the phone is locked, or its screen dark, now: a spoken answer is sent only when it isn't (T-218). */
     private val lockedNow: () -> Boolean = { CallService.phoneLocked(context) },
+    /** Makes the call's audio front around the runtime's own listener. Null, always outside tests: the real one. Tests
+     *  give one with a stand-in pipeline and model store, so a whole runtime runs with no native library and no
+     *  download, and drive the listener as the microphone and the speaker would (T-345). */
+    voiceFront: ((VoiceFront.Listener) -> VoiceFront)? = null,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -212,7 +216,7 @@ class CallRuntime(
     /** The own-voice gate runs in hands-free calls only, once Burooj has enrolled (T-216). */
     private val checksVoice = ownVoice != null && settings.handsFree
 
-    private val voice = VoiceFront(context.applicationContext, scope, ::now, object : VoiceFront.Listener {
+    private val voiceListener = object : VoiceFront.Listener {
         // (A progress report that arrives after the models failed doesn't bring the "getting ready" back.)
         override fun onModelsProgress(percent: Int) = serially { if (preparing != CallPhase.VoiceFailed) preparing = CallPhase.Preparing(percent) }
 
@@ -258,7 +262,10 @@ class CallRuntime(
             val at = now()
             post { CallEvent.CueSounding(at, sounding, cuePhrases[label].orEmpty()) }
         }
-    }, engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
+    }
+
+    private val voice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
+        engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
         ownVoice = ownVoice.takeIf { checksVoice })
 
     fun start() {
