@@ -74,7 +74,7 @@ reads="(dumpsys|(shell|exec-out)[[:blank:]]+['\"]?(ps|pm[[:blank:]]+list|content
 quoted_shell="(shell|exec-out)[ ]+(sh[ ]+-c[ ]+)?(['\"])[^\"']*$"
 # One grep stage: safe options, an optional pattern flag, and one quoted or plain pattern. Match to the next
 # pipe or the end, so an extra pattern, input file, redirect or command cannot hide after the first argument.
-grep_stage="^[ ]*\|[ ]*grep[ ]+((-[EFciomq]+|-m[ ]*[0-9]+|--count|--ignore-case)[ ]+)*(-e[ ]*|--regexp[= ])?('[^']*'|[[:alnum:]_./\$\{\}]+)[ ]*"
+grep_stage="^[ ]*\|[ ]*grep[ ]+(((-[EFciomq]+|-m[ ]*[0-9]+|--count|--ignore-case)[ ]+)*)(-e[ ]*|--regexp[= ])?('[^']*'|[[:alnum:]_./\$\{\}]+)[ ]*"
 count_flag='(^| )(-[EFciomq]*c[EFciomq]*|--count)( |$)'
 radio_pattern='^(\$((package|pkg|uid)|\{(package|pkg|uid)\})|(CockpitRadio|Radio)[[:alnum:]_]*|cockpitradio|dev\.burooj\.cockpitradio(/\.[[:alnum:]_.]+)?)$'
 
@@ -106,7 +106,7 @@ filtered_pipeline() { # quoted command tail after the read command word
   while [[ $pipe =~ $grep_stage ]]; do
     pipe=${pipe#"${BASH_REMATCH[0]}"}
     options=${BASH_REMATCH[1]}
-    pattern=${BASH_REMATCH[4]}
+    pattern=${BASH_REMATCH[5]}
     pattern=${pattern#\'}; pattern=${pattern%\'}
     [[ -z $pipe || $pipe == '|'* ]] || return 1
     [[ $options =~ $count_flag ]] || narrow_pattern "$service" "$pattern" || continue
@@ -253,6 +253,8 @@ cat >"$work/guard/good.sh" <<'GOOD'
 "${adb[@]}" shell "d=\$(dumpsys audio) || exit 0; case \"\$d\" in *Radio*) echo yes ;; esac"
 "${adb[@]}" shell "ps -A | grep $package"
 "${adb[@]}" shell "dumpsys notification | grep -c $package"
+"${adb[@]}" shell "dumpsys notification | grep -c -E 'android.text'"
+"${adb[@]}" shell "dumpsys notification | grep -E -c 'android.text'"
 "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'"
 "${adb[@]}" shell "dumpsys activity activities | grep -m1 topResumedActivity | grep -c $package"
 "${adb[@]}" shell "dumpsys notification | grep -E 'RadioCall|RadioBench'"
