@@ -463,8 +463,9 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
+        // One turn since round 3 (Codex P2), so the order can't change on the way.
         assertEquals("the head of the request is never dropped",
-            listOf("book a table", "for two", "at eight", "tomorrow"), call.sent())
+            listOf("book a table for two at eight tomorrow"), call.sent())
         assertEquals("asked once", 1, call.whoFor())
     }
 
@@ -531,7 +532,8 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
-        assertEquals(listOf("what's on today", "delete the old ones", "and delete the backups"), call.sent())
+        // One turn since round 3 (Codex P2).
+        assertEquals(listOf("what's on today", "delete the old ones and delete the backups"), call.sent())
         assertEquals("never asked again after the name", 1, call.whoFor())
     }
 

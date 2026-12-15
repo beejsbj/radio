@@ -159,6 +159,9 @@ class CallEngine(private val callId: String) {
     private val takenBack = mutableMapOf<String, CallBot>()
     /** Lines held back with no authority, waiting for a bot's name (T-312). */
     private val asides = AsideGuard()
+    /** Why a line has no verdict, when none came in time: the judge is off if the call knows it, else it failed
+     *  (#48 round 3, Codex P2), so a known [WithoutJudge] policy holds at the end of the call as well. */
+    private val noVerdict: Fallback get() = if (judgeOff) Fallback.NoJudge else Fallback.Failed
     private var questionCount = 0
 
     /** Turns whose reply is in and may be spoken, waiting for the reply playing now to end (PR #34 round 2, N1). */
@@ -817,7 +820,8 @@ class CallEngine(private val callId: String) {
                 // A bare name that waited behind a line still waiting for its verdict claims that line, once it is
                 // held (#48 round 1, Sonnet 4); it is never a turn of its own.
                 if (guarded && asides.holding && !head.farewell) {
-                    claim(at, head.text, current)?.let { claimed ->
+                    // By when the name was said, not when the verdict ahead of it came in (#48 round 3, Opus B).
+                    claim(at, head.text, current, saidAt = head.endedAt)?.let { claimed ->
                         verdicts.removeFront()
                         actions.removeAll(askedNow)
                         actions += claimed
@@ -836,7 +840,7 @@ class CallEngine(private val callId: String) {
                 continue
             }
             val answer = head.answer
-                ?: if (at - head.askedAt >= JUDGE_TIMEOUT_MS) byTheRules(head, current).copy(fallback = Fallback.Failed) else break
+                ?: if (at - head.askedAt >= JUDGE_TIMEOUT_MS) byTheRules(head, current).copy(fallback = noVerdict) else break
             verdicts.removeFront()
             val done = if (head.sent != null) watchDecided(at, head, head.sent!!, answer) else decided(at, head, answer)
             askedNow += done.filter { (it as? CallAction.PlayCue)?.cue == Cue.WhoFor }
@@ -937,18 +941,18 @@ class CallEngine(private val callId: String) {
     }
 
     /**
-     * Lines are held back for a name (T-312) and Burooj said [text]. A bot's name and nothing more sends them to that
-     * bot, in order, and opens the gate. Any other line that calls a bot lets them go: it says what it wants itself.
+     * Lines are held back for a name (T-312) and Burooj said [text], ending at [saidAt]. A bot's name as a claim sends
+     * them to that bot as one turn, in order, and opens the gate. Any other line that calls a bot lets them go: it says what it wants itself.
      * Null when [text] is not a claim and goes its own way.
      */
-    private fun claim(at: Long, text: String, current: CallBot): List<CallAction>? {
+    private fun claim(at: Long, text: String, current: CallBot, saidAt: Long = at): List<CallAction>? {
         val bots = botsFor(current)
         val named = AsideGuard.bareName(text, bots)
         if (named == null) {
             if (AddressingRules.addressed(text, current.id, bots).botId != null) asides.clear()
             return null
         }
-        val held = asides.claimed(at).takeIf { it.isNotEmpty() } ?: return null
+        val held = asides.claimed(saidAt).takeIf { it.isNotEmpty() } ?: return null
         gate?.admitsTurn(JudgeAnswer.Addressed(named.id), at)
         val actions = mutableListOf<CallAction>()
         if (named.id != current.id) {
@@ -956,7 +960,12 @@ class CallEngine(private val callId: String) {
             actions += CallAction.SwitchBot(named)
             actions += cue(Cue.Switching, named)
         }
-        held.forEach { actions += dispatch(at, named, it) }
+        // One turn, joined in the order said (#48 round 3, Codex P2): separate sends may reach the backend in any order,
+        // and in the gateway's interrupt mode each would cut the run before it.
+        val last = held.last()
+        val turn = JudgeQueue.Line(held.joinToString(" ") { it.text }, endedAt = last.endedAt,
+            speechEndedAt = last.speechEndedAt, quiet = held.all { it.quiet })
+        actions += dispatch(at, named, turn)
         return actions
     }
 
@@ -1066,6 +1075,9 @@ class CallEngine(private val callId: String) {
             // A card's reading he stopped is left on the phone, not read again (round 3).
             actions += decided.utterance?.let { cards.stopped(at, it, decided.stretch.startedAt) }.orEmpty()
         }
+        // A stop speaks to the bot about its reply: it lets held lines go, so the words after it ("stop Otto") never
+        // claim them (#48 round 3, Sonnet 1).
+        asides.clear()
         val stretch = decided.stretch
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
         if (rest.isBlank() || !listening) return actions
@@ -1121,6 +1133,8 @@ class CallEngine(private val callId: String) {
             actions += CallAction.SwitchBot(to)
             actions += cue(Cue.Switching, to)
         }
+        // A line placed for a bot says what it wants itself: the held lines go, as for a named one (#48 round 3, Sonnet).
+        asides.clear()
         bot?.let { actions += dispatch(at, it, head) }
         return actions
     }
@@ -1144,7 +1158,7 @@ class CallEngine(private val callId: String) {
             // The judge's word if it is in (a "for the room" waiting behind an earlier verdict: Opus N3), else the rules'.
             // The judge never answered: only a line that calls a bot by name goes (T-312).
             val answer = line.answer
-                ?: AddressingRules.addressed(line.text, current.id, botsFor(current)).copy(fallback = Fallback.Failed)
+                ?: AddressingRules.addressed(line.text, current.id, botsFor(current)).copy(fallback = noVerdict)
             if (!line.farewell && heldBack(answer, current)) continue
             // The gate still decides whether it goes at all (T-216).
             if (gate?.admitsTurn(answer, at) == false) continue
@@ -1356,8 +1370,10 @@ class CallEngine(private val callId: String) {
 
     private fun tick(at: Long): List<CallAction> {
         val actions = mutableListOf<CallAction>()
-        // Lines held back that no name claimed in time are let go, never having left the phone (T-312).
-        asides.expired(at)
+        // Lines held back that no name claimed in time are let go, never having left the phone (T-312). A line still
+        // queued behind a verdict may be a name said in time: the held lines wait for it (#48 round 3, Opus B).
+        val queuedFrom = verdicts.all.filter { it.sent == null && it.questionId == null }.minOfOrNull { it.endedAt }
+        asides.expired(minOf(at, queuedFrom ?: at))
         // The audio front never said the turn was over: send what was heard.
         val closed = windowClosedAt
         if (!gateOpen && closed != null && at - closed >= END_OF_TURN_TIMEOUT_MS) actions += endOfTurn(at)

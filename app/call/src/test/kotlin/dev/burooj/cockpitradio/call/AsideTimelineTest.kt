@@ -194,8 +194,7 @@ class AsideTimelineTest {
     @Test
     fun `naming Otto after "who was that for" sends the held lines to him, once, in order`() {
         val call = call()
-        call.backend.answers("otto", "Ten minutes.", afterMs = 1_200)
-        call.backend.answers("otto", "Named it pasta.", afterMs = 1_200)
+        call.backend.answers("otto", "Ten minutes, named pasta.", afterMs = 1_200)
         call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
         call.burooj.says("and call it pasta", fromMs = 3_200, toMs = 4_000)
         // Held at 3.05 s and 4.55 s; "who was that for?" once. "That was for Otto" ends at 7.55 s.
@@ -203,9 +202,10 @@ class AsideTimelineTest {
 
         call.run(untilMs = 30_000)
 
-        assertEquals(listOf("otto" to "set a timer for ten minutes", "otto" to "and call it pasta"), call.sent())
-        assertEquals("both when he names Otto", listOf(7_550L, 7_550L), call.backend.received.map { it.at })
-        assertEquals("the name itself is not a turn", 2, call.backend.received.size)
+        // One turn, joined in order, since #48 round 3 (Codex P2): two sends could reach the backend in either order.
+        assertEquals(listOf("otto" to "set a timer for ten minutes and call it pasta"), call.sent())
+        assertEquals("when he names Otto", listOf(7_550L), call.backend.received.map { it.at })
+        assertEquals("the name itself is not a turn", 1, call.backend.received.size)
         assertEquals(1, call.cueNames().count { it == Cue.WhoFor })
         assertEquals(CallStatus(talking = true), call.engine.status)
     }
