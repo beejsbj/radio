@@ -1,0 +1,86 @@
+lock held at 13:50:13, head 7aeaa8cf
+### red-first: 13:50:13
+exit 1, elapsed 14s
+tests 552, failed 120, skipped 0
+  ... and 120 more
+  blocker phrasings red at 10f1a3bf: 69 of 69
+### N11-no-frames: 13:50:27
+exit 1, elapsed 19s
+tests 560, failed 32, skipped 0
+  table rows red: 32
+### N3-depth-beats-refusal: 13:50:46
+exit 1, elapsed 19s
+tests 560, failed 61, skipped 0
+  red: no brevity or refusal turn the re-checks quoted is long
+  red: depth with a refusal is never long
+  red: depth with a refusal and brevity, in any order, is never long
+  table rows red: 58
+### N4-no-negated-limits: 13:51:05
+exit 1, elapsed 16s
+tests 560, failed 14, skipped 0
+  table rows red: 14
+### R1-no-asking-verb: 13:51:21
+exit 1, elapsed 16s
+tests 560, failed 74, skipped 0
+  red: a depth phrase with no asking verb before it is never long
+  table rows red: 73
+### R2-no-cannot: 13:51:37
+exit 1, elapsed 16s
+tests 560, failed 2, skipped 0
+  table rows red: 2
+### R3-no-texting: 13:51:53
+exit 1, elapsed 15s
+tests 560, failed 8, skipped 0
+  red: a length name to be sent in text is never long
+  table rows red: 7
+### R4-no-subjects: 13:52:08
+exit 1, elapsed 16s
+tests 560, failed 6, skipped 0
+  table rows red: 6
+### R5-asking-any-clause: 13:52:24
+exit 1, elapsed 16s
+tests 560, failed 4, skipped 0
+  table rows red: 4
+### R6-asking-after-too: 13:52:40
+exit 1, elapsed 16s
+tests 560, failed 3, skipped 0
+  red: a depth phrase with no asking verb before it is never long
+  table rows red: 2
+### R7-no-nobody: 13:52:56
+exit 1, elapsed 16s
+tests 560, failed 1, skipped 0
+  table rows red: 1
+### R8-no-lone-clause: 13:53:12
+exit 1, elapsed 16s
+tests 560, failed 7, skipped 0
+  table rows red: 7
+### R9-frames-only-at-depth: 13:53:28
+exit 1, elapsed 16s
+tests 560, failed 3, skipped 0
+  table rows red: 3
+### S2-no-veto: 13:53:44
+exit 1, elapsed 16s
+tests 560, failed 57, skipped 0
+  red: depth with brevity is never long
+  table rows red: 56
+### note mutation: the round-7 long note text: 13:54:00
+exit 1
+FAILED cockpit/tests/test_reply_length.py::test_the_long_note_lifts_only_the_usual_style_never_his_own_words
+1 failed, 8 passed in 0.68s
+worktree: 1 changed files
+### suites: 13:54:01
+exit 0, elapsed 109s
+:call
+tests 1050, failed 0, skipped 0
+:app
+tests 1310, failed 0, skipped 0
+### plugin through the queue: 13:55:50
+exit 70
+cockpit resources: queued as rj-20261215-185550-d5ee88 (local-small); nothing has started
+cockpit resources: rj-20261215-185550-d5ee88: lost: queued client process disappeared; stale queue entry removed
+### plugin directly, niced (the queue did not run it): 13:55:50
+exit 0
+705 passed, 1 skipped in 58.62s
+worktree: 1 changed files
+done at 13:56:50
+batch exit 0
