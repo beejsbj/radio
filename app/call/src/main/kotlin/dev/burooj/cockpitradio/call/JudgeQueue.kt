@@ -22,6 +22,8 @@ internal class JudgeQueue {
         val quiet: Boolean = false,
         /** A "bye": with the own-voice gate it waits for the gate like any turn, then ends the call (T-220). */
         val farewell: Boolean = false,
+        /** The request this line would change, fixed when spoken, before a later reply can move it. */
+        val correction: String? = null,
     ) {
         /** Set while the judge is deciding about it, since [askedAt]. */
         var questionId: String? = null

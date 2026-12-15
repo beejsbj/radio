@@ -91,6 +91,10 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** Every card already announced, so a replayed event isn't read out twice. */
     private val announced = mutableSetOf<String>()
+    // A request event may arrive after the stop, even after the replacement's own card. Keep the
+    // old run's identity for the call, independently of the short window for holding a spoken yes.
+    private val cardTurns = mutableMapOf<String, String>()
+    private val superseded = mutableSetOf<Pair<String, String>>()
 
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
@@ -110,6 +114,18 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             else -> return emptyList()
         }
         if (!announced.add(card.id)) return emptyList()
+        val turnId = when (run) {
+            is RunEvent.ApprovalRequested -> run.turnId
+            is RunEvent.QuestionAsked -> run.turnId
+            else -> null
+        }
+        if (turnId == null) {
+            // A card we cannot tie to either version stays on the phone after a correction.
+            if (bot.id in replaced || superseded.any { it.first == bot.id }) return emptyList()
+        } else {
+            if (bot.id to turnId in superseded) return emptyList()
+            cardTurns[card.id] = turnId
+        }
         open[card.id] = bot.id to at
         waiting.addLast(card)
         return next(at)
@@ -384,6 +400,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
         announced += requestId // closed before it was ever read out: a late request event mustn't ask it
         open.remove(requestId)
+        cardTurns.remove(requestId)
         if (stoppedCard?.card?.let { it.id == requestId && it.bot.id == botId } == true) stoppedCard = null
         waiting.removeAll { it.id == requestId && it.bot.id == botId }
         lines.removeAll { it.cardId == requestId }
@@ -438,16 +455,26 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * A correction replaced [botId]'s request (T-313): the cards its run asked for leave voice. Not read out, read
      * again or answered by voice; each stays on the phone until its run's stop closes it.
      */
-    internal fun replaced(at: Long, botId: String): List<CallAction> {
+    internal fun replaced(at: Long, botId: String, turnId: String?): List<CallAction> {
+        replaced[botId] = at
+        if (turnId != null) superseded += botId to turnId
+        fun obsolete(id: String) = cardTurns[id] == null || cardTurns[id] == turnId
+        waiting.removeAll { it.bot.id == botId && obsolete(it.id) }
+        lines.removeAll { it.bot.id == botId && it.cardId != null && obsolete(it.cardId) }
+        if (stoppedCard?.card?.let { it.bot.id == botId && obsolete(it.id) } == true) stoppedCard = null
         asking?.takeIf { it.card.bot.id == botId }?.let { a ->
             asking = null
             lines.removeAll { it.reading === a }
+            // A different job of the same bot still needs its answer. Read it again so a late
+            // yes to the changed request cannot authorise that job either.
+            if (!obsolete(a.card.id)) waiting.addFirst(a.card)
         }
-        waiting.removeAll { it.bot.id == botId }
-        lines.removeAll { it.bot.id == botId && it.cardId != null }
-        if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
-        replaced[botId] = at
         return next(at)
+    }
+
+    /** A correction awaiting the gate makes a yes still with the judge unsafe to apply. */
+    internal fun cancelPendingAnswer(botId: String) {
+        asking?.takeIf { it.card.bot.id == botId }?.judging = null
     }
 
     /** The run that replaced [botId]'s request ended: a yes or no from now on is the bot's again. */

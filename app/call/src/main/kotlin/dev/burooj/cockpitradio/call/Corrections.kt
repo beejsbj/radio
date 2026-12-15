@@ -37,7 +37,9 @@ internal class Corrections {
     /** The correction of [target], if one is under way. */
     fun of(target: String): Pending? = pending.firstOrNull { it.target == target }
 
-    fun byTurn(turnId: String): Pending? = pending.firstOrNull { it.turnId == turnId }
+    fun byTurn(botId: String, turnId: String): Pending? = pending.firstOrNull { it.bot.id == botId && it.turnId == turnId }
+
+    fun waitingFor(botId: String): Boolean = pending.any { it.bot.id == botId }
 
     /** Corrections whose stop has had no answer for [waitMs]. */
     fun overdue(at: Long, waitMs: Long): List<Pending> = pending.filter { it.outcome == null && at - it.since >= waitMs }
