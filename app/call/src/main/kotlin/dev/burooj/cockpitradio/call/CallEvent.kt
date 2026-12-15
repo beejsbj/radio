@@ -136,7 +136,19 @@ sealed interface CallEvent {
     /** Time passed with nothing else happening, so timed rules (the idle end, the end of a
      *  pause) can fire. The engine asks for one with [CallAction.ScheduleTick]. */
     data class Tick(override val at: Long) : CallEvent
+
+    /**
+     * What came of a [CallAction.StopBotTurn] for [botId]'s run [turnId] (T-313): the backend's stop route answered
+     * [outcome]. The runtime reports every stop it sends; the engine acts only on a correction's.
+     */
+    data class TurnStopped(override val at: Long, val botId: String, val turnId: String, val outcome: TurnStopOutcome) : CallEvent
 }
+
+/**
+ * What a stop did (T-313, over T-301's route): signalled the running run ([Stopping]), found it already over
+ * ([AlreadyFinished]), or nothing known: refused, unreachable, or no answer in time ([Unknown]), so it may still go on.
+ */
+enum class TurnStopOutcome { Stopping, AlreadyFinished, Unknown }
 
 /** A bot as the call engine sees it: who it is, and the voice its replies are spoken in. */
 data class CallBot(val id: String, val name: String, val voice: String = "")
