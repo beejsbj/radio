@@ -70,7 +70,7 @@ class LiveProtocolTest {
         assertEquals(LiveServerEvent.Other, LiveProtocol.read("""{"type":"response.output_audio.delta","delta":"%%%"}"""))
     }
 
-    @Test fun `the bot's history gets Burooj's lines and the live voice's, nothing else`() {
+    @Test fun `Radio keeps Burooj's lines and the live voice's, nothing else`() {
         val lines = CallRuntime.liveLines(
             listOf(
                 TranscriptLine(1, Speaker.Burooj, "hi there"),

@@ -24,7 +24,6 @@ import json
 import logging
 import re
 import secrets
-import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,7 +46,6 @@ from .ntfy import NtfyPublisher, NtfyToken, PushNotifier
 from .push import PushRegistry
 from . import private
 from .replyform import ReplyForms
-from .live_routes import BotBusy
 from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
 
 logger = logging.getLogger(__name__)
@@ -418,42 +416,12 @@ class CockpitAdapter(BasePlatformAdapter):
                     return None
         return None
 
-    async def memory_summary(self, bot_id: str) -> dict[str, Any]:
-        """What the bot's Hermes Agent memory holds, read-only and capped (T-225, ``live.read_memory``)."""
+    async def bot_summary(self, bot_id: str) -> dict[str, Any]:
+        """What the bot's Hermes Agent memory holds, read-only and capped (T-225, ``live.read_summary``)."""
         home = (await self._homes_by_bot()).get(bot_id)
         if home is None:
             raise UnknownBot(bot_id)
-        return await asyncio.to_thread(live.read_memory, home)
-
-    async def append_transcript(self, bot_id: str, lines: list[dict[str, str]], client_message_id: str) -> dict[str, Any]:
-        """A live call's lines into the bot's Hermes Agent session, **without starting a run** (T-225, ADR 0004):
-        rows written to the session store as the gateway writes a turn's rows, and no message handed to the
-        gateway. The route then records them in Radio's history. Refused while the bot runs a turn: rows in the
-        middle of one would land inside it."""
-        bots = {b["id"]: b for b in await self.list_bots()}
-        if bot_id not in bots:
-            raise UnknownBot(bot_id)
-        if bot_id in self._turn_ids:
-            raise BotBusy(bot_id)
-        source = self.build_source(chat_id=bot_id, chat_name=bots[bot_id]["name"], chat_type="dm",
-                                   user_id=RADIO_USER_ID, user_name=RADIO_USER_NAME)
-        expected = None if bot_id == contract.DEFAULT_PROFILE_BOT_ID else bot_id
-        if (source.profile or None) != expected or getattr(source, "profile_route_rejected", False):
-            raise BotNotRouted(bot_id)
-        store = getattr(self.gateway_runner, "async_session_store", None)
-        if store is None:
-            raise BotNotRouted(bot_id)
-        entry = await store.get_or_create_session(source, touch_activity=False)
-        persona = self.live.persona.name
-        for line in lines:
-            if line["speaker"] == "burooj":
-                row = {"role": "user", "content": line["text"], "timestamp": time.time()}
-            else:
-                # Not the bot's own words: the bot reads whose they were.
-                row = {"role": "assistant", "content": f"({persona}, the live voice on Burooj's call, said:) {line['text']}",
-                       "timestamp": time.time()}
-            await store.append_to_transcript(entry.session_id, row)
-        return {"appended": len(lines)}
+        return await asyncio.to_thread(live.read_summary, home)
 
     async def _served(self) -> list[tuple[str, Path]]:
         offload = getattr(self.gateway_runner, "_run_in_executor_with_context", None)

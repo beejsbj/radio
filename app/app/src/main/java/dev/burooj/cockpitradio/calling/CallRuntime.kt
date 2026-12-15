@@ -121,7 +121,7 @@ sealed interface CallPhase {
  *
  * Live mode (T-225): with [modeChoice] Auto or Live (never in a [dryRun]), the call asks the backend for a
  * short-lived live credential as it starts and, given one, starts in live mode with a [LiveSession]: Burooj's
- * admitted turns go to the live voice as text, and each exchange is kept in the bot's history. Without one,
+ * admitted turns go to the live voice as text, and each exchange is kept in Radio's own conversation. Without one,
  * Auto starts in direct mode quietly; Live starts in live mode and is told at once that the live voice refused,
  * so the engine moves to direct mode with its cue. A refusal mid-call does the same, between turns.
  */
@@ -549,13 +549,13 @@ class CallRuntime(
         _state.update { it.copy(liveName = null) }
     }
 
-    /** Keep a live exchange in its bot's history (T-225): a retry with the same id is the same append. */
+    /** Keep a live exchange in Radio's own conversation (T-225): a retry with the same id is the same append. */
     private fun keepLiveExchange(action: CallAction.KeepLiveExchange) {
         val lines = liveLines(action.lines)
         if (lines.isEmpty() || dryRun) return
         sends.launch {
             try {
-                backend.appendTranscript(action.bot.id, action.exchangeId, lines)
+                backend.keepLiveExchange(action.exchangeId, lines)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -671,7 +671,7 @@ class CallRuntime(
             LiveUnavailableReason.Off, LiveUnavailableReason.Network -> LiveRefusal.Network
         }
 
-        /** The lines of a live exchange that go to the bot's history: Burooj's and the live voice's. */
+        /** The lines of a live exchange that Radio keeps: Burooj's and the live voice's. */
         fun liveLines(lines: List<TranscriptLine>): List<LiveLine> = lines.mapNotNull { line ->
             when (line.speaker) {
                 Speaker.Burooj -> LiveLine(LiveSpeaker.Burooj, line.text)

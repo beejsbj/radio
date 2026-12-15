@@ -260,9 +260,9 @@ class HermesBackend(
         }
     }
 
-    override suspend fun appendTranscript(botId: String, exchangeId: String, lines: List<LiveLine>) = withContext(Dispatchers.IO) {
+    override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) = withContext(Dispatchers.IO) {
         val body = LiveCodec.encodeTranscript(exchangeId, lines).toRequestBody(JSON)
-        checked(http.newCall(request("bots", botId, "transcript").post(body).build()), botId).close()
+        checked(http.newCall(request("live", "transcript").post(body).build()), null).close()
     }
 
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {

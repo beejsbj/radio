@@ -1,0 +1,31 @@
+{
+  "contract": "v0",
+  "conversation": "radio",
+  "epoch": "testepoch000",
+  "log_id": "testlog00000",
+  "messages": [
+    {
+      "attachments": [],
+      "client_message_id": "call1-live-1.0",
+      "complete": true,
+      "created_at": "2026-12-13T00:00:00.000Z",
+      "kind": "voice_turn",
+      "message_id": "call1-live-1.0",
+      "position": 1,
+      "role": "user",
+      "text": "How was your morning?"
+    },
+    {
+      "attachments": [],
+      "client_message_id": null,
+      "complete": true,
+      "created_at": "2026-12-13T00:00:00.000Z",
+      "kind": "live_voice",
+      "message_id": "call1-live-1.1",
+      "position": 2,
+      "role": "assistant",
+      "text": "Quiet, thanks. Yours?"
+    }
+  ],
+  "next_before": null
+}

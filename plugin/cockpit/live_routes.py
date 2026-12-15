@@ -1,11 +1,15 @@
-"""Live mode's routes (T-225), kept out of server.py: the credential, the memory summary, the transcript append.
+"""Live mode's routes (T-225), kept out of server.py: the credential, the bots' summaries, Radio's transcript.
 
 - ``POST /cockpit/v0/live/credential``: a short-lived credential for one live call. The provider's key stays here.
-- ``GET /cockpit/v0/bots/{bot}/memory``: what the bot's memory holds, capped. Read-only: the path has no
+- ``GET /cockpit/v0/bots/{bot}/summary``: what the bot's memory holds, capped. Read-only: the path has no
   other method, and nothing behind it writes.
-- ``POST /cockpit/v0/bots/{bot}/transcript``: a stretch of a live call (Burooj's lines and the live voice's)
-  added to the bot's conversation, in Radio's history and in the bot's Hermes Agent session, **without starting
-  a run** (ADR 0004's consequence for story 22; ADR 0002: the live voice never starts one).
+- ``POST /cockpit/v0/live/transcript``: a stretch of a live call (Burooj's lines and the live voice's) kept in
+  the plugin's log as **Radio's own conversation** (ADR 0004's log, under the key ``radio``). It never goes into
+  a bot's history or a Hermes Agent session, and it starts nothing (ADR 0002). ``GET /cockpit/v0/live/history``
+  reads it back, a page at a time, as a bot's history route does.
+
+Radio is the app, not a bot (Burooj, 2026-12-15): no bot may be called ``radio``, since its log key would be
+this conversation's. The transcript route refuses while one is.
 
 Every body here is data the phone or the provider made: none of it is logged.
 """
@@ -20,15 +24,12 @@ from aiohttp import web
 
 from . import contract
 from . import live as livemode
+from .history import DEFAULT_PAGE, MAX_POSITION
 
 MAX_LINES = 20
 MAX_LINE = 32_000
 MAX_KEY = 200  # leaves room for the ".<n>" each line's id adds, inside the contract's 255
 SPEAKERS = ("burooj", "live_voice")
-
-
-class BotBusy(RuntimeError):
-    """The bot is running a turn: its session can't take lines in the middle of one. Try again after it."""
 
 
 def _json(body: dict[str, Any], status: int = 200, **headers: str) -> web.Response:
@@ -46,14 +47,14 @@ def line_id(client_message_id: str, index: int) -> str:
 
 
 def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Optional[livemode.Live],
-               unknown_bot: type[Exception], not_routed: type[Exception]) -> None:
-    in_flight: dict[tuple[str, str], asyncio.Lock] = {}
+               unknown_bot: type[Exception]) -> None:
+    in_flight: dict[str, asyncio.Lock] = {}
 
     async def bot_named(bot_id: str) -> Optional[dict[str, Any]]:
         return next((b for b in await bridge.list_bots() if b["id"] == bot_id), None)
 
-    async def memory_of(bot_id: str) -> Optional[dict[str, Any]]:
-        read = getattr(bridge, "memory_summary", None)
+    async def summary_of(bot_id: str) -> Optional[dict[str, Any]]:
+        read = getattr(bridge, "bot_summary", None)
         if read is None:
             return None
         try:
@@ -75,7 +76,7 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
         if bot is None:
             return _error("unknown_bot", f"No bot {bot_id!r} here.", 404)
         try:
-            minted = await live.mint(bot_id, bot["name"], memory_of)
+            minted = await live.mint(bot_id, bot["name"], summary_of, await bridge.list_bots())
         except livemode.LiveOff:
             return _error("live_off", "Live mode isn't set up on this backend: use direct mode.", 503)
         except livemode.LiveRefused as exc:
@@ -84,17 +85,16 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
         # A credential is a secret while it lasts: never cached on the way.
         return _json(minted, **{"Cache-Control": "no-store"})
 
-    async def memory(request: web.Request) -> web.Response:
+    async def summary(request: web.Request) -> web.Response:
         bot_id = request.match_info["bot"]
         if await bot_named(bot_id) is None:
             return _error("unknown_bot", f"No bot {bot_id!r} here.", 404)
-        found = await memory_of(bot_id)
+        found = await summary_of(bot_id)
         if found is None:
-            return _error("not_found", "This backend keeps no memory summaries.", 404)
+            return _error("not_found", "This backend keeps no bot summaries.", 404)
         return _json({"contract": contract.CONTRACT_VERSION, "bot": bot_id, **found})
 
     async def transcript(request: web.Request) -> web.Response:
-        bot_id = request.match_info["bot"]
         try:
             body = await request.json()
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -111,41 +111,51 @@ def add_routes(app: web.Application, base: str, bridge: Any, hub: Any, live: Opt
             return _error("bad_request", f"lines must be 1-{MAX_LINES} lines, each a speaker "
                           f"({', '.join(SPEAKERS)}) and non-empty text.", 400)
         lines = [{"speaker": l["speaker"], "text": l["text"].strip()} for l in lines]
-        if await bot_named(bot_id) is None:
-            return _error("unknown_bot", f"No bot {bot_id!r} here.", 404)
-        lock = in_flight.setdefault((bot_id, key), asyncio.Lock())
+        if await bot_named(contract.RADIO_CONVERSATION) is not None:
+            return _error("radio_name_taken", "A bot is called radio, which is Radio's own conversation's key; "
+                          "rename that profile.", 409)
+        lock = in_flight.setdefault(key, asyncio.Lock())
         async with lock:
             # Durable: the last line's row is written last, so it says the whole append was made.
-            if await hub.log.has_message(bot_id, line_id(key, len(lines) - 1)):
-                return _json({"appended": True, "duplicate": True, "bot": bot_id, "client_message_id": key,
-                              "lines": len(lines)}, 202)
-            try:
-                await bridge.append_transcript(bot_id, lines, key)
-            except unknown_bot:
-                return _error("unknown_bot", f"No bot {bot_id!r} here.", 404)
-            except BotBusy:
-                return _error("bot_busy", "The bot is running a turn; append after it.", 409)
-            except not_routed:
-                return _error("bot_not_routed", f"{bot_id!r} has no route for Radio; see plugin/sync-routes.sh.", 503)
-            # Then Radio's history and stream, in order, with no push: Burooj is on the call.
+            if await hub.log.has_message(contract.RADIO_CONVERSATION, line_id(key, len(lines) - 1)):
+                return _json({"appended": True, "duplicate": True, "conversation": contract.RADIO_CONVERSATION,
+                              "client_message_id": key, "lines": len(lines)}, 202)
             for index, line in enumerate(lines):
-                publish(bot_id, key, index, line)
-        in_flight.pop((bot_id, key), None)
-        return _json({"appended": True, "duplicate": False, "bot": bot_id, "client_message_id": key,
-                      "lines": len(lines)}, 202)
+                publish(key, index, line)
+            # Wait for the log's writes, so a retry after this answer is seen as the same append.
+            await hub.log.has_message(contract.RADIO_CONVERSATION, line_id(key, len(lines) - 1))
+        in_flight.pop(key, None)
+        return _json({"appended": True, "duplicate": False, "conversation": contract.RADIO_CONVERSATION,
+                      "client_message_id": key, "lines": len(lines)}, 202)
 
-    def publish(bot_id: str, key: str, index: int, line: dict[str, str]) -> None:
+    def publish(key: str, index: int, line: dict[str, str]) -> None:
+        # Into the log under Radio's key, with no push: Burooj is on the call, and no bot follows this stream.
         message_id = line_id(key, index)
+        radio = contract.RADIO_CONVERSATION
         if line["speaker"] == "burooj":
-            hub.publish(bot_id, contract.MESSAGE_USER, {
+            hub.publish(radio, contract.MESSAGE_USER, {
                 "message_id": message_id, "client_message_id": message_id, "text": line["text"],
                 "kind": contract.VOICE_TURN}, notify=False)
             return
         data = {"message_id": message_id, "turn_id": None, "role": "assistant", "text": line["text"],
                 "kind": contract.LIVE_VOICE}
-        hub.publish(bot_id, contract.MESSAGE_DELTA, {**data, "delta": line["text"]}, notify=False)
-        hub.publish(bot_id, contract.MESSAGE_COMPLETED, data, notify=False)
+        hub.publish(radio, contract.MESSAGE_DELTA, {**data, "delta": line["text"]}, notify=False)
+        hub.publish(radio, contract.MESSAGE_COMPLETED, data, notify=False)
+
+    async def history(request: web.Request) -> web.Response:
+        try:
+            before_raw = request.query.get("before")
+            before = int(before_raw) if before_raw else None
+            limit = int(request.query.get("limit", DEFAULT_PAGE))
+            if limit < 1 or (before is not None and not 1 <= before <= MAX_POSITION):
+                raise ValueError("before or limit")
+        except ValueError:
+            return _error("bad_request", "before and limit must be positive integers.", 400)
+        page = await hub.log.page(contract.RADIO_CONVERSATION, before=before, limit=limit)
+        return _json({"contract": contract.CONTRACT_VERSION, "conversation": contract.RADIO_CONVERSATION,
+                      "epoch": hub.epoch, **page})
 
     app.router.add_post(f"{base}/live/credential", credential)
-    app.router.add_get(f"{base}/bots/{{bot}}/memory", memory)
-    app.router.add_post(f"{base}/bots/{{bot}}/transcript", transcript)
+    app.router.add_get(f"{base}/bots/{{bot}}/summary", summary)
+    app.router.add_post(f"{base}/live/transcript", transcript)
+    app.router.add_get(f"{base}/live/history", history)

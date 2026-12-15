@@ -832,5 +832,5 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     # T-214's feedback intake lives in its own module (feedback.py).
     feedback_intake.add_routes(app, feedback, DEVICE_KEY)
     # T-225's live mode: the credential, the memory summary and the transcript append (live_routes.py).
-    live_routes.add_routes(app, base, bridge, hub, live, UnknownBot, BotNotRouted)
+    live_routes.add_routes(app, base, bridge, hub, live, UnknownBot)
     return app

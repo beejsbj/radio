@@ -77,8 +77,8 @@ package dev.burooj.cockpitradio.call
  *
  * Live mode (T-225; [CallMode.Live]): each turn takes the same road as in direct mode (the own-voice gate,
  * the judge, a move to another bot) and is then given to the live voice as text ([CallAction.SendToLiveVoice])
- * instead of to the bot. What the live voice says lands in the transcript, and each exchange in the bot's
- * conversation ([CallAction.KeepLiveExchange]), without a run. When the provider refuses ([LiveVoiceEvent.Refused],
+ * instead of to the bot. The live voice is Radio, the app, not a bot: what it says lands in the transcript, and
+ * each exchange in Radio's own conversation ([CallAction.KeepLiveExchange]), never a bot's. When the provider refuses ([LiveVoiceEvent.Refused],
  * or [CallEvent.Credit] says live mode is gone) or the live voice doesn't begin a reply within
  * [LIVE_REPLY_TIMEOUT_MS], the call switches to direct mode between turns: at once if the live voice is quiet,
  * else when it finishes its sentence, with [Cue.SwitchedToDirect]. A turn it never began to answer then goes to
@@ -447,9 +447,8 @@ class CallEngine(private val callId: String) {
                 val said = TranscriptLine(at, Speaker.Hermes, live.text.trim())
                 val shown = append(said)
                 val turn = liveTurns.removeFirstOrNull()
-                val to = turn?.bot ?: bot ?: return listOf(shown)
                 val lines = listOfNotNull(turn?.let { TranscriptLine(it.timing.turnEndedAt, Speaker.Burooj, it.text) }, said)
-                listOf(shown, CallAction.KeepLiveExchange(to, turn?.id ?: "$callId-live-said-${++liveCount}", lines))
+                listOf(shown, CallAction.KeepLiveExchange(turn?.id ?: "$callId-live-said-${++liveCount}", lines))
             }
             is LiveVoiceEvent.Refused -> liveLost(at)
         }

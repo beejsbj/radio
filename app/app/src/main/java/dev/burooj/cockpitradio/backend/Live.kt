@@ -18,7 +18,7 @@ data class LiveCredential(
     val expiresAt: String,
     val url: String,
     val model: String,
-    /** What the live voice is called (one backend setting; today's default is the default profile's bot). */
+    /** What the live voice is called: one backend setting, "Radio" by default (the live voice is the app). */
     val personaName: String,
 )
 
@@ -27,7 +27,7 @@ enum class LiveUnavailableReason { Off, Credit, Quota, Key, Network }
 
 class LiveUnavailable(val reason: LiveUnavailableReason) : Exception("Live mode is unavailable (${reason.name.lowercase()}).")
 
-/** One line of a live exchange, as the transcript route takes it. */
+/** One line of a live exchange, as Radio's transcript route takes it. */
 data class LiveLine(val speaker: LiveSpeaker, val text: String)
 
 enum class LiveSpeaker(val wire: String) { Burooj("burooj"), LiveVoice("live_voice") }

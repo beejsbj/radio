@@ -42,7 +42,7 @@ class HermesBackendLiveTest {
         assertEquals("ek_…", credential.credential)
         assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1", credential.url)
         assertEquals("gpt-realtime-2.1", credential.model)
-        assertEquals("Hermes", credential.personaName)
+        assertEquals("Radio", credential.personaName)
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/cockpit/v0/live/credential", request.url.encodedPath)
@@ -71,17 +71,17 @@ class HermesBackendLiveTest {
         assertEquals(LiveUnavailableReason.Off, refusal())
     }
 
-    @Test fun `keeps a live exchange in the bot's conversation`() = runTest {
+    @Test fun `keeps a live exchange in Radio's own conversation, not a bot's`() = runTest {
         respond(202, Fixtures.read("transcript-appended.json"))
 
-        backend.appendTranscript(
-            "otto", "call1-live-1",
+        backend.keepLiveExchange(
+            "call1-live-1",
             listOf(LiveLine(LiveSpeaker.Burooj, "how's it going"), LiveLine(LiveSpeaker.LiveVoice, "all good here")),
         )
 
         val request = server.takeRequest()
         assertEquals("POST", request.method)
-        assertEquals("/cockpit/v0/bots/otto/transcript", request.url.encodedPath)
+        assertEquals("/cockpit/v0/live/transcript", request.url.encodedPath)
         assertEquals(
             """{"client_message_id":"call1-live-1","lines":[{"speaker":"burooj","text":"how's it going"},""" +
                 """{"speaker":"live_voice","text":"all good here"}]}""",

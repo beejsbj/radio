@@ -425,7 +425,7 @@ An interruption (a phone call, another app's audio) holds the cues, so none play
 
 ## Live mode (T-225)
 
-In live mode a fast speech-to-speech model, the live voice, chats with Burooj while the bot stays reachable. Burooj's speech is still recognised on the phone and passes the same gate as in direct mode (the own-voice check, then the judge's "to whom"); only an admitted turn reaches the live voice, and it goes as text. His voice never leaves the phone. The live voice answers aloud, and each exchange is appended to the bot's Hermes Agent session without starting a run, so the bot sees it next time. The live voice never starts a hand-off (ADR 0002); that is T-226's, through the call engine.
+In live mode a fast speech-to-speech model, the live voice, chats with Burooj while the bot stays reachable. The live voice is Radio, the app: not a bot and not a Hermes Agent profile. Burooj's speech is still recognised on the phone and passes the same gate as in direct mode (the own-voice check, then the judge's "to whom"); only an admitted turn reaches the live voice, and it goes as text. His voice never leaves the phone. The live voice answers aloud, from what the bots' read-only summaries tell it, and each exchange is kept in Radio's own conversation in the plugin's log (ADR 0004; `GET /cockpit/v0/live/history`), never in a bot's history or Hermes Agent session. The live voice never starts a hand-off (ADR 0002); that is T-226's, through the call engine.
 
 **Off on both sides by default.** The plugin has no live voice until it has a key, and the Feel page's **Mode** switch is **Direct** until Burooj picks Auto or Live. Auto is live whenever the backend can mint a credential and direct otherwise; Live says so, with the "switching to direct mode" cue, when it can't be. A call that loses live mode mid-way (credit, quota, key, network, or the live voice silent for 8 s) carries on in direct mode, between turns, never mid-sentence, and a turn the live voice never began answering goes to the bot instead.
 
@@ -436,8 +436,8 @@ platforms:
   cockpit:
     extra:
       live:
-        persona_name: Hermes        # what the live voice calls itself; the default
-        memory_bot: hermes          # whose Hermes Agent memory it reads, read-only; the default
+        persona_name: Radio         # what the live voice calls itself; the default
+        context_bots: []            # whose summaries it gets besides the call's bot's: bot ids, or all; none by default
         model: gpt-realtime-2.1     # the default
         voice: marin                # the default
         ttl_seconds: 600            # how long a minted credential opens a session, 60-3600
@@ -448,5 +448,5 @@ Restart the gateway after changing it (plugin lock, restart log, as above). A ba
 
 - **Spending.** Every minted credential and every live reply bills the key's account. The only approved spend is the $10 of prepaid OpenAI credit for live mode, with no top-up. With the credit gone, the provider refuses, and calls go direct.
 - **Provider (provisional).** The OpenAI Realtime API (`gpt-realtime-2.1`), because it mints short-lived client credentials (`/v1/realtime/client_secrets`) and GPT-Live, as documented on 2026-12-15, does not: its phone path is a server-side WebRTC exchange. To change it, add a provider beside `OpenAIRealtime` in `plugin/cockpit/live.py` and a matching session in the app (`calling/LiveSession.kt`, `LiveProtocol.kt`).
-- **Logs.** The plugin logs a mint's outcome and time, the app the turn's length in characters and the refusal's reason: never what was said, the memory, or the credential.
+- **Logs.** The plugin logs a mint's outcome and time, the app the turn's length in characters and the refusal's reason: never what was said, a summary, or the credential.
 - **Phone proofs:** `docs/proof/T-225/README.md`. They need the $10 of credit.

@@ -134,10 +134,11 @@ interface Backend {
     suspend fun liveCredential(botId: String): LiveCredential = throw LiveUnavailable(LiveUnavailableReason.Off)
 
     /**
-     * Live mode (T-225): an exchange with the live voice goes into [botId]'s conversation without starting a run.
-     * [exchangeId] makes a retry the same append. A backend without live mode keeps nothing.
+     * Live mode (T-225): an exchange with the live voice is kept in Radio's own conversation on the backend, never
+     * a bot's (the live voice is Radio, the app). [exchangeId] makes a retry the same append. A backend without
+     * live mode keeps nothing.
      */
-    suspend fun appendTranscript(botId: String, exchangeId: String, lines: List<LiveLine>) {}
+    suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {}
 
     /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages

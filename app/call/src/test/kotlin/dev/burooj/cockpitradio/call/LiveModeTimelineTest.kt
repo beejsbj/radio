@@ -9,7 +9,7 @@ import org.junit.Test
  *
  * In a live call Burooj's turns go to the live voice as text, after the same gate as direct mode: only
  * stretches the own-voice check admits, and only turns the judge places as meant for a bot. The live voice
- * answers aloud, and each exchange is kept in the bot's conversation. When the provider refuses (credit,
+ * answers aloud, and each exchange is kept in Radio's own conversation, not a bot's. When the provider refuses (credit,
  * quota, key or network) the call carries on in direct mode, switching between turns, never while the live
  * voice is mid-sentence, with the "switching to direct mode" cue; a turn the live voice never answered goes to
  * the bot instead of being lost. The live voice never starts a hand-off (ADR 0002).
@@ -64,7 +64,7 @@ class LiveModeTimelineTest {
     }
 
     @Test
-    fun `small talk is answered by the live voice and kept in the bot's conversation`() {
+    fun `small talk is answered by the live voice and kept in Radio's own conversation`() {
         val call = call()
         call.liveVoice.answers("Not bad at all. Busy route today?")
         call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
@@ -75,8 +75,8 @@ class LiveModeTimelineTest {
         assertTrue("no run: the bot was sent nothing", call.backend.received.isEmpty())
         assertEquals(listOf(Speaker.Burooj to "how's it going", Speaker.Hermes to "Not bad at all. Busy route today?"),
             call.transcript.map { it.speaker to it.text })
+        // Kept as Radio's own: the action names no bot (the live voice is the app, not a bot).
         val kept = call.kept().single()
-        assertEquals(otto, kept.bot)
         assertEquals(listOf("how's it going", "Not bad at all. Busy route today?"), kept.lines.map { it.text })
         // Time to first audio, measured from the end of Burooj's speech to the live voice's first audio.
         val timing = call.actions.mapNotNull { (it.value as? CallAction.RecordTiming)?.timing }.single()

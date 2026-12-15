@@ -1,5 +1,6 @@
-"""Live mode's contract (T-225): the credential, the memory summary and the transcript append, over HTTP, against a
-scripted bridge and a fake OpenAI (no Hermes Agent, no network, no billing)."""
+"""Live mode's contract (T-225): the credential, the bots' summaries and Radio's own transcript, over HTTP, against
+a scripted bridge and a fake OpenAI (no Hermes Agent, no network, no billing). The live voice is Radio, the app,
+not a bot (Burooj, 2026-12-15)."""
 
 from __future__ import annotations
 
@@ -10,12 +11,12 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract, live
+from cockpit.history import MessageLog
 from cockpit.hub import EventHub
 from cockpit.keys import DeviceKeyStore
-from cockpit.live_routes import BotBusy
 from cockpit.server import UnknownBot, create_app
 
-from .conftest import FIXED_EPOCH, REPO_ROOT, check_fixture, fixed_clock, run
+from .conftest import FIXED_EPOCH, FIXED_LOG_ID, REPO_ROOT, check_fixture, fixed_clock, run
 from .test_contract import BOTS, ScriptedBridge, auth
 
 OPENAI_KEY = "sk-test-not-a-real-key-0123456789"
@@ -23,24 +24,16 @@ MINTED = "ek_test_short_lived_0001"
 
 
 class LiveBridge(ScriptedBridge):
-    """The scripted bridge, with memories on disk and a session it appends to."""
+    """The scripted bridge, with the bots' memories on disk. It has no way to write into a bot's session."""
 
     def __init__(self, hub, homes: dict[str, Path]):
         super().__init__(hub)
         self.homes = homes
-        self.appended: list[tuple[str, list, str]] = []
-        self.busy: set[str] = set()
 
-    async def memory_summary(self, bot_id):
+    async def bot_summary(self, bot_id):
         if bot_id not in self.homes:
             raise UnknownBot(bot_id)
-        return live.read_memory(self.homes[bot_id])
-
-    async def append_transcript(self, bot_id, lines, client_message_id):
-        if bot_id in self.busy:
-            raise BotBusy(bot_id)
-        self.appended.append((bot_id, lines, client_message_id))
-        return {"appended": len(lines)}
+        return live.read_summary(self.homes[bot_id])
 
 
 class FakeOpenAI:
@@ -81,16 +74,16 @@ def _memories(tmp_path: Path) -> dict[str, Path]:
 BOTS_WITH_HERMES = BOTS + [contract.bot("hermes", "Hermes")]
 
 
-def _setup(tmp_path, *, key=OPENAI_KEY, settings=None, openai_url=None):
+def _setup(tmp_path, *, key=OPENAI_KEY, settings=None, openai_url=None, bots=None):
     keys = DeviceKeyStore(tmp_path / "devices.json")
     device_key = keys.issue("radio-test")
-    hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH)
+    hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(log_id=FIXED_LOG_ID))
     bridge = LiveBridge(hub, _memories(tmp_path))
 
-    async def bots():
-        return BOTS_WITH_HERMES
+    async def listed():
+        return bots or BOTS_WITH_HERMES
 
-    bridge.list_bots = bots
+    bridge.list_bots = listed
     env = {live.KEY_ENV: key} if key else {}
     livemode = None
     if openai_url is not None:
@@ -156,27 +149,36 @@ def test_only_a_short_lived_credential_reaches_the_phone(tmp_path):
     check_fixture("live-credential.json", {**body, "credential": "ek_…"})
 
 
-def test_the_persona_speaks_with_its_own_memory_and_the_bots(tmp_path):
+def test_the_live_voice_is_radio_and_knows_the_calls_bot(tmp_path):
+    """Radio is the app, not a bot: by default it speaks as Radio, from the call's bot's summary only. Hermes is
+    one bot like the others, so neither its name nor its memory is in the prompt."""
     fake = FakeOpenAI()
-    _credential_call(tmp_path, fake)
+    status, _headers, text = _credential_call(tmp_path, fake)
+    assert status == 200 and '"name": "Radio"' in text.replace('":"', '": "')
     prompt = fake.requests[0][1]["session"]["instructions"]
-    assert prompt.startswith("You are Hermes,")  # today's default
-    assert "Likes the radio quiet." in prompt and "Burooj drives a delivery route." in prompt
-    assert "Tududi is the task list." in prompt  # Otto's, the bot on the call
+    assert prompt.startswith("You are Radio,") and "You are not one of the bots." in prompt
+    assert "What Otto knows:\nNotes:\n- Tududi is the task list." in prompt  # the bot on the call
+    assert "Hermes" not in prompt and "Custodian of Cockpit." not in prompt
     assert "Never say something is done" in prompt  # ADR 0002
 
 
-def test_renaming_the_persona_is_one_setting(tmp_path):
-    """Burooj may call the live voice Radio (T-225 design guard): the name and memory source come from config,
-    and nothing in the prompt names Hermes."""
-    settings, problems = live.from_config({"persona_name": "Radio", "memory_bot": "rose"})
+def test_the_name_and_the_bots_it_knows_are_one_setting(tmp_path):
+    settings, problems = live.from_config({"persona_name": "Mira", "context_bots": ["hermes", "nobody"]})
     assert problems == []
     fake = FakeOpenAI()
     status, _headers, text = _credential_call(tmp_path, fake, settings=settings)
-    assert status == 200 and '"name": "Radio"' in text.replace('":"', '": "')
+    assert status == 200 and '"name": "Mira"' in text.replace('":"', '": "')
     prompt = fake.requests[0][1]["session"]["instructions"]
-    assert prompt.startswith("You are Radio,")
-    assert "Hermes" not in prompt and "Custodian of Cockpit." not in prompt
+    assert prompt.startswith("You are Mira,") and "Radio" not in prompt
+    # The call's bot first, then the named ones that exist; an unknown id is skipped.
+    assert prompt.index("What Otto knows") < prompt.index("What Hermes knows")
+    assert "Custodian of Cockpit." in prompt
+
+    every = live.Live(live.from_config({"context_bots": "all"})[0])
+    bots = [{"id": b, "name": b.title()} for b in ("otto", "rose", "hermes")]
+    assert [b["id"] for b in every.context_for("rose", bots)] == ["rose", "otto", "hermes"]
+    many = [{"id": f"b{i}", "name": f"B{i}"} for i in range(20)]
+    assert len(every.context_for("b3", many)) == live.MAX_CONTEXT_BOTS
 
 
 def test_no_key_means_live_mode_is_off(tmp_path):
@@ -236,22 +238,22 @@ def test_the_app_holds_no_openai_key():
     assert found == []
 
 
-# The memory summary -------------------------------------------------------------------------------
+# The bot summary ----------------------------------------------------------------------------------
 
 
-def test_the_memory_summary_is_read_only(tmp_path):
+def test_the_bot_summary_is_read_only(tmp_path):
     app, device_key, _hub, bridge = _setup(tmp_path)
     before = {p: p.read_bytes() for home in bridge.homes.values() for p in home.rglob("*.md")}
 
     async def go(client):
-        resp = await client.get("/cockpit/v0/bots/hermes/memory", headers=auth(device_key))
+        resp = await client.get("/cockpit/v0/bots/hermes/summary", headers=auth(device_key))
         body = await resp.json()
         writes = []
         for method in ("POST", "PUT", "PATCH", "DELETE"):
-            r = await client.request(method, "/cockpit/v0/bots/hermes/memory", headers=auth(device_key),
+            r = await client.request(method, "/cockpit/v0/bots/hermes/summary", headers=auth(device_key),
                                      json={"summary": "overwrite"})
             writes.append(r.status)
-        unknown = await client.get("/cockpit/v0/bots/nobody/memory", headers=auth(device_key))
+        unknown = await client.get("/cockpit/v0/bots/nobody/summary", headers=auth(device_key))
         return resp.status, body, writes, unknown.status
 
     status, body, writes, unknown = run(_with(app, None, go))
@@ -262,76 +264,99 @@ def test_the_memory_summary_is_read_only(tmp_path):
     assert writes == [405, 405, 405, 405]
     assert unknown == 404
     # No route of any method writes there, and nothing on disk changed.
-    methods = {r.method for r in app.router.routes() if r.resource.canonical.endswith("/memory")}
+    methods = {r.method for r in app.router.routes() if r.resource.canonical.endswith("/summary")}
     assert methods <= {"GET", "HEAD"}
     assert before == {p: p.read_bytes() for home in bridge.homes.values() for p in home.rglob("*.md")}
-    check_fixture("memory-summary.json", body)
+    check_fixture("bot-summary.json", body)
 
 
 def test_a_long_memory_is_capped(tmp_path):
     home = tmp_path / "bot"
     (home / "memories").mkdir(parents=True)
     (home / "memories" / "MEMORY.md").write_text("\n§\n".join("x" * 900 for _ in range(10)), "utf-8")
-    out = live.read_memory(home)
+    out = live.read_summary(home)
     assert out["truncated"] is True and len(out["summary"]) <= live.MAX_SUMMARY_CHARS + 1
-    assert live.read_memory(tmp_path / "none") == {"summary": "", "entries": 0, "truncated": False}
+    assert live.read_summary(tmp_path / "none") == {"summary": "", "entries": 0, "truncated": False}
 
 
-# The transcript append ----------------------------------------------------------------------------
+# Radio's own conversation ------------------------------------------------------------------------
 
 LINES = [{"speaker": "burooj", "text": "How was your morning?"},
          {"speaker": "live_voice", "text": "Quiet, thanks. Yours?"}]
 
 
-def test_appending_lands_in_history_and_starts_no_run(tmp_path):
+def test_radio_keeps_its_own_conversation_and_no_bot_gets_it(tmp_path):
+    """A live call's transcript is Radio's: kept in the plugin's log as its own conversation (ADR 0004), never in
+    a bot's history or a Hermes Agent session, and it starts nothing."""
     app, device_key, hub, bridge = _setup(tmp_path)
 
     async def go(client):
         body = {"client_message_id": "call1-live-1", "lines": LINES}
-        first = await client.post("/cockpit/v0/bots/otto/transcript", json=body, headers=auth(device_key))
-        again = await client.post("/cockpit/v0/bots/otto/transcript", json=body, headers=auth(device_key))
-        page = await client.get("/cockpit/v0/bots/otto/history", headers=auth(device_key))
-        return first.status, await first.json(), again.status, await again.json(), await page.json()
+        first = await client.post("/cockpit/v0/live/transcript", json=body, headers=auth(device_key))
+        again = await client.post("/cockpit/v0/live/transcript", json=body, headers=auth(device_key))
+        page = await client.get("/cockpit/v0/live/history", headers=auth(device_key))
+        bots = {b: (await (await client.get(f"/cockpit/v0/bots/{b}/history", headers=auth(device_key))).json())
+                for b in ("otto", "hermes")}
+        return first.status, await first.json(), again.status, await again.json(), await page.json(), bots
 
-    status, body, again_status, again, page = run(_with(app, None, go))
-    assert status == 202 and body["duplicate"] is False
-    # The session got the lines once; the second post is the same append, answered without writing again.
-    assert bridge.appended == [("otto", LINES, "call1-live-1")]
+    status, body, again_status, again, page, bots = run(_with(app, None, go))
+    assert status == 202 and body["duplicate"] is False and body["conversation"] == "radio"
     assert again_status == 202 and again["duplicate"] is True
     rows = [(m["message_id"], m["role"], m["text"], m["kind"]) for m in page["messages"]]
     assert rows == [("call1-live-1.0", "user", "How was your morning?", "voice_turn"),
                     ("call1-live-1.1", "assistant", "Quiet, thanks. Yours?", "live_voice")]
-    # No run: nothing was sent to the bot, and the stream says no turn started.
+    assert page["conversation"] == "radio"
+    # No bot's conversation has it, nothing went to a bot, and no turn ran.
+    assert all(b["messages"] == [] for b in bots.values())
     assert bridge.sent == []
-    types = [e["type"] for e in hub.replay("otto")]
-    assert contract.TURN_STARTED not in types and contract.TURN_COMPLETED not in types
+    assert all(hub.replay(b["id"]) == [] for b in BOTS_WITH_HERMES)
+    assert {e["type"] for e in hub.replay("radio")} <= {contract.MESSAGE_USER, contract.MESSAGE_DELTA,
+                                                         contract.MESSAGE_COMPLETED}
+    # And no route writes into a bot's session any more: the bridge isn't asked, and the old path is gone.
+    assert not hasattr(bridge, "append_transcript")
+    assert not any(r.resource.canonical.endswith("/transcript") and "/bots/" in r.resource.canonical
+                   for r in app.router.routes())
     check_fixture("transcript-appended.json", body)
+    check_fixture("radio-history.json", page)
 
 
-def test_a_busy_bot_or_a_bad_append_is_refused(tmp_path):
-    app, device_key, hub, bridge = _setup(tmp_path)
-    bridge.busy.add("otto")
+def test_a_bad_transcript_is_refused(tmp_path):
+    app, device_key, hub, _bridge = _setup(tmp_path)
 
     async def go(client):
         out = []
-        for path, body in [
-            ("otto", {"client_message_id": "c1", "lines": LINES}),
-            ("rose", {"client_message_id": "c1", "lines": []}),
-            ("rose", {"client_message_id": "c1", "lines": [{"speaker": "otto", "text": "hi"}]}),
-            ("rose", {"lines": LINES}),
-            ("nobody", {"client_message_id": "c1", "lines": LINES}),
+        for body in [
+            {"client_message_id": "c1", "lines": []},
+            {"client_message_id": "c1", "lines": [{"speaker": "otto", "text": "hi"}]},
+            {"client_message_id": "c1", "lines": [{"speaker": "burooj", "text": "   "}]},
+            {"lines": LINES},
         ]:
-            resp = await client.post(f"/cockpit/v0/bots/{path}/transcript", json=body, headers=auth(device_key))
+            resp = await client.post("/cockpit/v0/live/transcript", json=body, headers=auth(device_key))
             out.append((resp.status, (await resp.json())["error"]["code"]))
-        return out
+        bad_page = await client.get("/cockpit/v0/live/history?limit=0", headers=auth(device_key))
+        return out, bad_page.status
 
-    assert run(_with(app, None, go)) == [(409, "bot_busy"), (400, "bad_request"), (400, "bad_request"),
-                                         (400, "bad_request"), (404, "unknown_bot")]
-    assert bridge.appended == [] and hub.replay("otto") == []
+    out, bad_page = run(_with(app, None, go))
+    assert out == [(400, "bad_request")] * 4 and bad_page == 400
+    assert hub.replay("radio") == []
+
+
+def test_a_bot_called_radio_would_share_its_key_so_the_transcript_is_refused(tmp_path):
+    app, device_key, hub, _bridge = _setup(tmp_path, bots=BOTS + [contract.bot("radio", "Radio")])
+
+    async def go(client):
+        resp = await client.post("/cockpit/v0/live/transcript", json={"client_message_id": "c1", "lines": LINES},
+                                 headers=auth(device_key))
+        return resp.status, await resp.json()
+
+    status, body = run(_with(app, None, go))
+    assert status == 409 and body["error"]["code"] == "radio_name_taken"
+    assert hub.replay("radio") == []
 
 
 def test_config_problems_keep_the_defaults():
-    settings, problems = live.from_config({"ttl_seconds": 5, "persona_name": "", "memory_bot": 3})
+    settings, problems = live.from_config({"ttl_seconds": 5, "persona_name": "", "context_bots": 3})
     assert settings.ttl_seconds == live.DEFAULT_TTL and settings.persona == live.Persona()
+    assert settings.persona.name == "Radio" and settings.persona.context_bots == ()
     assert len(problems) == 3
     assert live.from_config(None) == (live.Settings(), [])
