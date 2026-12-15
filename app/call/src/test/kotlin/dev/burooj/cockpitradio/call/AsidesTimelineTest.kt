@@ -185,6 +185,26 @@ class AsidesTimelineTest {
     }
 
     @Test
+    fun `the notice is said once per outage, and a judge that answers again ends it`() {
+        // The chain fails on lines about deleting, and answers the rest.
+        val flaky = Judge { q ->
+            val line = q as JudgeQuestion.Addressed
+            if ("delete" in line.transcript) throw IllegalStateException("unreachable")
+            AddressingRules.addressed(line.transcript, line.currentBotId, line.bots)
+        }
+        val call = call(chain = flaky, judgeMs = 200)
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
+        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500) // held: the first outage
+        call.burooj.says("Otto, what's on today", fromMs = 8_000, toMs = 9_000) // the judge answers: it is over
+        call.burooj.says("delete the rest", fromMs = 14_000, toMs = 15_000) // held: a second outage
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("Otto, what's on today"), call.sent())
+        assertEquals(2, call.speaker.spoken.count { it.text == HELD_NOTICE })
+    }
+
+    @Test
     fun `with the judge off and NameOnly, only a line that calls Otto goes`() {
         val call = call(chain = null, judgeMs = 150, settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly))
         call.backend.answers("otto", "Sure.", afterMs = 1_000)
