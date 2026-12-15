@@ -54,6 +54,9 @@ class WakeServiceTest {
     /** What the next opens answer: a capture, or null (Android refused the microphone). */
     private val refusals = ArrayDeque<Boolean>()
 
+    /** Every time the service tried to open the microphone. */
+    private var attempts = 0
+
     private object FakeSpotter : LoadedSpotter {
         override fun push(samples: FloatArray, count: Int) = emptyList<WakeTarget>()
         override fun reset() = Unit
@@ -65,6 +68,7 @@ class WakeServiceTest {
         // A bundle and a microphone stand in for the native ones, so the service really listens here.
         WakeService.loadSpotter = { _, _ -> FakeSpotter }
         WakeService.openMic = { _, _, onStopped ->
+            attempts++
             if (refusals.removeFirstOrNull() == true) null else FakeCapture(onStopped).also { captures += it }
         }
         Calls.startAbandoned(); Calls.ended()
@@ -287,5 +291,52 @@ class WakeServiceTest {
 
         assertFalse("the new capture is still open", second.closed)
         assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 part 3 (#25 reviews): a healthy run starts the back-off over, so a refusal after it is tried again in 2 s,
+    // not at the 2-minute step that earlier refusals had reached.
+    @Test
+    fun `after a healthy run a new refusal is tried again in two seconds`() {
+        refusals += listOf(true, true, true, false, true)
+        start()
+        for (wait in listOf(3L, 11L, 31L)) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(wait))
+        assertEquals("listening after three refusals", 1, openCaptures)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
+        wake(WakeListening.WithHeadset)
+        wake(WakeListening.Always)
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-293 part 3 (#25 reviews): with nothing to listen for (no headset), there is nothing to retry: not "Paused".
+    @Test
+    fun `paused, then the policy stops wanting the microphone, it says Ready at once`() {
+        refusals += true
+        start()
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        wake(WakeListening.WithHeadset)
+
+        assertEquals("Ready", shownText)
+    }
+
+    // T-293 part 3 (#25 reviews): stop() leaves nothing paused or counted, so a start before onDestroy() listens at once.
+    @Test
+    fun `a start after stop begins again with no pause and no failures counted`() {
+        refusals += listOf(true, true)
+        val controller = start()
+        assertEquals("Paused: microphone unavailable", shownText)
+        wake(WakeListening.Off)
+        wake(WakeListening.Always)
+
+        controller.startCommand(0, 2)
+        idle()
+
+        assertEquals("tried at once, not held by the old pause", 2, attempts)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        assertEquals("and again 2 s later, the first step", 1, openCaptures)
     }
 }
