@@ -324,7 +324,7 @@ class CallEngine(private val callId: String) {
                     // live voice: it plays through its own player, which the duck and the cut don't reach (noted on T-217).
                     val over = speechOverReply(event.at)
                     // A reply is audible, direct or live: a stretch that starts now may be its own voice coming back.
-                    over + apply(event.at, handsFree.speechStarted(event.at, replyPlaying = speaking))
+                    over + apply(event.at, handsFree.speechStarted(event.at, replyPlaying = speaking, reply = playing.takeIf { gate != null }))
                 } else emptyList()
             }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
@@ -642,7 +642,7 @@ class CallEngine(private val callId: String) {
                 // the spotter heard in it is someone else's too, and so is one that comes later.
                 spottedMarkAt = null
                 g.dropped(event.startedAt, event.endedAt)
-                return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
+                return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt), minOf(event.startedAt, event.endedAt))) else emptyList()
             }
             if (event.transcript.isNotBlank()) {
                 // His own voice is him using the call, even in a line not for a bot (a mark, a line kept back): it
@@ -919,6 +919,7 @@ class CallEngine(private val callId: String) {
         }
         val questionId = "$callId-judge-${++questionCount}"
         bargeIn.asked(questionId, at, stretch)
+        handsFree.awaitingInterruption(bargeIn.utterance)
         return listOf(
             CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript, names, verified)),
             CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS),
@@ -943,7 +944,8 @@ class CallEngine(private val callId: String) {
         if (!bargeIn.active) return emptyList()
         val ducked = bargeIn.utterance.takeIf { bargeIn.ducked }
         bargeIn.clear()
-        return if (playing != null && playing == ducked) listOf(CallAction.ResumePlayback) else emptyList()
+        val resumed = if (playing != null && playing == ducked) listOf(CallAction.ResumePlayback) else emptyList()
+        return resumed + apply(now, handsFree.interruptionDecided(now))
     }
 
     /** A duck whose stretch's words never came: the reply's volume comes back ([BargeIn.DUCK_WATCHDOG_MS]). */
@@ -959,7 +961,8 @@ class CallEngine(private val callId: String) {
      */
     private fun interrupted(at: Long, decided: BargeIn.Decided, answer: JudgeAnswer.Interruption): List<CallAction> {
         if (answer != JudgeAnswer.Interruption.Stop) {
-            return if (decided.ducked && playing != null && playing == decided.utterance) listOf(CallAction.ResumePlayback) else emptyList()
+            val resumed = if (decided.ducked && playing != null && playing == decided.utterance) listOf(CallAction.ResumePlayback) else emptyList()
+            return resumed + apply(at, handsFree.interruptionDecided(at))
         }
         val actions = mutableListOf<CallAction>()
         if (playing != null && playing == decided.utterance) {
@@ -972,9 +975,8 @@ class CallEngine(private val callId: String) {
         }
         val stretch = decided.stretch
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
-        if (rest.isBlank() || !listening) return actions
-        // Admitted apart from any newer stretch, which keeps its own state (T-355).
-        return actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, rest))
+        if (!listening) return actions
+        return actions + apply(at, handsFree.interruptionDecided(at, stretch, rest))
     }
 
     /** The request [text] corrects among [to]'s still going, by client turn id; null if it corrects none (T-313). */

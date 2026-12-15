@@ -53,7 +53,16 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var heardEndedAt: Long? = null
     private var speaking = false
     private var stretchStartedAt = 0L
-    private var ignoringStretch = false
+    // A missing transcript must not discard the next line. Keep the duck's identity, too: speech
+    // over reply B is never part of a correction to A (T-355). Only enrolled calls supply a reply id.
+    private data class OverReply(val at: Long, val reply: String?)
+    private val overlaps = ArrayDeque<OverReply>()
+
+    // From asking about a duck until the verdict (at most JUDGE_TIMEOUT_MS). Only segments already
+    // admitted by the own-voice check can wait here. A later pause must not send them ahead of "don't".
+    private data class Later(val segment: CallEvent.SpeechSegment, val overReply: Boolean, val duringCue: Boolean, val command: Keyword?)
+    private val later = mutableListOf<Later>()
+    private var deciding: String? = null
     private var pausedAt: Long? = null
     /** Pauses the turn model called complete. A set, so a verdict on a cue's echo can't overwrite his. */
     private val completePauses = mutableSetOf<Long>()
@@ -85,9 +94,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     /** Whether any stretch of this turn was Burooj's own, not made only while a cue sounded (see [segment]). */
     private var ownSpeech = false
 
-    fun speechStarted(at: Long, replyPlaying: Boolean): Step {
+    fun speechStarted(at: Long, replyPlaying: Boolean, reply: String? = null): Step {
         if (replyPlaying) {
-            ignoringStretch = true
+            overlaps.addLast(OverReply(at, reply))
             return Step()
         }
         // Burooj carries on after "hold on": the usual rules apply from the next pause. Kept from
@@ -107,8 +116,11 @@ internal class HandsFreeTurns(var settings: CallSettings) {
      * not answered with "heard you" (a leak that came back with every cue would chain them).
      */
     fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
-        if (ignoringStretch) {
-            ignoringStretch = false
+        val overlap = overlap(event.startedAt)
+        if (overlap != null) {
+            if (deciding != null && overlap.reply == deciding && !echo && event.ownVoice == OwnVoice.Burooj) {
+                later += Later(event, overReply = true, duringCue, command = null)
+            }
             return Step()
         }
         if (echo) {
@@ -116,8 +128,56 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             spotted = null
             return decide(event.at)
         }
+        if (deciding != null) {
+            later += Later(event, overReply = false, duringCue, spotted)
+            speaking = false
+            spotted = null
+            return Step()
+        }
         absorb(event, duringCue)
         return decide(event.at)
+    }
+
+    private fun overlap(startedAt: Long): OverReply? {
+        val head = CallEngine.SEGMENT_HEAD_MS
+        while (overlaps.isNotEmpty() && overlaps.first().at < startedAt - head) overlaps.removeFirst()
+        return if (overlaps.isNotEmpty() && overlaps.first().at <= startedAt + head) overlaps.removeFirst() else null
+    }
+
+    fun awaitingInterruption(reply: String?) {
+        deciding = reply
+    }
+
+    /** On Stop, join speech that continued over this same reply. On PlaysOn, keep only the words
+     *  said after it ended. A still-speaking continuation must pass its own voice check as usual. */
+    fun interruptionDecided(at: Long, stop: CallEvent.SpeechSegment? = null, rest: String = ""): Step {
+        val reply = deciding
+        deciding = null
+        if (stop != null && reply != null) {
+            val continuation = overlaps.lastOrNull { it.reply == reply && it.at > stop.endedAt }
+            if (continuation != null && !speaking) {
+                overlaps.remove(continuation)
+                speechStarted(continuation.at, replyPlaying = false)
+            }
+        }
+        val following = later.filter { !it.overReply || stop != null }
+        later.clear()
+        if (following.isEmpty()) {
+            return if (stop != null && rest.isNotBlank()) admit(at, stop.startedAt, stop.endedAt, rest) else decide(at)
+        }
+        val newer = stretchSince
+        val command = spotted
+        spotted = null
+        if (stop != null && rest.isNotBlank()) absorb(stop.copy(transcript = rest), duringCue = false)
+        for (part in following) {
+            spotted = part.command
+            absorb(part.segment, part.duringCue)
+        }
+        if (newer != null) {
+            speechStarted(newer, replyPlaying = false)
+            spotted = command
+        }
+        return decide(at)
     }
 
     /**
@@ -195,11 +255,8 @@ internal class HandsFreeTurns(var settings: CallSettings) {
      * The stretch that just ended was someone else's, or couldn't be judged (T-216): it adds nothing,
      * its pause is not Burooj's, and a command the spotter heard in it is dropped.
      */
-    fun otherVoice(at: Long, endedAt: Long): Step {
-        if (ignoringStretch) {
-            ignoringStretch = false
-            return Step()
-        }
+    fun otherVoice(at: Long, endedAt: Long, startedAt: Long = endedAt): Step {
+        if (overlap(startedAt) != null) return Step()
         if (!speaking) return decide(at)
         // A newer stretch began after this one ended, and is still under way: what is being said
         // now, and any command heard in it, waits for its own verdict (PR #45 round 3, Sonnet 1,
@@ -281,7 +338,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     fun tick(at: Long): Step = decide(at)
 
     /** Burooj is saying something, or has said part of a turn that is still waiting to be sent (T-220: the idle end waits for it). */
-    val inProgress: Boolean get() = speaking || wordsPending
+    val inProgress: Boolean get() = speaking || wordsPending || deciding != null
 
     /** When the stretch he is saying now began, or null between stretches. */
     val stretchSince: Long? get() = stretchStartedAt.takeIf { speaking }
@@ -316,11 +373,17 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     fun flush(): Step = if (heard.isEmpty()) Step().also { reset() } else finish()
 
     fun reset() {
+        overlaps.clear()
+        deciding = null
+        later.clear()
+        clearTurn()
+    }
+
+    private fun clearTurn() {
         heard.clear()
         heardEndedAt = null
         speaking = false
         stretchStartedAt = 0L
-        ignoringStretch = false
         pausedAt = null
         completePauses.clear()
         sendNow = false
@@ -351,7 +414,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     private fun decide(now: Long): Step {
         // Wait for the transcript of what is being said.
-        if (speaking) return Step()
+        if (speaking || deciding != null) return Step()
         if (unconfirmed != null) {
             val until = unconfirmedSince + KEYWORD_WAIT_MS
             if (now < until) return ask(until)
@@ -386,9 +449,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         val endedAt = heardEndedAt
         // A stretch begun over a reply and still under way stays ignored: its ignore is its own, not the turn's
         // (T-355: a stop's words sent as a turn mustn't make the next reply's backchannel a turn).
-        val ignoring = ignoringStretch
-        reset()
-        ignoringStretch = ignoring
+        clearTurn()
         return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
     }
 
