@@ -317,6 +317,20 @@ class BargeInTimelineTest {
     }
 
     @Test
+    fun `speech over a reply whose words never come is never a later line's`() {
+        // The front reports speech starting over the reply, and no transcript ever follows it (round 2, mutation M8):
+        // a line said long after, with no reply playing, is his turn, sent once and never put to the judge.
+        val call = call()
+        call.at(6_000) { CallEvent.SpeechStarted(it) }
+        call.burooj.says("wait, what about Friday", fromMs = 15_000, toMs = 16_500)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("not the barge-in's", emptyList<String>(), call.interruptionsAsked())
+        assertEquals(listOf("what's the weather this week", "wait, what about Friday"), call.sent())
+    }
+
+    @Test
     fun `a "stop" decided after its reply ended never cuts the next one`() {
         // Opus's item 4: the ducked reply ends while the judge decides, and the next reply starts.
         val call = call(reply = "Sunny all week, with a light wind.")
