@@ -2,10 +2,12 @@ package dev.burooj.cockpitradio.feel
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.burooj.cockpitradio.call.Admission
 import dev.burooj.cockpitradio.call.BargeInStyle
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.call.WithoutJudge
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,9 +33,19 @@ data class FeelSettings(
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
     /** Live or direct (T-225). Direct until a live credential works and live mode has been tried on the phone. */
     val mode: ModeChoice = ModeChoice.Direct,
+    val admission: Admission = Admission.Isolated,
+    val withoutJudge: WithoutJudge = WithoutJudge.Open,
 ) {
     /** What the call engine runs with. */
-    fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn)
+    fun callSettings(): CallSettings = CallSettings(
+        handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn,
+        admission = admission, withoutJudge = withoutJudge,
+    )
+
+    // Fast can dispatch the very first line before Radio learns that the judge is off.
+    // A conflicting stored pair must keep the name requirement, even across an upgrade.
+    internal fun compatibleAdmission(): FeelSettings =
+        if (admission == Admission.Fast && withoutJudge != WithoutJudge.Open) copy(admission = Admission.Isolated) else this
 }
 
 /**
@@ -58,6 +70,15 @@ fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String
         BargeInStyle.StopAtOnce -> "stop_at_once"
         BargeInStyle.Off -> "off"
     },
+    "admission" to when (call.admission) {
+        Admission.Isolated -> "isolated"
+        Admission.Fast -> "fast"
+    },
+    "without_judge" to when (call.withoutJudge) {
+        WithoutJudge.Open -> "open"
+        WithoutJudge.NameOnly -> "name_only"
+        WithoutJudge.NameWhileBusy -> "name_while_busy"
+    },
 )
 
 /**
@@ -71,7 +92,7 @@ class FeelStore(private val prefs: SharedPreferences) {
     val current: FeelSettings get() = _settings.value
 
     fun update(change: (FeelSettings) -> FeelSettings) = synchronized(this) {
-        val next = change(_settings.value)
+        val next = change(_settings.value).compatibleAdmission()
         prefs.edit()
             .putBoolean(HANDS_FREE, next.handsFree)
             .putString(END_OF_TURN, next.endOfTurn.name)
@@ -80,6 +101,8 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putString(WAKE_LISTENING, next.wakeListening.name)
             .putString(BARGE_IN, next.bargeIn.name)
             .putString(MODE, next.mode.name)
+            .putString(ADMISSION, next.admission.name)
+            .putString(WITHOUT_JUDGE, next.withoutJudge.name)
             .apply()
         _settings.value = next
     }
@@ -94,7 +117,9 @@ class FeelStore(private val prefs: SharedPreferences) {
             wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
             bargeIn = BargeInStyle.entries.firstOrNull { it.name == prefs.getString(BARGE_IN, null) } ?: defaults.bargeIn,
             mode = ModeChoice.entries.firstOrNull { it.name == prefs.getString(MODE, null) } ?: defaults.mode,
-        )
+            admission = Admission.entries.firstOrNull { it.name == prefs.getString(ADMISSION, null) } ?: defaults.admission,
+            withoutJudge = WithoutJudge.entries.firstOrNull { it.name == prefs.getString(WITHOUT_JUDGE, null) } ?: defaults.withoutJudge,
+        ).compatibleAdmission()
     }
 
     companion object {
@@ -106,6 +131,8 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val WAKE_LISTENING = "wake_listening"
         private const val BARGE_IN = "barge_in"
         private const val MODE = "mode"
+        private const val ADMISSION = "admission"
+        private const val WITHOUT_JUDGE = "without_judge"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -133,6 +160,8 @@ class FeelChoice<T>(
     val read: (FeelSettings) -> T,
     val write: (FeelSettings, T) -> FeelSettings,
     override val shown: (FeelSettings) -> Boolean = { true },
+    val costs: Map<T, String> = emptyMap(),
+    val enabled: (FeelSettings, T) -> Boolean = { _, _ -> true },
 ) : FeelSwitch
 
 /** A length of time in [rangeMs], in steps of [stepMs]. */
@@ -201,6 +230,47 @@ object FeelPage {
                     read = { it.bargeIn },
                     write = { s, v -> s.copy(bargeIn = v) },
                     shown = { it.handsFree },
+                ),
+            ),
+        ),
+        FeelSection(
+            "Lines that name no bot",
+            listOf(
+                FeelChoice(
+                    key = "admission",
+                    title = "When the judge is on",
+                    help = "Enrol your voice for these checks. Without a voice print, hands-free calls can send anyone’s words. " +
+                        "These choices don’t turn the judge on or off.",
+                    options = listOf(Admission.Isolated to "Wait for the judge", Admission.Fast to "Send at once"),
+                    read = { it.admission },
+                    write = { s, v -> s.copy(admission = v) },
+                    shown = { it.handsFree },
+                    enabled = { s, v -> v == Admission.Isolated || s.withoutJudge == WithoutJudge.Open },
+                    costs = mapOf(
+                        Admission.Isolated to "Adds a pause to check who you meant.",
+                        Admission.Fast to "Faster, but taking back an aside can’t undo completed actions. Requires “Send without asking”.",
+                    ),
+                ),
+                FeelChoice(
+                    key = "without_judge",
+                    title = "When the judge is off",
+                    help = "For the strictest check, choose “Wait for the judge” and “Always ask”. " +
+                        "Say “Otto” or “for Otto” within 10 seconds to send the lines still held. " +
+                        "Turn on Spoken cues to hear “Who was that for?”",
+                    options = listOf(
+                        WithoutJudge.Open to "Send without asking",
+                        WithoutJudge.NameWhileBusy to "Ask while busy",
+                        WithoutJudge.NameOnly to "Always ask",
+                    ),
+                    read = { it.withoutJudge },
+                    write = { s, v -> s.copy(withoutJudge = v) },
+                    shown = { it.handsFree },
+                    enabled = { s, v -> v == WithoutJudge.Open || s.admission == Admission.Isolated },
+                    costs = mapOf(
+                        WithoutJudge.Open to "No pause for a name. Asides can reach the bot.",
+                        WithoutJudge.NameWhileBusy to "Needs a name while the bot works or speaks. Asides can get through when idle.",
+                        WithoutJudge.NameOnly to "Name the bot every time or the held words expire.",
+                    ),
                 ),
             ),
         ),

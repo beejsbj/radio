@@ -20,10 +20,10 @@ import androidx.core.content.ContextCompat
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.call.CallBot
-import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.cues.CueCatalog
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.feel.FeelSettings
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.push.BotFaces
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
@@ -111,7 +111,7 @@ class CallService : Service() {
                 intent.getStringExtra(EXTRA_NAME),
                 VoiceEngine.fromId(intent.getStringExtra(EXTRA_ENGINE)) ?: feel.voiceEngine,
                 intent.getStringExtra(EXTRA_VOICE),
-                handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, feel.handsFree),
+                feel = feel.copy(handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, feel.handsFree)),
                 proofAudio = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_AUDIO) else null,
                 proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
                 skipOwnVoice = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_SKIP_OWN_VOICE, false),
@@ -206,7 +206,7 @@ class CallService : Service() {
      * button does), so the call needn't wait for the bot list. Without it (an adb or proof start) the bot list is
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
-    private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
+    private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, feel: FeelSettings, proofAudio: String?,
                       proofFeedback: Boolean = false, proofReply: String? = null, skipOwnVoice: Boolean = false,
                       startedLocked: Boolean = true) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
@@ -232,7 +232,7 @@ class CallService : Service() {
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
             File(filesDir, dir).listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
         }
-        val proof = Proof.of(BuildConfig.DEBUG, proofFiles, handsFree, proofFeedback, skipOwnVoice, startedLocked, reply = proofReply)
+        val proof = Proof.of(BuildConfig.DEBUG, proofFiles, feel.handsFree, proofFeedback, skipOwnVoice, startedLocked, reply = proofReply)
         // Every use is logged: a call that runs without the own-voice gate takes anyone's voice as Burooj's.
         if (proof.skipsOwnVoice) Log.w(TAG, "own-voice gate skipped for this proof_audio call (debug build, ${proofFiles?.size ?: 0} files)")
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
@@ -241,7 +241,7 @@ class CallService : Service() {
                 // Burooj's voice print is a file: read off the main thread (PR #45 round 2, Hydrogen 7).
                 val print = withContext(Dispatchers.IO) { OwnVoiceStore.of(applicationContext).usable() }
                 val spoken = voice ?: withContext(Dispatchers.IO) { voiceLookup(backend, botId, engine) }
-                begin(backend, botId, botName, spoken, engine, proof, print)
+                begin(backend, botId, botName, spoken, engine, proof, print, feel)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -292,7 +292,7 @@ class CallService : Service() {
     }
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
-                      ownVoice: OwnVoiceProfile?) {
+                      ownVoice: OwnVoiceProfile?, feel: FeelSettings) {
         val proofFiles = proof.files
         // A file input has no microphone to keep the CPU awake while the screen is off.
         proofWake = proofFiles?.let {
@@ -309,7 +309,7 @@ class CallService : Service() {
             // This call's own follower, not whichever the service holds when it ends (PR #48 re-check).
             onEnded = whenEnded({ follower }) { runtime.endedCall },
             engine,
-            settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
+            settings = feel.copy(handsFree = proof.handsFree).callSettings(),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
             // shortcut: these two arguments are tested apart (ProofOwnVoiceTest, CardAnswersTest), not as one call:
             // nothing runs begin() to show that a call without the own-voice gate is always a dry run, which keeps
@@ -320,7 +320,7 @@ class CallService : Service() {
             proofReply = proof.reply,
             ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.
-            modeChoice = FeelStore.get(this).current.mode,
+            modeChoice = feel.mode,
             startedLocked = proof.startedLocked,
         )
         Calls.started(runtime)

@@ -58,7 +58,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import dev.burooj.cockpitradio.feel.FeelChoice
 import dev.burooj.cockpitradio.feel.FeelPage
@@ -123,7 +127,6 @@ fun FeelScreen(
                 Cards(listOf { Box(Modifier.padding(horizontal = 16.dp)) { slot() } })
             }
             for (section in sections) {
-                SectionHeader(section.title)
                 val rows = buildList<@Composable () -> Unit> {
                     for (switch in section.switches.filter { it.shown(settings) }) add { FeelSwitchRow(switch, settings, onChange) }
                     if (section.title == "Starting calls" && wakeBlocked != null) add {
@@ -136,7 +139,10 @@ fun FeelScreen(
                     }
                     if (section.title == "Starting calls" && assistantHeld != null) add { AssistantRow(assistantHeld, onChooseAssistant) }
                 }
-                Cards(rows)
+                if (rows.isNotEmpty()) {
+                    SectionHeader(section.title)
+                    Cards(rows)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -242,10 +248,11 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
             }
             ToggleButton(
                 checked = value == selected,
+                enabled = choice.enabled(settings, value),
                 // A radio: choosing the chosen one again changes nothing.
                 onCheckedChange = { if (it) onChange { s -> choice.write(s, value) } },
                 shapes = shapes,
-            contentPadding = contentPadding,
+                contentPadding = contentPadding,
                 colors = feelChoiceColors(),
                 modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }.testTag(tag),
             ) { Text(label) }
@@ -262,6 +269,19 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
                 options.forEachIndexed { i, (value, label) -> button(i, value, label, Modifier.fillMaxWidth()) }
             }
         }
+    }
+    for ((value, label) in options) {
+        val cost = choice.costs[value] ?: continue
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)) { append(label) }
+                append(" · ")
+                append(cost)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 

@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.attachments.SharedContent
 import dev.burooj.cockpitradio.backend.Bot
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.call.WithoutJudge
 import dev.burooj.cockpitradio.conversation.BotsState
 import dev.burooj.cockpitradio.feel.FeelSettings
 import dev.burooj.cockpitradio.push.SetupActions
@@ -38,7 +39,8 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w400dp-h3200dp-xhdpi")
+// Keep the whole page in view at 1.3× with the admission choices (T-350).
+@Config(sdk = [34], qualifiers = "w400dp-h4400dp-xhdpi")
 class FeelSurfacesScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
@@ -129,6 +131,15 @@ class FeelSurfacesScreenshotTest {
             last--
         }
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, minOf(bitmap.height, last + 48))
+    }
+
+    /** T-350 PR evidence. Real Feel page, synthetic strict settings, no phone or screenshot comparison. */
+    @Test fun strictAdmission() = shoot("strict", 1f, false) {
+        FeelScreen(
+            settings = FeelSettings(withoutJudge = WithoutJudge.NameOnly),
+            onChange = {},
+            onBack = {},
+        )
     }
 
     @Test fun `the Feel page at 1x, light`() = shoot("feel", 1f, false) { feel() }
