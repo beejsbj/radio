@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Live check for T-301: stop one running turn through the plugin, and see it end. This starts a REAL bot turn
+(a long, harmless, synthetic request), so it bills: run it only with Burooj's yes.
+
+  stop-turn-check.py KEY_FILE BOT [BASE_URL]
+
+It opens the bot's event stream, sends one long synthetic request, waits for ``turn.started``, asks the plugin to
+stop that turn, and prints counts and timings only (never the reply): the stop's answer, the seconds from the stop to
+``turn.completed``, how many bot messages the turn completed after the stop, and what the same stop says a second time.
+Exit 0 when the stop answered ``stopping``, the turn completed within 60 s of it, and a second stop answered
+``already_finished``. The key is read from the file and never printed.
+"""
+import http.client
+import json
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+
+PROMPT = ("Count out loud from 1 to 400, one number per line, and after each number add one short sentence "
+          "about the number. Do not use any tools.")
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__)
+        return 2
+    key = open(sys.argv[1]).read().strip()
+    bot = sys.argv[2]
+    base = sys.argv[3] if len(sys.argv) > 3 else None
+    if base is None:
+        import subprocess
+        here = __file__.rsplit("/", 1)[0]
+        base = subprocess.check_output([f"{here}/../../tools/local-config.sh", "cockpit.backendUrl"], text=True).strip()
+    url = urllib.parse.urlsplit(base)
+    headers = {"Authorization": f"Bearer {key}"}
+
+    def conn(timeout=90):
+        cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        return cls(url.hostname, url.port, timeout=timeout)
+
+    events, lock = [], threading.Lock()
+
+    def listen():
+        c = conn(timeout=150)
+        c.request("GET", f"{url.path}/bots/{bot}/events", headers=headers)
+        resp = c.getresponse()
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if line.startswith("data: "):
+                with lock:
+                    events.append((time.monotonic(), json.loads(line[6:])))
+
+    threading.Thread(target=listen, daemon=True).start()
+    time.sleep(1)
+
+    def post(path, body=None):
+        c = conn()
+        data = json.dumps(body) if body is not None else None
+        c.request("POST", f"{url.path}{path}", body=data, headers={**headers, "Content-Type": "application/json"})
+        resp = c.getresponse()
+        return resp.status, json.loads(resp.read() or b"{}")
+
+    cid = "proof-" + uuid.uuid4().hex[:8]
+    status, _ = post(f"/bots/{bot}/messages", {"text": PROMPT, "client_message_id": cid})
+    print(f"send -> {status}")
+
+    def wait(kind, since=0.0, seconds=60):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            with lock:
+                for at, e in events:
+                    if e.get("type") == kind and at >= since:
+                        return at, e
+            time.sleep(0.1)
+        return None, None
+
+    _, started = wait("turn.started")
+    if started is None:
+        print("no turn.started in 60 s")
+        return 1
+    time.sleep(3)  # let the turn get going, so there is something to stop
+    turn_id = started["data"]["turn_id"]
+    stopped_at = time.monotonic()
+    code, body = post(f"/bots/{bot}/turns/{turn_id}/stop")
+    print(f"stop -> {code} result={body.get('result')}")
+    done_at, _ = wait("turn.completed", since=stopped_at, seconds=60)
+    seconds = None if done_at is None else round(done_at - stopped_at, 1)
+    with lock:
+        after = sum(1 for at, e in events if at >= stopped_at and e.get("type") == "message.completed"
+                    and e["data"].get("role") == "assistant")
+    again_code, again = post(f"/bots/{bot}/turns/{turn_id}/stop")
+    print(f"seconds from stop to turn.completed={seconds}  bot messages completed after the stop={after}")
+    print(f"stop again -> {again_code} result={again.get('result')}")
+    ok = code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
+        and again_code == 200 and again.get("result") == "already_finished"
+    print("PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
