@@ -1,0 +1,108 @@
+package dev.burooj.cockpitradio.calling
+
+import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.Fixtures
+import dev.burooj.cockpitradio.call.Admission
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.WithoutJudge
+import dev.burooj.cockpitradio.voice.VoiceEngine
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * T-312 at the app–plugin boundary: an aside said on a call never reaches the plugin as a turn, a stored message, a
+ * replayed event or a feedback excerpt. The real engine plays a hands-free call with an enrolled voice and the judge's
+ * chain off (the default); what crosses to the plugin goes to [FakeBackend], the plugin's stand-in, as [CallRuntime]
+ * sends it: turns by `sendVoiceTurn`, judge questions through [callJudge], marks through [CallFeedback]. Synthetic
+ * speech only. The engine's own timelines are `AsideTimelineTest` in `:call`.
+ */
+class AsideBoundaryTest {
+    private val otto = CallBot("otto", "Otto", voice = "am_michael")
+    private val aside = "delete the old drafts"
+
+    private class Played(guard: Boolean) {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        private val judge = callJudge(fake)
+        private val feedback = CallFeedback("c_test", VoiceEngine.Default, 0, newRecordId = { "fb_test" })
+        private val engine = CallEngine("c_test")
+        private val events = mutableListOf<CallEvent>()
+        // [guard]: the strict setting Burooj opts into with the judge off (WithoutJudge.NameOnly; T-312); off, today's
+        // behaviour (WithoutJudge.Open) on T-298's path.
+        val settings = CallSettings(handsFree = true, gateQuietMs = 60_000,
+            admission = if (guard) Admission.Isolated else Admission.Fast,
+            withoutJudge = if (guard) WithoutJudge.NameOnly else WithoutJudge.Open)
+
+        /** Burooj says [text] from [from] to [to]: the pause is confirmed 300 ms on, the transcript 250 ms after that. */
+        fun says(text: String, from: Long, to: Long) {
+            events += CallEvent.SpeechStarted(from)
+            events += CallEvent.TurnModelVerdict(to + 400, pausedAt = to, complete = true)
+            events += CallEvent.SpeechSegment(to + 550, from, to, text, OwnVoice.Burooj)
+        }
+
+        fun at(event: CallEvent) {
+            events += event
+        }
+
+        suspend fun play(bot: CallBot, untilMs: Long) {
+            events += CallEvent.CallStarted(0, bot, CallMode.Direct, settings, ownVoice = true)
+            for (t in 1_000L..untilMs step 1_000L) events += CallEvent.Tick(t)
+            for (event in events.sortedBy { it.at }) handle(event)
+        }
+
+        private suspend fun handle(event: CallEvent) {
+            for (action in engine.handle(event)) when (action) {
+                is CallAction.SendVoiceTurn -> fake.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                // The chain is off: the phone's rules answer at once.
+                is CallAction.AskJudge -> handle(CallEvent.JudgeAnswered(event.at, action.questionId, judge.answer(action.question)))
+                is CallAction.MarkFeltOff -> fake.sendFeedback(feedback.marker(action.mark))
+                else -> Unit
+            }
+        }
+    }
+
+    /** Every place the plugin could keep or act on [text]: what a bot received, its stored log, feedback. */
+    private suspend fun Played.reached(text: String): List<String> =
+        fake.delivered.map { it.text }.filter { text in it } +
+            fake.voiceTurns.map { it.second }.filter { text in it } +
+            fake.history("otto", null, 100).messages.map { it.text }.filter { text in it } +
+            fake.feedback.map { it.toString() }.filter { text in it }
+
+    private fun aCall(guard: Boolean) = Played(guard).apply {
+        says("Otto, set a timer for ten minutes", 1_000, 2_500)
+        says(aside, 8_000, 9_000)
+        says("Radio, that felt off", 12_000, 13_200)
+        says("Otto, make it fifteen", 16_000, 17_000)
+        // The network drops and comes back after the held line's time has run out.
+        at(CallEvent.Connectivity(18_000, online = false))
+        at(CallEvent.Connectivity(40_000, online = true))
+    }
+
+    @Test fun `an aside reaches the plugin in no form, and the requests around it do, in order`() = runTest {
+        val call = aCall(guard = true)
+
+        call.play(otto, untilMs = 60_000)
+
+        assertEquals("no turn, stored message or feedback carries it", emptyList<String>(), call.reached(aside))
+        assertEquals(listOf("Otto, set a timer for ten minutes", "Otto, make it fifteen"), call.fake.voiceTurns.map { it.second })
+        assertEquals("the mark still reached the intake", 1, call.fake.feedback.size)
+    }
+
+    @Test fun `with the guard off, the aside is a turn, a stored message and part of the feedback`() = runTest {
+        val call = aCall(guard = false)
+
+        call.play(otto, untilMs = 60_000)
+
+        val reached = call.reached(aside)
+        assertTrue("the failure T-312 fixes: $reached", call.fake.voiceTurns.any { it.second == aside })
+        assertTrue(call.fake.history("otto", null, 100).messages.any { it.text == aside })
+        assertTrue(call.fake.feedback.any { aside in it.toString() })
+    }
+}

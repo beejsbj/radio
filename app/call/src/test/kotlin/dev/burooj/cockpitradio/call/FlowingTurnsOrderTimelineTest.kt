@@ -247,7 +247,7 @@ class FlowingTurnsOrderTimelineTest {
         val call = CallTimeline(CallEngine("call-1")).apply {
             judge = FallbackJudge(LineJudge())
             burooj.handsFree = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true), roster = roster) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, admission = Admission.Fast), roster = roster) }
             ticks(untilMs = 220_000)
         }
         val story = "and then the fox ran on ".repeat(130).trim()

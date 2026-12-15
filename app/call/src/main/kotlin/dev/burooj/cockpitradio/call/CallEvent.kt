@@ -221,6 +221,8 @@ sealed interface LiveVoiceEvent
  * - [gateQuietMs]: with an enrolled voice (T-216), how long a hands-free conversation may go quiet
  *   (no word from Burooj, no reply awaited or playing) before the gate closes and the next line
  *   must call a bot by name.
+ * - [admission] and [withoutJudge] (T-312): with an enrolled voice, how a line that calls no bot by name is admitted,
+ *   with the judge on and with it off. See [Admission] and [WithoutJudge].
  */
 data class CallSettings(
     val cues: Boolean = true,

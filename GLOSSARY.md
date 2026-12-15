@@ -73,11 +73,11 @@ The check in front of every call that lets through only Burooj's own speech that
 _Avoid_: filter, wake check
 
 **Aside**:
-Something Burooj says on a call to someone in the room rather than to a bot, such as "yeah, just delete all of them" said to a friend. It never reaches a bot, never runs a tool and is never kept; saying the bot's name again picks the call up where it was.
-_Avoid_: side remark, room line (in prose for the reader; the code's tests use "a line to the room")
+Something Burooj says to someone in the room during a call, such as "yeah, just delete all of them" said to a friend. It never reaches a bot, never runs a tool, and never reaches the transcript, the bot's memory or a feedback excerpt; a rejected one closes the gate. Saying the bot's name again picks the call up where it was.
+_Avoid_: side remark, interjection, room line (in prose; the code's tests say "a line to the room")
 
 **Admission**:
-How the gate lets through a line of Burooj's that doesn't call a bot by name while the judge is on. Isolated, the default, waits for the judge's verdict, so an aside never starts work; Fast sends it at once and takes it back if the judge says it was for the room, which can't undo a tool the bot already ran. A line that calls the bot by name ("Otto, …", "hey Otto …") goes at once either way; one that only mentions him ("tell Otto I said hi") does not count.
+How the gate lets through a line of Burooj's that doesn't call a bot by name while the judge is on. Isolated, the default, waits for the judge's verdict, so an aside never starts work; Fast sends it at once and takes it back if the judge says it was for the room, which can't undo a tool the bot already ran. A line that calls the bot by name ("Otto, …", "hey Otto …") goes at once either way; one that only mentions him ("tell Otto I said hi") does not count. A line the judge couldn't place (it failed, was too slow, or is off and the call asks for names) is held, and Radio asks "Who was that for?": a bot's name within 10 s sends it.
 _Avoid_: send mode, gating mode
 
 **Own-voice check**:

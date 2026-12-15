@@ -33,7 +33,7 @@ class OwnVoiceGateTimelineTest {
         }
     }
 
-    private val quiet = CallSettings(handsFree = true, gateQuietMs = 10_000)
+    private val quiet = CallSettings(admission = Admission.Fast, handsFree = true, gateQuietMs = 10_000)
 
     private fun call(
         judge: Judge = LineJudge(),
@@ -470,7 +470,7 @@ class OwnVoiceGateTimelineTest {
     fun `push-to-talk is unchanged by an enrolled voice`() {
         val call = CallTimeline(CallEngine("call-1")).apply {
             judge = FallbackJudge(LineJudge())
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(admission = Admission.Fast, handsFree = false), roster = roster, ownVoice = true) }
         }
         call.backend.answers("otto", "Half past four.")
         call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
@@ -551,7 +551,7 @@ class OwnVoiceGateTimelineTest {
     // a phone call that holds the call for longer than gateQuietMs must not count the hold as quiet when it ends.
     @Test
     fun `a phone call longer than the quiet time leaves the gate open when the call comes back`() {
-        val default = CallSettings(handsFree = true) // gateQuietMs 60 s
+        val default = CallSettings(admission = Admission.Fast, handsFree = true) // gateQuietMs 60 s
         val call = call(settings = default)
         call.backend.answers("otto", "Half past three.")
         call.backend.answers("otto", "Sunny, about twenty degrees.")
@@ -604,8 +604,8 @@ class OwnVoiceGateTimelineTest {
             judge = FallbackJudge(LineJudge())
             burooj.handsFree = true
             burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster, ownVoice = true) }
-            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(handsFree = true)) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(admission = Admission.Fast, handsFree = false), roster = roster, ownVoice = true) }
+            at(90_000) { CallEvent.SettingsChanged(it, CallSettings(admission = Admission.Fast, handsFree = true)) }
             for (t in 91_000L..100_000L step 1_000L) at(t) { CallEvent.Tick(it) }
         }
         call.backend.answers("otto", "Half past three.")

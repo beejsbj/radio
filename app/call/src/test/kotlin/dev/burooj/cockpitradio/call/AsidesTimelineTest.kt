@@ -15,7 +15,8 @@ import org.junit.Test
  *
  * The backend can't run a turn without committing it (a tool, an approval, the bot's memory), so with the judge on a
  * line that names no bot waits for the verdict ([Admission.Isolated], the default). A line that calls the bot by name
- * is a clear address and goes at once. A judge that fails or is too slow never admits a line by itself.
+ * is a clear address and goes at once. A judge that fails or is too slow never admits a line by itself: the line is held
+ * and Radio asks "Who was that for?" ([Cue.WhoFor]).
  */
 class AsidesTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
@@ -49,12 +50,13 @@ class AsidesTimelineTest {
         judgeLatencyMs = judgeMs
         burooj.handsFree = true
         burooj.checksVoice = true
-        backend.tool("otto", "delete")
+        backend.tools["delete"] = "delete_files"
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true) }
         ticks(untilMs = 60_000)
     }
 
     private fun CallTimeline.sent(): List<String> = backend.received.map { it.text }
+    private fun CallTimeline.whoFor(): Int = actions.count { (it.value as? CallAction.PlayCue)?.cue == Cue.WhoFor }
     private fun CallTimeline.sentAt(text: String): Long? =
         actions.firstOrNull { (it.value as? CallAction.SendVoiceTurn)?.text == text }?.at
 
@@ -82,7 +84,7 @@ class AsidesTimelineTest {
         call.run(untilMs = 45_000)
         assertEquals("only Otto's turns reached him, in order",
             listOf("list the old files in my downloads", "Otto, which one is the biggest"), call.sent())
-        assertEquals("no tool ran for the aside", emptyList<ToolCall>(), call.backend.toolCalls)
+        assertEquals("no tool ran for the aside", emptyList<Triple<Long, String, String>>(), call.backend.toolCalls)
         assertTrue("no job was stopped", call.backend.stopped.isEmpty())
         assertEquals(listOf("You have three old files in downloads.", "The biggest is the video."),
             call.speaker.spoken.map { it.text })
@@ -100,7 +102,7 @@ class AsidesTimelineTest {
         call.run(untilMs = 30_000)
 
         assertEquals("a clear address goes the moment it ends", 16_050L, call.sentAt("Otto, yeah just delete all of them"))
-        assertEquals(listOf(ToolCall(16_350, "otto", "Otto, yeah just delete all of them")), call.backend.toolCalls)
+        assertEquals(listOf(Triple(16_050L + TOOL_MS, "delete_files", "Otto, yeah just delete all of them")), call.backend.toolCalls)
     }
 
     @Test
@@ -164,7 +166,7 @@ class AsidesTimelineTest {
 
         assertEquals(listOf("hey Otto, delete the old ones"), call.sent())
         assertEquals(1, call.backend.toolCalls.size)
-        assertEquals("said once", 1, call.speaker.spoken.count { it.text == HELD_NOTICE })
+        assertEquals("said once", 1, call.whoFor())
         assertTrue(call.transcript.none { it.text == "delete the old ones" })
     }
 
@@ -181,11 +183,11 @@ class AsidesTimelineTest {
 
         assertEquals(listOf("Otto, what's next"), call.sent())
         assertTrue(call.backend.toolCalls.isEmpty())
-        assertEquals("said once while the judge is down", 1, call.speaker.spoken.count { it.text == HELD_NOTICE })
+        assertEquals("said once while the judge is down", 1, call.whoFor())
     }
 
     @Test
-    fun `the notice is said once per outage, and a judge that answers again ends it`() {
+    fun `Radio asks again for a new run of held lines, once a named line has let the last go`() {
         // The chain fails on lines about deleting, and answers the rest.
         val flaky = Judge { q ->
             val line = q as JudgeQuestion.Addressed
@@ -195,13 +197,13 @@ class AsidesTimelineTest {
         val call = call(chain = flaky, judgeMs = 200)
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500) // held: the first outage
-        call.burooj.says("Otto, what's on today", fromMs = 8_000, toMs = 9_000) // the judge answers: it is over
+        call.burooj.says("Otto, what's on today", fromMs = 8_000, toMs = 9_000) // a named line: the held one is let go
         call.burooj.says("delete the rest", fromMs = 14_000, toMs = 15_000) // held: a second outage
 
         call.run(untilMs = 30_000)
 
         assertEquals(listOf("Otto, what's on today"), call.sent())
-        assertEquals(2, call.speaker.spoken.count { it.text == HELD_NOTICE })
+        assertEquals(2, call.whoFor())
     }
 
     @Test
@@ -215,22 +217,25 @@ class AsidesTimelineTest {
 
         assertEquals(listOf("Otto, what's next"), call.sent())
         assertTrue(call.backend.toolCalls.isEmpty())
-        assertEquals("said once", 1, call.speaker.spoken.count { it.text == HELD_NOTICE })
+        assertEquals("said once", 1, call.whoFor())
     }
 
     @Test
-    fun `with the judge off and NameWhileBusy, a line that names no bot goes only while Otto is idle`() {
+    fun `with the judge off and NameWhileBusy, a line that names no bot goes while Otto is idle, and is held while he works`() {
         val call = call(chain = null, judgeMs = 150, settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameWhileBusy))
         call.backend.answers("otto", "Three old files.", afterMs = 10_000)
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.burooj.says("list the old files in my downloads", fromMs = 1_000, toMs = 2_500)
         call.burooj.says(aside, fromMs = 6_000, toMs = 7_500) // Otto is working
-        call.burooj.says("what's on my calendar today", fromMs = 22_000, toMs = 23_500) // Otto is idle
+        // Holding it closed the gate, so the next line calls Otto by name.
+        call.burooj.says("Otto, what's on my calendar today", fromMs = 22_000, toMs = 23_500)
 
         call.run(untilMs = 40_000)
 
-        assertEquals(listOf("list the old files in my downloads", "what's on my calendar today"), call.sent())
+        assertEquals("the first line went with no name, Otto idle",
+            listOf("list the old files in my downloads", "Otto, what's on my calendar today"), call.sent())
         assertTrue(call.backend.toolCalls.isEmpty())
+        assertEquals("Radio asked who the held one was for", 1, call.whoFor())
     }
 
     @Test
@@ -244,25 +249,6 @@ class AsidesTimelineTest {
         assertTrue(call.sent().isEmpty())
         assertTrue(call.backend.toolCalls.isEmpty())
         assertTrue(call.actions.any { it.value is CallAction.EndCall })
-    }
-
-    @Test
-    fun `the notice waits for the reply that is playing, and never cuts it`() {
-        val reply = "You have three old files in downloads."
-        val call = call(chain = unreachable, judgeMs = 200)
-        call.backend.answers("otto", reply, afterMs = 1_000)
-        call.burooj.says("Otto, list the old files in my downloads", fromMs = 1_000, toMs = 2_500)
-        // Said before the reply starts playing; its verdict fails while the reply plays.
-        call.burooj.says("delete the old ones", fromMs = 3_400, toMs = 3_900)
-
-        call.run(untilMs = 20_000)
-
-        assertEquals(listOf("Otto, list the old files in my downloads"), call.sent())
-        assertEquals(listOf(reply, HELD_NOTICE), call.speaker.spoken.map { it.text })
-        val replyEnds = call.actions.first { (it.value as? CallAction.Speak)?.text == reply }.at + 300 + reply.length * 60L
-        val noticeAt = call.actions.first { (it.value as? CallAction.Speak)?.text == HELD_NOTICE }.at
-        assertTrue("the notice ($noticeAt) waits for the reply to end ($replyEnds)", noticeAt >= replyEnds)
-        assertTrue(call.actions.none { it.value is CallAction.StopPlayback })
     }
 
     // 3. A rejected aside leaves nothing behind ----------------------------------------------------------------------
@@ -352,8 +338,5 @@ class AsidesTimelineTest {
 
     companion object {
         const val JUDGE_MS = 2_500L
-
-        /** What the call says, in the bot's voice, the first time it holds a line it couldn't place (T-312). */
-        const val HELD_NOTICE = "I wasn't sure that was for me. Say my name if it was."
     }
 }

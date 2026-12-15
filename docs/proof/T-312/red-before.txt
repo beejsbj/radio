@@ -1,0 +1,27 @@
+# T-312 red first
+
+## :call AsideTimelineTest with the guard disabled (guarded always false)
+AsideTimelineTest > a mark keeps an aside out of its excerpt FAILED
+AsideTimelineTest > an aside that mentions Rose doesn't move the call, and calling Rose leaves it behind FAILED
+AsideTimelineTest > naming Otto after "who was that for" sends the held lines to him, once, in order FAILED
+AsideTimelineTest > a mark while an aside still waits for the chain keeps it out of the excerpt FAILED
+AsideTimelineTest > once a held line's time runs out, a later unnamed line doesn't join it FAILED
+AsideTimelineTest > measured - what the guard costs an ordinary admitted turn FAILED
+AsideTimelineTest > a late verdict for an older line grants nothing, and the named line after it still goes FAILED
+AsideTimelineTest > the phone's rules, a slow chain or a chain that is down never grant authority FAILED
+AsideTimelineTest > a "yes" said to the room after turning away doesn't answer the approval Otto waits on FAILED
+AsideTimelineTest > naming Rose claims the held line for her, and the call moves FAILED
+AsideTimelineTest > End before the chain's verdict sends nothing that had no authority FAILED
+AsideTimelineTest > a delayed "for the room" from the chain finds nothing to take back FAILED
+AsideTimelineTest > an actionable aside never reaches Otto, and Radio asks who it was for FAILED
+AsideTimelineTest > a held line no name claims in time is let go FAILED
+AsideTimelineTest > the same words said to Otto act once, at once, without asking the judge FAILED
+AsideTimelineTest > a new request to Otto lets the held aside go, so a later "Otto" alone doesn't send it FAILED
+AsideTimelineTest > the earlier topic and its work survive the aside, in order FAILED
+AsideTimelineTest > a reconnect replays nothing held, and a claim after one sends the line once FAILED
+24 tests completed, 18 failed
+
+## :app AsideBoundaryTest with the guard disabled
+AsideBoundaryTest > an aside reaches the plugin in no form, and the requests around it do, in order FAILED
+2 tests completed, 1 failed
+BUILD FAILED in 16s
