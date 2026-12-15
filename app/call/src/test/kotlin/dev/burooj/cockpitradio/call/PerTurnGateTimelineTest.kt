@@ -21,15 +21,11 @@ class PerTurnGateTimelineTest {
     /** Per turn, with a quiet longer than any of these timelines, so only the switch closes the gate. */
     private val perTurn = CallSettings(handsFree = true, gateQuietMs = 60_000, gate = GateScope.PerTurn)
 
-    private fun call(settings: CallSettings = perTurn) = CallTimeline(CallEngine("call-1")).apply {
-        // The judge's chain answers by the phone's own rules: a line is for a bot, the one it names if any.
-        judge = FallbackJudge(Judge { q ->
-            val question = q as JudgeQuestion.Addressed
-            AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
-        })
+    private fun call(settings: CallSettings = perTurn, locked: Boolean = false) = CallTimeline(CallEngine("call-1")).apply {
+        judge = FallbackJudge(chain = null)
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true, startedLocked = locked) }
         ticks(untilMs = 60_000)
     }
 
@@ -83,6 +79,86 @@ class PerTurnGateTimelineTest {
 
         assertEquals("the press addressed one turn; the line after it is dropped again",
             listOf("Otto, what's the weather", "and tomorrow"), call.sent())
+    }
+
+    @Test
+    fun `a queued verdict cannot spend Talk on an older line`() {
+        for (latency in listOf(2_200L, 10_000L)) {
+            val call = call()
+            call.backend.answers("otto", "Sunny.")
+            call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Addressed && q.transcript == "this is for the room") latency else null }
+            call.burooj.says("Otto, what's the weather", fromMs = 1_000, toMs = 2_500)
+            call.burooj.says("this is for the room", fromMs = 8_000, toMs = 9_000)
+            call.at(11_000) { CallEvent.TalkPressed(it) }
+            call.burooj.says("and tomorrow", fromMs = 12_000, toMs = 13_200)
+            call.burooj.says("and the day after", fromMs = 18_000, toMs = 19_000)
+
+            call.run(untilMs = 30_000)
+
+            assertEquals("with judge latency of ${latency}ms, only the intended line gets the press",
+                listOf("Otto, what's the weather", "and tomorrow"), call.sent())
+            assertTrue(call.transcript.none { it.text == "this is for the room" })
+        }
+    }
+
+    @Test
+    fun `Talk can send the buffered line while an older verdict still waits`() {
+        val call = call()
+        call.backend.answers("otto", "Sunny.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Addressed && q.transcript == "an earlier line") 3_500 else null }
+        call.burooj.says("Otto, what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("an earlier line", fromMs = 8_000, toMs = 9_000)
+        call.burooj.says("and tomorrow", fromMs = 10_000, toMs = 11_000, turnModel = TurnModelSays.Incomplete)
+        call.at(12_000) { CallEvent.TalkPressed(it) }
+
+        call.run(untilMs = 25_000)
+
+        assertEquals(listOf("Otto, what's the weather", "and tomorrow"), call.sent())
+    }
+
+    @Test
+    fun `a named stop routes only the follow-up to the bot it called`() {
+        val call = call()
+        call.backend.answers("otto", "There is a long stretch of sunny weather expected this week.")
+        call.burooj.says("Otto, what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("Rose, stop, what about the weekend", fromMs = 5_000, toMs = 5_900)
+        call.burooj.says("and next week", fromMs = 12_000, toMs = 13_000)
+
+        call.run(untilMs = 25_000)
+
+        assertEquals(1, call.speaker.stoppedAt.size)
+        assertEquals(listOf("otto" to "Otto, what's the weather", "rose" to "what about the weekend"),
+            call.backend.received.map { it.botId to it.text })
+        assertTrue(call.transcript.any { it.text == "what about the weekend" })
+    }
+
+    @Test
+    fun `someone else's named stop neither cuts the reply nor sends its follow-up`() {
+        val call = call()
+        call.backend.answers("otto", "There is a long stretch of sunny weather expected this week.")
+        call.burooj.says("Otto, what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.someoneElseSays("Otto, stop, what about the weekend", fromMs = 5_000, toMs = 5_900)
+
+        call.run(untilMs = 25_000)
+
+        assertTrue(call.speaker.stoppedAt.isEmpty())
+        assertEquals(listOf("Otto, what's the weather"), call.sent())
+        assertTrue(call.actions.none { it.value is CallAction.AskJudge && it.at >= 5_000 })
+    }
+
+    @Test
+    fun `a named stop and yes in a locked-start call is an ordinary turn and cannot approve`() {
+        val call = call(locked = true)
+        call.backend.answers("otto", "Sunny.")
+        call.burooj.says("Otto, what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.at(8_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add a sample item")) }
+        call.burooj.says("Otto, stop, yes", fromMs = 9_000, toMs = 9_600)
+
+        call.run(untilMs = 25_000)
+
+        assertEquals(1, call.speaker.stoppedAt.size)
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(listOf("Otto, what's the weather", "yes"), call.sent())
     }
 
     @Test
