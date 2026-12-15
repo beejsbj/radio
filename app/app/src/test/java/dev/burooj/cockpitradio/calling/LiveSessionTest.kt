@@ -149,6 +149,34 @@ class LiveSessionTest {
         assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun `a write that a stop interrupts, and that then fails, does not end live mode`() {
+        // T-343 round 1 (Sonnet on #47): the player's write blocks outside its lock, and a stop word or a barge-in stops
+        // the track from another thread. If the audio output answers that write with an error, the failure belongs to the
+        // reply Burooj cut, not to live mode: the session must carry on, with no refusal and no fall back to direct.
+        player.failWriteWhenStopped = true
+        session.open()
+        session.say("tell me a long story")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(audio(1, 2))
+        while (player.waiting == 0) Thread.sleep(5)
+
+        session.stop()
+        assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
+        player.writeFailures.await(5, TimeUnit.SECONDS)
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"type":"cancelled","reason":"client_cancelled"}}}""")
+
+        // The next turn is answered live, in full: live mode was not lost.
+        player.failWriteWhenStopped = false
+        session.say("and then?")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        reply("it ended", byteArrayOf(3, 4))
+        assertEquals(listOf("speaking", "said: it ended", "quiet"), List(3) { next() })
+        assertEquals("no refusal, so no fall back to direct", null, heard.poll(300, TimeUnit.MILLISECONDS))
+        assertFalse(logs.any { it.startsWith("live: the player failed") || it.startsWith("live: refused") })
+    }
+
     @Test fun `a dropped connection, then a player that fails on the last audio, still reports the refusal first`() {
         // T-343 item 1 (Opus on #36 r3): the double fault reported quiet before the refusal, so a reply cut before its
         // words lost its turn. Here the player is held on the reply's second chunk while the connection drops.
@@ -298,14 +326,24 @@ class LiveSessionTest {
         /** When set, the next write waits for it. */
         @Volatile var gate: java.util.concurrent.CountDownLatch? = null
         @Volatile var waiting = 0
+        /** When set, the next write blocks until [stop] is called from another thread, then fails, as an output stopped mid-write may. */
+        @Volatile var failWriteWhenStopped = false
+        private val stoppedLatch = java.util.concurrent.atomic.AtomicReference(java.util.concurrent.CountDownLatch(1))
+        val writeFailures = java.util.concurrent.CountDownLatch(1)
 
         override fun write(pcm16: ByteArray) {
+            if (failWriteWhenStopped) {
+                waiting++
+                stoppedLatch.get().await(5, TimeUnit.SECONDS)
+                writeFailures.countDown()
+                throw IllegalStateException("the live voice's audio write failed (-6)")
+            }
             gate?.let { gate = null; waiting++; it.await(5, TimeUnit.SECONDS) }
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())
         }
         override fun drain() = Unit
-        override fun stop() { stopped = true }
+        override fun stop() { stopped = true; stoppedLatch.get().countDown() }
         override fun close() = Unit
     }
 }

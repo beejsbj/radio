@@ -96,7 +96,14 @@ class LiveSession(
                     try {
                         play(op)
                     } catch (e: Exception) {
-                        playerFailed(e)
+                        // A write blocks outside the player's lock, and a stop (a stop word, a barge-in) stops the track
+                        // from another thread: an error the stopped write then gets is the cut reply's, not live mode's
+                        // (T-343). The same gate [play] applies to ops: a failure at the current generation still ends it.
+                        if (op !is Op.Refused && op.generation != generation.get()) {
+                            log("live: a stopped reply's player failure was ignored (${e::class.simpleName})")
+                        } else {
+                            playerFailed(e)
+                        }
                     }
                 }
             } finally {
