@@ -297,7 +297,10 @@ def main(argv: list[str]) -> int:
         if entry["missing"]:
             print("missing: " + ", ".join(f"{k} ({v})" for k, v in entry["missing"].items()))
         for where, w in entry["by_place"].items():
-            print(f"- {where}: {w['turns']} turns, wait {ms(w['wait_ms'])}; stalled {w['replies_stalled']} of "
+            # The measured wait first; an estimated or pre-T-310 one only beside it, never in its place (T-351).
+            other = "".join(f"; {label} {ms(w[key])}" for key, label in (
+                ("wait_estimated_ms", "estimated from the turn's end"), ("wait_before_t310_ms", "before T-310")) if w[key])
+            print(f"- {where}: {w['turns']} turns, wait {ms(w['wait_ms'])}{other}; stalled {w['replies_stalled']} of "
                   f"{w['replies_counted']}; misses {w['misses']}, cut short {w['interrupted']}")
         for moment in entry["moments"]:
             turn = moment["turn"]
