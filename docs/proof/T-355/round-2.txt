@@ -1,0 +1,28 @@
+# T-355: PR #56 round 2 (CodeRabbit's 3 threads)
+
+Main (777a6156) merged in first (9e1bfba2). Tests written first, run against the sources at that merge (red), then with the fixes (green), then with one guard removed at a time, then the full suites, in one Mac lock. Targeted runs: :call:test for BargeInTimelineTest, InterruptionRulesTest, BargeInCardsTimelineTest, HandsFreeAdmitTest, QueuedRepliesTimelineTest and OwnVoiceGateTimelineTest.
+
+red: BUILD FAILED in 21s, 3 failing
+    HandsFreeAdmitTest > a stop's own "send now" sends the words before it at once, and the newer stretch keeps its own pause FAILED
+    InterruptionRulesTest > the same stop phrase said twice is all stop, commas or not FAILED
+  ^ red: round-2 tests against the sources at HEAD
+green: BUILD SUCCESSFUL in 13s, 0 failing
+mut-Q1: BUILD FAILED in 14s, 3 failing
+    OwnVoiceGateTimelineTest > a farewell whose judge times out, with a reply waiting, leaves that reply once in the transcript FAILED
+    QueuedRepliesTimelineTest > saying bye over a held reply ends the call and the engine says nothing after the end FAILED
+  ^ Q1 End leaves its waiting replies queued (what keeps item 1 out of reach)
+mut-Q2: BUILD FAILED in 14s, 2 failing
+    HandsFreeAdmitTest > a stop's own "send now" sends the words before it at once, and the newer stretch keeps its own pause FAILED
+  ^ Q2 the stop words send now acts on the newer stretch (item 2)
+mut-Q3: BUILD FAILED in 12s, 2 failing
+    InterruptionRulesTest > the same stop phrase said twice is all stop, commas or not FAILED
+  ^ Q3 a repeat must use one spelling (item 3)
+call-full: BUILD SUCCESSFUL in 11s, 0 failing
+app-full: BUILD SUCCESSFUL in 122s, 0 failing
+
+Reading:
+- Item 1 (a reply twice in the transcript after a farewell's judge times out): not reachable at this head. The new timeline passed on red: #53's end() clears readyReplies, so the nextReply that follows in the same tick finds nothing. Q1 removes that clear, and the new timeline and #53's own both fail. The timeline stays as a pin; no engine change.
+- Item 2: a stop's own "send now" sends the words before the newer stretch at once; the newer stretch keeps its own pause. Red, fixed, Q2 caught.
+- Item 3: a repeated stop phrase matches in any of its spellings ("hold on hold-on"). Red, fixed, Q3 caught.
+
+Full suites (every result file written during this run): :call:test 513 tests, 0 failures; :app:testDebugUnitTest 1328 tests, 0 failures.
