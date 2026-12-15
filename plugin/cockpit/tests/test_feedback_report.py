@@ -135,3 +135,18 @@ def test_the_plain_report_says_the_wait_apart_from_the_cue(tmp_path):
     assert "stalls: 1 of 1 counted replies stalled" in plain.stdout
     assert "records by device: radio-test 2" in plain.stdout
     assert SETTINGS["voice_engine"] in plain.stdout
+
+
+def test_a_listening_mark_is_said_to_be_about_the_newest_turn_only_perhaps(tmp_path):
+    # PR #43 round 3 (Sonnet 4): "listening" is neither waiting nor hearing a reply: Burooj talking, or a quiet
+    # call. The mark names the newest turn sent before it, which it may not be about.
+    listening = {**MARKER, "record_id": "fb_mark_0003", "turn_id": "c_0a1b2c3d4e5f-turn-1", "during": "listening"}
+    playing = {**MARKER, "record_id": "fb_mark_0004", "turn_id": "c_0a1b2c3d4e5f-turn-1", "during": "playing"}
+    store = _store(tmp_path, TIMINGS, listening, playing)
+
+    plain = _report(store.root).stdout
+
+    [heard] = [line for line in plain.splitlines() if "fb_mark_0003" in line]
+    assert "listening (not waiting or hearing a reply) on c_0a1b2c3d4e5f-turn-1, the newest turn before it, which it may not be about:" in heard
+    [played] = [line for line in plain.splitlines() if "fb_mark_0004" in line]
+    assert "playing on c_0a1b2c3d4e5f-turn-1: spoken" in played

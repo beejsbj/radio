@@ -14,8 +14,8 @@ package dev.burooj.cockpitradio.call
  *   first audio; the clock holds it until the reply stops, so what happened while it played is in it.
  *   A call that ends while a reply plays records it then, as [PlaybackEnd.CallEnded].
  * - For a mark: the turn it is about, whether Burooj was waiting for an answer or hearing one, and
- *   the call's mode. These are placed by when he said it (the spotter's hit, or the end of the stretch
- *   it was said in), against when each turn was sent, began to play and stopped, not by the call's
+ *   the call's mode. These are placed by when he said it (the spotter's hit, or the start of the stretch
+ *   it was said in, where the marker comes: T-261), against when each turn was sent, began to play and stopped, not by the call's
  *   state when the transcript arrived; turns sent in the same step come after the mark.
  *
  * It never invents a value: what it didn't see stays null, and [TurnTiming.missing] says why.
@@ -64,7 +64,7 @@ internal class WaitClock {
         }
         // Marks first, among the turns sent before this step: "that felt off. What about tomorrow?" in
         // one breath is about what came before the question, not the question.
-        val saidBy = (event as? CallEvent.SpeechSegment)?.endedAt
+        val saidBy = (event as? CallEvent.SpeechSegment)?.startedAt
         val marks = ArrayDeque(actions.filterIsInstance<CallAction.MarkFeltOff>().map { placed(it.mark, saidBy) })
         // Turns sent in this step are waiting before any cue of the step is asked: "heard you" comes
         // just ahead of the turn it acknowledges.
@@ -183,9 +183,10 @@ internal class WaitClock {
     private fun span(turnId: String): Span? = spans.lastOrNull { it.turnId == turnId }
 
     /**
-     * Which turn [mark] is about, at the moment it was said: the mark's own time, or the end of the
-     * stretch it was said in ([saidBy]) if that is earlier (a marker heard only in the transcript is
-     * stamped when the transcript arrived). The reply playing then, else the newest turn waiting then,
+     * Which turn [mark] is about, at the moment it was said: the mark's own time, or the start of the
+     * stretch it was said in ([saidBy]) if that is earlier. A marker heard only in the transcript is
+     * stamped when the transcript arrived; the marker opens its stretch (T-261), so the stretch's start
+     * is when it was said, even when he goes on talking past the answer's start (PR #43 round 3). The reply playing then, else the newest turn waiting then,
      * else the newest turn sent before.
      */
     private fun placed(mark: FeltOffMark, saidBy: Long?): FeltOffMark {

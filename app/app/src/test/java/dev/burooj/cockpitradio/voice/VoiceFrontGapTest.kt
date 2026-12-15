@@ -244,7 +244,11 @@ class VoiceFrontGapTest {
 
         // Asked for by the drain loop, which only runs once everything has been written: the
         // moment the queue played out. After it, the platform counts one more underrun.
+        /** Runs when the drain loop first asks how far the queue has played: the last chunk playing out. */
+        @Volatile var inDrain: (() -> Unit)? = null
+
         override fun getPlaybackHeadPosition(): Int {
+            inDrain?.let { inDrain = null; it() }
             tailRan = true
             return Int.MAX_VALUE
         }
@@ -269,5 +273,52 @@ class VoiceFrontGapTest {
 
         assertTrue(playbackEnded.await(10, TimeUnit.SECONDS))
         assertEquals(Triple("u1", true, Stalls(1, 400)), stopped.single())
+    }
+
+    // PR #43 round 3 (Opus, Codex): a write blocks while its chunk plays, so a reply stopped inside a later write was
+    // still playing. It must not report the time since the previous chunk's end as a stall under way.
+    @Test fun `a reply stopped while a later chunk is being written reports no stall`() {
+        // 500 ms chunks: the second arrives at 300 ms, long before the first ends at 500. The stop comes at 700 ms,
+        // inside the second chunk's write, while it plays.
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000)
+        stopsInside(write = 2, atMs = 700)
+
+        assertEquals(Triple("u1", false, Stalls(0, 0)), stopped.first())
+    }
+
+    // PR #43 round 3 (M6): once every chunk is in, the queue playing out is the reply's end, not a stall under way.
+    @Test fun `a reply stopped while its last chunk plays out reports no stall`() {
+        // Both chunks written by 300 ms; together they play until 1,000 ms. The stop comes at 1,200 ms, as the drain
+        // waits for the end: the renderer owes nothing, so nothing has run dry.
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000)
+        stopsInside(write = null, atMs = 1_200)
+
+        assertEquals(Triple("u1", false, Stalls(0, 0)), stopped.first())
+    }
+
+    /** Speak, and stop the reply at [atMs] after its start: inside write number [write], or (null) in the drain. */
+    private fun stopsInside(write: Int?, atMs: Long) {
+        val there = CountDownLatch(1)
+        val mayGoOn = CountDownLatch(1)
+        var base = 0L
+        var writes = 0
+        val hold = {
+            now.set(base + atMs)
+            there.countDown()
+            mayGoOn.await(5, TimeUnit.SECONDS)
+            Unit
+        }
+        track.inWrite = {
+            writes++
+            if (writes == 1) base = now.get()
+            if (writes == write) hold()
+        }
+        if (write == null) track.inDrain = hold
+        assertTrue(voice.adopt(pipeline))
+        voice.speak("u1", "A reply.", "")
+        assertTrue("the reply reached the stop point", there.await(5, TimeUnit.SECONDS))
+        Thread { voice.stopPlayback() }.start()
+        assertTrue("the stop was reported", playbackEnded.await(5, TimeUnit.SECONDS))
+        mayGoOn.countDown()
     }
 }

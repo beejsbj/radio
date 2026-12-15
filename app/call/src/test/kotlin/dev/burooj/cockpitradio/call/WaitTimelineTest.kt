@@ -260,6 +260,24 @@ class WaitTimelineTest {
         assertEquals("call-1-turn-1", mark.turnId)
     }
 
+    // PR #43 round 3 (Opus 3, Sonnet): with no spotter hit, a marker that opens a long stretch was said at its start.
+    @Test
+    fun `a marker that opens a stretch running past the answer's start is about the wait`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        call.backend.answers("otto", "Sorry about that.", afterMs = 1_000)
+        // First audio at 8.87 s; he starts the marker at 7.6 s and is still talking at 9.6 s.
+        call.burooj.says("Radio, that felt off, it is taking so long", fromMs = 7_600, toMs = 9_600)
+
+        call.run()
+
+        val mark = call.marks.single()
+        assertEquals(8_870L, call.timings.first().firstAudioAt)
+        assertEquals("call-1-turn-1", mark.turnId)
+        assertEquals(MarkMoment.Waiting, mark.during)
+    }
+
     // PR #43 round 2 (Opus 2): "that felt off. What about tomorrow?" in one breath.
     @Test
     fun `a mark said in one breath with a new question is about the last turn, not the question`() {

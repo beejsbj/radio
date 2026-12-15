@@ -849,18 +849,19 @@ class VoiceFront(
                                 // Read before the write: the track's buffer is smaller than a chunk, so a write
                                 // blocks while the chunk plays; playback began when it was handed over.
                                 val handedToTrackAt = clock()
+                                // The counter hears of the chunk before its write, which blocks while the chunk
+                                // plays: a reply stopped inside the write was playing, not stalled (PR #43 round 3).
+                                // Playback starts when the track has its first chunk, not when the renderer made
+                                // it: making the track is not a gap in the reply (PR #36). A write that fails ends
+                                // the reply, so what it counted is never reported as heard.
+                                val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
+                                val first = firstAudioAt == null
+                                gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
                                 // Tables before T-237 stamped it when the chunk arrived from the engine.
-                                if (written >= 0) {
-                                    // Playback starts when the track has its first chunk, not when the
-                                    // renderer made it: making the track is not a gap in the reply (PR #36).
-                                    val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
-                                    val first = firstAudioAt == null
-                                    gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
-                                    if (first) firstAudioAt = handedToTrackAt
-                                }
+                                if (written >= 0 && first) firstAudioAt = handedToTrackAt
                                 if (written < 0) {
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.

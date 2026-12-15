@@ -301,11 +301,15 @@ def main(argv: list[str]) -> int:
                   f"{w['replies_counted']}; misses {w['misses']}, cut short {w['interrupted']}")
         for moment in entry["moments"]:
             turn = moment["turn"]
+            on = f"on {moment.get('turn_id') or 'no turn'}"
+            if moment.get("during") == "listening" and moment.get("turn_id"):
+                # Burooj talking, or a quiet call: the newest turn sent before the mark, not certainly its subject.
+                on = f"(not waiting or hearing a reply) {on}, the newest turn before it, which it may not be about"
             if isinstance(turn, dict):
-                said = (f"{moment['during']} on {moment['turn_id']}: {turn['outcome']}, wait {turn['first_audio_ms']} ms "
+                said = (f"{moment['during']} {on}: {turn['outcome']}, wait {turn['first_audio_ms']} ms "
                         f"from {turn['wait_from']}, stalls {turn['stalls']} ({turn['stall_ms']} ms), playback {turn['playback_end']}")
             elif "during" in moment:
-                said = f"{moment['during']} on {moment['turn_id'] or 'no turn'}: {turn}"
+                said = f"{moment['during']} {on}: {turn}"
             else:
                 said = turn
             print(f"- felt off at {moment['at']} with {moment['bot']}: {moment['record_id']} ({moment['lines']} lines); {said}")
