@@ -253,30 +253,73 @@ class StartEndCallsTimelineTest {
         assertEquals("open until ten minutes after the reply", emptyList<Timed<CallAction>>(), call.endings())
     }
 
+    // #27 round 2 (Opus probe): in push-to-talk the front sends nothing between the press and the release (no
+    // SpeechStarted, no segment), and Talk is a toggle. So while Talk is on the call can't tell talk from a forgotten
+    // Talk: it holds the end off, up to 30 minutes after the press (a provisional ceiling).
     @Test
-    fun `a push-to-talk call left with Talk on and nothing said ends after ten minutes`() {
+    fun `a push-to-talk turn talked for over ten minutes is sent, and the call stays open`() {
         val call = call(handsFree = false)
+        call.backend.answers("otto", "Done.")
+        call.burooj.says("here is the long list for today", fromMs = 500_000, toMs = 699_800)
         call.at(1_000) { CallEvent.TalkPressed(it) }
-        call.ticks(untilMs = 700_000)
+        call.at(700_000) { CallEvent.TalkReleased(it) }
+        call.ticks(untilMs = 800_000)
 
-        call.run(untilMs = 700_000)
+        call.run(untilMs = 800_000)
 
-        val ended = call.endings().single()
-        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
-        assertTrue("ten minutes after the press (ended at ${ended.at})", ended.at in (1_000 + tenMinutes)..(2_000 + tenMinutes))
+        assertEquals(listOf("here is the long list for today"), call.backend.received.map { it.text })
+        assertEquals(emptyList<Timed<CallAction>>(), call.endings())
     }
 
     @Test
-    fun `speech with Talk on counts, so the ten minutes run from the last of it`() {
+    fun `a push-to-talk call left with Talk on ends thirty minutes after the press`() {
         val call = call(handsFree = false)
         call.at(1_000) { CallEvent.TalkPressed(it) }
-        call.at(300_000) { CallEvent.SpeechStarted(it) }
-        call.ticks(untilMs = 1_000_000)
+        call.ticks(untilMs = 2_000_000)
 
-        call.run(untilMs = 1_000_000)
+        call.run(untilMs = 2_000_000)
 
         val ended = call.endings().single()
-        assertTrue("ten minutes after the speech (ended at ${ended.at})", ended.at in (300_000 + tenMinutes)..(301_000 + tenMinutes))
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("thirty minutes after the press (ended at ${ended.at})", ended.at in 1_801_000..1_802_000)
+    }
+
+    // #27 round 2 (Opus 2): Burooj's own voice is him using the call, even when the line isn't for a bot: a mark, or a
+    // line the judge keeps back. Only talk the own-voice gate turns away doesn't count.
+    @Test
+    fun `his own that felt off at 595 seconds keeps the call open`() {
+        val call = enrolledCall()
+        call.burooj.says("Radio, that felt off", fromMs = 595_000, toMs = 596_000)
+        call.ticks(untilMs = 900_000)
+
+        call.run(untilMs = 900_000)
+
+        assertTrue("a mark was made", call.actions.any { it.value is CallAction.MarkFeltOff })
+        assertEquals(emptyList<ReceivedTurn>(), call.backend.received)
+        assertEquals(emptyList<Timed<CallAction>>(), call.endings())
+    }
+
+    // #27 round 2 (Sonnet 2): a turn waiting for the judge holds the end off. Ticks come only after the judge was asked,
+    // so nothing else (a tick while Talk was on, or while the turn was recognised) has restarted the quiet.
+    @Test
+    fun `a turn waiting for the judge at ten minutes is sent, not cut off`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = ScriptedJudge().apply { answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed("rose")) }
+            judgeLatencyMs = 3_000
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = false), roster = roster) }
+        }
+        call.backend.answers("rose", "Soup.")
+        // Talk on at 1 s, released at 598.7 s: the turn names Rose, so it waits for the judge, which answers at 601.95 s.
+        call.burooj.says("Rose, what's for dinner", fromMs = 597_000, toMs = 598_500)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(598_700) { CallEvent.TalkReleased(it) }
+        call.at(601_000) { CallEvent.Tick(it) }
+        for (t in 602_000L..700_000L step 1_000) call.at(t) { CallEvent.Tick(it) }
+
+        call.run(untilMs = 700_000)
+
+        assertEquals(listOf("rose" to "Rose, what's for dinner"), call.backend.received.map { it.botId to it.text })
+        assertEquals("the reply was spoken, the call not cut", listOf("Soup."), call.speaker.spoken.map { it.text })
     }
 
     @Test

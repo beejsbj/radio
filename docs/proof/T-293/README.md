@@ -52,7 +52,10 @@ radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep 
 | # | Criterion | Proof | Result |
 |---|---|---|---|
 | 6 | Talk the own-voice gate turns away doesn't keep a forgotten call open | `StartEndCallsTimelineTest`: "talk the own-voice gate turns away does not keep a forgotten call open" | red (the call never ended), then green |
-| 6 | A push-to-talk Talk left on with nothing said ends after ten minutes; speech with Talk on counts | "a push-to-talk call left with Talk on and nothing said ends after ten minutes", "speech with Talk on counts, so the ten minutes run from the last of it" | red, then green |
+| 6 | A push-to-talk turn talked for over ten minutes is sent, and the call stays open (round 2, Opus's probe) | "a push-to-talk turn talked for over ten minutes is sent, and the call stays open" | red on a1598d0 (the call ended at 601 s, nothing sent), then green |
+| 6 | Talk left on ends the call 30 minutes after the press | "a push-to-talk call left with Talk on ends thirty minutes after the press" | red on a1598d0 (ended at 601 s), then green |
+| 6 | His own voice keeps the call open, even a line not for a bot (round 2) | "his own that felt off at 595 seconds keeps the call open" | red on a1598d0 (ended at 600 s), then green |
+| 6 | A turn waiting for the judge holds the end off (round 2, Sonnet) | "a turn waiting for the judge at ten minutes is sent, not cut off" | red with `held.isNotEmpty()` removed (mutation), then green |
 | 6 | A hold that never ends ends the call after two hours | "a phone call that never gives the audio back ends the call after two hours" | red, then green |
 | 6 | Burooj's own turn at the ten-minute mark, with the room talking, still reaches the bot | "with the room talking, Burooj's own turn at 595 seconds still reaches the bot and keeps the call" | guard: green before and after |
 | 7 | A call started from a locked phone can't approve by voice | `shortcut:` on `CallAction.AnswerApproval`. No rule emits it yet, so a test would prove nothing; the note is on T-249 and T-218 | marker, not a guard |
