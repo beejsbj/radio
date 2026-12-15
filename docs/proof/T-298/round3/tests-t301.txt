@@ -1,0 +1,4 @@
+:call:test: 327 tests, 0 failures
+:app:testDebugUnitTest: 1213 tests, 0 failures
+Mutation: no stop for a turn taken back before it started -> "a line taken back before its run started is stopped when it starts" failed
+Red first: StopBotTurn is new (the tests do not compile without it); the 2 stop timelines and 2 runtime tests were written with it

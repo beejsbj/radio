@@ -1,0 +1,18 @@
+FlowingTurnsTimelineTest > turning away to the room after the turn went takes it back and closes the gate FAILED
+FlowingTurnsTimelineTest > turning away is taken back even when the judge answers before the bot FAILED
+    java.lang.AssertionError: expected:<[3450]> but was:<[]>
+FlowingTurnsTimelineTest > follow-ups in a flowing conversation are each sent at once FAILED
+    java.lang.AssertionError: each as its turn ends (12.8 s + 0.55 s for the second) expected:<[3050, 13350]> but was:<[5550, 15850]>
+FlowingTurnsTimelineTest > an unnamed line sent after turning away, before the judge said so, is taken back too FAILED
+    java.lang.AssertionError: both went at once expected:<2> but was:<0>
+FlowingTurnsTimelineTest > a reply waits for a slow judge's answer, and plays once it is for the bot FAILED
+    java.lang.AssertionError: expected:<[3050]> but was:<[7050]>
+FlowingTurnsTimelineTest > a flowing turn that names no bot is sent before the judge answers FAILED
+    java.lang.AssertionError: sent the moment the turn ends expected:<[3050]> but was:<[5550]>
+FlowingTurnsTimelineTest > measured - a flowing turn is sent no later with the judge's chain on than with it off STANDARD_OUT
+    T-298 measured: flowing turn sent at 5550 ms with the chain on (2.5 s), 3050 ms with it off: extra 2500 ms
+FlowingTurnsTimelineTest > measured - a flowing turn is sent no later with the judge's chain on than with it off FAILED
+    java.lang.AssertionError: extra latency 2500 ms must stay under 50 ms
+FlowingTurnsTimelineTest > a turn that reopens a closed gate waits for the judge FAILED
+    java.lang.AssertionError: expected:<[3050, 29550]> but was:<[5550, 29550]>
+11 tests completed, 8 failed

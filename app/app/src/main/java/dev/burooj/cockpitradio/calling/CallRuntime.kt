@@ -4,10 +4,12 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.LiveLine
 import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.backend.LiveUnavailableReason
+import dev.burooj.cockpitradio.backend.TurnStop
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -44,6 +46,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -535,13 +538,21 @@ class CallRuntime(
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
+            // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
+            is CallAction.TakeBackTurn -> {
+                Log.i(TAG, takeBackLog(action))
+                _state.update { takenBack(it, action) }
+            }
+            // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
+            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action) { Log.i(TAG, it) }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
                 if (sendsFeedback) feedback.send(feel.marker(action.mark))
             }
             is CallAction.RecordTiming -> action.timing.let {
                 // Numbers only: what was said is never logged.
-                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
+                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} judgeWaitMs=${it.sentAt - it.turnEndedAt} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
                 feel.timing(it)
             }
             is CallAction.EndCall -> finish()
@@ -773,6 +784,40 @@ class CallRuntime(
         /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
          *  question carries what Burooj said). */
         fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
+
+        /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
+         *  the same words at another time too. */
+        fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
+            state.copy(lines = state.lines - action.line)
+
+        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
+        /**
+         * Send [action]'s stop on [sends], the scope that outlives the call: the take-back and the end can come in one
+         * batch ("Otto, bye" said within the room line's verdict), and the call's own scope is cancelled at the end
+         * before a stop launched on it leaves the phone (PR #34 round 5, Opus N1).
+         */
+        fun stopOutlivingTheCall(sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit): Job =
+            sends.launch { log(stopTakenBack(backend, action)) }
+
+        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
+            val which = "taken back: run ${action.turnId} of ${action.bot.id}"
+            return try {
+                when (backend.stopTurn(action.bot.id, action.turnId)) {
+                    TurnStop.Stopping -> "$which stopping"
+                    TurnStop.AlreadyFinished -> "$which already finished"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendException.Http) {
+                "$which not stopped (${e.status})"
+            } catch (e: Exception) {
+                "$which not stopped (${e::class.simpleName})"
+            }
+        }
+
+        /** What the log says of a take-back: ids only, never the line. */
+        fun takeBackLog(action: CallAction.TakeBackTurn): String =
+            "taken back: ${action.clientTurnId} to ${action.bot.id}, meant for the room"
 
         /** The screen's phase for the engine's [status], once the voice and the stream are up. */
         fun phaseOf(status: CallStatus): CallPhase = when {
