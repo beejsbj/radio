@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import json
 
+from cockpit.spoken_style import LONG_SPOKEN_NOTE, SHORT_SPOKEN_NOTE, SPOKEN_STYLE_NOTE
+
 from .conftest import FIXTURES, check_fixture, requires_hermes, run
 from .test_adapter_hermes import _client_for, adapter  # noqa: F401  (the adapter fixture)
 
 pytestmark = requires_hermes
 
-SHORT_LIMIT = "one to three short sentences"
 
 def _post(adapter, bodies):  # noqa: F811
     """POST each body to Otto's messages route; return each (status, body)."""
@@ -40,19 +41,13 @@ def _turn(text, cid, reply_length=None, kind="voice_turn"):
     return body
 
 
-def test_the_usual_short_limit_does_not_hold_a_turn_that_asked_for_the_full_explanation(adapter):  # noqa: F811
-    """The red case first: before T-311, every voice turn carried the one-to-three-sentence note, so asking Otto to
-    explain in depth still got a phone-call answer. A turn that asks for depth now carries a note that asks for the
-    whole explanation, spoken, and none of the short limit."""
-    from cockpit.spoken_style import SPOKEN_STYLE_NOTE
-
+def test_a_turn_that_asked_for_the_full_explanation_gets_the_long_note(adapter):  # noqa: F811
     request = json.loads((FIXTURES / "voice-turn-long-request.json").read_text("utf-8"))
     [(status, _)] = _post(adapter, [request])
 
     prompt = adapter.received[-1].channel_prompt
     assert status == 202
-    assert prompt != SPOKEN_STYLE_NOTE
-    assert SHORT_LIMIT not in prompt
+    assert prompt == LONG_SPOKEN_NOTE != SPOKEN_STYLE_NOTE
     assert "explanation" in prompt and "spoken aloud" in prompt
 
 
@@ -62,35 +57,22 @@ def test_the_shared_request_fixture_is_what_the_app_sends():
 
 
 def test_the_short_version_and_no_preference_each_get_their_own_note(adapter):  # noqa: F811
-    from cockpit.spoken_style import SPOKEN_STYLE_NOTE
-
     _post(adapter, [_turn("give me the short version", "v1", "short"), _turn("what time is it", "v2")])
 
-    from cockpit.spoken_style import LONG_SPOKEN_NOTE, SHORT_SPOKEN_NOTE
-
     short, usual = (e.channel_prompt for e in adapter.received[-2:])
-    # #44 round 2 (Sonnet F2): the long note also says "in one sentence", so only the note itself tells them apart.
     assert short == SHORT_SPOKEN_NOTE and short != LONG_SPOKEN_NOTE
-    assert "explanation" not in short and SHORT_LIMIT not in short
+    assert "one sentence" in short and "explanation" not in short
     assert usual == SPOKEN_STYLE_NOTE  # a missing preference keeps the existing behaviour
 
 
 def test_the_short_note_still_says_what_a_long_task_is_doing_first():
     """#44 round 2 (Opus 6): "briefly, restart the backup" still gets a spoken "starting it now"."""
-    from cockpit.spoken_style import LONG_SPOKEN_NOTE, SHORT_SPOKEN_NOTE, SPOKEN_STYLE_NOTE
-
     line = "When you start a task that takes a while, say briefly what you are doing first."
     assert all(line in note for note in (SPOKEN_STYLE_NOTE, SHORT_SPOKEN_NOTE, LONG_SPOKEN_NOTE))
 
 
 def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter):  # noqa: F811
-    """#44 round 2: on a long turn, a profile plugin may still append its short note after his words, later in the
-    prompt than ours, so the long note names each limit of the usual style it lifts: the sentence count and the offer
-    to post the rest in text. #44 round 7: it lifts only that style. It never tells the bot to ignore an instruction
-    wherever it appears, because a turn judged long by mistake would then override brevity he asked for in his own
-    words. Whether a model obeys it is shown only by a real call.
-
-    Checked on the notes the adapter really set, one per length (round 3); nothing built here."""
+    """Check the actual prompts. Whether a model obeys them still takes a real call."""
     from cockpit.spoken_style import LONG_SCOPE
 
     _post(adapter, [
@@ -102,27 +84,26 @@ def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter): 
 
     assert LONG_SCOPE in long_prompt
     scope = LONG_SCOPE.lower()
-    assert "any limit on length the usual style" in scope  # whatever limits the usual style sets
-    assert "count of sentences" in scope and "offering the rest in text" in scope  # the kinds, named
-    # It assumes no sentence count for the usual style, which T-360 drops (#44 round 8).
-    for count in ("a few short sentences", "one to three", "short style"):
-        assert count not in scope, count
+    assert "full explanation" in scope and "as many" in scope
+    assert "offering the rest in text" not in long_prompt
+    assert "one to three" not in long_prompt
     assert "own words come first" in scope and "follow them" in scope
     for overreach in ("ignore", "wherever it appears", "any instruction"):
         assert overreach not in long_prompt.lower(), overreach
-    # Only the long turn lifts the usual style: the usual and the short notes keep it (round 3, Sonnet N3).
     assert LONG_SCOPE not in usual_prompt
     assert LONG_SCOPE not in short_prompt
+    for prompt in (long_prompt, short_prompt):
+        assert "better read than heard" in prompt
+        assert "say the gist and offer to post it in the chat" in prompt
+        assert all(item in prompt for item in ("recipe", "steps", "command", "link", "code"))
 
 
 def test_a_long_turn_changes_only_itself(adapter):  # noqa: F811
     """Nothing lasting: the next turn, with no preference, is back to the usual note."""
-    from cockpit.spoken_style import SPOKEN_STYLE_NOTE
-
     _post(adapter, [_turn("explain it in detail", "v1", "long"), _turn("and is it on now", "v2")])
 
     first, second = (e.channel_prompt for e in adapter.received[-2:])
-    assert SHORT_LIMIT not in first
+    assert first == LONG_SPOKEN_NOTE
     assert second == SPOKEN_STYLE_NOTE
 
 
@@ -133,12 +114,10 @@ def test_a_retried_long_turn_reaches_the_bot_once_with_its_length(adapter):  # n
     assert (first_status, second_status) == (202, 202)
     assert second.get("duplicate") is True and "duplicate" not in first
     assert [e.message_id for e in adapter.received] == ["v1"]  # the gateway ran it once
-    assert SHORT_LIMIT not in adapter.received[0].channel_prompt
+    assert adapter.received[0].channel_prompt == LONG_SPOKEN_NOTE
 
 
 def test_typed_text_never_takes_a_spoken_length_and_keeps_its_own_style(adapter):  # noqa: F811
-    from cockpit.spoken_style import SPOKEN_STYLE_NOTE
-
     results = _post(adapter, [
         _turn("explain it", "c1", "long", kind="text"),  # refused: a typed message has no spoken style
         {"text": "explain it", "client_message_id": "c2"},

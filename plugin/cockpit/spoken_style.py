@@ -23,30 +23,23 @@ SPOKEN_STYLE_NOTE = (
 )
 
 
-# T-311: a spoken turn that asked for the full explanation, or for the short version. Each is that turn's note only;
-# the next turn without a preference is back to SPOKEN_STYLE_NOTE.
-#
-# The long note lifts only the usual style's limits on length: it never tells the bot to set aside anything the
-# listener says, so brevity he asks for in his own words, in any phrasing, still holds (#44 round 7). A bot's profile
-# may add its own short-style note after his words, as Otto's does (docs/dev.md, "Otto"); the long note names the
-# kinds of limit so the bot can tell that note is the style, not his words. It assumes no sentence count for the usual
-# style, which T-360 drops (#44 round 8).
+# Long and Short share the form, text offer and progress cue. Only the middle sentence changes.
+_SPOKEN_FORM = (
+    "This turn is spoken aloud. Answer the way you would on a phone call: plain, conversational "
+    "words, no lists, headings, markdown, links, code or emoji. Lead with the answer. "
+)
+_SPOKEN_FOLLOW_UP = (
+    " When something is better read than heard (a recipe, steps, a command, a link, code), "
+    "say the gist and offer to post it in the chat. When you start a task that takes a while, "
+    "say briefly what you are doing first."
+)
+# T-311. Only this turn's length changes. The text offer still applies to material better read.
 LONG_SCOPE = (
-    "The listener asked for depth on this turn, so any limit on length the usual style of a call sets, such as a "
-    "count of sentences or offering the rest in text, doesn't apply to this answer: give the fuller answer asked "
-    "for. The listener's own words come first: if they ask for it short, follow them."
+    "Give the full explanation in order, in as many spoken sentences as it takes. "
+    "The listener's own words come first: if they ask for it short, follow them."
 )
-LONG_SPOKEN_NOTE = (
-    "This turn is spoken aloud, and the listener asked for the full explanation. Give all of it, in order, as "
-    "spoken sentences: as many as it takes, in plain words, with no lists, headings, markdown, links, code or "
-    "emoji. Lead with the answer in one sentence, then walk through the rest and say when you have finished. "
-    + LONG_SCOPE + " When you start a task that takes a while, say briefly what you are doing first."
-)
-SHORT_SPOKEN_NOTE = (
-    "This turn is spoken aloud, and the listener asked for the short version. Answer in one sentence, plain "
-    "words, no lists, headings, markdown, links, code or emoji. When you start a task that takes a while, say "
-    "briefly what you are doing first."
-)
+LONG_SPOKEN_NOTE = _SPOKEN_FORM + LONG_SCOPE + _SPOKEN_FOLLOW_UP
+SHORT_SPOKEN_NOTE = _SPOKEN_FORM + "Answer in one sentence." + _SPOKEN_FOLLOW_UP
 
 
 def channel_prompt_for(kind: str, reply_length: Optional[str] = None) -> Optional[str]:
