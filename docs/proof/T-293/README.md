@@ -35,8 +35,8 @@ Hold `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock` for every phone
 ```sh
 # Each call passes a fresh nonce and reads only the line that echoes it, never an older one.
 probe() { n="$RANDOM$RANDOM"; adb shell am broadcast -n dev.burooj.cockpitradio/.wake.DebugWakeNotificationReceiver --es nonce "$n" "$@" >/dev/null; sleep 2; adb logcat -d -s RadioWakeProbe | grep -w "nonce=$n" || echo "probe: no answer (is the debug build installed?)"; }
-radio_notification() { probe; }                 # wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none>
-radio_dismiss()      { probe --es do dismiss; } # sends the delete intent a swipe sends; the notification itself stays
+radio_notification() { probe; }                 # wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none> reposts=<n>
+radio_dismiss()      { probe --es do dismiss; } # only sends the delete intent a swipe sends; the notification stays, and the answer is read after
 radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio; } # a count only; >0: the mic is open
 quick_start_settings() { adb shell am start -a android.settings.CHANNEL_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE dev.burooj.cockpitradio --es android.provider.extra.CHANNEL_ID quick_start; } # Radio's own channel page
 ```
@@ -47,7 +47,7 @@ quick_start_settings() { adb shell am start -a android.settings.CHANNEL_NOTIFICA
 - the same `instance`: the restart reached the same service before `onDestroy()`, item 1's case;
 - a different one: a new service, so item 1's case did not occur and this run shows only that a fresh start behaves.
 
-Either way, `radio_dismiss` must say `sent=true reposted=true shown=true listening=true`. `reposted=false` is a failure: the running service did not answer the delete intent.
+Either way, then: `radio_notification` (note `reposts=<a>`), `radio_dismiss` (must say `sent=true`), wait 2 s, `radio_notification` again. It passes when it says `shown=true listening=true` and `reposts=<a+1>`. It fails when `reposts` did not move while listening: the running service did not answer the delete intent. (The dismiss can't read the answer itself: Android delivers the delete intent to Radio only after the probe's own broadcast has finished.)
 
 **2h. The real swipe.** `proof: human` (not run: needs Burooj). Burooj swipes Radio's notification away with his finger. Within 2 s the runner reads `radio_notification`: `shown=true listening=true`. The runner never opens the shade.
 

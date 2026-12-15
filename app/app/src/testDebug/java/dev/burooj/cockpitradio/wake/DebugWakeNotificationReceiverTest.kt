@@ -14,6 +14,7 @@ import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.feel.FeelStore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,6 +34,9 @@ import java.time.Duration
  * notification, and System UI removing it on a real finger swipe. The probe cancels nothing, so it needs neither;
  * the real swipe is `proof: human`. Here the wake service runs in the foreground, as on the phone, and the
  * delete intent travels as a real broadcast to QuickStartReceiver.
+ *
+ * What they do model (#29 round 3): Android delivers one broadcast at a time to a process, so each probe must answer
+ * within its own onReceive, and the delete intent it sends is delivered only after that, as a broadcast of its own.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -77,22 +81,27 @@ class DebugWakeNotificationReceiverTest {
         return started.get()
     }
 
+    /** One broadcast to the probe: answered before onReceive returns; what it queued is delivered only after. */
     private fun probe(nonce: String, what: String? = null): String {
         DebugWakeNotificationReceiver().onReceive(
             context,
             Intent().putExtra("nonce", nonce).apply { if (what != null) putExtra("do", what) },
         )
+        val line = ShadowLog.getLogsForTag("RadioWakeProbe").singleOrNull { it.msg.endsWith(" nonce=$nonce") }?.msg
+        assertNotNull("the probe answers within its own broadcast", line)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
-        return ShadowLog.getLogsForTag("RadioWakeProbe").single { it.msg.endsWith(" nonce=$nonce") }.msg
+        return line!!
     }
+
+    private val reposts get() = WakeService.reposts.get()
 
     @Test
     fun `it says whether the wake notification is shown and listening, and echoes the nonce`() {
-        assertEquals("wake-notification shown=false listening=false running=false instance=none nonce=n1", probe("n1"))
+        assertEquals("wake-notification shown=false listening=false running=false instance=none reposts=$reposts nonce=n1", probe("n1"))
 
         manager.notify(QuickStart.NOTIFICATION_ID, QuickStart.notification(context, WakeService.LISTENING))
 
-        assertEquals("wake-notification shown=true listening=true running=false instance=none nonce=n2", probe("n2"))
+        assertEquals("wake-notification shown=true listening=true running=false instance=none reposts=$reposts nonce=n2", probe("n2"))
     }
 
     @Test
@@ -100,28 +109,40 @@ class DebugWakeNotificationReceiverTest {
         val service = startWake()
         val id = Integer.toHexString(System.identityHashCode(service))
 
-        assertEquals("wake-notification shown=true listening=true running=true instance=$id nonce=n3", probe("n3"))
+        assertEquals("wake-notification shown=true listening=true running=true instance=$id reposts=$reposts nonce=n3", probe("n3"))
     }
 
-    // The recipe's automatic half: the delete intent a swipe sends reaches the running service, which posts again.
+    // Recipe 2's automatic half, as the runner does it: read, dismiss, read again. The delete intent a swipe sends
+    // reaches the running service, which posts its notification again: one more re-post, still listening.
     @Test
-    fun `a dismiss while wake listens is answered by the service posting its notification again`() {
-        startWake()
+    fun `a dismiss while wake listens is answered, by the next read, with one more re-post`() {
+        val service = startWake()
+        val id = Integer.toHexString(System.identityHashCode(service))
+        val before = reposts
+        probe("r1")
+
+        DebugWakeNotificationReceiver().onReceive(context, Intent().putExtra("nonce", "d1").putExtra("do", "dismiss"))
+        assertEquals("nothing answers the delete intent while the probe's broadcast runs", before, reposts)
+        assertEquals("wake-notification-dismiss sent=true nonce=d1", ShadowLog.getLogsForTag("RadioWakeProbe").last().msg)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
 
         assertEquals(
-            "wake-notification-dismissed sent=true reposted=true shown=true listening=true nonce=d1",
-            probe("d1", "dismiss"),
+            "wake-notification shown=true listening=true running=true instance=$id reposts=${before + 1} nonce=r2",
+            probe("r2"),
         )
     }
 
-    // And it can fail: with no wake service running, nothing answers the delete intent.
+    // And it can fail: with no wake service running, nothing answers the delete intent, and the count stays.
     @Test
-    fun `a dismiss with no wake service running reports nothing re-posted`() {
+    fun `a dismiss with no wake service running leaves the re-post count where it was`() {
         manager.notify(QuickStart.NOTIFICATION_ID, QuickStart.notification(context, "Ready"))
+        val before = reposts
+
+        assertEquals("wake-notification-dismiss sent=true nonce=d2", probe("d2", "dismiss"))
 
         assertEquals(
-            "wake-notification-dismissed sent=true reposted=false shown=true listening=false nonce=d2",
-            probe("d2", "dismiss"),
+            "wake-notification shown=true listening=false running=false instance=none reposts=$before nonce=r3",
+            probe("r3"),
         )
     }
 }

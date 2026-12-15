@@ -5,8 +5,6 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import android.service.notification.StatusBarNotification
 import android.util.Log
 
@@ -19,14 +17,15 @@ import android.util.Log
  *     ... --es do key       # its key, for `cmd notification snooze`
  *
  * `dismiss` does not remove the notification. Android refuses an app's own cancel of a running foreground service's
- * notification (#29, Opus), and only System UI removes it on a real finger swipe, which is `proof: human`. What it
- * proves is the half Radio owns: the delete intent reaches the running wake service, and the service posts its
- * notification again.
+ * notification (#29, Opus), and only System UI removes it on a real finger swipe, which is `proof: human`. It only
+ * sends the delete intent and returns: Android delivers one broadcast at a time to a process, so the delete intent
+ * reaches QuickStartReceiver only after this broadcast is finished, and nothing here can wait for the answer
+ * (#29 round 3). A later plain read tells whether the running service answered: its `reposts` went up by one.
  *
- * Each line (tag RadioWakeProbe) is booleans and ids only, and ends with the caller's nonce, so a recipe never
- * reads an older line:
- *  - `wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none> nonce=<n>`
- *  - `wake-notification-dismissed sent=<bool> reposted=<bool> shown=<bool> listening=<bool> nonce=<n>`
+ * Each line (tag RadioWakeProbe) is booleans, counts and ids only, and ends with the caller's nonce, so a recipe
+ * never reads an older line:
+ *  - `wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none> reposts=<n> nonce=<n>`
+ *  - `wake-notification-dismiss sent=<bool> nonce=<n>`
  *  - `wake-notification-key=<key> nonce=<n>`
  *
  * `instance` is the running WakeService's identity hash: the same value before Off and after Always on means the
@@ -37,21 +36,14 @@ class DebugWakeNotificationReceiver : BroadcastReceiver() {
         val nonce = intent.getStringExtra("nonce")?.takeIf { NONCE.matches(it) } ?: "none"
         when (intent.getStringExtra("do")) {
             "dismiss" -> {
-                val before = WakeService.reposts.get()
                 val sent = own(context)?.notification?.deleteIntent?.let { runCatching { it.send() }.isSuccess } ?: false
-                // The delete intent is a broadcast of its own: give the service a moment to answer it.
-                val pending: PendingResult? = goAsync()
-                Handler(Looper.getMainLooper()).postDelayed({
-                    val reposted = WakeService.reposts.get() > before
-                    Log.i(TAG, "wake-notification-dismissed sent=$sent reposted=$reposted ${state(own(context))} nonce=$nonce")
-                    pending?.finish()
-                }, ANSWER_MS)
+                Log.i(TAG, "wake-notification-dismiss sent=$sent nonce=$nonce")
             }
             "key" -> Log.i(TAG, "wake-notification-key=${own(context)?.key} nonce=$nonce")
             else -> {
                 val service = WakeService.running
                 val instance = service?.let { Integer.toHexString(System.identityHashCode(it)) } ?: "none"
-                Log.i(TAG, "wake-notification ${state(own(context))} running=${service != null} instance=$instance nonce=$nonce")
+                Log.i(TAG, "wake-notification ${state(own(context))} running=${service != null} instance=$instance reposts=${WakeService.reposts.get()} nonce=$nonce")
             }
         }
     }
@@ -66,7 +58,6 @@ class DebugWakeNotificationReceiver : BroadcastReceiver() {
 
     private companion object {
         const val TAG = "RadioWakeProbe"
-        const val ANSWER_MS = 1_000L
         val NONCE = Regex("[A-Za-z0-9-]{1,40}")
     }
 }
