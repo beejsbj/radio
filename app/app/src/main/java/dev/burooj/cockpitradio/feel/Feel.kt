@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import dev.burooj.cockpitradio.call.BargeInStyle
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
+import dev.burooj.cockpitradio.call.GateScope
 import dev.burooj.cockpitradio.call.WakeListening
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,8 @@ data class FeelSettings(
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
     /** Live or direct (T-225). Direct until a live credential works and live mode has been tried on the phone. */
     val mode: ModeChoice = ModeChoice.Direct,
+    /** How long the gate stays open (T-299): for a conversation, or one turn. */
+    val gate: GateScope = GateScope.Conversation,
 ) {
     /** What the call engine runs with. */
     fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn)
@@ -133,6 +136,8 @@ class FeelChoice<T>(
     val read: (FeelSettings) -> T,
     val write: (FeelSettings, T) -> FeelSettings,
     override val shown: (FeelSettings) -> Boolean = { true },
+    /** What each option costs, one sentence each, drawn under the buttons (T-299). Empty for a choice whose help says it. */
+    val costs: Map<T, String> = emptyMap(),
 ) : FeelSwitch
 
 /** A length of time in [rangeMs], in steps of [stepMs]. */

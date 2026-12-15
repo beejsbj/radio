@@ -249,6 +249,8 @@ enum class LiveRefusal { Credit, Quota, Key, Network }
  *   (no word from Burooj, no reply awaited or playing) before the gate closes and the next line
  *   must call a bot by name.
  * - [bargeIn] (T-217): what Burooj's speech over a reply does in a hands-free call.
+ * - [gate] (T-299): with an enrolled voice, whether the gate stays open for a conversation or each turn must
+ *   address a bot. A call keeps the one it started with.
  */
 data class CallSettings(
     val cues: Boolean = true,
@@ -259,6 +261,7 @@ data class CallSettings(
     val holdOnMaxMs: Long = 30_000,
     val gateQuietMs: Long = 60_000,
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
+    val gate: GateScope = GateScope.Conversation,
 )
 
 enum class EndOfTurnMethod { TurnModel, Pause }
@@ -269,3 +272,10 @@ enum class EndOfTurnMethod { TurnModel, Pause }
  * reply cuts it, with no judge (the TV too). [Off]: speech over a reply is ignored, as before T-217.
  */
 enum class BargeInStyle { DuckThenJudge, StopAtOnce, Off }
+
+/**
+ * How long the gate stays open (T-299; the Feel page's switch). [Conversation]: once Burooj addresses a bot, until
+ * the conversation goes quiet or he turns to someone else (T-216). [PerTurn]: for one turn; each turn must call a bot
+ * by name or follow the call's start or a Talk press, and a line that doesn't is dropped like a line for the room.
+ */
+enum class GateScope { Conversation, PerTurn }
