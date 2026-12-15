@@ -77,11 +77,11 @@ internal class WaitClock {
         }
         // Marks first, among the turns sent before this step: "that felt off. What about tomorrow?" in
         // one breath is about what came before the question, not the question.
-        // The stretch's start stands in only for a marker the transcript alone heard, which the engine stamps with
-        // the transcript's own time; a spotter's hit, held for the transcript or not, keeps its time (PR #43 round 4).
+        // The stretch's start stands in only for a marker the transcript alone heard; a spotter's hit, held for the
+        // transcript or not, keeps its time (PR #43 round 4). The mark says which (T-351).
         val saidBy = (event as? CallEvent.SpeechSegment)?.startedAt
         val marks = ArrayDeque(actions.filterIsInstance<CallAction.MarkFeltOff>().map {
-            placed(it.mark, saidBy?.takeIf { _ -> it.mark.at == event.at })
+            placed(it.mark, saidBy?.takeUnless { _ -> it.mark.spotted })
         })
         // Turns sent in this step are waiting before any cue of the step is asked: "heard you" comes
         // just ahead of the turn it acknowledges.
