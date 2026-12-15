@@ -1,1 +1,2 @@
-640 passed, 1 skipped in 80.87s (0:01:20)
+...............                                                          [100%]
+662 passed, 1 skipped in 58.25s
