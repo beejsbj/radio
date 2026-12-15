@@ -57,6 +57,9 @@ class ReplyLengthRulesTest {
             "never mind, explain it" to long,
             "I'm not sure, can you explain" to long,
             "No, explain it to me fully" to long,
+            // ...nor does one with words of its own between, even with no comma (a recogniser may leave it out).
+            "I don't get it explain it again" to long,
+            "I'm not sure can you explain" to long,
             // A refusal that governs the ask turns it down.
             "don't explain" to usual,
             "no need to go into detail" to usual,
@@ -71,6 +74,7 @@ class ReplyLengthRulesTest {
             "I told Sam I'm busy, now explain how the backup works" to long,
             "My boss wants a report. Walk me through how to write it" to long,
             "I asked you yesterday, explain it again" to long,
+            "I asked you to explain it" to long,
             // The last ask wins.
             "tell me the long version, no wait, the short version" to short,
             "explain it but keep it short" to short,
