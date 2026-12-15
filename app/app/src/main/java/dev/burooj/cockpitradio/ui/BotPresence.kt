@@ -49,6 +49,13 @@ enum class BotPresence(val faceState: String, val label: String, val urgent: Boo
 }
 
 /**
+ * How long the stream must stay down before anything shows Offline: the face, the status line and the pill (T-286).
+ * A shorter blip never shows; coming back clears it at once. Chosen, not measured (the orchestrator's call, reversible:
+ * 0 restores showing it at once).
+ */
+const val OFFLINE_ENTRY_MS = 1_500L
+
+/**
  * The clock a presence's hold runs on: monotonic, so a wall-clock correction can't lengthen or end a hold. A test
  * provides its own.
  */
