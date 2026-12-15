@@ -192,6 +192,8 @@ class CallRuntime(
     private var gateWanted = false
     // The bots whose streams this call follows: its own, and each one it has moved to.
     private val followed = mutableSetOf<String>()
+    // Those follows, for the cursor a take-back's follow after the end resumes from (T-354).
+    private val followers = java.util.concurrent.ConcurrentHashMap<String, BotStreamFollower>()
     // The live voice, while the call is in live mode (T-225).
     private var live: LiveSession? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
@@ -468,7 +470,8 @@ class CallRuntime(
 
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
     private fun serially(block: () -> Unit) {
-        scope.launch(serial) {
+        // Past the end, only a take-back's watch still hears events (T-354): on the scope that outlives the call.
+        (if (ended && engine.watching) sends else scope).launch(serial) {
             block()
             refresh()
         }
@@ -505,13 +508,13 @@ class CallRuntime(
                 voice.closeGate()
             }
             is CallAction.SendVoiceTurn -> sendVoiceTurn(action)
-            is CallAction.ScheduleTick -> scope.launch {
+            is CallAction.ScheduleTick -> (if (ended) sends else scope).launch {
                 val wait = action.at - now()
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
-            is CallAction.AskJudge -> scope.launch {
+            is CallAction.AskJudge -> (if (ended) sends else scope).launch {
                 val answer = try {
                     judge.answer(action.question)
                 } catch (e: CancellationException) {
@@ -567,6 +570,9 @@ class CallRuntime(
                 feel.timing(it, playbackPlace(context))
             }
             is CallAction.EndCall -> finish()
+            is CallAction.FollowAfterEnd -> if (!dryRun) followAfterEnd(action.bots)
+            // One line, no words: the turn and its words stay out of it (T-354).
+            is CallAction.GaveUpStopping -> Log.i(TAG, "take-back: gave up stopping ${action.count} turn(s) after the call ended")
             // A card's spoken answer, and the lock check at that moment (T-218; tested through CardAnswers, T-345).
             is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> cardAnswers.handle(action)
             // Not emitted by any rule yet (see CallAction).
@@ -660,14 +666,38 @@ class CallRuntime(
     }
 
     /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot(botId: String) = BotStreamFollower(
+    private suspend fun followBot(botId: String) = followerFor(botId).run()
+
+    private fun followerFor(botId: String): BotStreamFollower = BotStreamFollower(
         backend, botId,
         isDone = { !scope.isActive || ended },
         onOpened = { serially { streamOpen = true } },
         onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
         onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
         log = { Log.w(TAG, it) },
-    ).run()
+    ).also { followers[botId] = it }
+
+    /**
+     * The call has ended with a stop still waiting for its turn's id (T-354): follow these bots' streams on from where the
+     * call's own follows left off, for as long as the engine's watch needs them, on the scope that outlives the call. No
+     * call, no audio, no transcript: events only reach the engine's [TakeBackWatch]. Serial queue only.
+     */
+    private fun followAfterEnd(bots: List<CallBot>) {
+        for (bot in bots) {
+            val resume = followers[bot.id]?.cursor
+            sends.launch {
+                BotStreamFollower(
+                    backend, bot.id,
+                    isDone = { !engine.watching },
+                    onOpened = {},
+                    onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
+                    onUnauthorized = { Log.w(TAG, "take-back: the stream is not allowed") },
+                    log = { Log.w(TAG, it) },
+                    startAt = resume,
+                ).run()
+            }
+        }
+    }
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
      *  or its bot's stream never opened and no turn was sent. */

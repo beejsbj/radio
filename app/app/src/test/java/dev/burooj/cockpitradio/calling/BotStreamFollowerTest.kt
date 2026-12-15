@@ -71,4 +71,17 @@ class BotStreamFollowerTest {
         assertFalse(backend.streamRequests.isEmpty())
         job.cancel()
     }
+
+    @Test fun `a follow that takes over starts from the cursor it was given, not from now`() = runTest {
+        // T-354: a take-back's follow after the call ends resumes where the call's own stopped, so a turn.started that
+        // came in between is not missed.
+        val backend = FakeBackend(bots, recordedStream = null, stayOpen = true, epoch = "e1")
+        val follower = BotStreamFollower(backend, "otto", isDone = { false }, onOpened = {}, onEvent = {},
+            onUnauthorized = {}, log = {}, startAt = StreamCursor("e1", 101))
+        assertEquals(StreamCursor("e1", 101), follower.cursor)
+        val job = launch { follower.run() }
+        runCurrent()
+        assertEquals(StreamCursor("e1", 101), backend.streamRequests.first())
+        job.cancel()
+    }
 }

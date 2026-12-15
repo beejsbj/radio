@@ -106,6 +106,11 @@ package dev.burooj.cockpitradio.call
 class CallEngine(private val callId: String) {
     private var active = false
     private var ended = false
+
+    /** Whether the call has ended but a take-back still needs events (T-354): the app keeps feeding it until it is done. */
+    @Volatile var watching = false
+        private set
+    private var afterEnd: TakeBackWatch? = null
     private var bot: CallBot? = null
     private var mode = CallMode.Direct
     private var settings = CallSettings()
@@ -280,10 +285,16 @@ class CallEngine(private val callId: String) {
     private val waits = WaitClock()
 
     fun handle(event: CallEvent): List<CallAction> {
-        if (ended) return emptyList()
+        if (ended) return afterEnd(event)
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
         return waits.saw(event, rules(event))
+    }
+
+    /** The call is over; only a take-back's watch still hears events (T-354). */
+    private fun afterEnd(event: CallEvent): List<CallAction> {
+        val watch = afterEnd ?: return emptyList()
+        return watch.handle(event).also { if (!watch.open) { watching = false; afterEnd = null } }
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
@@ -1197,6 +1208,26 @@ class CallEngine(private val callId: String) {
         return emptyList()
     }
 
+    /**
+     * What the end leaves for [TakeBackWatch] (T-354): turns taken back whose id is not known yet, and watched lines whose
+     * verdict is not in, with the questions asked of the judge again. Null when there are none.
+     */
+    private fun watchAfterEnd(at: Long): Pair<TakeBackWatch, List<CallAction>>? {
+        val asks = mutableListOf<CallAction>()
+        val watch = TakeBackWatch(at) { answer, now -> gate?.admitsTurn(answer, now) != false }
+        for ((client, bot) in takenBack) watch.deferred(client, bot, null)
+        for (line in verdicts.all) {
+            val sent = line.sent ?: continue
+            // A verdict that is in was applied by the end ([settleForTheEnd]).
+            if (line.answer != null) continue
+            val questionId = "$callId-judge-${++questionCount}"
+            val turnId = backendTurns.entries.firstOrNull { it.value == sent.clientTurnId }?.key
+            watch.pending(sent.clientTurnId, sent.bot, turnId, questionId)
+            asks += CallAction.AskJudge(questionId, JudgeQuestion.Addressed(line.text, sent.bot.id, botsFor(sent.bot)))
+        }
+        return if (watch.open) watch to asks else null
+    }
+
     private fun end(at: Long, reason: EndReason): List<CallAction> {
         // Turns still waiting for the judge are not dropped: each goes where the phone's rules say,
         // before the call ends, without moving the call (Haiku review 8, PR #25).
@@ -1218,8 +1249,16 @@ class CallEngine(private val callId: String) {
             actions += CallAction.StopPlayback
         }
         actions += CallAction.EndCall(reason)
+        val watch = watchAfterEnd(at)
         ended = true
         active = false
+        if (watch != null) {
+            afterEnd = watch.first
+            watching = true
+            val follow = watch.first.botsToFollow()
+            if (follow.isNotEmpty()) actions += CallAction.FollowAfterEnd(follow)
+            actions += watch.first.ticks() + watch.second
+        }
         return actions
     }
 
