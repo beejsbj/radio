@@ -4,6 +4,11 @@ import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.InfiniteAnimationPolicy
@@ -108,6 +113,21 @@ class ReducedMotionTest {
         animationsRemoved(false)
         show { MicControl(recording) }
         assertTrue("the halo should change the picture", distinctPictures("mic") > 1)
+    }
+
+    // T-296 (Opus's review of #26): a frozen mark passed the tests above, so the mark itself is tested both ways.
+    @Composable private fun loading() = Box(Modifier.testTag("loading")) { LoadingMark(Modifier.size(64.dp)) }
+
+    @Test fun `with animations on, the loading mark moves while animations are on`() {
+        animationsRemoved(false)
+        show { loading() }
+        assertTrue("the loading mark should change the picture", distinctPictures("loading") > 1)
+    }
+
+    @Test fun `the loading mark stands still when animations are removed`() {
+        animationsRemoved(true)
+        show { loading() }
+        assertEquals(1, distinctPictures("loading"))
     }
 
     @Test fun `the work-log shimmer stops when animations are removed`() {
