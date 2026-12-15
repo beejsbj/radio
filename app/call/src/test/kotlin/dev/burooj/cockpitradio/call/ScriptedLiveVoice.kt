@@ -18,6 +18,9 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
     /** Every turn the live voice was given, with the time. */
     val received = mutableListOf<Pair<Long, String>>()
 
+    /** The note that went with each turn (T-226): the call's silent word on whether it was passed to a bot. */
+    val notes = mutableListOf<String?>()
+
     /** Context it was given (T-226), with the time and whether it was asked to say something about it. */
     val contexts = mutableListOf<Triple<Long, String, Boolean>>()
 
@@ -33,8 +36,9 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
         answers += Answer.Silent
     }
 
-    internal fun receive(now: Long, text: String): List<Pair<Long, (Long) -> CallEvent>> {
+    internal fun receive(now: Long, text: String, note: String? = null): List<Pair<Long, (Long) -> CallEvent>> {
         received += now to text
+        notes += note
         return reply(now)
     }
 

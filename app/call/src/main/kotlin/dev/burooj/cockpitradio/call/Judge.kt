@@ -45,7 +45,7 @@ sealed interface JudgeAnswer {
 
 /**
  * The judge a call uses (T-215): [chain], the plugin's judge chain, when it answers; the phone's
- * own rules ([AddressingRules], [AskOrChangeRules]) when it fails in any way: the plugin can't be reached, its chain is
+ * own rules ([AddressingRules]) when it fails in any way: the plugin can't be reached, its chain is
  * off (the default), or every provider in it failed. [onFallback] hears why, as an exception's class
  * name only: what Burooj said is never logged.
  *
@@ -68,16 +68,12 @@ class FallbackJudge(
                 onFallback(failure)
                 AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
             }
-            is JudgeQuestion.AskOrChange -> {
-                onFallback(failure)
-                JudgeAnswer.AskOrChange(AskOrChangeRules.isAskOrChange(question.transcript))
-            }
             // Was that a clear yes or no (T-218)? The chain doesn't answer it yet, so the phone's rule usually does.
             is JudgeQuestion.YesOrNo -> {
                 onFallback(failure)
                 YesOrNoRules.judge(question.transcript)
             }
-            // The phone has rules for addressing, ask-or-change and yes-or-no only; the other questions arrive with later tickets.
+            // The phone has rules for addressing and yes-or-no only; the other questions arrive with later tickets.
             else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")
         }
     }

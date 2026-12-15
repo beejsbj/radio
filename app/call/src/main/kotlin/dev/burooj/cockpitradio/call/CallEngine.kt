@@ -91,10 +91,12 @@ package dev.burooj.cockpitradio.call
  * else when it finishes its sentence, with [Cue.SwitchedToDirect]. A turn it never began to answer then goes to
  * the bot, so nothing Burooj said is lost.
  *
- * Hand-offs (T-226; ADR 0002): each turn given to the live voice is also put to the judge, "an ask or a change, or
- * just talk?" ([JudgeQuestion.AskOrChange]), at the same moment, so the live voice's reply waits for nothing. An ask
- * starts one run of the bot the turn was for ([CallAction.StartHandOff], through a [HandOffTarget]). If the judge hasn't
- * answered within [JUDGE_TIMEOUT_MS], the phone's rules ([AskOrChangeRules]) decide. While the run works, each tool it
+ * Hand-offs (T-226; ADR 0002): before a turn reaches the live voice, the phone's rules ([AskOrChangeRules]) decide
+ * whether it is an ask or a change, just talk, or unsure, and the turn goes with a silent note saying which
+ * ([CallAction.SendToLiveVoice]'s note), so the voice claims a hand-off only when one started (PR #45 round 2). An ask
+ * starts one run of the bot the turn was for ([CallAction.StartHandOff], through a [HandOffTarget]). When the rules
+ * are unsure, the live voice asks whether to pass it on, and Burooj's clear yes ([YesOrNoRules]) on his next turn
+ * makes the engine start the run. While the run works, each tool it
  * starts is passed to the live voice silently ([CallAction.PassContextToLiveVoice]), with no cue over its voice; once the
  * run has finished, and only then, its result is given to the live voice to say, and lands in the transcript under the
  * bot's name. A run that fails or goes unanswered is given to the live voice as not done. If live mode is lost
@@ -240,10 +242,9 @@ class CallEngine(private val callId: String) {
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
 
-    /** Live turns put to the judge as "an ask?", by question id, since [PendingAsk.askedAt] (T-226). */
-    private class PendingAsk(val turn: LiveTurn, val askedAt: Long)
-
-    private val pendingAsks = linkedMapOf<String, PendingAsk>()
+    /** A live turn the rules were unsure of: the live voice asked whether to pass it on, and Burooj's next turn
+     *  answers (T-226, PR #45 round 2). */
+    private var confirming: LiveTurn? = null
     private var handOffCount = 0
 
     /** The live voice's audio is playing. */
@@ -336,7 +337,7 @@ class CallEngine(private val callId: String) {
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
                 // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
-                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + askTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) }
+                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) }
                     .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
@@ -552,18 +553,19 @@ class CallEngine(private val callId: String) {
         mode = CallMode.Direct
         val unanswered = liveTurns.toList()
         liveTurns.clear()
+        confirming = null
         val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
         actions += cue(Cue.SwitchedToDirect)
         for (turn in unanswered) {
             val relay = turn.relay
             when {
-                // A hand-off's outcome the live voice never said: the bot says it (T-226).
+                // A hand-off's outcome the live voice never said: the bot says it (T-226). One that wasn't done is told
+                // as direct mode tells a turn with no answer, so Burooj never takes it for done (PR #45 round 2).
                 relay != null -> actions += relay.reply?.let { speakReply(at, turn.bot, it, timing = null, worked = false) }
-                    ?: listOf(CallAction.NoAnswer(turn.bot, turn.id))
+                    ?: notDone(turn)
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> Unit
                 else -> {
-                    pendingAsks.values.removeAll { it.turn === turn }
                     val timing = turn.timing ?: continue
                     val again = HeldTurn(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt)
                     actions += dispatch(at, turn.bot, again, inTranscript = true)
@@ -581,8 +583,13 @@ class CallEngine(private val callId: String) {
         return if (!liveSpeaking && at - since >= LIVE_REPLY_TIMEOUT_MS) liveLost(at) else emptyList()
     }
 
-    /** Live mode: give [turn] to the live voice, as text, instead of to [to], and ask the judge whether it is an ask
-     *  for [to] (T-226). A quiet turn (likely a cue's echo) is never asked about: it must not start a run. */
+    /**
+     * Live mode: give [turn] to the live voice, as text, instead of to [to] (T-225). Before it goes, the engine decides
+     * whether it is work for [to] (T-226, ADR 0002): an ask starts the run now; when the rules are unsure, the live voice
+     * asks, and a clear yes on Burooj's next turn starts it. The turn goes with a silent note of what was decided, so the
+     * live voice says it is passing something on only when a run has started (PR #45 round 2). A quiet turn (likely a
+     * cue's echo) is never taken for work: it must not start a run.
+     */
     private fun liveDispatch(at: Long, to: CallBot, turn: HeldTurn): List<CallAction> {
         val id = "$callId-live-${++liveCount}"
         lastActiveAt = at
@@ -590,27 +597,51 @@ class CallEngine(private val callId: String) {
             outcome = TimingOutcome.Spoken)
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing)
         liveTurns.addLast(live)
-        val actions = mutableListOf(append(TranscriptLine(at, Speaker.Burooj, turn.text)), CallAction.SendToLiveVoice(turn.text))
-        if (!turn.quiet) {
-            val questionId = "$callId-judge-${++questionCount}"
-            pendingAsks[questionId] = PendingAsk(live, at)
-            actions += CallAction.AskJudge(questionId, JudgeQuestion.AskOrChange(turn.text))
-            actions += CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS)
+        val actions = mutableListOf<CallAction>(append(TranscriptLine(at, Speaker.Burooj, turn.text)))
+        val asked = confirming.also { confirming = null }
+        val answer = asked?.let { YesOrNoRules.judge(turn.text) }
+        val note = when {
+            turn.quiet -> notPassed(to)
+            // His answer to "want me to pass that on?": a clear yes starts the run of the line he was asked about.
+            asked != null && answer == JudgeAnswer.YesOrNo.Yes -> {
+                actions += startHandOff(at, asked)
+                "Burooj said yes: the app has passed his earlier line to ${asked.bot.name} as a job, and " +
+                    "${asked.bot.name} is working on it. Say so in a few words. ${notDoneYet(asked.bot)}"
+            }
+            asked != null && answer == JudgeAnswer.YesOrNo.No ->
+                "Burooj said no: the app has passed nothing to ${asked.bot.name}. Don't say anything will be done."
+            else -> when (AskOrChangeRules.decide(turn.text, (roster + to).map { it.name })) {
+                AskVerdict.Ask -> {
+                    actions += startHandOff(at, live)
+                    "The app has passed this line of Burooj's to ${to.name} as a job, and ${to.name} is working on it. " +
+                        "Say so in a few words. ${notDoneYet(to)}"
+                }
+                AskVerdict.Unsure -> {
+                    confirming = live
+                    "The app isn't sure this line of Burooj's is a job for ${to.name}, and has passed nothing on. " +
+                        "Ask him, in a few words, whether to pass it to ${to.name} (\"Want me to pass that to ${to.name}?\"): " +
+                        "only his yes passes it on."
+                }
+                AskVerdict.Talk -> notPassed(to)
+            }
         }
+        actions += CallAction.SendToLiveVoice(turn.text, note)
         return actions
     }
 
-    /** The judge says whether a live turn is an ask (T-226). A late answer, after the phone's rules decided, is ignored. */
-    private fun askAnswered(at: Long, questionId: String, answer: JudgeAnswer.AskOrChange): List<CallAction> {
-        val ask = pendingAsks.remove(questionId) ?: return emptyList()
-        return if (answer.isAskOrChange) startHandOff(at, ask.turn) else emptyList()
-    }
+    private fun notPassed(to: CallBot) =
+        "The app has passed nothing from this line of Burooj's to ${to.name}. Don't say you are passing it on, or that " +
+            "anything will be done."
 
-    /** The judge took too long over "an ask?": the phone's rules decide. */
-    private fun askTimedOut(at: Long): List<CallAction> =
-        pendingAsks.entries.filter { at - it.value.askedAt >= JUDGE_TIMEOUT_MS }.flatMap { (questionId, ask) ->
-            askAnswered(at, questionId, JudgeAnswer.AskOrChange(AskOrChangeRules.isAskOrChange(ask.turn.text)))
-        }
+    private fun notDoneYet(to: CallBot) = "Never say it is done: the app tells you when ${to.name} has finished."
+
+    /** A hand-off that wasn't done, told as direct mode tells a turn with no answer: the cue, and the call's status. */
+    private fun notDone(turn: LiveTurn): List<CallAction> {
+        unanswered = turn.bot
+        val actions = mutableListOf<CallAction>(CallAction.NoAnswer(turn.bot, turn.id))
+        if (!offline) actions += cue(Cue.NoSignal)
+        return actions
+    }
 
     /**
      * The engine starts the job (ADR 0002): one run of the bot [turn] was for, as a voice turn whose result the live
@@ -859,7 +890,6 @@ class CallEngine(private val callId: String) {
         if (gate != null && roster.none { it.id == current.id }) roster + current else roster
 
     private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
-        (event.answer as? JudgeAnswer.AskOrChange)?.let { return askAnswered(event.at, event.questionId, it) }
         (event.answer as? JudgeAnswer.YesOrNo)?.let { return cards.judged(event.at, event.questionId, it).orEmpty() }
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
         val head = held.firstOrNull()?.takeIf { it.questionId == event.questionId } ?: return emptyList()
@@ -1153,9 +1183,8 @@ class CallEngine(private val callId: String) {
         // Turns still waiting for the judge are not dropped: each goes where the phone's rules say,
         // before the call ends, without moving the call (Haiku review 8, PR #25).
         val actions = sendHeldByTheRules(at).toMutableList()
-        // So are live turns the judge hasn't placed yet: the phone's rules say which are asks, and those runs start (T-226).
-        pendingAsks.values.toList().forEach { ask -> if (AskOrChangeRules.isAskOrChange(ask.turn.text)) actions += startHandOff(at, ask.turn) }
-        pendingAsks.clear()
+        // A live turn the voice was asking about starts nothing: only Burooj's yes would have started it (T-226).
+        confirming = null
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { turn -> turn.timing?.let { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) } }
         liveTurns.filter { !it.heard }.forEach { turn -> turn.timing?.let { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) } }

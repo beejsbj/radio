@@ -575,7 +575,7 @@ class CallRuntime(
                 Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length} live=true")
                 voice.turnEnded(at, action.text)
                 // No session (it never opened): as good as refused, so the engine moves to direct mode.
-                live?.say(action.text) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                live?.say(action.text, action.note) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
             is CallAction.StartHandOff -> startHandOff(action)

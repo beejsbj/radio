@@ -261,19 +261,34 @@ class LiveSessionTest {
         assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
     }
 
-    @Test fun `a stop drops the tool calls a reply waited on`() {
+    @Test fun `a stop while a reply waits on its tools drops them, and the next turn still goes`() {
+        // PR #45 round 2 (Opus 3, Sonnet F1): the provider had ended the reply, so nothing came to free the session
+        // after the stop, and every later turn waited for ever. The log line says the reply's end has been read.
         session.open()
         session.say("what's on today")
         sent(); sent()
         toolCall("c1", "calendar")
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         assertEquals("tool: calendar {}", next())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
 
         session.stop()
-        sent() // the cancel
         session.toolResult("c1", """{"result":{"events":[]}}""")
+        session.say("and tomorrow?")
 
-        assertEquals("nothing carries the cut reply on", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
+        val after = sent()
+        assertTrue("the next turn is what goes, not a cancel or the dropped output: $after", after.contains("and tomorrow?"))
+        assertEquals("""{"type":"response.create"}""", sent())
+    }
+
+    @Test fun `a turn's note goes in just before it, for the voice alone`() {
+        session.open()
+        session.say("add milk to my list", note = "The app has passed this line to Otto.")
+        val note = sent()
+        assertTrue(note.contains(""""role":"system"""") && note.contains("The app has passed this line to Otto."))
+        assertTrue(sent().contains(""""text":"add milk to my list""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+        assertFalse("never logged", logs.any { "passed" in it || "milk" in it })
     }
 
     @Test fun `silent context is known at once, even before the session opens, and asks for no reply`() {

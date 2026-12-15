@@ -7,31 +7,20 @@ import org.junit.Test
 /**
  * T-226: hand-offs from live mode, as timelines (seam 1).
  *
- * In a live call the live voice chats, and the call engine decides when there is work: each turn the live
- * voice gets is also put to the judge ("an ask or a change, or just talk?"). An ask starts exactly one run of
- * the bot, from the engine (ADR 0002), through a hand-off target (today a bot). The run's progress reaches the
- * live voice silently; its result is given to the live voice to say only once the run has finished. Whatever the
- * live voice says on its own, with no run behind it, is never reported as done.
+ * In a live call the live voice chats, and the call engine decides when there is work: before a turn reaches the
+ * live voice, the phone's rules say whether it is an ask, talk, or unsure, and the turn goes with a silent note of
+ * that. An ask starts exactly one run of the bot, from the engine (ADR 0002), through a hand-off target (today a bot);
+ * when unsure, the live voice asks, and Burooj's yes makes the engine start it. The run's progress reaches the live
+ * voice silently; its result is given to the live voice to say only once the run has finished. Whatever the live
+ * voice says on its own, with no run behind it, is never reported as done.
  */
 class LiveHandOffTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
     private val rose = CallBot("rose", "Rose", voice = "af_nicole")
 
-    /** Answers "to whom" by the phone's rules, and "an ask?" from [asks]: the lines it hears as work. */
-    private class AskJudge(private val asks: Set<String>) : Judge {
-        val askedAsk = mutableListOf<String>()
-        override suspend fun answer(question: JudgeQuestion): JudgeAnswer = when (question) {
-            is JudgeQuestion.Addressed -> AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
-            is JudgeQuestion.AskOrChange -> {
-                askedAsk += question.transcript
-                JudgeAnswer.AskOrChange(question.transcript in asks)
-            }
-            else -> error("unexpected question $question")
-        }
-    }
-
-    private fun call(judge: Judge, cues: Boolean = true, locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
-        this.judge = FallbackJudge(judge)
+    /** The judge chain off (the default): the phone's rules answer everything. */
+    private fun call(cues: Boolean = true, locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
+        this.judge = FallbackJudge(chain = null)
         burooj.handsFree = true
         at(0) {
             CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = cues, gateQuietMs = 30_000),
@@ -51,7 +40,7 @@ class LiveHandOffTimelineTest {
 
     @Test
     fun `an ask starts exactly one bot run, from the engine`() {
-        val call = call(AskJudge(setOf("add buy cat food to my list")))
+        val call = call()
         call.liveVoice.answers("Sure, Otto will add it.")
         call.backend.answers("otto", "Added buy cat food to your list.")
         call.liveVoice.answers("Done: cat food is on your list.")
@@ -69,7 +58,7 @@ class LiveHandOffTimelineTest {
 
     @Test
     fun `small talk starts no run`() {
-        val call = call(AskJudge(emptySet()))
+        val call = call()
         call.liveVoice.answers("Pretty good, thanks.")
         call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
 
@@ -81,7 +70,7 @@ class LiveHandOffTimelineTest {
 
     @Test
     fun `the result is given to the live voice to say only after the run has finished`() {
-        val call = call(AskJudge(setOf("move the dentist to thursday")))
+        val call = call()
         call.liveVoice.answers("Otto's on it.")
         call.backend.answers("otto", "Moved the dentist to Thursday at 3.", afterMs = 4_000, tools = listOf("calendar_update"))
         call.liveVoice.answers("All set: the dentist is Thursday at 3.")
@@ -103,7 +92,7 @@ class LiveHandOffTimelineTest {
 
     @Test
     fun `progress reaches the live voice silently, with no cue over it`() {
-        val call = call(AskJudge(setOf("move the dentist to thursday")), cues = true)
+        val call = call(cues = true)
         call.liveVoice.answers("Otto's on it.")
         call.backend.answers("otto", "Moved it.", afterMs = 4_000, tools = listOf("calendar_update"))
         call.liveVoice.answers("Done, it's Thursday.")
@@ -120,7 +109,7 @@ class LiveHandOffTimelineTest {
     @Test
     fun `a claimed action with no run behind it is never reported as done`() {
         // The judge hears small talk; the live voice claims the job anyway.
-        val call = call(AskJudge(emptySet()))
+        val call = call()
         call.liveVoice.answers("Done! I've added cat food to your list.")
         call.burooj.says("cat food, we're out", fromMs = 1_000, toMs = 2_000)
 
@@ -134,22 +123,35 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `a turn that falls back to direct mode is sent once, not also handed off`() {
-        val call = call(AskJudge(setOf("add milk to the list")))
+    fun `a turn handed off before live mode is lost is sent once, not also as a direct turn`() {
+        // PR #45 round 2 (Opus 6): the fallback skips a turn whose run is under way.
+        val call = call()
         call.liveVoice.refuses(LiveRefusal.Credit)
         call.backend.answers("otto", "Added milk.")
         call.burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
 
         call.run(untilMs = 20_000)
 
-        assertEquals("one run: the direct turn", listOf(TurnKind.Voice), call.backend.received.map { it.kind })
+        assertEquals("one run: the hand-off", listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
+        assertEquals("its result, in the bot's own voice", listOf("Added milk."), call.speaker.spoken.map { it.text })
+    }
+
+    @Test
+    fun `talk that the live voice can't keep is sent to the bot at the fallback, once`() {
+        val call = call()
+        call.liveVoice.refuses(LiveRefusal.Credit)
+        call.backend.answers("otto", "Pretty good.")
+        call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf(TurnKind.Voice), call.backend.received.map { it.kind })
         assertTrue(call.handOffs().isEmpty())
-        assertEquals(listOf("Added milk."), call.speaker.spoken.map { it.text })
     }
 
     @Test
     fun `live mode lost while the bot works, so the result is spoken in the bot's own voice`() {
-        val call = call(AskJudge(setOf("add milk to the list")))
+        val call = call()
         call.liveVoice.answers("Otto will add it.")
         call.backend.answers("otto", "Added milk.", afterMs = 6_000)
         call.burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
@@ -164,25 +166,9 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `a judge that doesn't answer in time leaves it to the phone's rules`() {
-        val call = call(AskJudge(emptySet()))
-        call.judgeLatencyMs = 60_000
-        call.liveVoice.answers("Otto will add it.")
-        call.backend.answers("otto", "Added milk.")
-        call.liveVoice.answers("Milk's on the list.")
-        call.burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
-
-        call.run(untilMs = 20_000)
-
-        val handOff = call.handOffs().single()
-        assertTrue("after the judge's time limit (${handOff.at} ms)", handOff.at >= 2_000 + CallEngine.JUDGE_TIMEOUT_MS - 1_000)
-        assertEquals(listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
-    }
-
-    @Test
     fun `a hand-off that needs an approval asks it aloud once the live voice is quiet, and the yes goes to the card`() {
         // The ticket's "with the approval spoken if one is needed", on #35's spoken cards (T-218).
-        val call = call(AskJudge(setOf("add buy cat food to my list")), locked = false)
+        val call = call(locked = false)
         call.liveVoice.answers("Sure, I'm passing that to Otto.")
         call.liveVoice.answers("Done: cat food is on your list.")
         call.backend.ignores("otto") // the run's events are scripted below
@@ -208,5 +194,156 @@ class LiveHandOffTimelineTest {
         val relay = call.actions.single { (it.value as? CallAction.PassContextToLiveVoice)?.spoken == true }
         assertTrue(relay.at >= 16_020)
         assertEquals("Otto has finished, and says: Added buy cat food.", (relay.value as CallAction.PassContextToLiveVoice).text)
+    }
+
+    // PR #45 round 2 (Opus 1, blocking): the engine decides before the turn reaches the live voice, and tells it.
+
+    private fun CallTimeline.noteFor(line: String): String? =
+        liveVoice.received.indexOfFirst { it.second == line }.let { liveVoice.notes.getOrNull(it) }
+
+    @Test
+    fun `the live voice is told the run started, before it answers the turn`() {
+        // Opus's probe: speech-to-text split the filler off, and the old rules read only "okay".
+        val call = call()
+        call.liveVoice.answers("I'm passing that to Otto.")
+        call.backend.answers("otto", "Added milk.", afterMs = 5_000)
+        call.burooj.says("okay. add milk to the list", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 20_000)
+
+        val handOff = call.handOffs().single()
+        val (sentAt, _) = call.liveVoice.received.single()
+        assertTrue("the run started no later than the turn went to the live voice", handOff.at <= sentAt)
+        val note = call.noteFor("okay. add milk to the list")!!
+        assertTrue(note, note.startsWith("The app has passed this line of Burooj's to Otto as a job"))
+    }
+
+    @Test
+    fun `talk goes with a note that nothing was passed on`() {
+        val call = call()
+        call.liveVoice.answers("Glad to hear it.")
+        call.burooj.says("book was great", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 20_000)
+
+        assertTrue("Opus's false hit starts no run", call.handOffs().isEmpty() && call.backend.received.isEmpty())
+        assertTrue(call.noteFor("book was great")!!.startsWith("The app has passed nothing from this line"))
+    }
+
+    @Test
+    fun `when unsure the live voice asks, and Burooj's yes makes the engine start the run`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Okay, Otto's on it.")
+        call.backend.answers("otto", "Added cat food to your list.", afterMs = 4_000)
+        call.liveVoice.answers("Otto added cat food to your list.")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("yes", fromMs = 8_000, toMs = 8_400)
+
+        call.run(untilMs = 30_000)
+
+        assertTrue(call.noteFor("I need to buy cat food")!!.startsWith("The app isn't sure this line of Burooj's is a job for Otto"))
+        val handOff = call.handOffs().single()
+        assertEquals("the run is of the line he was asked about", "I need to buy cat food", handOff.value.text)
+        assertTrue("started on his yes, not before", handOff.at >= 8_400)
+        assertTrue(call.noteFor("yes")!!.startsWith("Burooj said yes: the app has passed his earlier line to Otto"))
+        assertEquals(listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
+    }
+
+    @Test
+    fun `when unsure, a no or anything else starts no run`() {
+        for (answer in listOf("no", "never mind, how's the traffic")) {
+            val call = call()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Okay.")
+            call.liveVoice.answers("Yes what?")
+            call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+            call.burooj.says(answer, fromMs = 8_000, toMs = 8_400)
+            call.burooj.says("yes", fromMs = 14_000, toMs = 14_400)
+
+            call.run(untilMs = 30_000)
+
+            assertTrue(answer, call.handOffs().isEmpty() && call.backend.received.isEmpty())
+            assertTrue("a yes after the moment has passed is only a yes", call.noteFor("yes")!!.startsWith("The app has passed nothing"))
+        }
+    }
+
+    @Test
+    fun `a line the live voice was asking about starts nothing when the call ends`() {
+        // Sonnet K10, Opus 6: at hang-up, only a yes would have started it.
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.at(8_000) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 20_000)
+
+        assertTrue(call.handOffs().isEmpty() && call.backend.received.isEmpty())
+    }
+
+    @Test
+    fun `a quiet turn, likely a cue's echo, is never taken for work`() {
+        // Sonnet K9, Opus 6: words heard only while a cue played.
+        val call = call()
+        call.liveVoice.answers("Hm?")
+        // Heard only while a cue played: not Burooj's own speech.
+        call.at(1_000) { CallEvent.CueSounding(it, true, "Working.") }
+        call.at(1_900) { CallEvent.CueSounding(it, false, "Working.") }
+        call.burooj.stretch("add milk to the list", 1_100, 1_800).forEach { (t, make) -> call.at(t, make) }
+
+        call.run(untilMs = 30_000)
+
+        assertTrue("the echo reached the live voice: ${call.liveVoice.received}",
+            call.liveVoice.received.any { it.second == "add milk to the list" })
+        assertTrue("and started no run", call.handOffs().isEmpty() && call.backend.received.isEmpty())
+        assertTrue(call.noteFor("add milk to the list")!!.startsWith("The app has passed nothing"))
+    }
+
+    // Sonnet K6: a run that fails or never answers is told to the live voice as not done.
+
+    @Test
+    fun `a failed run is told to the live voice as not done, never as finished`() {
+        val call = call()
+        call.liveVoice.answers("Passing that to Otto.")
+        call.backend.fails("otto")
+        call.liveVoice.answers("Sorry, Otto couldn't do that.")
+        call.burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 20_000)
+
+        val told = call.liveVoice.contexts.filter { it.third }.map { it.second }
+        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told)
+        assertTrue(call.liveVoice.contexts.none { "has finished" in it.second })
+    }
+
+    @Test
+    fun `a run that never answers is told to the live voice as not done`() {
+        val call = call()
+        call.liveVoice.answers("Passing that to Otto.")
+        call.backend.ignores("otto")
+        call.liveVoice.answers("Sorry, Otto didn't get to that.")
+        call.burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 2_000 + CallEngine.TURN_START_TIMEOUT_MS + 5_000)
+
+        val told = call.liveVoice.contexts.filter { it.third }
+        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told.map { it.second })
+        assertTrue("only once the run's time was up", told.single().first >= 2_000 + CallEngine.TURN_START_TIMEOUT_MS)
+    }
+
+    @Test
+    fun `a failed run whose word live mode lost before saying it is told in direct mode`() {
+        // Opus 5: the voice never said "not done", then live mode was lost, and Burooj heard nothing of it.
+        val call = call()
+        call.liveVoice.answers("Passing that to Otto.")
+        call.backend.fails("otto", afterMs = 3_000)
+        call.liveVoice.ignores() // the "not done" is never said
+        call.burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 30_000)
+
+        assertTrue("live mode was lost", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        assertTrue("Burooj hears the no-answer cue", call.cues().any { it.value == Cue.NoSignal })
+        assertTrue("the call says Otto didn't answer", call.actions.any { (it.value as? CallAction.NoAnswer)?.bot == otto })
     }
 }

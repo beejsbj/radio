@@ -100,6 +100,8 @@ class LiveSession(
         class End(override val generation: Int) : Op
         class Stopped(override val generation: Int) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
+        /** A read tool the reply calls (T-226): reported in the same order as the reply's audio and words. */
+        class ToolCall(override val generation: Int, val callId: String, val name: String, val arguments: String) : Op
     }
 
     init {
@@ -126,11 +128,12 @@ class LiveSession(
         synchronized(lock) { socket = ws }
     }
 
-    /** Give the live voice one of Burooj's turns. */
-    fun say(text: String) {
+    /** Give the live voice one of Burooj's turns, with [note], the call's silent word on it, just before it (T-226):
+     *  both go when the voice is free, so a note never lands on the reply before. */
+    fun say(text: String, note: String? = null) {
         synchronized(lock) {
             if (finished) return
-            waiting.addLast(Pending(text.length, LiveProtocol.say(text)))
+            waiting.addLast(Pending(text.length, listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)))
         }
         next()
     }
@@ -186,16 +189,20 @@ class LiveSession(
 
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop() {
-        val ws = synchronized(lock) {
-            // A reply waiting on its tools doesn't carry on after a stop.
+        val (ws, freed) = synchronized(lock) {
+            // A reply waiting on its tools doesn't carry on after a stop. The provider has already ended that reply, so
+            // there is nothing to cancel, and no end will come to free the session: it is free now (PR #45 round 2).
+            val waitedOnTools = awaitingTools
             toolCalls.clear()
             awaitingTools = false
-            if (replying) socket else null
+            if (waitedOnTools) replying = false
+            (if (replying) socket else null) to waitedOnTools
         }
         ws?.send(LiveProtocol.cancel())
         val gen = generation.incrementAndGet()
         player.stop()
         queue.trySend(Op.Stopped(gen))
+        if (freed) next()
     }
 
     /** End the session: the call ended, or moved to direct mode. */
@@ -294,6 +301,7 @@ class LiveSession(
                 }
             }
             is Op.Refused -> Unit
+            is Op.ToolCall -> listener.onToolCall(op.callId, op.name, op.arguments)
         }
     }
 
@@ -321,7 +329,7 @@ class LiveSession(
                         toolCalls[event.callId] = null
                     }
                     log("live: tool call name=${event.name}")
-                    listener.onToolCall(event.callId, event.name, event.arguments)
+                    queue.trySend(Op.ToolCall(generation.get(), event.callId, event.name, event.arguments))
                 }
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
@@ -336,6 +344,7 @@ class LiveSession(
                             awaitingTools
                         }
                         if (tools) {
+                            log("live: the reply waits on its tools")
                             continueAfterTools()
                         } else {
                             queue.trySend(Op.End(generation.get()))
