@@ -144,8 +144,10 @@ jobs:
       # app/build.sh keeps the project's own JVM settings (sized for bjslab's 2 GiB job slot), so CI
       # builds the way bjslab does. shortcut: one Gradle worker is slow on a 4-core runner; pass a
       # bigger heap and more workers here if CI time starts to matter.
-      - name: Unit tests and assembleDebug
-        run: app/build.sh --continue :app:testDebugUnitTest :call:test :speech:testDebugUnitTest :app:assembleDebug
+      - name: Unit tests, debug build and release manifest
+        run: >-
+          app/build.sh --continue :app:testDebugUnitTest :call:test :speech:testDebugUnitTest
+          :app:assembleDebug :app:verifyReleaseCallServiceManifest
       # How many tests each module ran, in the log and the run summary, so a green run shows it tested something.
       - name: Count the tests
         if: success() || failure()
