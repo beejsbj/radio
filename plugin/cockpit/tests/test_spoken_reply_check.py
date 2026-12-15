@@ -122,3 +122,31 @@ def test_no_reply_is_inconclusive_not_a_pass(tmp_path):
     stream.write_text("event: status\ndata: {\"type\": \"status\", \"data\": {}}\n\n")
     done = subprocess.run([sys.executable, str(CHECK), str(stream)], capture_output=True, text=True)
     assert done.returncode == 2
+
+
+def _stream(tmp_path, *messages):
+    """A stream of completed assistant messages, each (message_id, text)."""
+    stream = tmp_path / "stream.sse"
+    lines = [f"data: {json.dumps({'type': 'message.completed', 'data': {'role': 'assistant', 'message_id': mid, 'text': text}})}\n\n"
+             for mid, text in messages]
+    stream.write_text("".join(lines))
+    done = subprocess.run([sys.executable, str(CHECK), str(stream)], capture_output=True, text=True)
+    return done.returncode, done.stdout
+
+
+def test_markdown_in_an_earlier_message_of_a_multi_message_reply_fails(tmp_path):
+    """The reply to one turn can be several messages (an intro, then the answer): each is checked, not only the last."""
+    code, out = _stream(tmp_path, ("m_1", "# Plan\nOne moment."), ("m_2", PLAIN_120))
+    assert code == 1 and "FAIL" in out and "heading" in out
+
+
+def test_several_plain_messages_pass_and_are_counted(tmp_path):
+    code, out = _stream(tmp_path, ("m_1", "One moment, let me think."), ("m_2", PLAIN_120))
+    assert code == 0 and "PASS" in out and "messages=2" in out
+
+
+def test_a_later_completion_of_the_same_message_replaces_the_earlier_copy(tmp_path):
+    code, out = _stream(tmp_path, ("m_1", "- a list"), ("m_1", "A plain, corrected message."))
+    assert code == 0 and "messages=1" in out
+    code, out = _stream(tmp_path, ("m_1", "A plain message."), ("m_1", "- now a list"))
+    assert code == 1

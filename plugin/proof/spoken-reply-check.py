@@ -4,8 +4,9 @@
 
   spoken-reply-check.py STREAM.sse
 
-Pass: one completed bot message with no Markdown list item, heading, code fence, link, bold or emphasis. The
-length is not checked (T-360: a long talk is allowed to be long); the word count is printed for the record only.
+Pass: every completed bot message in the stream (a turn can send several, each with its own message id, and a
+later completion of the same id replaces the earlier one) has no Markdown list item, heading, code fence, link,
+bold or emphasis. The length is not checked (T-360: a long talk is allowed to be long); the word count is printed for the record only.
 Exit 0 on pass, 1 on fail, 2 (inconclusive) when there is no reply, a stream line cannot be read, or the old
 word-limit argument is given.
 """
@@ -28,17 +29,19 @@ class Unreadable(ValueError):
     """A stream line that is not an event: the stream was not read whole, so no verdict can be given."""
 
 
-def final_reply(path):
-    reply = None
-    for line in open(path, encoding="utf-8"):
+def replies(path):
+    """The text of every completed bot message, in order. A later completion of the same message id replaces
+    the earlier copy (the contract's rule), so a corrected message is judged as it ended."""
+    found = {}
+    for n, line in enumerate(open(path, encoding="utf-8")):
         if line.startswith("data: "):
             try:
                 event = json.loads(line[6:])
                 if event.get("type") == "message.completed" and event["data"].get("role", "assistant") != "user":
-                    reply = event["data"].get("text")
+                    found[event["data"].get("message_id") or f"line-{n}"] = event["data"].get("text") or ""
             except (ValueError, AttributeError, TypeError, KeyError):
                 raise Unreadable("a stream line is not a readable event") from None
-    return reply
+    return list(found.values())
 
 
 def main():
@@ -49,17 +52,17 @@ def main():
         print("inconclusive: there is no length limit to give any more (T-360); the check is of form only")
         return 2
     try:
-        reply = final_reply(sys.argv[1])
+        texts = replies(sys.argv[1])
     except Unreadable as exc:
         print(f"inconclusive: {exc}")
         return 2
-    if not reply:
+    if not any(texts):
         print("no completed reply in the stream")
         return 2
-    words = len(reply.split())
-    found = [name for name, pattern in MARKDOWN if pattern.search(reply)]
+    words = sum(len(text.split()) for text in texts)
+    found = [name for name, pattern in MARKDOWN if any(pattern.search(text) for text in texts)]
     ok = not found
-    print(f"words={words} (no limit) markdown={found or 'none'} -> {'PASS' if ok else 'FAIL'}")
+    print(f"messages={len(texts)} words={words} (no limit) markdown={found or 'none'} -> {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 
