@@ -78,6 +78,7 @@ import dev.burooj.cockpitradio.store.scheduleIfPending
 import dev.burooj.cockpitradio.ui.BotChatRoute
 import dev.burooj.cockpitradio.ui.BotListScreen
 import dev.burooj.cockpitradio.ui.CallScreen
+import dev.burooj.cockpitradio.ui.HERMES
 import dev.burooj.cockpitradio.ui.ConversationScreen
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.ui.FaceChoices
@@ -330,7 +331,9 @@ private fun Radio(
         val bots by model.bots.collectAsStateWithLifecycle()
         val bot = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == callState.botId }
             ?: Bot(callState.botId, callState.botName, null, null, null, false)
-        CallScreen(callShown, bot)
+        // Live mode's picture is Hermes's face (T-289): his own colour and shape when the list carries him.
+        val hermes = (bots as? BotsState.Loaded)?.bots?.firstOrNull { it.id == HERMES.id } ?: HERMES
+        CallScreen(callShown, bot, hermes)
     } else if (shown == "share" && shareShown != null) {
         // Something was shared to Radio: which bot is it for? (T-223)
         val share = shareShown
