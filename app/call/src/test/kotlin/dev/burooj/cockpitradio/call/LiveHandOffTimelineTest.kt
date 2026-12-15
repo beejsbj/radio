@@ -634,7 +634,7 @@ class LiveHandOffTimelineTest {
             call.liveVoice.answers("Rose is on it.")
             call.backend.answers("otto", "Added eggs.", afterMs = 7_000)
             // Rose finishes first, despite being asked second.
-            call.backend.answers("rose", "Added milk.", afterMs = 3_800)
+            call.backend.answers("rose", "Added milk.", afterMs = 3_000)
             call.pressAndSay("Otto, add eggs to my list", pressAt = 500)
             call.pressAndSay("Rose, add milk to my list", pressAt = 3_500)
             // Talk held from 8 s to 11 s, while both runs finish.
@@ -645,8 +645,9 @@ class LiveHandOffTimelineTest {
             call.run(untilMs = 40_000)
 
             assertEquals("ended at $endAt: both runs started", listOf(otto, rose), call.handOffs().map { it.value.bot })
-            val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }.map { it.at }
-            assertTrue("ended at $endAt: both finished while Talk was held: $done", done.size == 2 && done.all { it in 8_000..11_000 })
+            val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
+            assertEquals(listOf("rose", "otto"), done.map { it.event.botId })
+            assertTrue("ended at $endAt: both finished while Talk was held: $done", done.all { it.at in 8_000..11_000 })
             val relayed = call.liveVoice.contexts.filter { it.third }
             assertEquals("ended at $endAt", listOf("Rose has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."),
                 relayed.map { it.second })
