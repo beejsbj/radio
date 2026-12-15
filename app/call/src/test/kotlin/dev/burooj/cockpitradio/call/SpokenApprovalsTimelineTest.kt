@@ -417,7 +417,8 @@ class SpokenApprovalsTimelineTest {
             // The output goes a second into the reading (a Bluetooth drop): the front reports a stop.
             speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
             ottoAsksApproval(ms = 5_000)
-            buroojSays("yes", pressAt = 12_000)
+            // Cut at 6.3 s; read again after the pause (T-345), from 10.3 s to 13.6 s.
+            buroojSays("yes", pressAt = 16_000)
             run()
         }
 

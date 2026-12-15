@@ -18,8 +18,13 @@ package dev.burooj.cockpitradio.call
  *  - Only speech that began after the read-out played out whole answers it: playback reported it Started, then
  *    Finished. A turn begun before the card was read out is a turn for the bot, as it was meant; one begun over the
  *    read-out (Talk pressed into it, cutting it) answers nothing, and the card is read again. A read-out that never
- *    played or was cut off (another app had the audio, the output went) wasn't heard: it is read again once the call
- *    is quiet, [MAX_REASKS] times at most. A one-way action needs an answer to the question as heard.
+ *    played or was cut off (another app had the audio, the output went, a navigation prompt ducked it) wasn't heard:
+ *    it is read again once the call is quiet and [REREAD_PAUSE_MS] have passed, so it doesn't talk over whatever cut
+ *    it, [MAX_REASKS] times at most. A one-way action needs an answer to the question as heard. A turn begun after the
+ *    reading was cut and before it is read again goes to the bot, unless it reads as an answer to the card (a clear
+ *    yes or no, or a choice named): that is kept from the bot, and the card is read again (T-345).
+ *  - While the phone is locked or its screen dark ([lockedNow]) a card is read out as being on the phone, without
+ *    "Yes or no?": no spoken answer would be sent then (T-345).
  *  - A question whose choices are Yes and No is an approval in all but name: it takes only a clear yes or no.
  *  - What this class says waits for quiet: nothing playing, and Burooj not mid-turn ([quiet]). One line at a time,
  *    so a confirmation never cuts the next card's read-out, nor a read-out his turn.
@@ -31,7 +36,7 @@ package dev.burooj.cockpitradio.call
 class SpokenApprovals internal constructor(private val callId: String, private val mouth: Mouth) {
     /** How the cards are heard: [say] speaks as [CallBot], into the transcript; [cue] plays a cue (if the switch is on). */
     internal interface Mouth {
-        fun say(at: Long, bot: CallBot, text: String): List<CallAction>
+        fun say(at: Long, bot: CallBot, text: String, reading: Boolean = false): List<CallAction>
         fun cue(cue: Cue): List<CallAction>
     }
 
@@ -48,7 +53,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * when its latest reading was said ([readAt]) and played out whole ([heardAt]), by utterance [readId]: it
      * [started] playing, then finished. [cut]: it never played, or stopped short, so it must be read again.
      */
-    private class Asking(val card: Card, val question: String) {
+    private class Asking(val card: Card, val question: String, val onPhone: String) {
         var reasks = 0
         var judging: Judging? = null
         var readAt: Long? = null
@@ -56,6 +61,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         var readId: String? = null
         var started = false
         var cut = false
+        /** When the reading was cut, and whether the call has asked to be woken when it may be read again. */
+        var cutAt: Long? = null
+        var rereadAsked = false
     }
     private class Judging(val questionId: String, val transcript: String, val askedAt: Long)
 
@@ -67,6 +75,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** True until the runtime says the phone was unlocked when the call started. */
     internal var startedLocked = true
+
+    /** The phone is locked or its screen dark now, as the runtime last said (T-345). */
+    internal var lockedNow = false
 
     private var asking: Asking? = null
     private val waiting = ArrayDeque<Card>()
@@ -121,7 +132,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             lines.addLast(Line(card.bot, text, cue, cardId = card.id))
             return next(at)
         }
-        val a = Asking(card, text)
+        val onPhone = when (card) {
+            is Approval -> "$name wants to ${card.words}. Approve it on the phone."
+            is Question -> "$name asks: ${card.text} Answer it on the phone."
+        }
+        val a = Asking(card, text, onPhone)
         asking = a
         lines.addLast(Line(card.bot, text, cue, reading = a, cardId = card.id))
         return emptyList()
@@ -136,6 +151,10 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         if (a.judging != null || a.card.bot.id in heldBots) return null
         val readAt = a.readAt ?: return null // not read out yet: he said it to the bot
         if (spokenFrom == null || spokenFrom < readAt) return null
+        val cutAt = a.cutAt
+        // Begun after the reading was cut, before it is read again: not said over it, and not an answer to a card he
+        // never heard whole. An answer to it waits for the reading again; anything else is for the bot (T-345).
+        if (a.cut && cutAt != null && spokenFrom > cutAt) return if (readsAsAnswer(a.card, text)) emptyList() else null
         val heardAt = a.heardAt
         if (heardAt == null || spokenFrom < heardAt) return askAgain(at, a, a.question) // said over the reading
         return answer(at, a, text)
@@ -208,6 +227,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         a.readId = null
         a.started = false
         a.cut = false
+        a.cutAt = null
+        a.rereadAsked = false
         if (a.reasks >= MAX_REASKS) {
             asking = null
             lines.addLast(Line(a.card.bot, "I'll leave that one on the phone."))
@@ -231,10 +252,26 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * the clock its answer must come after.
      */
     internal fun quiet(at: Long): List<CallAction> {
-        // A reading that wasn't heard, and that no answer of his has asked again: read it again now.
-        val again = asking?.takeIf { a -> a.cut && lines.none { it.reading === a } }?.let { askAgain(at, it, it.question) }.orEmpty()
+        // A reading that wasn't heard, and that no answer of his has asked again: read it again once the pause is over
+        // (the call is woken for it then), so it doesn't talk over the prompt that cut it.
+        val cutReading = asking?.takeIf { a -> a.cut && lines.none { it.reading === a } }
+        if (cutReading != null) {
+            val due = (cutReading.cutAt ?: at) + REREAD_PAUSE_MS
+            if (at < due) {
+                if (cutReading.rereadAsked) return emptyList()
+                cutReading.rereadAsked = true
+                return listOf(CallAction.ScheduleTick(due))
+            }
+        }
+        val again = cutReading?.let { askAgain(at, it, it.question) }.orEmpty()
         val line = lines.removeFirstOrNull() ?: return again
-        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, line.text)
+        val reading = line.reading?.takeIf { it === asking }
+        if (reading != null && lockedNow) {
+            // Locked or dark as it is read: say it is on the phone, and ask nothing a spoken answer couldn't answer.
+            asking = null
+            return again + line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, reading.onPhone) + next(at)
+        }
+        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, line.text, reading = reading != null)
         line.reading?.takeIf { it === asking }?.let { a ->
             a.readAt = at
             a.readId = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
@@ -255,6 +292,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             else -> {
                 a.readId = null
                 a.cut = true
+                a.cutAt = at
+                a.rereadAsked = false
             }
         }
     }
@@ -331,6 +370,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         /** How often an unclear answer is asked again before the card is left on the phone. */
         const val MAX_REASKS = 2
 
+        /** How long a reading that wasn't heard waits before it is read again. */
+        const val REREAD_PAUSE_MS = 4_000L
+
         /**
          * How long a run waits on a card: Hermes Agent's approval wait (300 s, then it denies) and half a minute for
          * the close to reach the call. Past it, a card whose close was lost no longer holds the run.
@@ -394,9 +436,10 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             val words = choices.map { tokens(it).filter { w -> w !in SMALL } }
             // A negation that isn't itself a choice's word ("no" is one when the choices are Yes and No).
             if (said.isEmpty() || said.any { it in NEGATIONS && words.none { own -> it in own } }) return null
-            said.windowed(2).firstOrNull { (w, n) -> w in BY_NUMBER && n.toIntOrNull() != null }?.let { (_, n) ->
-                return choices.getOrNull(n.toInt() - 1)
-            }
+            // By number: one number named, however often; two different ones ("option two or option three") name none.
+            val numbered = said.windowed(2).filter { (w, n) -> w in BY_NUMBER && n.toIntOrNull() != null }.map { (_, n) -> n.toInt() }.distinct()
+            if (numbered.size > 1) return null
+            numbered.singleOrNull()?.let { return choices.getOrNull(it - 1) }
             val named = choices.indices.filter { i ->
                 val own = words[i]
                 own.isNotEmpty() && (said.containsAll(own) || own.any { w -> w in said && words.indices.none { j -> j != i && w in words[j] } })
@@ -417,6 +460,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             val yes = plain.indexOf("yes")
             val no = plain.indexOf("no")
             return if (yes >= 0 && no >= 0) choices[yes] to choices[no] else null
+        }
+
+        /** Whether [text] reads as an answer to [card]: a clear yes or no, or a choice it names. */
+        private fun readsAsAnswer(card: Card, text: String): Boolean = when {
+            card is Approval || card is Question && yesAndNo(card.choices) != null -> YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear
+            card is Question && card.choices.isNotEmpty() -> choiceIn(text, card.choices) != null
+            else -> false
         }
 
         private fun isMumble(text: String): Boolean = tokens(text).all { it in YesOrNoRules.FILLERS }

@@ -1,0 +1,136 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * T-345: the follow-ups to T-218's spoken approvals (#35's round-3 reviews), as timelines through the real call
+ * engine (seam 1). A dark screen is said up front; a reading that wasn't heard is read again only after a pause; a
+ * turn begun after a reading was cut, and before it is read again, isn't lost.
+ */
+class SpokenApprovalsFollowUpsTimelineTest {
+    private val otto = CallBot("otto", "Otto", voice = "af_heart")
+    private val reading = "Otto wants to add 'buy cat food' to tududi. Yes or no?"
+
+    private fun call() = CallTimeline(CallEngine("call-1")).apply {
+        judge = FallbackJudge(chain = null)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(), roster = listOf(otto), startedLocked = false) }
+    }
+
+    private fun CallTimeline.ottoAsksApproval(ms: Long = 5_000) =
+        at(ms) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+
+    private fun CallTimeline.buroojSays(text: String, pressAt: Long) {
+        burooj.says(text, fromMs = pressAt + 100, toMs = pressAt + 900)
+        at(pressAt) { CallEvent.TalkPressed(it) }
+        at(pressAt + 1_000) { CallEvent.TalkReleased(it) }
+    }
+
+    private fun CallTimeline.spoken() = speaker.spoken.map { it.text }
+
+    // Item 2 (Opus): the screen went dark after the call began. Asking "Yes or no?" would only waste his answer.
+    @Test
+    fun `with the screen dark as the card is read, it says the card is on the phone and asks nothing`() {
+        val call = call().apply {
+            at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+            ottoAsksApproval()
+            buroojSays("yes", pressAt = 10_000)
+            run()
+        }
+
+        assertEquals(listOf("Otto wants to add 'buy cat food' to tududi. Approve it on the phone."), call.spoken())
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+    }
+
+    @Test
+    fun `once the screen is on again, the next card is asked`() {
+        val call = call().apply {
+            at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+            at(4_000) { CallEvent.PhoneLocked(it, locked = false) }
+            ottoAsksApproval()
+            buroojSays("yes", pressAt = 10_000)
+            run()
+        }
+
+        assertEquals(reading, call.spoken().first())
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+    }
+
+    // Item 4 (Opus): a reading that wasn't heard (ducked under navigation, cut off) is read again after a pause, so it
+    // doesn't talk over the prompt that cut it, and at most [SpokenApprovals.MAX_REASKS] times: never for ever.
+    @Test
+    fun `a reading cut short is read again only after a pause`() {
+        val call = call().apply {
+            speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
+            ottoAsksApproval() // read at 5.3 s, cut at 6.3 s
+            run(untilMs = 30_000)
+        }
+
+        val reads = call.speaker.spoken.filter { it.text == reading }.map { it.at }
+        assertEquals(2, reads.size)
+        assertTrue("read again at ${reads[1]}", reads[1] >= 6_300 + SpokenApprovals.REREAD_PAUSE_MS)
+        assertTrue("a real pause, long enough for a navigation prompt: ${reads[1] - 6_300} ms", reads[1] - 6_300 >= 3_000)
+    }
+
+    @Test
+    fun `a reading cut every time is left on the phone after its re-asks`() {
+        val call = call().apply {
+            repeat(5) { speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading } }
+            ottoAsksApproval()
+            ticks(untilMs = 60_000)
+            run(untilMs = 60_000)
+        }
+
+        assertEquals(1 + SpokenApprovals.MAX_REASKS, call.spoken().count { it == reading })
+        assertEquals("I'll leave that one on the phone.", call.spoken().last())
+    }
+
+    // Item 7 (Opus #3): a turn begun after the reading was cut, before it is read again, was lost.
+    @Test
+    fun `a turn begun after a reading was cut and before it is read again reaches the bot`() {
+        val call = call().apply {
+            speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
+            ottoAsksApproval() // cut at 6.3 s
+            buroojSays("what's on my list today", pressAt = 7_000)
+            run(untilMs = 30_000)
+        }
+
+        assertEquals(listOf("what's on my list today"), call.backend.received.map { it.text })
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+    }
+
+    @Test
+    fun `a yes begun after a reading was cut answers nothing and stays from the bot, and the card is read again`() {
+        val call = call().apply {
+            speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
+            ottoAsksApproval()
+            buroojSays("yes", pressAt = 7_000)
+            run(untilMs = 30_000)
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty())
+        assertEquals(2, call.spoken().count { it == reading })
+    }
+
+    // T-345 item 9: the engine's tick is what lets the phone's own rule answer a card when the judge is slow. Without
+    // it, a clear "yes" waits for a judge that may never come.
+    @Test
+    fun `when the judge is slow, the phone's own rule answers the card on the call's tick`() {
+        val call = call().apply {
+            judge = ScriptedJudge(latencyMs = 60_000).apply {
+                answers(JudgeQuestion.YesOrNo::class.java, JudgeAnswer.YesOrNo.Yes)
+                answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed(null))
+            }
+            ottoAsksApproval()
+            buroojSays("yes", pressAt = 10_000)
+            ticks(untilMs = 30_000)
+            run(untilMs = 30_000)
+        }
+
+        val answer = call.actions.single { it.value is CallAction.AnswerApproval }
+        assertEquals(CallAction.AnswerApproval("otto", "a_1", approved = true), answer.value)
+        assertTrue("answered within the judge's time limit, at ${answer.at}", answer.at <= 11_300 + CallEngine.JUDGE_TIMEOUT_MS + 1_000)
+    }
+}
