@@ -9,6 +9,7 @@ import dev.burooj.cockpitradio.call.Fallback
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.RunEvent
+import dev.burooj.cockpitradio.call.WithoutJudge
 
 /**
  * For the phone's cue-latency proof (T-219), debug builds only: the events that make the call
@@ -59,16 +60,17 @@ object DebugCueEvents {
             "needs_yes_or_no" -> Script(listOf(start), CallEvent.Run(500, RunEvent.ApprovalRequested(current.id, "dbg-req", "add a debug item")), Cue.NeedsYesOrNo)
             "switched_to_direct" -> Script(listOf(start.copy(mode = CallMode.Live)), CallEvent.Credit(500, liveAvailable = false), Cue.SwitchedToDirect)
             "no_signal" -> Script(listOf(start), CallEvent.Connectivity(500, online = false), Cue.NoSignal)
-            // T-312: hands-free with a voice enrolled, a line that calls no bot by name, and the phone's rules for an
-            // answer because the judge failed: it has no authority, so it stays on the phone and Radio asks who it was for.
+            // T-312: hands-free with a voice enrolled and `WithoutJudge.NameOnly`, a line that calls no bot by name, and
+            // the plugin saying its judge is off: it has no authority, so it stays on the phone and Radio asks who it was
+            // for. Not a failed judge: before the call knows the judge is on, a failure lets the line go (#48 round 1).
             "who_for" -> Script(
                 listOf(
-                    start.copy(settings = settings.copy(handsFree = true), ownVoice = true),
+                    start.copy(settings = settings.copy(handsFree = true, withoutJudge = WithoutJudge.NameOnly), ownVoice = true),
                     CallEvent.SpeechStarted(150),
                     CallEvent.TurnModelVerdict(1_250, pausedAt = 900, complete = true),
                     CallEvent.SpeechSegment(1_400, 150, 900, "debug cue turn", OwnVoice.Burooj),
                 ),
-                CallEvent.JudgeAnswered(1_600, "dbg-judge-1", JudgeAnswer.Addressed(null, fallback = Fallback.Failed)),
+                CallEvent.JudgeAnswered(1_600, "dbg-judge-1", JudgeAnswer.Addressed(null, fallback = Fallback.NoJudge)),
                 Cue.WhoFor,
             )
             else -> null
