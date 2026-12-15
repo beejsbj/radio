@@ -9,8 +9,8 @@ import org.junit.Test
  *
  * A hands-free call. Otto's long reply plays from 4.57 s to about 11.4 s. When Burooj speaks over it, the reply ducks
  * in the same event the audio front reports his speech starting, well within one 32 ms frame. Then the judge decides:
- * "stop" cuts the reply and listens (what he said after "stop" is his turn), "mm-hm" restores the volume, and another
- * speaker is ignored. The judge here is the one a call uses, with the plugin's chain off: the phone's rules decide.
+ * "stop" cuts the reply and listens (what he asked for after "stop" is his turn); anything else, "mm-hm" or another
+ * speaker, restores the volume. The judge here is the one a call uses, with the plugin's chain off: the phone's rules decide.
  */
 class BargeInTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
@@ -25,6 +25,7 @@ class BargeInTimelineTest {
         enrolled: Boolean = true,
         style: BargeInStyle = BargeInStyle.DuckThenJudge,
         judge: Judge = chainOff,
+        reply: String = long,
     ) = CallTimeline(CallEngine("call-1")).apply {
         this.judge = FallbackJudge(judge)
         burooj.handsFree = true
@@ -32,7 +33,7 @@ class BargeInTimelineTest {
         val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, bargeIn = style)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = enrolled) }
         ticks(untilMs = 40_000)
-        backend.answers("otto", long)
+        backend.answers("otto", reply)
         // Sent at 3.05 s; the reply is in at 4.27 s and its audio starts at 4.57 s.
         burooj.says("what's the weather this week", fromMs = 1_000, toMs = 2_500)
     }
@@ -158,7 +159,7 @@ class BargeInTimelineTest {
         val slow = Judge { q ->
             when (q) {
                 is JudgeQuestion.Addressed -> AddressingRules.addressed(q.transcript, q.currentBotId, q.bots)
-                else -> JudgeAnswer.Interruption.Backchannel
+                else -> JudgeAnswer.Interruption.PlaysOn
             }
         }
         val call = call(judge = slow)
@@ -187,16 +188,149 @@ class BargeInTimelineTest {
     }
 
     @Test
-    fun `"stop at once" cuts the reply as soon as Burooj speaks, and his words are his turn`() {
+    fun `"stop at once" ducks as Burooj speaks and cuts once his words are in, and they are his turn`() {
         val call = call(style = BargeInStyle.StopAtOnce)
         call.backend.answers("otto", "The weekend looks dry.")
         call.burooj.says("what about the weekend", fromMs = 6_000, toMs = 7_500)
 
         call.run(untilMs = 20_000)
 
-        assertEquals("cut at his first word", listOf(6_000L), call.speaker.stoppedAt)
-        assertEquals(emptyList<Pair<Long, Boolean>>(), call.speaker.volume)
+        assertEquals("ducked at his first word", listOf(6_000L to true), call.speaker.volume)
+        assertEquals("cut when his words are in, with no judge", listOf(8_050L), call.speaker.stoppedAt)
+        assertEquals("never asked", emptyList<String>(), call.interruptionsAsked())
         assertEquals(listOf("what's the weather this week", "what about the weekend"), call.sent())
+    }
+
+    @Test
+    fun `"stop at once" never cuts for the reply's own words heard back`() {
+        val call = call(enrolled = false, style = BargeInStyle.StopAtOnce)
+        call.burooj.someoneElseSays("light rain in the afternoon", fromMs = 7_000, toMs = 8_200)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf(7_000L to true, 8_750L to false), call.speaker.volume)
+        assertEquals("never cut", emptyList<Long>(), call.speaker.stoppedAt)
+        assertEquals(listOf("what's the weather this week"), call.sent())
+    }
+
+    @Test
+    fun `"stop at once" never cuts for a cue's own words heard over the reply`() {
+        val call = call(enrolled = false, style = BargeInStyle.StopAtOnce)
+        call.at(6_000) { CallEvent.CueSounding(it, true, "Working on it.") }
+        call.at(6_900) { CallEvent.CueSounding(it, false, "Working on it.") }
+        call.burooj.someoneElseSays("on it", fromMs = 6_200, toMs = 6_600)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf(6_200L to true, 7_150L to false), call.speaker.volume)
+        assertEquals("never cut", emptyList<Long>(), call.speaker.stoppedAt)
+        assertEquals(listOf("what's the weather this week"), call.sent())
+    }
+
+    // Round 2 (PR #42): the echo rule pulls two ways, and both must hold.
+
+    @Test
+    fun `the reply's own words misheard, starting with a stop phrase, never cut it and are never sent`() {
+        // Opus's probe P1 (T-309 story 20: Radio never interrupts itself). No voice enrolled; one word misheard.
+        val call = call(enrolled = false,
+            reply = "Sorry, I had that backwards. No, wait, Tuesday is dry, and the rain comes on Wednesday afternoon instead of Tuesday.")
+        call.burooj.someoneElseSays("no wait tuesday is try", fromMs = 6_800, toMs = 7_800)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("never cut", emptyList<Long>(), call.speaker.stoppedAt)
+        assertEquals("restored once its words are in", listOf(6_800L to true, 8_350L to false), call.speaker.volume)
+        assertEquals("nothing sent but the first turn", listOf("what's the weather this week"), call.sent())
+    }
+
+    @Test
+    fun `a bare "wait" cuts a reply that says "wait" itself`() {
+        // Sonnet's case: the word he reaches for is one the reply used.
+        val call = call(reply = "Wait a moment while I check. Monday is sunny and warm, Tuesday brings light rain in the afternoon.")
+        call.burooj.says("wait", fromMs = 6_000, toMs = 6_400)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("wait"), call.interruptionsAsked())
+        assertEquals("cut when the rules answered", listOf(7_350L), call.speaker.stoppedAt)
+        assertEquals("\"wait\" is not a turn", listOf("what's the weather this week"), call.sent())
+    }
+
+    @Test
+    fun `a stop said with the usual tails cuts the reply and sends nothing`() {
+        for (said in listOf("hold on a second", "stop talking", "wait wait wait", "stop it", "Hold on, hold on", "hold on a sec")) {
+            val call = call()
+            call.burooj.says(said, fromMs = 6_000, toMs = 6_900)
+
+            call.run(untilMs = 20_000)
+
+            assertEquals(said, listOf(7_850L), call.speaker.stoppedAt)
+            assertEquals(said, listOf("what's the weather this week"), call.sent())
+        }
+    }
+
+    @Test
+    fun `"Otto, stop", "please stop" and "um, stop" cut the reply`() {
+        for (said in listOf("Otto, stop", "please stop", "um, stop")) {
+            val call = call()
+            call.burooj.says(said, fromMs = 6_000, toMs = 6_600)
+
+            call.run(untilMs = 20_000)
+
+            assertEquals(said, listOf(7_550L), call.speaker.stoppedAt)
+            assertEquals(said, listOf("what's the weather this week"), call.sent())
+        }
+    }
+
+    // Round 2: a stretch spoken over a reply that never gets its verdict must not linger.
+
+    @Test
+    fun `another app taking the audio mid-stretch restores the reply, and a later line is sent once`() {
+        // Opus's probe P2: "hmm" over the reply, the audio taken, Send now, then a line with no reply playing.
+        val call = call()
+        call.burooj.says("hmm", fromMs = 6_000, toMs = 6_400)
+        call.at(6_200) { CallEvent.TalkReleased(it) }
+        call.at(8_000) { CallEvent.TalkPressed(it) }
+        call.burooj.says("wait, what about Friday", fromMs = 15_000, toMs = 16_500)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("restored when the gate closed", listOf(6_000L to true, 6_200L to false), call.speaker.volume)
+        assertEquals("a line with no reply playing is not the barge-in's", emptyList<String>(), call.interruptionsAsked())
+        assertEquals(listOf("what's the weather this week", "wait, what about Friday"), call.sent())
+    }
+
+    @Test
+    fun `hands-free switched off mid-stretch restores the reply, and a later line is sent once`() {
+        val call = call()
+        val on = CallSettings(handsFree = true, gateQuietMs = 10_000)
+        call.burooj.says("mm-hm", fromMs = 6_000, toMs = 6_400)
+        call.at(6_100) { CallEvent.SettingsChanged(it, on.copy(handsFree = false)) }
+        call.at(8_000) { CallEvent.SettingsChanged(it, on) }
+        call.burooj.says("wait what about the weekend", fromMs = 15_000, toMs = 16_500)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf(6_000L to true, 6_100L to false), call.speaker.volume)
+        assertEquals(emptyList<String>(), call.interruptionsAsked())
+        assertEquals(listOf("what's the weather this week", "wait what about the weekend"), call.sent())
+    }
+
+    @Test
+    fun `a "stop" decided after its reply ended never cuts the next one`() {
+        // Opus's item 4: the ducked reply ends while the judge decides, and the next reply starts.
+        val call = call(reply = "Sunny all week, with a light wind.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Interruption) 2_000L else null }
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        // Over the first reply (4.57 s to 6.61 s); its verdict comes at 7.65 s, while the second reply plays.
+        call.burooj.says("stop", fromMs = 4_800, toMs = 5_100)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week", "and tomorrow"), call.sent())
+        assertEquals(2, call.speaker.spoken.size)
+        assertEquals("the second reply plays to its end", emptyList<Long>(), call.speaker.stoppedAt)
     }
 
     companion object {

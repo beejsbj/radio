@@ -1,0 +1,21 @@
+# PR #42 round 2: each new guard removed in turn, against :call:test --tests '*BargeInTimelineTest*' --tests '*InterruptionRulesTest*'
+# Mac lane, run 1 (M1-M4). M5-M10 pending: moved to one Daytona job (build-capacity note); results follow as a PR comment.
+
+M1 bare stop counts as echo: caught (3)
+    BargeInTimelineTest > a bare "wait" cuts a reply that says "wait" itself FAILED
+    InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is FAILED
+M2 loose echo off: caught (3)
+    BargeInTimelineTest > the reply's own words misheard, starting with a stop phrase, never cut it and are never sent FAILED
+    InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is FAILED
+M3 no tails: caught (4)
+    BargeInTimelineTest > a stop said with the usual tails cuts the reply and sends nothing FAILED
+    InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is FAILED
+    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+M4 filler rest sent: caught (2)
+    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+M5 no restore on gate close (CallEngine.talkReleased): pending
+M6 no restore on settings change (CallEngine.settingsChanged): pending
+M7 a stop cuts any reply, not only the one that ducked (CallEngine.interrupted): pending
+M8 owns() unbounded above (BargeIn.owns): pending
+M9 "stop at once" skips the echo and cue guard (CallEngine.bargedIn): pending
+M10 no bot-name lead-ins (CallEngine.botNames): pending

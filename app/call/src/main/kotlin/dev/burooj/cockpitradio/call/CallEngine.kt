@@ -386,10 +386,14 @@ class CallEngine(private val callId: String) {
 
     private fun settingsChanged(event: CallEvent.SettingsChanged): List<CallAction> {
         val was = settings.handsFree
+        val style = settings.bargeIn
         settings = event.settings
         handsFree.settings = settings
         ownVoice?.quietMs = settings.gateQuietMs
-        return when {
+        // A stretch over a reply being decided under the old settings is dropped, and the reply's volume comes back
+        // (PR #42 round 2): its verdict would otherwise wait for a segment that never comes, and claim a later line.
+        val resumed = if (bargeIn.active && (!settings.handsFree || settings.bargeIn != style)) restore() else emptyList()
+        return resumed + when {
             settings.handsFree && !was -> openHandsFreeGate(event.at)
             !settings.handsFree && was && gateOpen -> {
                 gateOpen = false
@@ -484,7 +488,8 @@ class CallEngine(private val callId: String) {
             gateOpen = false
             windowOpenedAt = null
             windowClosedAt = null
-            return listOf(CallAction.CloseGate) + apply(event.at, handsFree.flush())
+            // A stretch over a reply being decided goes with the gate, and the reply's volume comes back (PR #42 round 2).
+            return restore() + listOf(CallAction.CloseGate) + apply(event.at, handsFree.flush())
         }
         gateOpen = false
         windowClosedAt = event.at
@@ -735,39 +740,46 @@ class CallEngine(private val callId: String) {
 
     /** The judge took too long: the phone's own rules decide, still in order. */
     private fun judgeTimedOut(at: Long): List<CallAction> =
-        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.transcript)) }.orEmpty()
+        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.stretch.transcript, botNames())) }.orEmpty()
 
     /**
-     * Burooj began speaking at [at] while a reply plays, in a hands-free call (T-217). By [CallSettings.bargeIn]:
-     * the reply ducks and the stretch waits for the judge, or it is cut at once, or nothing happens (as before).
-     * The own-voice gate can't help here: it knows whose voice it was only once the stretch has ended.
+     * Burooj began speaking at [at] while a reply plays, in a hands-free call (T-217). By [CallSettings.bargeIn]: the
+     * reply ducks and the stretch waits for its words (then the judge, or with "stop at once" a cut), or nothing
+     * happens (as before). The own-voice gate can't help here: it knows whose voice it was only once the stretch has
+     * ended.
      */
     private fun speechOverReply(at: Long): List<CallAction> {
         // T-225's live voice speaking counts here too, once it lands (lane C's hook: `|| liveSpeaking`).
-        if (playing == null) return emptyList()
+        val reply = playing ?: return emptyList()
         return when (settings.bargeIn) {
             BargeInStyle.Off -> emptyList()
-            BargeInStyle.StopAtOnce -> {
-                playing = null
-                listOf(CallAction.StopPlayback)
-            }
-            BargeInStyle.DuckThenJudge -> if (bargeIn.started(at)) listOf(CallAction.DuckPlayback) else emptyList()
+            BargeInStyle.DuckThenJudge, BargeInStyle.StopAtOnce ->
+                if (bargeIn.started(at, reply, playingLine?.text.orEmpty())) listOf(CallAction.DuckPlayback) else emptyList()
         }
     }
 
     /** The stretch that ducked the reply is in, Burooj's own as far as the gate knows: [stretch] holds his words
      *  only. Nothing said, or only the reply's or a sounding cue's own words heard back ([cueWordsOnly], a part of a
-     *  cue that [CueEcho] leaves, T-219), restore it; anything else goes to the judge. */
+     *  cue that [CueEcho] leaves, T-219), restore it. Anything else goes to the judge, or with "stop at once" cuts
+     *  the reply at once (PR #42 round 2: the same guard as the judge's). */
     private fun bargedIn(at: Long, stretch: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
-        val reply = playingLine?.takeIf { playing != null }?.text.orEmpty()
-        if (stretch.transcript.isBlank() || cueWordsOnly || InterruptionRules.echoOf(stretch.transcript, reply)) return restore()
+        val names = botNames()
+        if (stretch.transcript.isBlank() || cueWordsOnly || InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names)) return restore()
+        if (settings.bargeIn == BargeInStyle.StopAtOnce) {
+            val utterance = bargeIn.utterance
+            bargeIn.clear()
+            return interrupted(at, BargeIn.Decided(stretch, utterance), JudgeAnswer.Interruption.Stop)
+        }
         val questionId = "$callId-judge-${++questionCount}"
         bargeIn.asked(questionId, at, stretch)
         return listOf(
-            CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript)),
+            CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript, names)),
             CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS),
         )
     }
+
+    /** The names a stop may come after ("Otto, stop"): the call's bots. */
+    private fun botNames(): List<String> = (roster.map { it.name } + listOfNotNull(bot?.name)).distinct()
 
     /** Whether every word of [words] is a word of a cue that sounded when the stretch began at [startedAt]. */
     private fun cueWordsOnly(words: String, startedAt: Long): Boolean {
@@ -776,24 +788,30 @@ class CallEngine(private val callId: String) {
         return split(words).let { it.isNotEmpty() && said.containsAll(it) }
     }
 
-    /** The reply's volume comes back; the stretch over it was nothing to act on. */
+    /** The reply's volume comes back, if it is the one that ducked; the stretch over it was nothing to act on. */
     private fun restore(): List<CallAction> {
+        if (!bargeIn.active) return emptyList()
+        val ducked = bargeIn.utterance
         bargeIn.clear()
-        return if (playing != null) listOf(CallAction.ResumePlayback) else emptyList()
+        return if (playing != null && playing == ducked) listOf(CallAction.ResumePlayback) else emptyList()
     }
 
     /**
-     * The judge (or the phone's rules) said what [stretch], spoken over a reply, was. "Stop" cuts the reply, and what
-     * followed the stop word is his turn, as if said with no reply playing; "mm-hm" or another speaker restore it.
+     * The judge (or the phone's rules, or "stop at once") said what [decided], spoken over a reply, was. "Stop" cuts
+     * that reply if it still plays (never one that began after it), and what he asked for after the stop phrase is
+     * his turn, as if said with no reply playing; anything else restores it.
      */
-    private fun interrupted(at: Long, stretch: CallEvent.SpeechSegment, answer: JudgeAnswer.Interruption): List<CallAction> {
-        if (answer != JudgeAnswer.Interruption.Stop) return restore()
+    private fun interrupted(at: Long, decided: BargeIn.Decided, answer: JudgeAnswer.Interruption): List<CallAction> {
+        if (answer != JudgeAnswer.Interruption.Stop) {
+            return if (playing != null && playing == decided.utterance) listOf(CallAction.ResumePlayback) else emptyList()
+        }
         val actions = mutableListOf<CallAction>()
-        if (playing != null) {
+        if (playing != null && playing == decided.utterance) {
             playing = null
             actions += CallAction.StopPlayback
         }
-        val rest = InterruptionRules.withoutStop(stretch.transcript)
+        val stretch = decided.stretch
+        val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
         if (rest.isBlank() || !listening) return actions
         handsFree.speechStarted(stretch.startedAt, replyPlaying = false)
         return actions + apply(at, handsFree.segment(stretch.copy(transcript = rest)))

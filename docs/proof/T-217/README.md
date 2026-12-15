@@ -11,14 +11,14 @@ In a hands-free call, Burooj can talk over a reply. The Feel page's "Talking ove
   - anything else goes to the judge (`JudgeQuestion.Interruption`).
 
   The judge's answers:
-  - "stop" cuts the reply and listens, and what he said after the stop word is his turn;
-  - "mm-hm" or another speaker restore the volume.
+  - "stop" cuts the reply and listens, and what he asked for after the stop phrase is his turn;
+  - anything else ("mm-hm", another speaker) restores the volume.
 
   Past the judge's 4 s, the phone's rules decide.
-- **Stop at once.** Any speech over a reply cuts it, with no judge.
+- **Stop at once.** The reply ducks as he speaks, and once his words are in it is cut, whatever they are, with no judge. Nothing said, another voice, or the reply's or a cue's own words heard back restore it, as with Duck and decide (round 2).
 - **Let it finish.** Speech over a reply is ignored, as before T-217.
 
-The judge chain answers only who a line was for, so every interruption is decided on the phone today, by `InterruptionRules`. **Provisional:** only a stretch that begins with a stop word cuts the reply. Anything else restores it, so a sentence of his that starts some other way is lost, as all speech over a reply was before. The other choice would let a TV or a passenger cut every reply. This is noted on T-217 with how to reverse it.
+The judge chain answers only who a line was for, so every interruption is decided on the phone today, by `InterruptionRules`. **Provisional:** only a stretch that begins with a stop phrase (stop, wait, hold on, hang on, hold up, pause, never mind) cuts the reply. Anything else restores it, so a sentence of his that starts some other way is lost, as all speech over a reply was before. The other choice would let a TV or a passenger cut every reply. This is noted on T-217 with how to reverse it.
 
 ## Criteria
 
@@ -44,6 +44,34 @@ The judge chain answers only who a line was for, so every interruption is decide
 - `UnhandledActionLogTest` no longer uses `DuckPlayback` as its example of an action with no adapter.
 
 Totals at the T-217 head, with #34's newest head merged in: `:call:test` 344 tests, 0 failures; `:app:testDebugUnitTest` 1218 tests, 0 failures.
+
+## Round 2 (PR #42)
+
+Both reviews said not ready. What changed, each with a test that failed first (`round2/red-before.txt`: 14 tests, 14 failed on their own assertions):
+
+| Finding | Now | Tests |
+| --- | --- | --- |
+| Opus 1: the reply's own words, misheard, starting with "No, wait", cut it and were sent as his turn | The echo rule below: "no wait tuesday is try" against "No, wait, Tuesday is dry" is echo. Restored, nothing sent | `the reply's own words misheard, starting with a stop phrase, never cut it and are never sent`; `InterruptionRulesTest`: `the reply's words misheard are still its echo, a bare stop never is` |
+| Sonnet 1: his bare "wait" was swallowed as echo when the reply said "wait" | A bare stop is never echo | `a bare "wait" cuts a reply that says "wait" itself` |
+| Sonnet 2: words after the stop went to the bot ("a second", "talking", "wait wait") | The tails are part of the stop; what is left is sent only if it is more than filler | `a stop said with the usual tails cuts the reply and sends nothing`; `a stop said with the usual tails leaves nothing to send` |
+| Opus 2, Sonnet 3: a stretch that lost its gate left the reply ducked, and a later line was sent twice | The gate closing, or hands-free or the style changing, drops the stretch and restores the reply. A barge-in claims only the stretch that began with its duck (within 600 ms) | `another app taking the audio mid-stretch …`; `hands-free switched off mid-stretch …` |
+| Opus 4: a late "stop" cut the next reply | A stop cuts only the reply that ducked | `a "stop" decided after its reply ended never cuts the next one` |
+| Sonnet 4: "Otto, stop", "please stop", "um, stop" were missed | Lead-ins: okay, ok, no, oh, um, uh, er, hey, please, sorry, actually, radio, and the call's bot names, up to five | `"Otto, stop", "please stop" and "um, stop" cut the reply`; `a stop after the common lead-ins still cuts` |
+| Sonnet 5, Opus 6: the stop list | One list: stop, wait, hold on, hang on, hold up, pause, never mind. "Cancel that", "enough", "quiet" and "shush" are gone: they are said to people in the room, or mean "undo", which is the bot's to hear | `words said to the room are not stop words` |
+| Sonnet 7: "Stop at once" had no echo or cue guard | It ducks, then cuts once the words are in, with the same guard | three `"stop at once" …` timelines |
+| Sonnet 8: "Let it finish" | Its help text says saying "stop" does nothing | Feel help text |
+| Both: `GO_ON` and `Backchannel` changed nothing | Cut. The answer is `Stop` or `PlaysOn` | `anything else, a backchannel too, leaves the reply playing` |
+
+**The echo rule** (`InterruptionRules.echoOf`):
+- a bare stop (a stop phrase with nothing to send) is never echo, even when the reply said those words;
+- a stretch of one or two words is echo only as an exact run of the reply's words;
+- a stretch of three or more is echo when more than two thirds of its words are the reply's, in order.
+
+What this gives up: a reply that says a bare stop phrase, heard back word for word with nothing after it ("No, wait."), still cuts itself in a call with no voice enrolled. Words alone can't tell that from Burooj. With his voice enrolled, the gate turns it away as another voice. Recipe C counts how often the canceller leaks at all.
+
+**Mutations.** `round2/mutations.txt`: each new guard removed in turn; every one makes a test fail.
+
+**Not this round** (noted on T-217 and T-313): the stop-words-only rule for enrolled calls; the window where his words after a stop are lost to a newer stretch (Opus 3); a bare "stop" whose voice check is inconclusive (Opus 5); replies parked behind a cut one still playing (Sonnet 9); the live voice's own player (#36).
 
 ## What the device recipes measure
 
@@ -95,6 +123,7 @@ The echo check: the reply comes back into the microphone through the speaker, an
 3. End the call. Expect `adb logcat -d -s RadioTurnTiming | grep -c "barge-in duck"` to be **0**, and in `RadioCall` no "plays on" line.
 4. Record the count. A count above 0 means the canceller let the reply through. Each such duck should be followed by a "plays on" line, as the reply's words heard back restore it. Record both counts.
 5. Repeat at the phone's highest media volume.
+6. Repeat with the Feel switch on "Stop at once": the count of `StopPlayback` cuts with no one talking should be 0 as well.
 
 ## Recipe D: in the car over Bluetooth (`proof: human`)
 

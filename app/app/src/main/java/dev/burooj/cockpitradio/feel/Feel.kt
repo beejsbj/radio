@@ -179,8 +179,9 @@ object FeelPage {
                 FeelChoice(
                     key = "barge_in",
                     title = "Talking over a reply",
-                    help = "Duck and decide turns the reply down as you speak, then cuts it for \"stop\" and plays on for \"mm-hm\" " +
-                        "or another voice. Stop at once cuts it at any sound of speech, a TV's too. Let it finish plays the reply to the end, as before.",
+                    help = "Duck and decide turns the reply down as you speak, then cuts it for \"stop\", \"wait\" or \"hold on\" " +
+                        "and plays on for anything else. Stop at once turns it down as you speak and cuts it once your words are in, " +
+                        "whatever they are, a TV's too. Let it finish plays the reply to the end, as before: saying \"stop\" does nothing.",
                     options = listOf(
                         BargeInStyle.DuckThenJudge to "Duck and decide",
                         BargeInStyle.StopAtOnce to "Stop at once",
