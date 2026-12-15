@@ -39,9 +39,10 @@ GEOCODED = {"results": [{"name": "Hamilton", "admin1": "Ontario", "country": "Ca
                          "longitude": -79.84}]}
 EVENTS = [{"summary": "Dentist", "start": {"dateTime": "2026-12-15T14:00:00-05:00"},
            "end": {"dateTime": "2026-12-15T15:00:00-05:00"}, "location": "Main St"}]
-PLAN = {"started_at": "2026-12-15T08:00:00Z", "items": [
+# The shape tududi's own client declares for GET /api/daily-plan (DailyPlanResponse): the plan sits under "plan".
+PLAN = {"date": "2026-12-15", "plan": {"started_at": "2026-12-15T08:00:00Z", "items": [
     {"start_minute": 600, "task": {"name": "Buy cat food", "status": "not_started"}},
-    {"start_minute": None, "task": {"name": "Call the depot", "status": "in_progress"}}]}
+    {"start_minute": None, "task": {"name": "Call the depot", "status": "in_progress"}}]}}
 
 
 class Sources:
@@ -225,6 +226,63 @@ def test_a_geocoding_answer_with_no_coordinates_is_the_source_failing():
         assert str(exc) == "unexpected geocoding output"
     else:
         raise AssertionError("a place with no coordinates was used")
+
+
+def test_a_day_with_no_plan_is_an_empty_day_and_an_odd_answer_is_the_source_failing():
+    sources = Sources()
+    answer = {}
+
+    async def fetch(url, params, headers):
+        if url.endswith("/api/daily-plan"):
+            return answer["plan"]
+        return await sources.fetch(url, params, headers)
+
+    tools = live_tools.Tools(CONFIGURED, fetch=fetch, run=sources.run, token=sources.token, now=lambda: NOW)
+    answer["plan"] = {"date": "2026-12-15", "plan": None}
+    assert _call(tools, "todays_plan") == {"date": "2026-12-15", "started": False, "items": []}
+    for odd in ({"items": []}, {"plan": {"items": "x"}}, [], None):
+        answer["plan"] = odd
+        try:
+            _call(tools, "todays_plan")
+        except live_tools.ToolUnavailable as exc:
+            assert str(exc) == "unexpected plan"
+        else:
+            raise AssertionError(f"an odd plan answer was read: {odd!r}")
+
+
+def test_odd_geocoding_answers_are_the_source_failing():
+    sources = Sources()
+    answer = {}
+
+    async def fetch(url, params, headers):
+        if url == live_tools.GEOCODING_URL:
+            return answer["geo"]
+        return await sources.fetch(url, params, headers)
+
+    tools = live_tools.Tools(CONFIGURED, fetch=fetch, run=sources.run, token=sources.token, now=lambda: NOW)
+    for odd in ([], "x", {"results": "x"}, {"results": ["x"]}, {"results": [{"name": "X", "latitude": "bad", "longitude": 0}]}):
+        answer["geo"] = odd
+        try:
+            _call(tools, "weather", {"place": "Hamilton"})
+        except live_tools.ToolUnavailable as exc:
+            assert str(exc) == "unexpected geocoding output", odd
+        else:
+            raise AssertionError(f"an odd geocoding answer was used: {odd!r}")
+
+
+def test_a_token_file_that_is_not_utf8_is_no_token_file(tmp_path):
+    secret = tmp_path / "agent.env"
+    secret.write_bytes(b"TUDUDI_API_TOKEN=\xff\xfe\n")
+    secret.chmod(0o600)
+    sources = Sources()
+    tools = live_tools.Tools(CONFIGURED, fetch=sources.fetch, run=sources.run,
+                             token=lambda path: live_tools.read_token(str(secret)), now=lambda: NOW)
+    try:
+        _call(tools, "todays_plan")
+    except live_tools.ToolUnavailable as exc:
+        assert str(exc) == "no token file"
+    else:
+        raise AssertionError("an undecodable token file was read")
 
 
 def test_the_token_file_must_be_owner_only(tmp_path):

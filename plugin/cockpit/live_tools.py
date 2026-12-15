@@ -298,10 +298,16 @@ class Tools:
         if not isinstance(named, str) or not named.strip() or len(named) > 100:
             raise ToolBadArguments("place must be a place name")
         found = await self.fetch(GEOCODING_URL, {"name": named.strip(), "count": 1, "language": "en"}, {})
-        results = (found or {}).get("results") or []
+        found = {} if found is None else found
+        # Not a geocoding answer at all: the source failing, never a server error (round 5, CodeRabbit).
+        if not isinstance(found, Mapping) or not isinstance(found.get("results") or [], list):
+            raise ToolUnavailable("unexpected geocoding output")
+        results = found.get("results") or []
         if not results:
             raise ToolBadArguments("place was not found")
         r = results[0]
+        if not isinstance(r, Mapping):
+            raise ToolUnavailable("unexpected geocoding output")
         label = ", ".join(p for p in (_text(r.get("name")), _text(r.get("admin1")), _text(r.get("country"))) if p)
         try:
             return Place(label, float(r["latitude"]), float(r["longitude"]))
@@ -338,13 +344,17 @@ class Tools:
         day = _day(arguments, self.now().date())
         try:
             token = self.token(self.settings.tududi_token_file)
-        except OSError:
+        except (OSError, UnicodeDecodeError):
+            # A token file that isn't UTF-8 is unreadable too, never a server error (round 5, CodeRabbit).
             raise ToolUnavailable("no token file") from None
         plan = await self.fetch(f"{self.settings.tududi_url}/api/daily-plan", {"date": day.isoformat()},
                                 {"Authorization": f"Bearer {token}"})
-        # shortcut: the plan's shape (items with a task or a task's fields, and start_minute) is read from the
-        # tududi skill's PUT body, not a real GET; the device proof checks it on bjslab.
-        items = (plan or {}).get("items") if isinstance(plan, Mapping) else None
+        # GET /api/daily-plan answers {"date", "plan": {"started_at", "items": [{"start_minute", "task"}]} or null}, as
+        # tududi's own client declares it (DailyPlanResponse); a day with no plan is an empty day (round 5, CodeRabbit).
+        if not isinstance(plan, Mapping) or "plan" not in plan:
+            raise ToolUnavailable("unexpected plan")
+        day_plan = plan["plan"] if plan["plan"] is not None else {"items": []}
+        items = day_plan.get("items") if isinstance(day_plan, Mapping) else None
         if not isinstance(items, list):
             raise ToolUnavailable("unexpected plan")
 
@@ -354,5 +364,5 @@ class Tools:
             return {"task": _text(task.get("name")), "status": _text(task.get("status")),
                     "starts": f"{start // 60:02d}:{start % 60:02d}" if isinstance(start, int) else None}
 
-        return {"date": day.isoformat(), "started": bool(plan.get("started_at") or plan.get("started")),
+        return {"date": day.isoformat(), "started": bool(day_plan.get("started_at")),
                 "items": [item(i) for i in items[:MAX_ITEMS] if isinstance(i, Mapping)]}
