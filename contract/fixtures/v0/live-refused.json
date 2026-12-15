@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "live_refused",
+    "message": "The live voice's provider refused (credit): use direct mode.",
+    "reason": "credit"
+  }
+}
