@@ -24,8 +24,10 @@ Under the guard, the phone's rules answering alone (the chain off with `NameOnly
 or is slower than 4 s) give an unnamed line none. With the default `WithoutJudge.Open`, the chain off holds nothing; and
 before the call knows whether the chain is on, an unreachable plugin or a timeout holds nothing either (#48 round 1); a
 `judge_failed` says the chain is on, so it holds (#48 round 2). A held line stays on the
-phone, Radio asks "Who was that for?" once, and the gate closes. A bot's name, alone or after "for", within 10 s of a
-line's own hold sends it to that bot, in order, with every other line still inside its own window. A new named request, or the 10 s, lets them go. Hermes Agent
+phone, Radio asks "Who was that for?" once, and the gate closes. A bot's name, alone, after "for", or first with a fixed
+tail ("Otto, go ahead"), said within 10 s of a line's own hold sends it to that bot as one turn, joined in order with every
+other line still inside its own window. A new named request, a line the judge places for a bot, a "stop" over a reply, or
+the 10 s, lets them go. Hermes Agent
 can't run a turn on trial, so admission is deferred (T-309: "If the backend cannot isolate speculative work, defer its
 admission"). T-298's fast send of an unnamed line while the judge watches is off under the guard.
 
@@ -69,6 +71,11 @@ each, 13 in all, in one Mac lock (`mutations-round1.txt`): all 13 caught.
 Review round 2 (#48) changed three: `judge_failed` holds (it proves the chain is on), a claim sends every held line
 still in its window (no cap), and a name waits behind a line still awaiting its verdict. The `?` check went (the
 phone's recognizer writes no punctuation). One mutation each (`mutations-round2.txt`).
+
+Review round 3 (#48) tightened the claim: the name first may take only a fixed tail; a stop lets held lines go; a name
+claims by the time it was said; claimed lines go as one turn in order; with the judge known off, a missing verdict is
+`no_judge`; a line placed for a bot lets held lines go. Red first (`red-round3.txt`), one mutation each
+(`mutations-round3.txt`).
 
 ## Changed on purpose
 
