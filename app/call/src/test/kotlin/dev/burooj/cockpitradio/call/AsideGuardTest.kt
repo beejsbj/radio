@@ -51,4 +51,19 @@ class AsideGuardTest {
         )
         for (said in never) assertEquals(said, null, AsideGuard.bareName(said, bots))
     }
+
+    // #48 round 3 (Codex P1): a claim is an explicit address, in its own word order; a name inside a question is not.
+    @Test
+    fun `round 3 - the name first with a short fixed tail claims, and a name inside other words never does`() {
+        val claims = mapOf(
+            "otto that was for you" to otto, "Otto, that was for you" to otto, "otto thats for you" to otto,
+            "otto go ahead" to otto, "Rose, go ahead please" to rose,
+        )
+        for ((said, bot) in claims) assertEquals(said, bot, AsideGuard.bareName(said, bots))
+        val never = listOf(
+            "was otto talking to you", "did otto do it", "ask otto later", "otto go ahead and delete it",
+            "otto that was for you to see", "go ahead otto", "you otto",
+        )
+        for (said in never) assertEquals(said, null, AsideGuard.bareName(said, bots))
+    }
 }
