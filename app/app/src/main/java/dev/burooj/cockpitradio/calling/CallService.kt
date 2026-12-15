@@ -111,6 +111,7 @@ class CallService : Service() {
                 handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, feel.handsFree),
                 proofAudio = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_AUDIO) else null,
                 proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
+                proofReply = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_REPLY)?.take(PROOF_REPLY_MAX_CHARS) else null,
                 startedLocked = phoneLocked(this),
             )
             ACTION_TALK -> {
@@ -202,7 +203,7 @@ class CallService : Service() {
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
-                      proofFeedback: Boolean = false, startedLocked: Boolean = true) {
+                      proofFeedback: Boolean = false, proofReply: String? = null, startedLocked: Boolean = true) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
@@ -226,7 +227,7 @@ class CallService : Service() {
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
             File(filesDir, dir).listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
         }
-        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback, startedLocked = startedLocked)
+        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback, reply = proofReply, startedLocked = startedLocked)
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
         startJob = scope.launch {
             try {
@@ -245,8 +246,9 @@ class CallService : Service() {
         }
     }
 
-    /** How a call starts: hands-free or not, whether the phone was locked (T-218), and, for T-213's debug proof, the audio to play. */
-    private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false, val startedLocked: Boolean = true)
+    /** How a call starts: hands-free or not, whether the phone was locked (T-218), and, for the debug proofs, the audio to play
+     *  (T-213) or the reply the bot gives (T-217). */
+    private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false, val reply: String? = null, val startedLocked: Boolean = true)
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
                       ownVoice: OwnVoiceProfile?) {
@@ -268,8 +270,9 @@ class CallService : Service() {
             engine,
             settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
-            dryRun = proofFiles != null,
+            dryRun = proofFiles != null || proof.reply != null,
             feedbackInDryRun = proof.feedback,
+            proofReply = proof.reply,
             ownVoice = ownVoice,
             // Live or direct (T-225): the Feel page's choice, direct by default.
             modeChoice = FeelStore.get(this).current.mode,
@@ -430,6 +433,14 @@ class CallService : Service() {
 
         /** The bot a call opens with when the way in names none (the tile, the side key): Otto, the default bot. */
         const val DEFAULT_BOT = "otto"
+
+        /**
+         * Debug proofs: `--es proof_reply TEXT` makes the call a dry run whose bot answers every turn with TEXT, a
+         * second later, spoken on the phone: a reply to talk over with no bot run and nothing billed (T-217's
+         * barge-in proofs). The microphone is the input unless `proof_audio` is given too.
+         */
+        const val EXTRA_PROOF_REPLY = "proof_reply"
+        private const val PROOF_REPLY_MAX_CHARS = 2_000
 
         /** Debug proofs: `--ez proof_feedback true` sends a proof call's Feel feedback to the intake (T-214). */
         const val EXTRA_PROOF_FEEDBACK = "proof_feedback"

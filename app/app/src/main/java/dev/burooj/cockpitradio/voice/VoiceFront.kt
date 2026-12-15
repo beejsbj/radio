@@ -183,6 +183,8 @@ class VoiceFront(
     @Volatile private var lastEngineEventAt = 0L
 
     @Volatile private var track: AudioTrack? = null
+    /** T-217: the reply plays turned down while Burooj's speech over it is decided ([duck]). Each reply starts at full volume. */
+    @Volatile private var ducked = false
 
     /** The reply playing now and its gap counter, so a stop can say what stalls were heard (T-310). */
     @Volatile private var replyGaps: Pair<String, GapCounter>? = null
@@ -784,6 +786,7 @@ class VoiceFront(
         val handedAt = clock()
         stopPlayback()
         if (closing) return
+        ducked = false
         playingId.set(utteranceId)
         speakJob = scope.launch(Dispatchers.IO) {
             var t: AudioTrack? = null
@@ -836,6 +839,8 @@ class VoiceFront(
                                             if (current) {
                                                 t = made
                                                 track = made
+                                                // Ducked before its first audio: it starts turned down.
+                                                if (ducked) runCatching { made.setVolume(DUCKED_VOLUME) }
                                                 made.play()
                                                 listener.onPlayback(utteranceId, started = true, finished = false)
                                             }
@@ -922,6 +927,23 @@ class VoiceFront(
                 }
             }
         }
+    }
+
+    /**
+     * Barge-in (T-217): turn the reply down to [DUCKED_VOLUME] while the call decides what Burooj said over it, or
+     * back up ([unduck]). On the reply's own track, so a cue and the microphone are untouched. A reply that hasn't
+     * made its track yet starts turned down.
+     */
+    override fun duck() = synchronized(playbackLock) {
+        ducked = true
+        track?.let { runCatching { it.setVolume(DUCKED_VOLUME) } }
+        Unit
+    }
+
+    override fun unduck() = synchronized(playbackLock) {
+        ducked = false
+        track?.let { runCatching { it.setVolume(1f) } }
+        Unit
     }
 
     override fun stopPlayback() {
@@ -1109,6 +1131,9 @@ class VoiceFront(
         const val DRAIN_MARGIN_MS = 2_000L
         const val CLOSE_TIMEOUT_MS = 5_000L
         const val CUE_WAIT_MS = 1_500L
+
+        /** A ducked reply's volume (T-217): about 14 dB down, still heard, out of the way of his voice. Chosen, not measured. */
+        const val DUCKED_VOLUME = 0.2f
 
         /** Where audio is freed after a call ends; it outlives the call's own scope. */
         val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)

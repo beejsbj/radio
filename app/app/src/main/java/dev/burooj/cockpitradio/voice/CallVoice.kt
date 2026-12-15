@@ -21,6 +21,10 @@ interface CallVoice {
     /** Speak [text]; with [cutIfDucked], another app ducking it stops it (reported stopped, so it can be read again). */
     fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean = false)
     fun stopPlayback()
+
+    /** Barge-in (T-217): turn the reply down while the call decides what Burooj said over it, or back up. */
+    fun duck()
+    fun unduck()
     fun turnEnded(at: Long, text: String)
     fun close()
 }

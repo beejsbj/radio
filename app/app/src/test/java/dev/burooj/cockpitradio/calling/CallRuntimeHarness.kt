@@ -159,6 +159,12 @@ class FakeCallVoice(
         heard.onPlayback(utteranceId, started = false, finished = true)
     }
 
+    /** How many times the call turned a reply down ([duck]) and back up ([unduck]). */
+    val ducks = java.util.concurrent.atomic.AtomicInteger()
+    val unducks = java.util.concurrent.atomic.AtomicInteger()
+    override fun duck() { ducks.incrementAndGet() }
+    override fun unduck() { unducks.incrementAndGet() }
+
     override fun stopPlayback() {
         val id = playing ?: return
         playing = null
