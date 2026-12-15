@@ -43,6 +43,10 @@ internal class WaitClock {
     /** When each reply was asked to play, by utterance id, until it begins or ends. */
     private val speakAt = mutableMapOf<String, Long>()
 
+    /** The latest time of any event seen. An event can arrive stamped earlier than one handled before it (the app
+     *  stamps playback before its serial queue), but what the engine does with it happens after both (T-351). */
+    private var latestAt = Long.MIN_VALUE
+
     /** Timings of replies playing now, by utterance id, recorded when they stop. */
     private val playing = linkedMapOf<String, TurnTiming>()
 
@@ -63,6 +67,7 @@ internal class WaitClock {
     private val modes = ArrayDeque<Pair<Long, CallMode>>()
 
     fun saw(event: CallEvent, actions: List<CallAction>): List<CallAction> {
+        latestAt = maxOf(latestAt, event.at)
         // A turn taken back in this step is gone before anything of the step is placed.
         actions.forEach { if (it is CallAction.TakeBackTurn) forget(it.clientTurnId) }
         when (event) {
@@ -97,7 +102,9 @@ internal class WaitClock {
                     spans += Span(action.clientTurnId, event.at, live = true)
                     while (spans.size > MAX_SPANS) spans.removeFirst()
                 }
-                is CallAction.Speak -> speakAt[action.utteranceId] = event.at
+                // Asked to play as this event is handled: a reply parked behind a late-reported end is asked no
+                // earlier than the bot's finish that was handled before it.
+                is CallAction.Speak -> speakAt[action.utteranceId] = latestAt
                 else -> Unit
             }
         }
