@@ -26,6 +26,17 @@ sealed interface CallAction {
      */
     data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
 
+    /**
+     * A turn sent at once while the judge was still deciding about it, which the judge then heard as meant
+     * for someone in the room (T-298): stop its run, and take its [line] out of the call's transcript. Its
+     * reply is never spoken.
+     */
+    data class TakeBackTurn(val bot: CallBot, val clientTurnId: String, val line: TranscriptLine) : CallAction
+
+    /** Stop the backend's run of [turnId], one of [bot]'s turns the call took back (T-298, with T-301's route). Only that
+     *  turn: the bot's other work goes on. Asked for once its id is known, so at the take-back or at its TurnStarted. */
+    data class StopBotTurn(val bot: CallBot, val turnId: String) : CallAction
+
     /** Live mode: the app passes a job to [bot], because the judge heard an ask or a change
      *  (ADR 0002; T-226). */
     data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
@@ -42,8 +53,12 @@ sealed interface CallAction {
     data class KeepLiveExchange(val exchangeId: String, val lines: List<TranscriptLine>) : CallAction
     data class PassContextToLiveVoice(val text: String, val spoken: Boolean) : CallAction
 
-    /** Say [text] aloud in [voice]. Playback reports back with [utteranceId]. */
-    data class Speak(val utteranceId: String, val text: String, val voice: String) : CallAction
+    /**
+     * Say [text] aloud in [voice]. Playback reports back with [utteranceId]. [cutIfDucked]: a card's reading, which
+     * must be heard whole: if another app asks to play over it (a navigation prompt), it is stopped and reported
+     * stopped, not played on quietly underneath (T-345). Every other line ducks as before.
+     */
+    data class Speak(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false) : CallAction
 
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing

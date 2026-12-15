@@ -70,4 +70,13 @@ class SpokenApprovalsWordsTest {
             assertEquals(command, "", SpokenApprovals.approvalWords(command, "recursive delete"))
         }
     }
+
+    // T-345 item 8 (Codex on #35): "option two or option three" names two choices, so it names none.
+    @Test
+    fun `two choices named by number name none, so the card is asked again`() {
+        val shifts = listOf("Afternoon 12-5", "Evening 5-9", "Full day")
+        assertEquals(null, SpokenApprovals.choiceIn("option two or option three", shifts))
+        assertEquals(null, SpokenApprovals.choiceIn("number 1, no wait, number 3", shifts))
+        assertEquals("the same number twice is one choice", "Evening 5-9", SpokenApprovals.choiceIn("option two, yes option two", shifts))
+    }
 }

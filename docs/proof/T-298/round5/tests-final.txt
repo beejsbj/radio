@@ -1,0 +1,5 @@
+# PR #34 round 5, final (both suites, Mac lane via radio-mac-gradle)
+BUILD SUCCESSFUL in 1m 39s
+[radio-mac-gradle] exit 0, elapsed 100s
+:call:test 329 tests, 0 failures, 0 skipped
+:app:testDebugUnitTest 1214 tests, 0 failures, 0 skipped

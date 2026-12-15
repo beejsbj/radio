@@ -4,10 +4,12 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.LiveLine
 import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.backend.LiveUnavailableReason
+import dev.burooj.cockpitradio.backend.TurnStop
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -44,6 +46,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -170,6 +173,10 @@ class CallRuntime(
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
     private val feedback = FeedbackSender(backend, sends, log = { Log.i(TAG, it) })
     private val sendsFeedback = !dryRun || feedbackInDryRun
+    private val cardAnswers = CardAnswers(backend, startedLocked, lockedNow, dryRun, sends, ::now, ::post) { Log.i(TAG, it) }
+
+    /** The lock state as the engine knows it (T-345): a card read while it is locked says it is on the phone. */
+    private val lockChanges = LockChanges(startedLocked, lockedNow)
 
     private val _state = MutableStateFlow(CallUiState(bot.id, bot.name, handsFree = settings.handsFree))
     val state: StateFlow<CallUiState> = _state.asStateFlow()
@@ -304,8 +311,7 @@ class CallRuntime(
         _state.update { it.copy(mode = mode) }
         post {
             begun = true
-            // startedLocked (T-218, #35): without it the engine takes every call as locked, and no answer is spoken.
-            CallEvent.CallStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
+            callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
         }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
         post { if (endWanted) CallEvent.EndRequested(now()) else null }
@@ -332,6 +338,8 @@ class CallRuntime(
             // Timed rules (no answer, a lost end of turn) need time to pass in the engine.
             while (isActive) {
                 delay(TICK_MS)
+                // The screen went dark or the phone locked, or it was unlocked: the engine reads cards accordingly (T-345).
+                lockChanges.next()?.let { locked -> post { CallEvent.PhoneLocked(now(), locked) } }
                 post { CallEvent.Tick(now()) }
             }
         }
@@ -497,7 +505,7 @@ class CallRuntime(
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
-            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice)
+            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
             is CallAction.AskJudge -> scope.launch {
                 val answer = try {
                     judge.answer(action.question)
@@ -535,28 +543,26 @@ class CallRuntime(
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
+            // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
+            // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
+            is CallAction.TakeBackTurn -> {
+                Log.i(TAG, takeBackLog(action))
+                _state.update { takenBack(it, action) }
+            }
+            // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
+            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action) { Log.i(TAG, it) }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
                 if (sendsFeedback) feedback.send(feel.marker(action.mark))
             }
             is CallAction.RecordTiming -> action.timing.let {
                 // Numbers only: what was said is never logged.
-                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
+                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} judgeWaitMs=${it.sentAt - it.turnEndedAt} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
                 feel.timing(it)
             }
             is CallAction.EndCall -> finish()
-            is CallAction.AnswerApproval -> {
-                val choice = approvalChoice(action.approved, startedLocked)
-                if (choice == null) {
-                    // The engine never asks this of such a call; if it ever did, nothing is approved (T-293 gap 7).
-                    Log.w(TAG, "an approval from a call started on a locked phone: refused")
-                    post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(action.botId, action.requestId)) }
-                } else {
-                    answerCard(action.botId, action.requestId) { backend.answerApproval(action.botId, action.requestId, choice) }
-                }
-            }
-            is CallAction.AnswerQuestion ->
-                answerCard(action.botId, action.requestId) { backend.answerQuestion(action.botId, action.requestId, action.text) }
+            // A card's spoken answer, and the lock check at that moment (T-218; tested through CardAnswers, T-345).
+            is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> cardAnswers.handle(action)
             // Not emitted by any rule yet (see CallAction).
             else -> Log.w(TAG, unhandled(action))
         }
@@ -608,37 +614,6 @@ class CallRuntime(
                 _state.update { it.copy(problem = "Not sent: ${e.message}") }
                 // The turn ends here as a failure, so the engine says no answer and moves on.
                 post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
-            }
-        }
-    }
-
-    /**
-     * Send a spoken answer to [botId]'s card [requestId] (T-218). If the backend doesn't take it (Hermes Agent refuses
-     * Radio, the card closed, no signal), the engine hears so and says it. Never in a dry run; never logs the answer.
-     */
-    private fun answerCard(botId: String, requestId: String, send: suspend () -> Unit) {
-        if (!mayAnswerByVoice(startedLocked, lockedNow())) {
-            // Locked or dark at the moment of the answer, though the call began unlocked: whoever spoke may not be
-            // Burooj (T-309 story 28). Nothing is sent; the call says the card needs the phone, and it stays open.
-            Log.i(TAG, "the phone is locked: not answering ${botId}'s card by voice")
-            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId, locked = true)) }
-            return
-        }
-        if (dryRun) {
-            // Nothing went out, so the call must not wait for a close that won't come: the card stays the phone's.
-            Log.i(TAG, "dry run: not answering ${botId}'s card")
-            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
-            return
-        }
-        sends.launch {
-            try {
-                send()
-                Log.i(TAG, "answered ${botId}'s card by voice")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "${botId}'s card didn't take the answer (${e::class.simpleName})")
-                post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
             }
         }
     }
@@ -755,15 +730,22 @@ class CallRuntime(
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
 
         /**
-         * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would
-         * change what the bot may do from then on. None at all from a call that started on a locked phone.
+         * The event that starts the engine's call. [startedLocked] has no default here, unlike the event's own (locked):
+         * without it the engine takes every call as locked, and no answer is ever spoken (T-218, pinned by T-345).
          */
+        fun callStarted(at: Long, bot: CallBot, mode: CallMode, settings: CallSettings, ownVoice: Boolean, startedLocked: Boolean) =
+            CallEvent.CallStarted(at, bot, mode, settings, ownVoice = ownVoice, startedLocked = startedLocked)
+
         /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
          * phone is locked or its screen dark ([lockedNow]), whenever the call started.
          */
         fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean): Boolean = !startedLocked && !lockedNow
 
+        /**
+         * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would
+         * change what the bot may do from then on. None at all from a call that started on a locked phone.
+         */
         fun approvalChoice(approved: Boolean, startedLocked: Boolean): String? = when {
             startedLocked -> null
             approved -> SpokenApprovals.ONCE
@@ -773,6 +755,40 @@ class CallRuntime(
         /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
          *  question carries what Burooj said). */
         fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
+
+        /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
+         *  the same words at another time too. */
+        fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
+            state.copy(lines = state.lines - action.line)
+
+        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
+        /**
+         * Send [action]'s stop on [sends], the scope that outlives the call: the take-back and the end can come in one
+         * batch ("Otto, bye" said within the room line's verdict), and the call's own scope is cancelled at the end
+         * before a stop launched on it leaves the phone (PR #34 round 5, Opus N1).
+         */
+        fun stopOutlivingTheCall(sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit): Job =
+            sends.launch { log(stopTakenBack(backend, action)) }
+
+        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
+            val which = "taken back: run ${action.turnId} of ${action.bot.id}"
+            return try {
+                when (backend.stopTurn(action.bot.id, action.turnId)) {
+                    TurnStop.Stopping -> "$which stopping"
+                    TurnStop.AlreadyFinished -> "$which already finished"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendException.Http) {
+                "$which not stopped (${e.status})"
+            } catch (e: Exception) {
+                "$which not stopped (${e::class.simpleName})"
+            }
+        }
+
+        /** What the log says of a take-back: ids only, never the line. */
+        fun takeBackLog(action: CallAction.TakeBackTurn): String =
+            "taken back: ${action.clientTurnId} to ${action.bot.id}, meant for the room"
 
         /** The screen's phase for the engine's [status], once the voice and the stream are up. */
         fun phaseOf(status: CallStatus): CallPhase = when {

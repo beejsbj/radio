@@ -117,6 +117,12 @@ sealed interface CallEvent {
      */
     data class PhoneHold(override val at: Long, val held: Boolean) : CallEvent
 
+    /**
+     * The phone locked or its screen went dark ([locked]), or it was unlocked again (T-345). A card read out while it
+     * is locked says it is on the phone rather than asking "Yes or no?": no spoken answer would be sent (T-218).
+     */
+    data class PhoneLocked(override val at: Long, val locked: Boolean) : CallEvent
+
     /** Burooj changed a Feel setting during the call (T-214). */
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent
 
