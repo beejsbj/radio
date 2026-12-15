@@ -61,4 +61,17 @@ class SpokenApprovalsUnitTest {
         cards.closed(9_000, "otto", "a_1", answer = "once")
         assertTrue(!cards.holds("otto", 9_000))
     }
+
+    @Test
+    fun `speech begun while the reading played answers nothing, even if the reading then finished`() {
+        // Unreachable in a timeline today: Talk stops the reading, and hands-free drops speech over one. Lane A's
+        // barge-in (T-217) can let a reading finish under his speech; this guard is then the only one (Sonnet, #35).
+        cards.requested(1_000, otto, approval("a_1"))
+        val heard = readOut(1_000)
+        val answer = cards.heard(heard + 1_000, "yes", spokenFrom = heard - 500)!!
+        assertTrue(answer.none { it is CallAction.AskJudge })
+        // Read again; a yes after that reading played out whole is the answer.
+        val again = readOut(heard + 2_000)
+        assertTrue(cards.heard(again + 1_000, "yes", spokenFrom = again + 200)!!.any { it is CallAction.AskJudge })
+    }
 }
