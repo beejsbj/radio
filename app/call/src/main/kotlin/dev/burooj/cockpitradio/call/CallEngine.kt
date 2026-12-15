@@ -322,10 +322,11 @@ class CallEngine(private val callId: String) {
 
     /**
      * Once the call is quiet (nothing playing, Burooj not mid-turn), the cards say their next line (T-218): a card is
-     * never read over his turn or over another line, and a confirmation never cuts the next card's reading.
+     * never read over his turn or over another line, the live voice's included, and a confirmation never cuts the next
+     * card's reading.
      */
     private fun whenQuiet(at: Long): List<CallAction> {
-        if (!active || ended || playing != null) return emptyList()
+        if (!active || ended || speaking) return emptyList()
         if (settings.handsFree) {
             if (handsFree.inProgress) return emptyList()
             if (handsFree.pending().isEmpty()) turnFrom = null

@@ -29,13 +29,13 @@ class LiveModeTimelineTest {
         }
     }
 
-    private fun call(judge: Judge = LineJudge(), enrolled: Boolean = false) = CallTimeline(CallEngine("call-1")).apply {
+    private fun call(judge: Judge = LineJudge(), enrolled: Boolean = false, locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
         this.judge = FallbackJudge(judge)
         burooj.handsFree = true
         burooj.checksVoice = enrolled
         at(0) {
             CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, gateQuietMs = 30_000),
-                roster = roster, ownVoice = enrolled)
+                roster = roster, ownVoice = enrolled, startedLocked = locked)
         }
         ticks(untilMs = 90_000)
     }
@@ -303,5 +303,38 @@ class LiveModeTimelineTest {
         val unprompted = sentAt(null)
         assertEquals("\"send now\" in the reply doesn't send his turn early", unprompted, sentAt(Keyword.SendNow))
         assertEquals("\"hold on\" in the reply doesn't hold his turn", unprompted, sentAt(Keyword.HoldOn))
+    }
+
+    // PR #36 round 5: main's T-218 (#35) put spoken cards into `sendTurn`, with an early return for any mode but Direct.
+    @Test
+    fun `in a live call, a card takes Burooj's answer first, and his next turn still reaches the live voice`() {
+        val call = call(locked = false)
+        call.liveVoice.answers("Not bad. Busy day?")
+        call.at(1_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+        call.burooj.says("yes", fromMs = 10_000, toMs = 10_500)
+        call.burooj.says("how's it going", fromMs = 15_000, toMs = 16_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("the yes answered the card", listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)),
+            call.backend.cardAnswers)
+        assertEquals("only the turn after it went to the live voice", listOf("how's it going"), call.toLiveVoice())
+        assertTrue("nothing went to a bot", call.backend.received.isEmpty())
+    }
+
+    @Test
+    fun `a card that arrives while the live voice talks is read once it stops`() {
+        val call = call(locked = false)
+        call.liveVoice.ignores()
+        call.burooj.says("tell me a story", fromMs = 1_000, toMs = 2_000)
+        call.live(3_000, LiveVoiceEvent.Speaking(started = true))
+        call.at(4_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+        call.live(9_000, LiveVoiceEvent.Said("Once upon a time, there was a very long story."))
+        call.live(9_001, LiveVoiceEvent.Speaking(started = false))
+
+        call.run(untilMs = 30_000)
+
+        val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue("the card waited for the live voice to stop: read at ${card.at}", card.at >= 9_001)
     }
 }
