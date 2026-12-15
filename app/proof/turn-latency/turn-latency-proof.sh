@@ -31,8 +31,8 @@ source "$(dirname "$0")/../phone-checks.sh"
 export ANDROID_SERIAL=$serial
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
-awake() { "${adb[@]}" shell dumpsys power | grep -Eo 'mWakefulness=[A-Za-z]+' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
+awake() { "${adb[@]}" shell "dumpsys power | grep -Eo 'mWakefulness=[A-Za-z]+'" | tr -d '\r' | head -1; }
 volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -Eo 'volume is [0-9]+' | grep -Eo '[0-9]+$'; }
 
 # The screen is off: Asleep, or Dozing (the S23+'s locked state, with always-on display).
@@ -89,7 +89,7 @@ lock_state=$(locked)
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 screen_off "$(awake)" || { echo "phone's screen is on: stopping without touching it"; exit 3; }
 check_battery_saver || exit 7
-wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
+wifi=$("${adb[@]}" shell "dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED'" | tr -d '\r')
 echo "Wi-Fi networks connected: $wifi"
 [[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before any model download"; exit 4; }
 

@@ -8,16 +8,19 @@
 #   FAKE_DONE=1           the proof call reports done at once
 #   FAKE_LOW_POWER=1      Battery Saver is on (default 0)
 st=$FAKE_STATE
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$(dirname "$0")/../../stand-in-phone.sh"
 echo "adb $*" >> "$st/calls"
 shift 2  # -s SERIAL
 case "$*" in
   get-state) [[ ${FAKE_OFFLINE:-0} == 1 ]] && { echo "error: device offline" >&2; exit 1; }; echo device ;;
-  "shell dumpsys window") echo "isKeyguardShowing=${FAKE_LOCKED:-true}" ;;
-  "shell dumpsys power")
+  *"dumpsys window"*) STAND_IN_KEYGUARD=${FAKE_LOCKED:-true} stand_in_phone "$@" ;;
+  *"dumpsys power"*)
     n=$(( $(cat "$st/power" 2>/dev/null || echo 0) + 1 )); echo $n > "$st/power"
-    if (( n >= ${FAKE_WAKE_AT:-9999} )); then echo "mWakefulness=Awake"; else echo "mWakefulness=${FAKE_SCREEN:-Asleep}"; fi ;;
+    if (( n >= ${FAKE_WAKE_AT:-9999} )); then wake=Awake; else wake=${FAKE_SCREEN:-Asleep}; fi
+    STAND_IN_WAKE=$wake stand_in_phone "$@" ;;
   "shell settings get global low_power") echo "${FAKE_LOW_POWER-0}" ;;
-  "shell dumpsys connectivity") echo "NetworkAgentInfo{ ni{WIFI CONNECTED} }" ;;
+  *"dumpsys connectivity"*) stand_in_phone "$@" ;;
   *"volume --stream 3 --get"*) echo "volume is $(cat "$st/vol" 2>/dev/null || echo 7) in range [0..15]" ;;
   *"volume --stream 3 --set"*) echo "${@: -1}" > "$st/vol" ;;
   *"logcat -d -s RadioTurnProof"*) [[ ${FAKE_DONE:-0} == 1 ]] && echo "I/RadioTurnProof: done files=5" ;;

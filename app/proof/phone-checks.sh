@@ -31,7 +31,8 @@ check_battery_saver() {
 check_charging() {
   local dump level powered min=${MIN_BATTERY:-50}
   case $min in ''|*[!0-9]*) echo "MIN_BATTERY must be a whole number, not '$min'; stopping without touching anything"; return 1 ;; esac
-  dump=$("${adb[@]}" shell dumpsys battery 2>/dev/null | tr -d '\r')
+  # Only the level and the power sources leave the phone.
+  dump=$("${adb[@]}" shell "dumpsys battery | grep -E '^ *(level|AC powered|USB powered|Wireless powered|Dock powered):'" 2>/dev/null | tr -d '\r')
   level=$(printf '%s\n' "$dump" | sed -n 's/^ *level: *\([0-9][0-9]*\) *$/\1/p' | head -1)
   powered=$(printf '%s\n' "$dump" | grep -Ec '^ *(AC|USB|Wireless|Dock) powered: true *$')
   echo "battery: level ${level:-unreadable}, power sources on: $powered"
@@ -41,12 +42,47 @@ check_charging() {
   return 0
 }
 
-# Radio's log (T-347, PR #50 round 1): the lines under Radio's own [tags], and AndroidRuntime's crash lines only from a
-# process that was Radio's. Read and filtered on the phone, so another app's crash trace never leaves it: AndroidRuntime
-# is every app's tag, and `logcat -s ... AndroidRuntime` would bring every app's crashes to bjslab. A crash's lines
-# carry the dead process's pid, so Radio's are found by the "Process: <package>, PID: <pid>" line of its own crash.
+# Radio's log (T-347, PR #50): the lines under Radio's own [tags], and AndroidRuntime's crash lines only from a process
+# that was Radio's. Read and filtered on the phone, so another app's crash trace never leaves it: AndroidRuntime is every
+# app's tag, and `logcat -s ... AndroidRuntime` would bring every app's crashes to bjslab. A crash block is a "FATAL
+# EXCEPTION" line, then "Process: <package>, PID: <pid>", then its trace, every line carrying the dead process's pid.
+# A pid counts as Radio's only from that Process line (its own pid, Radio's package, the whole message), and stops
+# counting when another package's Process line names it: a pid Android reused for another app (round 2). Another app's
+# crash whose message merely contains Radio's "Process: ..." stays on the phone. The "FATAL EXCEPTION" line is held
+# until its Process line says whose it is.
 # shellcheck disable=SC2154  # adb is the caller's
 radio_log() { # package, then Radio's tags
   local pkg=$1; shift
-  "${adb[@]}" shell "p=\$(logcat -d -v time -s AndroidRuntime | grep -oE 'Process: $pkg, PID: [0-9]+' | grep -oE '[0-9]+\$' | tr '\n' '|'); p=\${p%|}; logcat -d -v time -s $* AndroidRuntime | grep -E \"^[^ ]+ [^ ]+ [A-Z]/Radio[A-Za-z]*\\(|/AndroidRuntime\\( *(\${p:-none})\\):\""
+  # shellcheck disable=SC2016  # expanded by the phone's shell
+  local filter='{ k=" "; h=""; while IFS= read -r l; do
+  case "$l" in *"/AndroidRuntime("*) ;; *) echo "$l"; continue ;; esac
+  n=${l#*"/AndroidRuntime("}; n=${n%%")"*}; n=${n##*" "}; m=${l#*"): "}
+  case "$m" in
+    "FATAL EXCEPTION:"*) h=$l; continue ;;
+    "Process: PKG, PID: $n") case "$k" in *" $n "*) ;; *) k="$k$n " ;; esac ;;
+    "Process: "*", PID: $n") case "$k" in *" $n "*) k="${k%% $n *} ${k#* $n }" ;; esac; h=""; continue ;;
+  esac
+  case "$k" in *" $n "*) [ -n "$h" ] && echo "$h"; h=""; echo "$l" ;; esac
+done; }'
+  "${adb[@]}" shell "logcat -d -v time -s $* AndroidRuntime | ${filter//PKG/$pkg}"
+}
+
+# Runs a command (or a shell function) for at most $1 seconds; then stops it and what it started, and returns 124.
+# For a cleanup's adb calls (PR #50 round 2): an adb that hangs must not keep the phone lock held. macOS has no
+# `timeout`, and this leaves no process behind, so the lock's fd dies with the script.
+bounded() { # seconds, then the command
+  local tenths=$(($1 * 10)) pid
+  shift
+  "$@" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((tenths-- <= 0)); then
+      pkill -TERM -P "$pid" 2>/dev/null
+      kill -TERM "$pid" 2>/dev/null
+      { wait "$pid"; } 2>/dev/null
+      return 124
+    fi
+    sleep 0.1
+  done
+  wait "$pid"
 }

@@ -53,7 +53,7 @@ settings_log=${PHONE_SETTINGS_LOG:-/home/admin/.cache/cockpit-radio/phone-settin
 mkdir -p "$out"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'; }
 pid() { "${adb[@]}" shell pidof "$package" | tr -d '\r'; }
 end_call() {
@@ -130,7 +130,7 @@ step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked)
 echo "$lock_state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 check_battery_saver || exit 7
 # A call of Burooj's own is running: START_CALL would do nothing, and the end of this run would hang up
@@ -162,8 +162,8 @@ check_no_call_running
 if [[ $apk != - && ${INSTALL_OK:-} != yes ]]; then
   echo "installing replaces the build on the phone: set INSTALL_OK=yes once that is agreed; stopping"; exit 1
 fi
-"${adb[@]}" shell dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered)'
-"${adb[@]}" shell dumpsys thermalservice | grep -E 'Thermal Status|mThermalStatus' | head -2
+"${adb[@]}" shell "dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered):'" | tr -d '\r'
+"${adb[@]}" shell "dumpsys thermalservice | grep -E 'Thermal Status|mThermalStatus'" | tr -d '\r' | head -2
 "${adb[@]}" shell cat /proc/meminfo | grep -E 'MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree'
 
 step "media volume to 0"
@@ -303,5 +303,5 @@ radio_log "$package" RadioVoiceFront RadioProbe RadioCall RadioCallService | gre
 step "phone left as it was"
 volume
 locked
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 } 2>&1 | tee "$out/probe.log"

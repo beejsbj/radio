@@ -35,7 +35,8 @@ case "\$*" in
   # what comes back is in \$STAND_IN_EGRESS (T-347, PR #50 round 1).
   *"dumpsys audio"*|*"dumpsys deviceidle"*|*"dumpsys activity oom"*|*"logcat -d"*) stand_in_phone "\$@" ;;
   *"settings get global low_power"*) echo "\${FAKE_LOW_POWER-0}" ;;
-  *"dumpsys window"*) echo "  isKeyguardShowing=\${FAKE_KEYGUARD:-true}" ;;
+  *"dumpsys window"*) STAND_IN_KEYGUARD=\${FAKE_KEYGUARD:-true} stand_in_phone "\$@" ;;
+  *"dumpsys power"*|*"dumpsys battery"*|*"dumpsys thermalservice"*|*"dumpsys connectivity"*) stand_in_phone "\$@" ;;
   *"media_session volume --stream 3 --get"*) echo "volume is \$(cat "$work/volume")" ;;
   *"media_session volume --stream 3 --set"*) [ -n "\${FAKE_VOLUME_STUCK:-}" ] || { args="\$*"; echo "\${args##* }" > "$work/volume"; } ;;
   "install "*) [ -z "\${FAKE_INSTALL_FAILS:-}" ] || exit 1 ;;
@@ -91,6 +92,8 @@ chmod +x "$work/bin/adb" "$work/bin/sleep"
 export PATH="$work/bin:$PATH"
 # Everything the stand-in phone gave back to bjslab (stand-in-phone.sh).
 export STAND_IN_EGRESS="$work/egress"
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$here/stand-in-phone.sh"
 export PHONE_SETTINGS_LOG="$work/settings.log"
 echo "run cut-short --ei replies 1" > "$work/plan"
 echo apk > "$work/fake.apk"
@@ -114,7 +117,8 @@ echo "restart-call" > "$work/whole-plan"
 : > "$work/log"; : > "$work/egress"; echo 7 > "$work/volume"
 bash "$probe" - "$work/whole-plan" "$work/out" > "$work/stdout" 2>&1
 check "a whole run: it got to Radio's log" "yes" "$(grep -q "Radio's log" "$work/stdout" && echo yes || echo no)"
-check "a whole run: nothing of another app left the phone" "0" "$(grep -c 'messenger\|10111\|cockpitradio\.other\|look-alike' "$work/egress")"
+check "a whole run: every line that left the phone is Radio's or the phone's own state (allowlist)" "0" "$(stand_in_foreign "$work/egress" | wc -l | tr -d ' ')"
+check "a whole run: the egress was recorded (control)" "yes" "$([ -s "$work/egress" ] && echo yes || echo no)"
 check "a whole run: Radio's own recording session came back" "yes" "$(grep -q 'session:57' "$work/stdout" && echo yes || echo no)"
 check "a whole run: Radio's own allowlist entry came back" "yes" "$(grep -q 'user,dev.burooj.cockpitradio,10345' "$work/stdout" && echo yes || echo no)"
 check "a whole run: Radio's own process came back" "yes" "$(grep -q '2345:dev.burooj.cockpitradio/' "$work/stdout" && echo yes || echo no)"
@@ -131,7 +135,7 @@ for audio in notradio nosection fail; do
     fail) want="the audio dump failed: Radio's recording sessions were not read" ;;
   esac
   check "mic record, $audio: says what it found" "yes" "$(grep -qxF "$want" "$work/stdout" && echo yes || echo no)"
-  check "mic record, $audio: nothing of another app left the phone" "0" "$(grep -c 'messenger\|10111' "$work/egress")"
+  check "mic record, $audio: every line that left the phone is allowed" "0" "$(stand_in_foreign "$work/egress" | wc -l | tr -d ' ')"
 done
 
 # T-237 PR #36 round 2 (Opus, Haiku): on every exit before a call has started, nothing is hung up. A queued

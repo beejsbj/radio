@@ -17,8 +17,13 @@
 # Ctrl-C, TERM or HUP stops the run with exit 130 and leaves no process behind: before T-347 an orphaned `tee` and
 # `sleep` kept the phone lock held after the script was gone. In the wait the stop is immediate; a TERM or HUP sent to
 # the script alone while adb installs or pulls the results takes effect when that command ends.
-# On every exit after it has changed the phone (done, the cap, a stop), it stops the benchmark service and puts the
-# media volume back to what it found (PR #50 round 1), so the next run under the lock starts on a quiet phone.
+# On every exit after it has changed the phone (done, the cap, a stop), it stops the benchmark service, puts the media
+# volume back to what it found and checks it is back (PR #50 round 1), and brings the results so far back to OUT_DIR
+# (round 2), so the next run under the lock starts on a quiet phone and loses nothing. Each of those adb calls has a
+# time limit (10 s; 120 s for the results), so a hung adb can't keep the lock held.
+# A closed terminal or SSH session doesn't stop that (round 2): the run ignores SIGPIPE, keeps the log file whole, and
+# a HUP to the whole group runs the same cleanup as Ctrl-C. Only a SIGKILL skips it: then the volume stays at 0 and
+# the benchmark runs to its end; run `adb shell cmd media_session volume --stream 3 --set N` by hand.
 set -uo pipefail
 
 apk=${1:?usage: bakeoff-locked-proof.sh APK SAMPLE_SPEC OUT_DIR [ROUNDS [REPLIES]]}
@@ -34,40 +39,75 @@ adb=(adb -s "$serial")
 source "$(dirname "$0")/phone-checks.sh"
 mkdir -p "$out"
 
-# The log: everything below goes to the terminal and to the log file, through a tee this script owns and ends.
+# The log: everything below goes to the log file, and to the terminal while someone reads it, through a tee this
+# script owns and ends. SIGPIPE is ignored, so a terminal or SSH session that goes away can't kill the run before its
+# cleanup (exit 141, volume left at 0: PR #50 round 2); the forwarder drops the terminal's copy then, and tee, which
+# writes the file, never sees the error.
+log="$out/bakeoff-proof.log"
+trap '' PIPE
 exec 3>&1
 fifo=$(mktemp -u "${TMPDIR:-/tmp}/bakeoff-log.XXXXXX")
 mkfifo "$fifo" || exit 1
-tee "$out/bakeoff-proof.log" <"$fifo" >&3 &
+tee "$log" <"$fifo" | { cat >&3 2>/dev/null || cat >/dev/null; } &
 tee_pid=$!
 exec >"$fifo" 2>&1
 rm -f "$fifo"
 nap_pid=""
 found_volume=""
 bench_started=0
+pulled=0
+stopped_by=""
 
-# shellcheck disable=SC2329  # end_log, finish and stop run from the traps below
-# End the log: close our end of the pipe so tee sees its end, and wait for it.
-end_log() { exec 1>&3 2>&3; wait "$tee_pid" 2>/dev/null; }
-# On every exit: undo what the run changed on the phone (nothing, before the volume), then end the log.
+# shellcheck disable=SC2329  # end_log, say, finish and stop run from the traps below
+# End the log: close our end of the pipe so tee sees its end, and wait for it (at most 5 s; then it is stopped).
+end_log() {
+  exec >/dev/null 2>&1
+  local tenths=50
+  while kill -0 "$tee_pid" 2>/dev/null && ((tenths-- > 0)); do sleep 0.1; done
+  kill "$tee_pid" 2>/dev/null
+  wait "$tee_pid" 2>/dev/null
+}
+# A line for the log file and the terminal. The terminal's copy is written from a subshell: when nobody reads it any
+# more, bash 3.2's echo keeps the failed line buffered and prints it into the next $(...) (seen in this script's test).
+# shellcheck disable=SC2329
+say() { echo "$*"; (echo "$*" >&3) 2>/dev/null; }
+# shellcheck disable=SC2329
+benchmark_listed() { [[ $("${adb[@]}" shell dumpsys activity services "$package" | grep -c VoiceBenchmarkService) != 0 ]]; }
+# shellcheck disable=SC2329
+bring_back() { "${adb[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"; }
+# On every exit: undo what the run changed on the phone (nothing, before the volume), and bring the results so far
+# back. Its lines go straight to the log file, and to the terminal if anyone still reads it: tee may be gone.
 # shellcheck disable=SC2329
 finish() {
   trap '' INT TERM HUP
+  end_log
+  exec >>"$log" 2>&1
+  [[ -n $stopped_by ]] && say "stopped by $stopped_by"
   if (( bench_started )); then
-    "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1 \
-      && echo "benchmark service stopped" || echo "could not stop the benchmark service over adb: check the phone"
+    if bounded 10 "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1; then say "benchmark service stopped"
+    else say "could not stop the benchmark service over adb: check the phone"; fi
   fi
   if [[ -n $found_volume ]]; then
-    "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
-    echo "media volume put back to $found_volume ($(volume))"
+    bounded 10 "${adb[@]}" shell cmd media_session volume --stream 3 --set "$found_volume" >/dev/null 2>&1
+    local now; now=$(bounded 10 volume)
+    if [[ $now == "volume is $found_volume" ]]; then say "media volume put back to $found_volume ($now)"
+    else say "media volume is NOT back to $found_volume (${now:-unreadable}): check the phone"; fi
   fi
-  end_log
+  if (( bench_started )); then
+    local tenths=100
+    while bounded 10 benchmark_listed && ((tenths-- > 0)); do sleep 0.1; done
+    benchmark_listed && say "the benchmark service is still listed on the phone after 10 s: check it"
+  fi
+  if (( bench_started && ! pulled )); then
+    if bounded 120 bring_back; then say "results so far brought back to $out"
+    else say "could not bring the results back over adb: they stay on the phone in files/bench until the next run"; fi
+  fi
 }
 # shellcheck disable=SC2329
 stop() {
   trap '' INT TERM HUP
   [ -n "$nap_pid" ] && kill "$nap_pid" 2>/dev/null
-  echo "stopped by $1"
+  stopped_by=$1
   exit 130
 }
 trap 'stop INT' INT
@@ -78,24 +118,24 @@ trap finish EXIT
 nap() { sleep "$1" & nap_pid=$!; wait "$nap_pid"; nap_pid=""; }
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'; }
 
 step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked)
 echo "$lock_state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 # BAKEOFF_AWAKE=1 is for Burooj, standing at the phone with the screen on: the same run, unlocked, to
 # see how much faster the engines are when Android lets the app use the big cores (see the note).
 if [[ ${BAKEOFF_AWAKE:-0} != 1 ]]; then
   [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 fi
 check_battery_saver || exit 7
-wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
+wifi=$("${adb[@]}" shell "dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED'" | tr -d '\r')
 echo "Wi-Fi networks connected: $wifi"
 [[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before the model download"; exit 4; }
-"${adb[@]}" shell dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered)'
+"${adb[@]}" shell "dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered):'" | tr -d '\r'
 
 step "media volume to 0"
 found_volume=$(volume | grep -Eo '[0-9]+$')
@@ -140,7 +180,7 @@ while :; do
 done
 
 step "bring the results back"
-"${adb[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"
+bring_back && pulled=1
 ls -l "$out" "$out/samples" 2>/dev/null
 volume
 echo "$(locked)  (the phone was never woken or unlocked)"

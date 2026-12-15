@@ -40,7 +40,7 @@ root=$FAKE_ROOT; tmpd=$root/tmp
 # The battery: FAKE_BATTERY_LEVEL (default 80), FAKE_POWERED (default AC; none for on battery), FAKE_BATTERY=gone (no
 # answer); FAKE_LOW_POWER (default 0). Neither is counted among the shell calls FAKE_ADB_FAIL_NTH numbers.
 if [[ "$*" == "shell settings get global low_power" ]]; then printf '%s\r\n' "${FAKE_LOW_POWER-0}"; exit 0; fi
-if [[ "$*" == "shell dumpsys battery" ]]; then
+if [[ "$*" == "shell dumpsys battery"* ]]; then
   [[ ${FAKE_BATTERY:-} == gone ]] && exit 1
   printf 'Current Battery Service state:\r\n  AC powered: %s\r\n  USB powered: false\r\n  status: 2\r\n  level: %s\r\n' \
     "$([[ ${FAKE_POWERED:-AC} == AC ]] && echo true || echo false)" "${FAKE_BATTERY_LEVEL:-80}"

@@ -6,10 +6,9 @@
 #   docs/proof/T-231/adapter-ab/ab-run.sh --restore        # after a killed run; safe to run last, every time (see below)
 #
 # What it does, in order, stopping with a message the moment a check fails:
-#   0. (T-347) Battery Saver is off, else exit 7; the phone is charging with its battery over 50% (MIN_BATTERY), else
-#      exit 10. Either way it touches nothing;
-#   1. the adapter files match SHA256SUMS; the phone's graph (files/models/kokoro-e2e-realtime.onnx) is the pinned original;
-#      no earlier run left files/ab-orig behind;
+#   1. the adapter files match SHA256SUMS; then (T-347) Battery Saver is off, else exit 7, and the phone is charging with
+#      its battery over 50% (MIN_BATTERY), else exit 10, touching nothing either way; then no earlier run left
+#      files/ab-orig behind, and the phone's graph (files/models/kokoro-e2e-realtime.onnx) is the pinned original;
 #   2. the original is copied to files/ab-orig and the copy is hashed against the pin; the adapter files are pushed to
 #      /data/local/tmp/t231-ab and hashed there against SHA256SUMS;
 #   3. the plan (ab-plan.sh) runs through app/proof/locked-speech-probe.sh;
