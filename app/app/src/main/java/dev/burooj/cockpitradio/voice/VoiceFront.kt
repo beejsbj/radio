@@ -104,7 +104,7 @@ class VoiceFront(
     private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
-) {
+) : CallVoice {
     interface Listener {
         fun onModelsProgress(percent: Int)
         /** The models must be fetched on a metered network: [bytes] is roughly how much. True to go ahead. */
@@ -201,7 +201,7 @@ class VoiceFront(
     private var modeListening = false // guarded by modeLock
 
     /** Hermes's cues (T-219). A cue asks for audio focus itself only while no reply holds it. */
-    val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null }).also { it.onSounding = { on, label -> listener.onCueSounding(on, label) } }
+    override val cues = CuePlayer(audio, busyElsewhere = { playingId.get() != null }).also { it.onSounding = { on, label -> listener.onCueSounding(on, label) } }
 
     // The reply's primer (T-231), held here rather than in speakJob so that stopping the reply or
     // ending the call stops it at once, not when native synthesis gets round to returning.
@@ -210,11 +210,11 @@ class VoiceFront(
     private var primerFor: String? = null // guarded by primerLock
 
     /** How replies are rendered (T-231). */
-    @Volatile var tuning = SpeechTuning()
+    @Volatile override var tuning = SpeechTuning()
     private val threads = SynthesisThreads(context)
     private val _spoken = MutableSharedFlow<SpokenTiming>(extraBufferCapacity = 16)
     /** Each reply's timing, once it has played or stopped. */
-    val spoken: SharedFlow<SpokenTiming> = _spoken.asSharedFlow()
+    override val spoken: SharedFlow<SpokenTiming> = _spoken.asSharedFlow()
 
     @Volatile private var phoneCall = false
 
@@ -237,7 +237,7 @@ class VoiceFront(
      * Get the models (asking first on a metered network), load them and start the recogniser. If
      * the call ends meanwhile, the download carries on ([SpeechModels]) and nothing is loaded.
      */
-    suspend fun prepare() {
+    override suspend fun prepare() {
         try {
             var consent = withContext(Dispatchers.IO) { models.consentNeeded(context, engine) }
             var paused = false
@@ -552,20 +552,20 @@ class VoiceFront(
     }
 
     /** Hands-free: the call engine ended the turn at [at]. The next turn's audio starts afresh. */
-    fun turnEnded(at: Long, text: String) {
+    override fun turnEnded(at: Long, text: String) {
         turnAudio.reset()
         input?.turnEnded(at, text)
     }
 
     /** Whether audio is flowing into the call: the gate is open and its source still running. */
-    val isListening: Boolean get() = gateOpen && (input != null || micJob?.isActive == true)
+    override val isListening: Boolean get() = gateOpen && (input != null || micJob?.isActive == true)
 
     /**
      * Open the gate: start the microphone and feed the recogniser. False, with the reason reported,
      * when it can't; the runtime then shuts the gate again.
      */
     @SuppressLint("MissingPermission") // CallScreen asks for RECORD_AUDIO before the call starts.
-    fun openGate(): Boolean {
+    override fun openGate(): Boolean {
         if (closing) return false
         if (gateOpen && isListening) return true
         // A cue still playing would be heard by the microphone. Opening the gate also ends an
@@ -725,7 +725,7 @@ class VoiceFront(
      * half-heard (for a pause that keeps the models loaded; a call's gate leaves its turns to the engine).
      * Approach adapted from soniqo speech-android's OverlayBubbleService (Apache-2.0).
      */
-    fun closeGate(dropTurn: Boolean = false) {
+    override fun closeGate(dropTurn: Boolean) {
         if (handsFree) {
             // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
             if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { if (!gateOpen) dropTurnInFlight() }
@@ -782,7 +782,7 @@ class VoiceFront(
      * reading, which must be heard whole; if another app asks to play over it (a navigation prompt), it is
      * stopped and reported stopped rather than ducked under it (T-345). Everything else ducks.
      */
-    fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean = false) {
+    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
         val handedAt = clock()
         stopPlayback()
         if (closing) return
@@ -797,13 +797,17 @@ class VoiceFront(
             var renderedAt = handedAt
             var chunks = 0
             var underruns: Int? = null
+            // When synthesis threw: the stall under way then counts as far as it went (T-351).
+            var threwAt: Long? = null
             val gapCounter = GapCounter()
-            replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
             // It played: synthesis ran to its end and audio reached the track, with nothing failing (T-218, #35).
             var played = false
             try {
                 beforeFocus(utteranceId)
+                // The counter a stop reads this reply's stalls from: only while this reply is the one playing, so
+                // a reply replaced before it got here never leaves its counter over the new one's (T-351).
+                synchronized(playbackLock) { if (playingId.get() == utteranceId) replyGaps = utteranceId to gapCounter }
                 // Null: a newer reply replaced this one before it got here; it touches nothing.
                 val asked = requestFocus(utteranceId, cutIfDucked) ?: return@launch
                 myFocus = asked.request
@@ -863,7 +867,13 @@ class VoiceFront(
                                 // the reply, so what it counted is never reported as heard.
                                 val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
                                 val first = firstAudioAt == null
-                                gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
+                                // Counted under the lock a stop reads the counter under, and only while this reply
+                                // still plays: a stop's stalls are the count as it stood when it stopped (T-351).
+                                // The write stays outside, so a stop can still report while it blocks.
+                                val counted = synchronized(playbackLock) {
+                                    (playingId.get() == utteranceId).also { if (it) gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs) }
+                                }
+                                if (!counted) return@synthesizeStreaming
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
@@ -899,6 +909,7 @@ class VoiceFront(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                threwAt = clock()
                 failed = e.message ?: e.javaClass.simpleName
             } finally {
                 stopPrimer(utteranceId)
@@ -922,8 +933,11 @@ class VoiceFront(
                 // made a sound is reported stopped, so nothing takes it as heard (a spoken approval, T-218).
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
+                    // A stall still open when synthesis threw counts as far as it went, as a stop's does (T-351);
+                    // a reply that rendered to its end has only its closed gaps.
                     listener.onPlayback(utteranceId, started = false, finished = played && failed == null,
-                        stalls = if (firstAudioAt != null) Stalls(gapCounter.gaps, gapCounter.gapMs) else null)
+                        stalls = if (firstAudioAt == null) null
+                        else threwAt?.let { gapCounter.heardBy(it) } ?: Stalls(gapCounter.gaps, gapCounter.gapMs))
                 }
             }
         }
@@ -934,19 +948,19 @@ class VoiceFront(
      * back up ([unduck]). On the reply's own track, so a cue and the microphone are untouched. A reply that hasn't
      * made its track yet starts turned down.
      */
-    fun duck() = synchronized(playbackLock) {
+    override fun duck() = synchronized(playbackLock) {
         ducked = true
         track?.let { runCatching { it.setVolume(DUCKED_VOLUME) } }
         Unit
     }
 
-    fun unduck() = synchronized(playbackLock) {
+    override fun unduck() = synchronized(playbackLock) {
         ducked = false
         track?.let { runCatching { it.setVolume(1f) } }
         Unit
     }
 
-    fun stopPlayback() {
+    override fun stopPlayback() {
         // Reported under the lock a reply's start is reported under, so a start never follows its stop.
         // The native calls come after it: they take the pipeline's lock, which the reply's own thread
         // may hold while it waits for this one.
@@ -974,7 +988,7 @@ class VoiceFront(
      * End the call's audio. Stops the microphone and synthesis at once; the native pipeline is freed
      * once every call into it has returned (on [cleanup], since the call's scope is cancelled next).
      */
-    fun close() {
+    override fun close() {
         synchronized(modeLock) {
             if (closing) return
             closing = true

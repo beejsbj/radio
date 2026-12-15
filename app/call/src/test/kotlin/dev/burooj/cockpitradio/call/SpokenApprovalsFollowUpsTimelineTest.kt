@@ -114,6 +114,23 @@ class SpokenApprovalsFollowUpsTimelineTest {
         assertEquals(2, call.spoken().count { it == reading })
     }
 
+    // T-345 (c), Sonnet on #46: a question without choices takes any words as its answer, so nothing tells an answer
+    // from talk in the gap. Words said there go to the bot as an ordinary turn, and the card is still read again.
+    @Test
+    fun `words begun after a free-text question's reading was cut go to the bot as a turn, and the card is read again`() {
+        val asked = "Otto asks: What should I call the new list?"
+        val call = call().apply {
+            speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == asked }
+            at(5_000) { CallEvent.Run(it, RunEvent.QuestionAsked("otto", "q_1", "What should I call the new list?", emptyList(), false)) }
+            buroojSays("groceries for the weekend", pressAt = 7_000)
+            run(untilMs = 30_000)
+        }
+
+        assertEquals("an ordinary turn, not the answer", listOf("groceries for the weekend"), call.backend.received.map { it.text })
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertEquals(2, call.spoken().count { it == asked })
+    }
+
     // T-345 item 9: the engine's tick is what lets the phone's own rule answer a card when the judge is slow. Without
     // it, a clear "yes" waits for a judge that may never come.
     @Test

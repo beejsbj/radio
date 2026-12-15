@@ -61,6 +61,23 @@ class CardAnswersTest {
         assertEquals(emptyList<CallEvent>(), posted)
     }
 
+    // PR #50 round 1 (Opus 3): a proof call skips the own-voice gate only because it is a dry run, which sends nothing to a
+    // bot: a card answer it hears stays on the phone.
+    @Test
+    fun `a dry run answers no card, and the call hears the card stays on the phone`() = runTest {
+        val cards = answers(dryRun = true)
+
+        cards.handle(CallAction.AnswerApproval("otto", "a_1", approved = true))
+        cards.handle(CallAction.AnswerQuestion("otto", "q_1", "Evening 5-9"))
+        advanceUntilIdle()
+
+        assertEquals("nothing reached the backend", emptyList<String>(), sent)
+        assertEquals(
+            listOf(CallEvent.Run(7_000, RunEvent.AnswerNotTaken("otto", "a_1")), CallEvent.Run(7_000, RunEvent.AnswerNotTaken("otto", "q_1"))),
+            posted,
+        )
+    }
+
     @Test
     fun `a call started on a locked phone answers nothing, unlocked since or not`() = runTest {
         val cards = answers(startedLocked = true)

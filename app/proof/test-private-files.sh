@@ -127,6 +127,18 @@ touch "$work/app/files/notes.wavy" "$work/app/files/wav"
 run; check "names that only look like audio (.wavy, a file called wav): pass" 0 "$status"
 rm "$work/app/files/notes.wavy" "$work/app/files/wav"
 
+# T-347: Radio's own cues, rendered from fixed words, are allowed; only exactly those.
+mkdir -p "$work/app/files/cues/old" "$work/app/cache/cues" "$work/app/files/notcues"
+touch "$work/app/files/cues/needs_yes_or_no.wav"
+run; check "a cue wav in files/cues: passes" 0 "$status"
+case "$out" in *"1 of them Radio's own cues"*) check "a cue wav: counted as a cue" ok ok ;; *) check "a cue wav: counted as a cue" "1 of them Radio's own cues" "$out" ;; esac
+for other in files/cues/old/stale.wav files/cues/needs_yes_or_no.mp3 files/cues/LOUD.WAV cache/cues/heard_you.wav files/notcues/x.wav; do
+  touch "$work/app/$other"
+  run; check "not a cue ($other): fails" 1 "$status"
+  rm "$work/app/$other"
+done
+rm -rf "${work:?}/app/files/cues" "$work/app/cache/cues" "$work/app/files/notcues"
+
 # What the check sees under set -e: a no-match grep must not stop it.
 out=$(bash -ec 'adb=(adb -s fake); package=dev.test.radio; source "$1"; check_no_audio_files; echo reached' _ "$lib" 2>&1)
 case "$out" in *reached*) check "under set -e: a clean listing reaches the end" ok ok ;; *) check "under set -e: a clean listing reaches the end" reached "$out" ;; esac
