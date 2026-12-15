@@ -198,6 +198,28 @@ data class CallSettings(
     val turnModelMaxPauseMs: Long = 3_000,
     val holdOnMaxMs: Long = 30_000,
     val gateQuietMs: Long = 60_000,
+    /** How the gate admits a line that names no bot while the judge is on (T-312). */
+    val admission: Admission = Admission.Isolated,
+    /** What the gate does with a line that names no bot when the call has no judge (T-312). */
+    val withoutJudge: WithoutJudge = WithoutJudge.Open,
 )
+
+/**
+ * How the gate admits a line of Burooj's that names no bot while the judge is on (T-312; glossary: Admission).
+ * [Isolated], the default: the line waits for the judge's verdict, and reaches the bot only if it was for the bot, so an
+ * aside never starts work; the cost is the judge's time on every such line. [Fast] (T-298): the line goes at once and the
+ * judge watches; a verdict that it was for the room takes it back and stops its run, but a tool the run called first,
+ * or an approval it asked for, has already happened. The backend can't run a turn without committing it.
+ */
+enum class Admission { Isolated, Fast }
+
+/**
+ * What the gate does with a line that names no bot when the call has no judge: its chain is off, which is the default
+ * (T-312). The phone's own rules hear a name, never a turn to someone else, so without the judge only a name tells an
+ * aside from a line for the bot. [Open], the default: such lines go to the bot, as before T-312; an aside reaches the
+ * bot. [NameOnly]: only a line that calls the bot by name goes. [NameWhileBusy]: only a name goes while the bot is working
+ * on one of the call's turns or speaking; otherwise lines go.
+ */
+enum class WithoutJudge { Open, NameOnly, NameWhileBusy }
 
 enum class EndOfTurnMethod { TurnModel, Pause }

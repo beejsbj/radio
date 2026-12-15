@@ -80,6 +80,14 @@ package dev.burooj.cockpitradio.call
  *    transcript, and the gate closes. A turn that names another bot, one said while the gate is closed or
  *    while the bot still works on a turn of the call (the gateway would hand that turn over to it), and a
  *    "bye" wait for the judge before they are sent. Verdicts apply in the order the lines were said.
+ *  - Asides (T-312, [CallSettings.admission]): the backend can't run a turn without committing it (a tool, an
+ *    approval, the bot's memory), so by default ([Admission.Isolated]) a line that doesn't call a bot by name waits
+ *    for the judge's verdict and goes only if it was for the bot; a line that does goes at once, watched as above.
+ *    [Admission.Fast] is T-298's send-at-once path, where a tool can run before the take-back. A verdict the judge
+ *    couldn't give (its chain failed or was too slow: [Fallback.Failed]) admits only a line that calls a bot by name;
+ *    the rest are held: never sent, never on the screen, and the call says so once ([HELD_NOTICE]) until the judge
+ *    answers again. With the chain off ([Fallback.NoJudge]), [CallSettings.withoutJudge] decides; the default lets
+ *    lines go as before.
  *  - A reply never cuts another: one that is in while another plays waits for it to end.
  *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
  *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
@@ -110,6 +118,12 @@ class CallEngine(private val callId: String) {
 
     /** Burooj's lines waiting on the judge, held or watched, in the order he said them (T-215, T-298). */
     private val verdicts = JudgeQueue()
+    /** The judge's chain is off for this call: a verdict came back [Fallback.NoJudge] (T-312). */
+    private var judgeOff = false
+    /** [HELD_NOTICE] was said since the judge last answered (T-312): once per outage. */
+    private var heldNoticeSaid = false
+    /** [HELD_NOTICE] waits for what is playing to end. */
+    private var heldNoticeWaiting = false
     /** Turns taken back before the backend started them: stopped once their TurnStarted gives their id (T-301). */
     private val takenBack = mutableMapOf<String, CallBot>()
     private var questionCount = 0
@@ -624,7 +638,7 @@ class CallEngine(private val callId: String) {
                 continue
             }
             val answer = head.answer
-                ?: if (at - head.askedAt >= JUDGE_TIMEOUT_MS) byTheRules(head, current) else break
+                ?: if (at - head.askedAt >= JUDGE_TIMEOUT_MS) byTheRules(head, current).copy(fallback = Fallback.Failed) else break
             verdicts.removeFront()
             actions += if (head.sent != null) watchDecided(at, head, head.sent!!, answer) else decided(at, head, answer)
         }
@@ -665,7 +679,68 @@ class CallEngine(private val callId: String) {
      */
     private fun waitsForJudge(line: JudgeQueue.Line, current: CallBot): Boolean =
         gate?.open == false || AddressingRules.namesAnotherBot(line.text, current, roster) ||
-            (gate != null && (line.farewell || working(current)))
+            (gate != null && (line.farewell || working(current))) || mustBePlaced(line, current)
+
+    /**
+     * Whether, with the gate, [line] must be placed by the judge before it goes, because it doesn't call a bot by name
+     * (T-312): always with the judge on and [Admission.Isolated]; with the judge off, as [CallSettings.withoutJudge] says.
+     * "Otto, ..." and "hey Otto ..." call him; "tell Otto I said hi" only mentions him.
+     */
+    private fun mustBePlaced(line: JudgeQueue.Line, current: CallBot): Boolean {
+        if (gate == null || callsByName(line.text, current)) return false
+        if (!judgeOff) return settings.admission == Admission.Isolated
+        return when (settings.withoutJudge) {
+            WithoutJudge.Open -> false
+            WithoutJudge.NameOnly -> true
+            WithoutJudge.NameWhileBusy -> busy(current)
+        }
+    }
+
+    private fun callsByName(text: String, current: CallBot): Boolean =
+        AddressingRules.addressed(text, current.id, botsFor(current)).botId != null
+
+    /** [bot] is working on one of the call's turns, or a reply is playing. */
+    private fun busy(bot: CallBot): Boolean = working(bot) || playing != null
+
+    /**
+     * Whether a line the phone's rules placed as [answer], not the judge, is held (T-312): a line that calls a bot by
+     * name never is. Otherwise, when the judge failed or was too slow it is with [Admission.Isolated], and with the judge off it is as
+     * [CallSettings.withoutJudge] says. A held line is not for the room as far as anyone knows, so it leaves the gate as
+     * it was.
+     */
+    private fun heldBack(answer: JudgeAnswer.Addressed, current: CallBot): Boolean {
+        if (gate == null || answer.botId != null) return false
+        return when (answer.fallback) {
+            null -> false
+            // Admission.Fast is T-298's path whole: there the rules decide, and the line was sent anyway.
+            Fallback.Failed -> settings.admission == Admission.Isolated
+            Fallback.NoJudge -> when (settings.withoutJudge) {
+                WithoutJudge.Open -> false
+                WithoutJudge.NameOnly -> true
+                WithoutJudge.NameWhileBusy -> busy(current)
+            }
+        }
+    }
+
+    /** A line was held (T-312): say so, once until the judge answers again, after what is playing. */
+    private fun held(at: Long): List<CallAction> {
+        if (heldNoticeSaid) return emptyList()
+        heldNoticeSaid = true
+        if (playing != null) {
+            heldNoticeWaiting = true
+            return emptyList()
+        }
+        return sayHeldNotice(at)
+    }
+
+    private fun sayHeldNotice(at: Long): List<CallAction> {
+        heldNoticeWaiting = false
+        val voice = bot?.voice ?: return emptyList()
+        val utteranceId = "$callId-say-${++utteranceCount}"
+        playing = utteranceId
+        lastActiveAt = at
+        return listOf(CallAction.Speak(utteranceId, HELD_NOTICE, voice))
+    }
 
     /** Whether [bot] is still working on a turn of this call: sent, and its reply not in yet. */
     private fun working(bot: CallBot): Boolean = sentTurns.values.any { it.bot.id == bot.id && !it.parked }
@@ -677,6 +752,12 @@ class CallEngine(private val callId: String) {
 
     private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
+        // T-312: the chain answered, so an outage is over; or the call has no judge, so stop waiting on it.
+        when (answer.fallback) {
+            null -> heldNoticeSaid = false
+            Fallback.NoJudge -> judgeOff = true
+            Fallback.Failed -> {}
+        }
         return if (verdicts.answered(event.questionId, answer)) drain(event.at) else emptyList()
     }
 
@@ -687,6 +768,7 @@ class CallEngine(private val callId: String) {
      *  now ("heard you" waited for this, so it never plays for a line taken back), and has its reply spoken if that
      *  is already in. */
     private fun watchDecided(at: Long, line: JudgeQueue.Line, sent: JudgeQueue.Sent, answer: JudgeAnswer.Addressed): List<CallAction> {
+        if (heldBack(answer, sent.bot)) return takeBack(sent) + held(at)
         if (gate?.admitsTurn(answer, at) == false) return takeBack(sent)
         val heard = if (line.quiet) emptyList() else cue(Cue.HeardYou)
         return heard + if (sentTurns[sent.clientTurnId]?.parked == true) speakReply(at, sent.clientTurnId) else emptyList()
@@ -714,6 +796,7 @@ class CallEngine(private val callId: String) {
     /** [head], held, was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another bot of
      *  the roster, and send the turn. With the own-voice gate, a turn it turns away is dropped instead (T-216). */
     private fun decided(at: Long, head: JudgeQueue.Line, answer: JudgeAnswer.Addressed): List<CallAction> {
+        bot?.let { if (heldBack(answer, it)) return held(at) }
         if (gate?.admitsTurn(answer, at) == false) return emptyList()
         if (head.farewell) return farewell(at, head.text)
         val botId = answer.botId
@@ -745,7 +828,10 @@ class CallEngine(private val callId: String) {
                 continue
             }
             // The judge's word if it is in (a "for the room" waiting behind an earlier verdict: Opus N3), else the rules'.
-            val answer = line.answer ?: AddressingRules.addressed(line.text, current.id, botsFor(current))
+            // The judge never answered: only a line that calls a bot by name goes (T-312).
+            val answer = line.answer
+                ?: AddressingRules.addressed(line.text, current.id, botsFor(current)).copy(fallback = Fallback.Failed)
+            if (heldBack(answer, current)) continue
             // The gate still decides whether it goes at all (T-216).
             if (gate?.admitsTurn(answer, at) == false) continue
             // The call is ending anyway: a held farewell only keeps its place in the transcript.
@@ -996,6 +1082,7 @@ class CallEngine(private val callId: String) {
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
+        if (playing == null && heldNoticeWaiting && !ended) return sayHeldNotice(at)
         while (playing == null) {
             val client = readyReplies.removeFirstOrNull() ?: break
             if (client in sentTurns) return speakReply(at, client)
@@ -1059,6 +1146,9 @@ class CallEngine(private val callId: String) {
         /** How long a turn that names another bot waits for the judge before the phone's rules
          *  decide where it goes (T-215). */
         const val JUDGE_TIMEOUT_MS = 4_000L
+
+        /** Said once, in the bot's voice, when the call holds a line it couldn't place (T-312). */
+        const val HELD_NOTICE = "I wasn't sure that was for me. Say my name if it was."
 
         /** Ten minutes with nothing said to a bot ends the call (T-220; spec user story 10). */
         const val IDLE_END_MS = 10 * 60 * 1_000L

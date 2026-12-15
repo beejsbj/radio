@@ -277,7 +277,23 @@ class ScriptedBackend {
 
     internal fun stop(now: Long, turnId: String) {
         stopped += now to (clientOf[turnId] ?: error("the call stopped $turnId, a turn the backend never ran"))
+        // A tool call still to come in a stopped run never happens; one already made stays made (T-312).
+        toolPlans.removeAll { it.turnId == turnId && it.at > now }
     }
+
+    /** A tool [botId]'s run calls [afterMs] after it receives a turn whose words contain [word] (T-312): a fake
+     *  that records what it did, so a test sees effects, not only what was said. */
+    fun tool(botId: String, word: String, afterMs: Long = 300) {
+        tools += Tool(botId, word.lowercase(), afterMs)
+    }
+
+    private class Tool(val botId: String, val word: String, val afterMs: Long)
+    private class ToolPlan(val turnId: String, val call: ToolCall) { val at get() = call.at }
+    private val tools = mutableListOf<Tool>()
+    private val toolPlans = mutableListOf<ToolPlan>()
+
+    /** Every tool call a bot's run made, and when: a run stopped before a call never makes it. */
+    val toolCalls: List<ToolCall> get() = toolPlans.map { it.call }
 
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
     fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {
@@ -307,6 +323,8 @@ class ScriptedBackend {
         received += ReceivedTurn(now, botId, text, kind)
         val turnId = "t_${++turns}"
         clientOf[turnId] = clientTurnId
+        tools.filter { it.botId == botId && it.word in text.lowercase() }
+            .forEach { toolPlans += ToolPlan(turnId, ToolCall(now + it.afterMs, botId, text)) }
         val messageId = "m_$turns"
         val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
         return when (answer) {
@@ -326,6 +344,9 @@ class ScriptedBackend {
         }
     }
 }
+
+/** A fake tool's call (T-312): at [at], in [botId]'s run of the turn [text]. */
+data class ToolCall(val at: Long, val botId: String, val text: String)
 
 /** A line Burooj heard, and when it started playing. */
 data class SpokenLine(val at: Long, val text: String, val voice: String)

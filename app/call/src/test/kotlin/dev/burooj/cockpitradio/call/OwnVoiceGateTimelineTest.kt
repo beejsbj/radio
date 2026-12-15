@@ -142,7 +142,8 @@ class OwnVoiceGateTimelineTest {
         val judge = LineJudge(mapOf(
             "honey, can you grab the door" to JudgeAnswer.Addressed(null, toABot = false),
         ))
-        val call = call(judge)
+        // T-312: T-298's send-at-once path, now Admission.Fast; the default holds the line (AsidesTimelineTest).
+        val call = call(judge, settings = quiet.copy(admission = Admission.Fast))
         call.backend.answers("otto", "It's half past four.")
         // T-298: Otto gets the line to the room too, before the judge's answer stops it; his reply is never heard.
         call.backend.answers("otto", "Sure.")
@@ -303,7 +304,8 @@ class OwnVoiceGateTimelineTest {
 
     @Test
     fun `Burooj's own "send now" just after another voice still sends`() {
-        val call = call()
+        // T-312: T-298's send-at-once path, now Admission.Fast; by default the line waits for its verdict.
+        val call = call(settings = quiet.copy(admission = Admission.Fast))
         call.backend.answers("otto", "Noted.")
         call.burooj.says("add to my list", fromMs = 1_000, toMs = 2_000, turnModel = TurnModelSays.Incomplete)
         call.burooj.someoneElseSays("the kettle's on", fromMs = 3_000, toMs = 3_800, turnModel = TurnModelSays.Incomplete)
@@ -574,7 +576,8 @@ class OwnVoiceGateTimelineTest {
     @Test
     fun `a gate the judge closed stays closed after a phone call's hold`() {
         val judge = LineJudge(mapOf("can you grab the door" to JudgeAnswer.Addressed(null, toABot = false)))
-        val call = call(judge, settings = CallSettings(handsFree = true))
+        // T-312: T-298's send-at-once path, now Admission.Fast; the default never sends the room line.
+        val call = call(judge, settings = CallSettings(handsFree = true, admission = Admission.Fast))
         call.backend.answers("otto", "Half past three.")
         call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("can you grab the door", fromMs = 15_000, toMs = 16_000) // turns to the room: closes the gate

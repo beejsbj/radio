@@ -36,7 +36,7 @@ sealed interface JudgeAnswer {
      * the bot it is with. [toABot] says whether the line was meant for the call at all, rather than
      * for someone in the room; the gate (T-216) will use it.
      */
-    data class Addressed(val botId: String?, val toABot: Boolean = true) : JudgeAnswer
+    data class Addressed(val botId: String?, val toABot: Boolean = true, val fallback: Fallback? = null) : JudgeAnswer
     data class AskOrChange(val isAskOrChange: Boolean) : JudgeAnswer
     enum class Interruption : JudgeAnswer { Stop, Backchannel, OtherSpeaker }
     enum class YesOrNo : JudgeAnswer { Yes, No, Unclear }
@@ -44,29 +44,42 @@ sealed interface JudgeAnswer {
 }
 
 /**
+ * Why the phone's own rules gave an answer instead of the judge's chain (T-312): the call has [NoJudge] (the chain is
+ * off), or the chain [Failed] this time (unreachable, every provider failed, too slow). Null on an answer: the chain gave it.
+ */
+enum class Fallback { NoJudge, Failed }
+
+/** The judge's chain is off: there is no judge to ask for the rest of the call (T-312). */
+class JudgeOff(message: String = "The judge chain is off.") : RuntimeException(message)
+
+/**
  * The judge a call uses (T-215): [chain], the plugin's judge chain, when it answers; the phone's
  * own rules ([AddressingRules]) when it fails in any way: the plugin can't be reached, its chain is
  * off (the default), or every provider in it failed. [onFallback] hears why, as an exception's class
  * name only: what Burooj said is never logged.
  *
- * Only a failure falls back. An answer from the chain, however unsure, is the answer.
+ * Only a failure falls back. An answer from the chain, however unsure, is the answer. A fallback answer says which it
+ * was (T-312): [Fallback.NoJudge] for no chain or [JudgeOff], [Fallback.Failed] for any other failure.
  */
 class FallbackJudge(
     val chain: Judge?,
     private val onFallback: (reason: String) -> Unit = {},
 ) : Judge {
     override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
+        var fallback = Fallback.Failed
         val failure = try {
-            chain?.let { return it.answer(question) } ?: "NoChain"
+            chain?.let { return it.answer(question) } ?: "NoChain".also { fallback = Fallback.NoJudge }
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is JudgeOff) fallback = Fallback.NoJudge
             e::class.simpleName ?: "Exception"
         }
         return when (question) {
             is JudgeQuestion.Addressed -> {
                 onFallback(failure)
-                AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
+                // Which fallback it was decides whether the gate may admit a line that calls no bot by name (T-312).
+                AddressingRules.addressed(question.transcript, question.currentBotId, question.bots).copy(fallback = fallback)
             }
             // The phone has rules for addressing only; the other questions arrive with later tickets.
             else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")

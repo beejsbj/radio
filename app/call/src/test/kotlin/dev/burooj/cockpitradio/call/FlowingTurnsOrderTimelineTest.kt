@@ -32,7 +32,7 @@ class FlowingTurnsOrderTimelineTest {
         judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == door) slowMs else fastMs }
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = roster, ownVoice = true) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000, admission = Admission.Fast), roster = roster, ownVoice = true) }
         ticks(untilMs = 60_000)
     }
 
