@@ -296,6 +296,33 @@ class VoiceFrontGapTest {
         assertEquals(Triple("u1", false, Stalls(0, 0)), stopped.first())
     }
 
+    // PR #43 round 4 (Sonnet r3 2): the other side of the before-write order. A real stall is still counted, exactly,
+    // when the reply is stopped inside the write of the chunk that ended it.
+    @Test fun `a reply stopped inside the write that ended a stall reports that stall`() {
+        // The first chunk plays until 500 ms; the second arrives at 1,400 ms: 900 ms dry. The stop comes at 1,700 ms.
+        pipeline.chunks = listOf(0L to 24_000, 1_400L to 24_000)
+        stopsInside(write = 2, atMs = 1_700)
+
+        assertEquals(Triple("u1", false, Stalls(1, 900)), stopped.first())
+    }
+
+    @Test fun `a write that blocks past its chunk's playing time, stopped inside it, counts the overrun as a stall`() {
+        // One 500 ms chunk whose write is still blocked at 1,000 ms: the output stalled for 500 ms.
+        pipeline.chunks = listOf(0L to 24_000)
+        stopsInside(write = 1, atMs = 1_000)
+
+        assertEquals(Triple("u1", false, Stalls(1, 500)), stopped.first())
+    }
+
+    // PR #43 round 4 (Sonnet r3 1): stopped inside its first write, the reply had audio on the track and the counter
+    // counted it: no stall seen is 0, not "not counted" (the contract keeps null for a count the phone didn't make).
+    @Test fun `a reply stopped inside its first write, while it plays, reports no stall rather than none counted`() {
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000)
+        stopsInside(write = 1, atMs = 200)
+
+        assertEquals(Triple("u1", false, Stalls(0, 0)), stopped.first())
+    }
+
     /** Speak, and stop the reply at [atMs] after its start: inside write number [write], or (null) in the drain. */
     private fun stopsInside(write: Int?, atMs: Long) {
         val there = CountDownLatch(1)
