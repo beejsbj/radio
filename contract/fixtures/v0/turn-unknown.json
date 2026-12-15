@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "unknown_turn",
+    "message": "No turn 't_0000000000000000' of 'otto' is known here."
+  }
+}
