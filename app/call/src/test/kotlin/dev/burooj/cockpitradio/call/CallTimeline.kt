@@ -310,31 +310,54 @@ class ScriptedBackend {
 /** A line Burooj heard, and when it started playing. */
 data class SpokenLine(val at: Long, val text: String, val voice: String)
 
-/** Playback: speech starts [firstAudioMs] after it is asked for and lasts [msPerChar] a character. */
+/**
+ * Playback: speech starts [firstAudioMs] after it is asked for and lasts [msPerChar] a character.
+ *
+ * A stall (T-310): with [stallAfterMs] set, each reply runs dry that long into its playback and is
+ * silent for [stallMs], so it ends that much later. The speaker reports the stalls it counted when
+ * the reply stops, as the voice front does: those heard so far, the one under way included, if it is
+ * stopped. With [countsStalls] off it reports none, as a speaker that doesn't count.
+ */
 class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
     val spoken = mutableListOf<SpokenLine>()
+    var stallAfterMs: Long? = null
+    var stallMs: Long = 0
+    var countsStalls = true
     private var playing: String? = null
+    private var playingFrom = 0L
     private var playingUntil = 0L
 
     internal fun speak(now: Long, action: CallAction.Speak): List<Pair<Long, (Long) -> CallEvent>> {
         val start = now + firstAudioMs
         spoken += SpokenLine(start, action.text, action.voice)
         playing = action.utteranceId
-        playingUntil = start + action.text.length * msPerChar
+        playingFrom = start
+        val stall = if (stallAfterMs != null) stallMs else 0L
+        playingUntil = start + action.text.length * msPerChar + stall
         val id = action.utteranceId
+        val stallsAtEnd = stallsAt(playingUntil)
         return listOf(
             start to { t: Long -> CallEvent.Playback(t, id, PlaybackState.Started) },
             playingUntil to { t: Long ->
                 if (playing == id) playing = null
-                CallEvent.Playback(t, id, PlaybackState.Finished)
+                CallEvent.Playback(t, id, PlaybackState.Finished, stallsAtEnd)
             },
         )
+    }
+
+    /** The stalls heard by [now] in the reply playing since [playingFrom]. */
+    private fun stallsAt(now: Long): Stalls? {
+        if (!countsStalls) return null
+        val after = stallAfterMs ?: return Stalls(0, 0)
+        val heard = (now - (playingFrom + after)).coerceIn(0, stallMs)
+        return if (now >= playingFrom + after && stallMs > 0) Stalls(1, heard) else Stalls(0, 0)
     }
 
     internal fun stop(now: Long): ((Long) -> CallEvent)? {
         val id = playing?.takeIf { now < playingUntil } ?: return null
         playing = null
-        return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped) }
+        val stalls = if (now >= playingFrom) stallsAt(now) else null
+        return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped, stalls) }
     }
 }
 

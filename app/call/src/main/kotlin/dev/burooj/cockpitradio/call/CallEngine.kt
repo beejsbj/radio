@@ -58,9 +58,11 @@ package dev.burooj.cockpitradio.call
  *    that felt off") it is Burooj's words. The keyword spotter's hit counts for the stretch it was
  *    heard in, whose transcript can overrule it (words, not the marker) but needn't confirm it (a recogniser
  *    can garble "Radio"); a hit with no stretch of its own is dropped (T-261).
- *  - Every turn sent emits one [CallAction.RecordTiming] once its fate is known: its reply began to
- *    play, never will, went unanswered, or the call ended first. A switch to another bot keeps the
- *    timings of the turns already sent, each under the bot it went to.
+ *  - Every turn sent emits one [CallAction.RecordTiming] once its fate is known: its reply played
+ *    and stopped, never will play, went unanswered, or the call ended first. A switch to another bot
+ *    keeps the timings of the turns already sent, each under the bot it went to. [WaitClock] adds the
+ *    bot's start and end, the cues heard while waiting, the reply's stalls and how it stopped, and
+ *    says which turn a mark is about (T-310).
  *
  * The own-voice gate (T-216, [OwnVoiceGate]), in a hands-free call whose [CallEvent.CallStarted]
  * says Burooj has enrolled his voice:
@@ -222,10 +224,17 @@ class CallEngine(private val callId: String) {
             else -> CallStatus(unanswered = unanswered)
         }
 
+    /** The wait Burooj hears, added to timings and marks from what goes in and comes out (T-310). */
+    private val waits = WaitClock()
+
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
+        return waits.saw(event, rules(event))
+    }
+
+    private fun rules(event: CallEvent): List<CallAction> {
         return when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
