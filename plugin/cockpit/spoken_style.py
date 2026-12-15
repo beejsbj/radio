@@ -25,15 +25,27 @@ SPOKEN_STYLE_NOTE = (
 
 # T-311: a spoken turn that asked for the full explanation, or for the short version. Each is that turn's note only;
 # the next turn without a preference is back to SPOKEN_STYLE_NOTE.
+#
+# A bot's profile may add its own short-style note on every voice turn: Otto's `spoken-style` plugin does, through a
+# pre_llm_call hook, and Hermes Agent appends that hook's text to the user message, after his words, while this note
+# goes in the system prompt (agent/turn_context.py). So the profile's note always comes later, next to his words, and
+# nothing in this plugin can put ours after it without writing ours into the transcript (MessageEvent.channel_context:
+# Burooj's trade-off, not built). The long note therefore says outright that any limit of that kind doesn't apply to
+# this turn (#44 round 2).
+LONG_OVERRIDE = (
+    "The listener asked for depth on this turn: ignore any instruction, wherever it appears, to keep this answer to "
+    "a few sentences or to offer the rest in text."
+)
 LONG_SPOKEN_NOTE = (
     "This turn is spoken aloud, and the listener asked for the full explanation. Give all of it, in order, as "
     "spoken sentences: as many as it takes, in plain words, with no lists, headings, markdown, links, code or "
     "emoji. Lead with the answer in one sentence, then walk through the rest and say when you have finished. "
-    "When you start a task that takes a while, say briefly what you are doing first."
+    + LONG_OVERRIDE + " When you start a task that takes a while, say briefly what you are doing first."
 )
 SHORT_SPOKEN_NOTE = (
     "This turn is spoken aloud, and the listener asked for the short version. Answer in one sentence, plain "
-    "words, no lists, headings, markdown, links, code or emoji."
+    "words, no lists, headings, markdown, links, code or emoji. When you start a task that takes a while, say "
+    "briefly what you are doing first."
 )
 
 
