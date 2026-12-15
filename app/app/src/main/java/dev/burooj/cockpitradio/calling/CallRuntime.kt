@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
@@ -758,7 +759,9 @@ class CallRuntime(
     }
 
     /** What still runs for the watch after the end: follows and jobs. Zero once it is done (a test reads it). */
-    internal fun afterEndWork(): Int = afterEndFollows.count { it.active } + afterEndJobs.count { it.isActive }
+    internal suspend fun afterEndWork(): Int = withContext(serial) {
+        afterEndFollows.count { it.active } + afterEndJobs.count { it.isActive }
+    }
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
      *  or its bot's stream never opened and no turn was sent. */

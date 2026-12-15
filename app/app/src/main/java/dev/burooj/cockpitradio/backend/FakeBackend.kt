@@ -4,10 +4,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A backend that keeps contract v0 using recorded fixtures (contract/fixtures/v0, written by the
@@ -41,10 +44,10 @@ class FakeBackend(
     private var logId: String? = historyFixtures.firstNotNullOfOrNull { ContractCodec.decodeHistory(it).logId }
 
     /** Call turns handed over with [sendVoiceTurn]: (bot, transcript, client message id). */
-    val voiceTurns = mutableListOf<Triple<String, String, String>>()
+    val voiceTurns = CopyOnWriteArrayList<Triple<String, String, String>>()
 
     /** Turns asked to stop with [stopTurn], in order: (bot, turn id). */
-    val turnStops = mutableListOf<Pair<String, String>>()
+    val turnStops = CopyOnWriteArrayList<Pair<String, String>>()
 
     /** The cursor each [events] call asked to resume from, in order: what a reconnect really sent. */
     val streamRequests = mutableListOf<StreamCursor?>()
@@ -129,6 +132,10 @@ class FakeBackend(
     private val log = mutableListOf<Stored>()
     private val replay = mutableListOf<ConversationEvent>()
     private val live = MutableSharedFlow<ConversationEvent>(extraBufferCapacity = 1024)
+    /** Wait for a live subscription (past replay), or for the collector to finish handling a turn start. */
+    internal val liveSubscriptions = AtomicInteger()
+    @Volatile internal var lastDeliveredStartId: String? = null
+        private set
     private var seq = 100L
     private var clock = 0
     private var positions = 0L
@@ -202,9 +209,13 @@ class FakeBackend(
         if (stayOpen) {
             // The drop marker names no bot, so it is recognised before the bot filter (the other way
             // round it never reached the stream, and no test ever reconnected).
-            live.takeWhile { !(it is ConversationEvent.Unknown && it.type == CONNECTION_DROPPED) }
+            live.onSubscription { liveSubscriptions.incrementAndGet() }
+                .takeWhile { !(it is ConversationEvent.Unknown && it.type == CONNECTION_DROPPED) }
                 .filter { it.botId == botId }
-                .collect { emit(it) }
+                .collect {
+                    emit(it)
+                    if (it is ConversationEvent.TurnStarted) lastDeliveredStartId = it.turnId
+                }
         }
     }
 

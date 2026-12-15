@@ -60,6 +60,7 @@ class CallRuntimeHarness(
         judge: Judge = FallbackJudge(chain = null),
         /** A voice print: a hands-free call then runs the own-voice gate, so a line can be taken back (T-354). */
         ownVoice: OwnVoiceProfile? = null,
+        dryRun: Boolean = false,
     ): CallRuntime {
         checksVoice = ownVoice != null && settings.handsFree
         runtime = CallRuntime(
@@ -67,21 +68,24 @@ class CallRuntimeHarness(
             settings = settings,
             judge = judge,
             ownVoice = ownVoice,
+            dryRun = dryRun,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
             voiceFront = { listener -> FakeCallVoice(listener, app.getSystemService(AudioManager::class.java)).also { voice = it } },
         )
         runtime.start()
+        if (dryRun) {
+            // A hands-free dry run opens the microphone without ever opening a bot stream.
+            waitFor("the dry run is listening") { voice.isListening }
+            return runtime
+        }
         // Hands-free waits in Listening with the microphone's gate open; push-to-talk waits in Ready.
         waitFor("the call is up") {
             val phase = runtime.state.value.phase
             if (settings.handsFree) phase == CallPhase.Listening && voice.isListening else phase == CallPhase.Ready
         }
         // The bot's stream is open, so what the test publishes next reaches the call live rather than by replay.
-        // shortcut: a 200 ms pause covers FakeBackend.events' gap between its replay and its live feed, where an event
-        // published in that instant is lost; close the gap in FakeBackend if a harness test ever flakes on it.
-        waitFor("the bot's stream is open") { backend.streamRequests.toList().isNotEmpty() }
-        Thread.sleep(200)
+        waitFor("the bot's stream is open") { backend.liveSubscriptions.get() > 0 }
         return runtime
     }
 
