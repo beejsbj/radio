@@ -41,15 +41,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-5s238ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 
 == 2026-12-13T13:35:26Z  probe run media-only (--ei replies 10)
 Starting service: Intent { cmp=dev.burooj.cockpitradio/.calling.CallProbeService (has extras) }
@@ -58,15 +58,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-15s780ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 39 total,   0 running,  39 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  6914364K used,   328052K free,     1464K buffers
  Swap: 12582908K total,  5196140K used,  7386768K free,  1401752K cached
@@ -88,15 +88,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-47s269ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 40 total,   0 running,  40 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  6994832K used,   247584K free,     1440K buffers
  Swap: 12582908K total,  5118048K used,  7464860K free,  1434844K cached
@@ -117,15 +117,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m18s719ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 40 total,   0 running,  40 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7154668K used,    87748K free,     1584K buffers
  Swap: 12582908K total,  5100128K used,  7482780K free,  1443620K cached
@@ -146,15 +146,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m50s21ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 39 total,   0 running,  39 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7146184K used,    96232K free,     1620K buffers
  Swap: 12582908K total,  5060704K used,  7522204K free,  1437828K cached
@@ -176,15 +176,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m21s224ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 40 total,   4 running,  36 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7093776K used,   148640K free,     1620K buffers
  Swap: 12582908K total,  5055328K used,  7527580K free,  1417344K cached
@@ -205,15 +205,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m52s409ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 41 total,   0 running,  41 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7146652K used,    95764K free,     1624K buffers
  Swap: 12582908K total,  5052256K used,  7530652K free,  1411420K cached
@@ -234,15 +234,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m23s666ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{37351df 3685:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a230i396}
-     # 2: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 3: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 4: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 40 total,   4 running,  36 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7188156K used,    54260K free,     1592K buffers
  Swap: 12582908K total,  5069468K used,  7513440K free,  1442544K cached
@@ -264,15 +264,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m54s909ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 41 total,   4 running,  37 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7015212K used,   227204K free,     1568K buffers
  Swap: 12582908K total,  5116800K used,  7466108K free,  1158992K cached
@@ -293,15 +293,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-4m26s193ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 41 total,   0 running,  41 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  6885888K used,   356528K free,     1556K buffers
  Swap: 12582908K total,  5111936K used,  7470972K free,  1172380K cached
@@ -332,15 +332,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-5s455ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 
 == 2026-12-13T13:39:57Z  probe run mic-media (--ei replies 10)
 Starting service: Intent { cmp=dev.burooj.cockpitradio/.calling.CallProbeService (has extras) }
@@ -349,15 +349,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-16s28ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   0 running,  43 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7161348K used,    81068K free,      876K buffers
  Swap: 12582908K total,  5112256K used,  7470652K free,   947636K cached
@@ -380,15 +380,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-47s307ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   4 running,  39 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  6911980K used,   330436K free,     1172K buffers
  Swap: 12582908K total,  5087672K used,  7495236K free,  1056128K cached
@@ -409,15 +409,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m18s689ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   1 running,  42 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  6997168K used,   245248K free,     1256K buffers
  Swap: 12582908K total,  5087412K used,  7495496K free,  1123444K cached
@@ -438,15 +438,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1m49s985ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   4 running,  39 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7040844K used,   201572K free,     1276K buffers
  Swap: 12582908K total,  5065908K used,  7517000K free,  1153220K cached
@@ -468,15 +468,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m21s264ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 42 total,   5 running,  37 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7029808K used,   212608K free,     1340K buffers
  Swap: 12582908K total,  5066164K used,  7516744K free,  1163916K cached
@@ -497,15 +497,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m52s656ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   0 running,  43 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7090140K used,   152276K free,     1348K buffers
  Swap: 12582908K total,  5157984K used,  7424924K free,  1266732K cached
@@ -526,15 +526,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m23s987ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   4 running,  39 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7013436K used,   228980K free,     1384K buffers
  Swap: 12582908K total,  5106604K used,  7476304K free,  1203128K cached
@@ -555,15 +555,15 @@ pid 6883: Cpus_allowed_list:	0-2 5:freezer:/ 4:cpuset:/moderate 3:cpuacct:/ 2:cp
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=6 setSchedGroup=6 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-3m55s264ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 42 total,   4 running,  38 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7071356K used,   171060K free,     1392K buffers
  Swap: 12582908K total,  5094060K used,  7488848K free,  1224460K cached
@@ -584,15 +584,15 @@ pid 6883: Cpus_allowed_list:	0-6 5:freezer:/ 4:cpuset:/foreground 3:cpuacct:/ 2:
   *APP* UID 10434 ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
     mCurSchedGroup=2 setSchedGroup=2 systemNoUi=false
     curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-4m26s545ms
-  mHomeProcess: ProcessRecord{83650ce 6605:bitpit.launcher/u0a492}
+  mHomeProcess: <another app's process; redacted, T-353>
     PID #6883: ProcessRecord{9adc5c3 6883:dev.burooj.cockpitradio/u0a434}
-    proc #0: PhantomProcessRecord {85f18cc 5110:4857:logcat/u0a22}
-    proc #1: PhantomProcessRecord {3d3e715 29356:29197:libcloudflared.so/u0a907}
-     # 0: ProcessRecord{ed8ee7 12228:com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hotword.hotworddetectionservice.GsaHotwordDetectionService:hotword_detector_0/u0a230i242}
-     # 1: ProcessRecord{53cc1de 11733:com.google.android.googlequicksearchbox:interactor/u0a230}
-     # 2: ProcessRecord{ce7ec7a 27617:com.snapchat.android/u0a355}
-     # 3: ProcessRecord{f0baee2 3352:com.google.android.googlequicksearchbox:googleapp/u0a230}
-     # 4: ProcessRecord{f6b7612 32446:com.google.android.googlequicksearchbox:search/u0a230}
+    proc #0: PhantomProcessRecord <another process; redacted, T-353>
+    proc #1: PhantomProcessRecord <another process; redacted, T-353>
+     # 0: <another app's process; redacted, T-353>
+     # 1: <another app's process; redacted, T-353>
+     # 2: <another app's process; redacted, T-353>
+     # 3: <another app's process; redacted, T-353>
+     # 4: <another app's process; redacted, T-353>
 Threads: 43 total,   0 running,  43 sleeping,   0 stopped,   0 zombie
   Mem:  7242416K total,  7037988K used,   204428K free,     1392K buffers
  Swap: 12582908K total,  5079724K used,  7503184K free,  1238716K cached

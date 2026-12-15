@@ -1,0 +1,12 @@
+# T-349: FaceShapesTest timing checks, CPU time instead of wall clock
+# One Mac lock each; command: radio-mac-gradle <worktree> :app:cleanTestDebugUnitTest :app:testDebugUnitTest --tests dev.burooj.cockpitradio.ui.face.FaceShapesTest
+
+## Unmutated (7c95a7d3 + this change): 8 tests, 0 failed
+BUILD SUCCESSFUL in 52s
+tracing every face: 38.6 ms of CPU in all, the slowest claw at 3.3 ms
+buildFaceLibrary: 0.1 ms, 0.1 ms, 0.1 ms of CPU
+
+## Mutation: the descent step in reach() cut from 0.01 to 0.003 (about 3x the tracing work), reverted after: 8 tests, 1 failed
+BUILD FAILED in 27s
+tracing every face: 88.8 ms of CPU in all, the slowest claw at 9.4 ms
+java.lang.AssertionError: tracing claw took 9.423 ms of CPU at best, on this computer
