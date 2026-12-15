@@ -70,7 +70,10 @@ import java.io.File
  * voice engine. From a shell, `--ez hands_free` and `--es engine` override them for one call. Debug builds
  * also take `--es proof_audio DIR`: play the WAV files in the app's `files/DIR` into the call in
  * place of the microphone, never sending a turn to the bot (T-213's latency proof); with
- * `--ez proof_feedback true` such a call still sends its Feel feedback (T-214's marker proof).
+ * `--ez proof_feedback true` such a call still sends its Feel feedback (T-214's marker proof); with
+ * `--ez proof_skip_own_voice true` it runs without the own-voice gate, which hears a synthetic voice as someone
+ * else's (T-347). Only a shell reaches these: the debug manifest exports this service behind DUMP, and no other way
+ * in passes them on.
  */
 class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -111,6 +114,7 @@ class CallService : Service() {
                 handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, feel.handsFree),
                 proofAudio = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_AUDIO) else null,
                 proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
+                skipOwnVoice = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_SKIP_OWN_VOICE, false),
                 startedLocked = phoneLocked(this),
             )
             ACTION_TALK -> {
@@ -202,7 +206,7 @@ class CallService : Service() {
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
-                      proofFeedback: Boolean = false, startedLocked: Boolean = true) {
+                      proofFeedback: Boolean = false, skipOwnVoice: Boolean = false, startedLocked: Boolean = true) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
@@ -226,7 +230,9 @@ class CallService : Service() {
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
             File(filesDir, dir).listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
         }
-        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback, startedLocked = startedLocked)
+        val proof = Proof.of(BuildConfig.DEBUG, proofFiles, handsFree, proofFeedback, skipOwnVoice, startedLocked)
+        // Every use is logged: a call that runs without the own-voice gate takes anyone's voice as Burooj's.
+        if (proof.skipsOwnVoice) Log.w(TAG, "own-voice gate skipped for this proof_audio call (debug build, ${proofFiles?.size ?: 0} files)")
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
         startJob = scope.launch {
             try {
@@ -245,8 +251,33 @@ class CallService : Service() {
         }
     }
 
-    /** How a call starts: hands-free or not, whether the phone was locked (T-218), and, for T-213's debug proof, the audio to play. */
-    private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false, val startedLocked: Boolean = true)
+    /**
+     * How a call starts: hands-free or not, whether the phone was locked (T-218), and, for T-213's debug proof, the audio
+     * to play. [skipsOwnVoice] (T-347): the own-voice gate hears a synthetic proof voice as someone else's, so a proof
+     * call may run without it. Only a debug build's call that plays [files] in place of the microphone; a call on the
+     * real microphone keeps the gate whatever its intent asked.
+     */
+    internal class Proof private constructor(
+        val handsFree: Boolean,
+        val files: List<File>?,
+        val feedback: Boolean,
+        val startedLocked: Boolean,
+        val skipsOwnVoice: Boolean,
+    ) {
+        /** The voice print the call's gate runs with: none when [skipsOwnVoice]. */
+        fun ownVoice(print: OwnVoiceProfile?): OwnVoiceProfile? = print.takeUnless { skipsOwnVoice }
+
+        companion object {
+            fun of(debug: Boolean, files: List<File>?, handsFree: Boolean, feedback: Boolean, skipOwnVoiceAsked: Boolean, startedLocked: Boolean) =
+                Proof(
+                    handsFree = handsFree || files != null,
+                    files = files,
+                    feedback = feedback,
+                    startedLocked = startedLocked,
+                    skipsOwnVoice = debug && files != null && skipOwnVoiceAsked,
+                )
+        }
+    }
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
                       ownVoice: OwnVoiceProfile?) {
@@ -270,7 +301,7 @@ class CallService : Service() {
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
             dryRun = proofFiles != null,
             feedbackInDryRun = proof.feedback,
-            ownVoice = ownVoice,
+            ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.
             modeChoice = FeelStore.get(this).current.mode,
             startedLocked = proof.startedLocked,
@@ -433,6 +464,12 @@ class CallService : Service() {
 
         /** Debug proofs: `--ez proof_feedback true` sends a proof call's Feel feedback to the intake (T-214). */
         const val EXTRA_PROOF_FEEDBACK = "proof_feedback"
+
+        /**
+         * Debug proofs (T-347): `--ez proof_skip_own_voice true` on a `proof_audio` call runs it without the own-voice
+         * gate, which hears the synthetic voice as someone else's. Ignored on any other call, and in a release build.
+         */
+        const val EXTRA_PROOF_SKIP_OWN_VOICE = "proof_skip_own_voice"
 
         /** Debug and proofs: `--es engine kokoro|supertonic` speaks this call with that engine. */
         const val EXTRA_ENGINE = "engine"
