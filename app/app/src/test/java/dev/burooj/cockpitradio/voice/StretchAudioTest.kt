@@ -145,7 +145,7 @@ class StretchAudioTest {
         assertEquals(listOf(300L), pairing.waiting.map { it.endedAt })
     }
 
-    @Test fun `a stretch that has waited ten seconds for its transcript is let go`() {
+    @Test fun `a stretch that has waited past the limit for its transcript is let go`() {
         val audio = StretchAudio()
         audio.begin(0, heard = true)
         frames(audio, 0, 1_000)
@@ -156,6 +156,37 @@ class StretchAudioTest {
         audio.end(10_600, 0)
 
         assertEquals("the stretch that never got its transcript is gone", 10_600L, audio.take(now = 10_700).own!!.endedAt)
+    }
+
+    // T-283 item 1 (Sonnet 2): a transcript that never comes puts every later one a stretch off, and during
+    // continuous talk no waiting stretch ever gets old enough to be let go: the slip lasted until a lull.
+    // Here Burooj talks on in 5 s stretches; transcripts follow each pause by half a second.
+    @Test fun `continuous talk after a missing transcript is paired again within one stretch`() {
+        val audio = StretchAudio()
+        audio.begin(0, heard = true)
+        frames(audio, 0, 1_000)
+        audio.end(2_000, 0) // its transcript never comes
+        val starts = (0 until 4).map { 2_300L + it * 5_300L }
+        val own = starts.map { start ->
+            gap(audio)
+            audio.begin(start, heard = true)
+            frames(audio, 0, 1_000)
+            audio.end(start + 5_000, 0)
+            audio.take(now = start + 5_500)
+        }
+
+        assertEquals("every transcript from the first one on gets its own stretch, and none is left waiting",
+            starts.map { it to emptyList<Long>() },
+            own.map { it.own!!.startedAt to it.waiting.map { w -> w.startedAt } })
+    }
+
+    @Test fun `a transcript that comes in time is not let go`() {
+        val audio = StretchAudio()
+        audio.begin(0, heard = true)
+        frames(audio, 0, 1_000)
+        audio.end(2_000, 0)
+
+        assertEquals(0L, audio.take(now = 2_000 + StretchAudio.STALE_MS).own!!.startedAt)
     }
 
     @Test fun `the call ending keeps nothing`() {

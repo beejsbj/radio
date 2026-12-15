@@ -227,14 +227,14 @@ class VoiceFrontOwnVoiceTest {
         assertTrue("the TV's words are not passed as Burooj's: $voice", voice != OwnVoice.Burooj)
     }
 
-    @Test fun `ten seconds on, a stretch left without its transcript no longer counts`() = runBlocking {
+    @Test fun `past the limit, a stretch left without its transcript no longer counts`() = runBlocking {
         front(TaggedPrinter.profile, TaggedPrinter())
         ready()
         spoken(TaggedPrinter.buroojs(1.5)) // its transcript never comes
         spoken(TaggedPrinter.someoneElses(1.5))
         transcript("and now the news")
         next()
-        clock.addAndGet(11_000)
+        clock.addAndGet(StretchAudio.STALE_MS + 1_000)
         spoken(TaggedPrinter.buroojs(1.5))
         transcript("what's the weather")
 
