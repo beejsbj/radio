@@ -21,13 +21,18 @@ object Goodbye {
     private val HERMES_NAMES = setOf("radio", "cockpit", "cpr", "hermes")
 
     fun isGoodbye(transcript: String, current: CallBot?, roster: List<CallBot>): Boolean {
-        val words = Regex("[\\p{L}\\p{N}']+").findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
+        val words = words(transcript)
         if (words.isEmpty() || "bye" !in words && "goodbye" !in words) return false
+        // Names are split the way the transcript is, so "Dr. Rose" is "dr" and "rose" (CodeRabbit, PR #8).
         val names = (roster + listOfNotNull(current)).flatMap { bot ->
-            listOf(bot.name, bot.id.replace('-', ' ').replace('_', ' ')).flatMap { it.lowercase().split(Regex("\\s+")) }
+            listOf(bot.name, bot.id.replace('-', ' ').replace('_', ' ')).flatMap(::words)
         }.toSet() + HERMES_NAMES
         // "good" is polite too, so "good bye" and "good night, bye" come down to "bye".
         val core = words.filter { it !in POLITE && it !in names }
         return core.joinToString(" ") in FAREWELLS
     }
+
+    private val WORD = Regex("[\\p{L}\\p{N}']+")
+
+    private fun words(text: String): List<String> = WORD.findAll(text.lowercase().replace('’', '\'')).map { it.value }.toList()
 }
