@@ -262,4 +262,46 @@ class LiveModeTimelineTest {
         assertTrue("still live", call.modeSwitches().isEmpty())
         assertTrue(call.backend.received.isEmpty())
     }
+
+    // PR #36 round 4 (Codex): the hands-free echo guard looked at direct playback only, so in a live call with no
+    // voice print the live voice's own words, heard back through the speaker, became Burooj's next turn.
+    @Test
+    fun `in a hands-free call with no voice print, the live voice's words coming back are not a turn`() {
+        val call = call()
+        call.liveVoice.ignores()
+        call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
+        call.live(3_000, LiveVoiceEvent.Speaking(started = true))
+        call.live(8_000, LiveVoiceEvent.Said("Not bad at all, the roads are clear today."))
+        call.live(8_001, LiveVoiceEvent.Speaking(started = false))
+        // Unenrolled, so the stretch arrives unchecked: only the reply-playing guard can tell it is the live voice.
+        call.burooj.says("the roads are clear today", fromMs = 4_000, toMs = 6_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("only Burooj's own turn reached the live voice", listOf("how's it going"), call.toLiveVoice())
+        assertTrue("nothing went to a bot", call.backend.received.isEmpty())
+    }
+
+    @Test
+    fun `a command phrase inside the live voice's reply doesn't act on Burooj's turn`() {
+        // Burooj starts a second turn just before the reply, and pauses mid-thought; the live voice then says
+        // "send now" or "hold on". Either way his turn goes when it would have with no phrase at all.
+        fun sentAt(hit: Keyword?): Long {
+            val call = call()
+            repeat(2) { call.liveVoice.ignores() }
+            call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
+            call.burooj.says("and one more thing", fromMs = 2_600, toMs = 3_000, turnModel = TurnModelSays.Incomplete)
+            call.live(3_100, LiveVoiceEvent.Speaking(started = true))
+            if (hit != null) call.at(4_000) { CallEvent.KeywordHit(it, hit) }
+            call.live(7_000, LiveVoiceEvent.Said("Fine, thanks. Say send now when you're done, or hold on."))
+            call.live(7_001, LiveVoiceEvent.Speaking(started = false))
+            call.run(untilMs = 60_000)
+            assertEquals(listOf("how's it going", "and one more thing"), call.toLiveVoice())
+            return call.liveVoice.received[1].first
+        }
+
+        val unprompted = sentAt(null)
+        assertEquals("\"send now\" in the reply doesn't send his turn early", unprompted, sentAt(Keyword.SendNow))
+        assertEquals("\"hold on\" in the reply doesn't hold his turn", unprompted, sentAt(Keyword.HoldOn))
+    }
 }

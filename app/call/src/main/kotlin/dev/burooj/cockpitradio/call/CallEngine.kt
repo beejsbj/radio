@@ -272,7 +272,8 @@ class CallEngine(private val callId: String) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     // With the own-voice gate, only once the stretch proves to be his ([segment]).
                     if (playing == null && gate == null) unanswered = null
-                    apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
+                    // A reply is audible, direct or live: a stretch that starts now may be its own voice coming back.
+                    apply(event.at, handsFree.speechStarted(event.at, replyPlaying = speaking))
                 } else emptyList()
             }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
@@ -281,7 +282,7 @@ class CallEngine(private val callId: String) {
                 // whether it comes before that stretch's segment or after it.
                 gate?.othersHit(event.at, speechStartedAt) == true -> emptyList()
                 event.keyword == Keyword.ThatFeltOff -> spottedFeltOff(event.at)
-                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = playing != null, cueSince = cueWindowStart(event.at)))
+                listening -> apply(event.at, handsFree.keyword(event.at, event.keyword, replyPlaying = speaking, cueSince = cueWindowStart(event.at)))
                 else -> emptyList()
             }
             // T-211's timeouts, and in a hands-free call the pause that may have run out.
