@@ -49,6 +49,13 @@ enum class BotPresence(val faceState: String, val label: String, val urgent: Boo
 }
 
 /**
+ * How long the stream must stay down before anything shows Offline: the face, the status line and the pill (T-286).
+ * A shorter blip never shows; coming back clears it at once. Chosen, not measured (the orchestrator's call, reversible:
+ * 0 restores showing it at once).
+ */
+const val OFFLINE_ENTRY_MS = 1_500L
+
+/**
  * The clock a presence's hold runs on: monotonic, so a wall-clock correction can't lengthen or end a hold. A test
  * provides its own.
  */
@@ -59,6 +66,26 @@ val FacePresenceKey = SemanticsPropertyKey<BotPresence>("FacePresence")
 
 /** The character state the face is drawing (a pose, or one of the folds that hide the character), for tests. */
 val FaceDrawnKey = SemanticsPropertyKey<String>("FaceDrawn")
+
+/**
+ * Whether the conversation shows Offline: the stream has been down (not connected, with a problem) for
+ * [OFFLINE_ENTRY_MS], or was already down when the screen opened (T-286). Coming back clears it in the same frame.
+ * Read once per screen, so the face, the status line and the pill go offline together.
+ */
+@Composable
+fun rememberOfflineShown(stream: SyncStatus): Boolean {
+    val down = !stream.connected && stream.problem != null
+    var waited by remember { mutableStateOf(down) }
+    LaunchedEffect(down) {
+        // Already down when the screen opened: shown at once, as the face's first presence is.
+        if (!down) waited = false
+        else if (!waited) {
+            delay(OFFLINE_ENTRY_MS)
+            waited = true
+        }
+    }
+    return down && waited
+}
 
 /**
  * [presence] as it should show: each change held a beat ([holdStep]), a failure settling after a few seconds.
@@ -85,12 +112,17 @@ fun rememberHeldPresence(presence: BotPresence): BotPresence {
  * open conversation is followed, so only it has a live presence; the bot list shows the rest as they were
  * stored (see BotSummary).
  */
-fun presenceOf(status: SyncStatus, messages: List<ChatMessage>): BotPresence {
+fun presenceOf(
+    status: SyncStatus,
+    messages: List<ChatMessage>,
+    /** Whether to show Offline: a screen passes [rememberOfflineShown], so a blip doesn't count (T-286). */
+    offline: Boolean = !status.connected && status.problem != null,
+): BotPresence {
     if (messages.any { it.card?.state == CardState.Open && (it.kind == MessageKind.Approval || it.kind == MessageKind.Question) }) {
         return BotPresence.Waiting
     }
     // Not yet connected with nothing wrong is the stream opening, a moment's catching up; only a problem is offline.
-    if (!status.connected && status.problem != null) return BotPresence.Offline
+    if (offline) return BotPresence.Offline
     val last = messages.lastOrNull { it.author != Author.Burooj }
     if (last != null && last.streaming) {
         return if (last.kind == MessageKind.Tool) BotPresence.Working else BotPresence.Replying
