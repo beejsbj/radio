@@ -36,6 +36,7 @@ import dev.burooj.cockpitradio.cues.prepareClips
 import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.AudioInput
+import dev.burooj.cockpitradio.voice.CallVoice
 import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -154,10 +155,10 @@ class CallRuntime(
     val startedLocked: Boolean = true,
     /** Whether the phone is locked, or its screen dark, now: a spoken answer is sent only when it isn't (T-218). */
     private val lockedNow: () -> Boolean = { CallService.phoneLocked(context) },
-    /** Makes the call's audio front around the runtime's own listener. Null, always outside tests: the real one. Tests
-     *  give one with a stand-in pipeline and model store, so a whole runtime runs with no native library and no
-     *  download, and drive the listener as the microphone and the speaker would (T-345). */
-    voiceFront: ((VoiceFront.Listener) -> VoiceFront)? = null,
+    /** Makes the call's audio front around the runtime's own listener. Null, always outside tests: the real
+     *  [VoiceFront]. Tests give a stand-in ([CallVoice]), so a whole runtime runs with no native speech library, and
+     *  drive the listener as the microphone and the speaker would (T-345; `CallRuntimeHarness` in the tests). */
+    voiceFront: ((VoiceFront.Listener) -> CallVoice)? = null,
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -269,7 +270,7 @@ class CallRuntime(
         }
     }
 
-    private val voice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
+    private val voice: CallVoice = voiceFront?.invoke(voiceListener) ?: VoiceFront(context.applicationContext, scope, ::now, voiceListener,
         engine = voiceEngine, handsFree = settings.handsFree, input = audioInput, playback = CallAudio.PLAYBACK,
         ownVoice = ownVoice.takeIf { checksVoice })
 
