@@ -104,6 +104,8 @@ class VoiceFront(
     private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
+    /** Where the microphone and the pipeline are freed after they stop; tests pass one they can wait on. */
+    private val cleanup: CoroutineScope = VoiceFront.cleanup,
 ) : CallVoice {
     interface Listener {
         fun onModelsProgress(percent: Int)
