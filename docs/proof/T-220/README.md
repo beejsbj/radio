@@ -18,9 +18,9 @@ Every result below is for the PR's final commit unless it says otherwise. Nothin
 | 10 | Wake listening follows the headset on the phone | `not run: no ADB (phone off Wi-Fi)` (recipe A) | not run |
 | 11 | False wakes counted over an hour of talk with a headset | `not run: no ADB (phone off Wi-Fi)` (recipe D) | not run |
 
-## Test counts (round 4, head of the PR; Mac lane)
+## Test counts (round 5, head of the PR; Mac lane)
 
-`:call:test` 287 run, 0 failed. The targeted app classes (`calling.*`, `wake.*`, `*UpdaterTest`, `*Feel*`, `*MainActivity*`) 196 run, 0 failed. CI runs the full suites.
+`:call:test` 287 run, 0 failed. The full `:app:testDebugUnitTest` 1091 run, 0 failed. CI runs the same suites.
 
 ## What covers each behaviour
 
