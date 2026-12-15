@@ -217,6 +217,21 @@ class LiveSessionTest {
         assertTrue("the cut is named in the log", logs.any { it == "live: reply cut by the provider reason=content_filter" })
     }
 
+    @Test fun `a cut reason the log doesn't know is logged as other, never as it came`() {
+        // T-343 round 1 (Sonnet on #47): the allowlist had no test of its own; logging the raw reason passed every test.
+        session.open()
+        session.say("tell me something")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.send(
+            """{"type":"response.done","response":{"status":"incomplete","status_details":{"type":"incomplete","reason":"see my words"}}}""",
+        )
+
+        assertEquals("refused: network", next())
+        assertTrue(logs.any { it == "live: reply cut by the provider reason=other" })
+        assertFalse("the raw reason is never logged", logs.any { "see my words" in it })
+    }
+
     @Test fun `a turn said while the voice answers waits for that reply to end`() {
         session.open()
         session.say("first")
