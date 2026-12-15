@@ -150,3 +150,23 @@ def test_a_listening_mark_is_said_to_be_about_the_newest_turn_only_perhaps(tmp_p
     assert "listening (not waiting or hearing a reply) on c_0a1b2c3d4e5f-turn-1, the newest turn before it, which it may not be about:" in heard
     [played] = [line for line in plain.splitlines() if "fb_mark_0004" in line]
     assert "playing on c_0a1b2c3d4e5f-turn-1: spoken" in played
+
+
+def test_each_places_line_says_its_estimated_and_pre_t310_waits_apart_from_the_measured_one(tmp_path):
+    # T-351 (CodeRabbit on #43): a place whose only wait was estimated, or older than T-310, printed "wait none".
+    estimated = _turn(turn_id="c_0a1b2c3d4e5f-turn-7", speech_ended_at_ms=None, end_of_turn_ms=None,
+                      first_audio_ms=8870 - 2550, wait_from="turn_end", missing={"speech_end": "not_reported"},
+                      route="speaker", locked=False)
+    store = _store(tmp_path, _timings("fb_time_0007", estimated, call_id="c_estimated"),
+                   {**TIMINGS_T214, "record_id": "fb_time_0214", "bot": "otto",
+                    "turns": [{**t, "bot": "otto"} for t in TIMINGS_T214["turns"]]})
+
+    plain = _report(store.root)
+
+    assert plain.returncode == 0, plain.stderr
+    lines = {line.split(":", 1)[0]: line for line in plain.stdout.splitlines() if line.startswith("- ")}
+    speaker = lines["- route=speaker, locked=false"]
+    assert "wait none" in speaker, "no wait was measured from the last word"
+    assert "estimated from the turn's end median 6320 ms" in speaker
+    old = lines["- route and lock not recorded (before T-310)"]
+    assert "before T-310 median 2070 ms" in old

@@ -14,7 +14,9 @@ import kotlinx.coroutines.launch
  *
  *  - never from a call started on a locked phone ([startedLocked]), nor while the phone is locked or its screen dark
  *    at the moment of the answer ([lockedNow]): whoever spoke may not be Burooj (T-309 story 28). Nothing is sent;
- *    the engine hears [RunEvent.AnswerNotTaken] with `locked`, says so, and the card stays on the phone;
+ *    the engine hears [RunEvent.AnswerNotTaken] with `locked`, says so, and the card stays on the phone. Except a no
+ *    to an approval while locked: a deny is safe whoever says it, so it is sent (T-345 item 3, Burooj's call). A
+ *    question's answer isn't, even a "No": what the bot does with it is the bot's;
  *  - nothing in a [dryRun] (debug proofs), where the card is the phone's too;
  *  - an answer the backend doesn't take is the phone's as well.
  *
@@ -42,7 +44,9 @@ internal class CardAnswers(
                     log("an approval from a call started on a locked phone: refused")
                     post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(action.botId, action.requestId)) }
                 } else {
-                    answer(action.botId, action.requestId) { backend.answerApproval(action.botId, action.requestId, choice) }
+                    answer(action.botId, action.requestId, denies = !action.approved) {
+                        backend.answerApproval(action.botId, action.requestId, choice)
+                    }
                 }
             }
             is CallAction.AnswerQuestion ->
@@ -52,8 +56,8 @@ internal class CardAnswers(
         return true
     }
 
-    private fun answer(botId: String, requestId: String, send: suspend () -> Unit) {
-        if (!CallRuntime.mayAnswerByVoice(startedLocked, lockedNow())) {
+    private fun answer(botId: String, requestId: String, denies: Boolean = false, send: suspend () -> Unit) {
+        if (!CallRuntime.mayAnswerByVoice(startedLocked, lockedNow(), denies)) {
             // Locked or dark at the moment of the answer, though the call began unlocked: whoever spoke may not be
             // Burooj (T-309 story 28). Nothing is sent; the call says the card needs the phone, and it stays open.
             log("the phone is locked: not answering $botId's card by voice")

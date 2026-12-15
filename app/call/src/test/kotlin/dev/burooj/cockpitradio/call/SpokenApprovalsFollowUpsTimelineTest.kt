@@ -29,17 +29,70 @@ class SpokenApprovalsFollowUpsTimelineTest {
 
     private fun CallTimeline.spoken() = speaker.spoken.map { it.text }
 
-    // Item 2 (Opus): the screen went dark after the call began. Asking "Yes or no?" would only waste his answer.
+    // Item 2 (Opus): the screen went dark after the call began. Asking "Yes or no?" would only waste a yes. Item 3
+    // (Burooj, then the orchestrator's call): a no is safe whoever says it, so a card read while locked invites one.
+    private val lockedReading = "Otto wants to add 'buy cat food' to tududi. It needs the phone to approve. Say no to turn it down."
+    // Read at 5.3 s, it plays out whole by about 12 s: an answer after it is pressed at 15 s.
+
     @Test
-    fun `with the screen dark as the card is read, it says the card is on the phone and asks nothing`() {
+    fun `with the screen dark as the card is read, it invites only a no, and a no turns it down`() {
         val call = call().apply {
             at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
             ottoAsksApproval()
-            buroojSays("yes", pressAt = 10_000)
+            buroojSays("no", pressAt = 15_000)
             run()
         }
 
-        assertEquals(listOf("Otto wants to add 'buy cat food' to tududi. Approve it on the phone."), call.spoken())
+        assertEquals(lockedReading, call.spoken().first())
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = false)), call.backend.cardAnswers)
+        assertTrue("an answer, not a turn for the bot", call.backend.received.isEmpty())
+    }
+
+    @Test
+    fun `a yes to a card read while the screen was dark approves nothing, even once the phone is unlocked`() {
+        for (unlockAt in listOf<Long?>(null, 8_000)) {
+            val call = call().apply {
+                at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+                ottoAsksApproval()
+                unlockAt?.let { u -> at(u) { CallEvent.PhoneLocked(it, locked = false) } }
+                buroojSays("yes", pressAt = 15_000)
+                run()
+            }
+
+            assertEquals("unlocked at $unlockAt", emptyList<CallAction>(), call.backend.cardAnswers)
+            assertEquals(
+                "unlocked at $unlockAt",
+                listOf(lockedReading, "The phone is locked, so I didn't approve it. It's on the phone."),
+                call.spoken(),
+            )
+            assertTrue("unlocked at $unlockAt: kept from the bot", call.backend.received.isEmpty())
+        }
+    }
+
+    @Test
+    fun `an unclear answer to a card read while the screen is dark is asked again, still inviting only a no`() {
+        val call = call().apply {
+            at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+            ottoAsksApproval()
+            buroojSays("hmm maybe later", pressAt = 15_000)
+            buroojSays("no", pressAt = 30_000)
+            run()
+        }
+
+        assertEquals(listOf(lockedReading, lockedReading), call.spoken().take(2))
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = false)), call.backend.cardAnswers)
+    }
+
+    @Test
+    fun `with the screen dark, a question is said to be on the phone, and even its no answers nothing`() {
+        val call = call().apply {
+            at(3_000) { CallEvent.PhoneLocked(it, locked = true) }
+            at(5_000) { CallEvent.Run(it, RunEvent.QuestionAsked("otto", "q_1", "Delete the old list?", choices = listOf("Yes", "No"))) }
+            buroojSays("no", pressAt = 10_000)
+            run()
+        }
+
+        assertEquals(listOf("Otto asks: Delete the old list? Answer it on the phone."), call.spoken())
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
     }
 
@@ -112,6 +165,23 @@ class SpokenApprovalsFollowUpsTimelineTest {
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
         assertTrue(call.backend.received.isEmpty())
         assertEquals(2, call.spoken().count { it == reading })
+    }
+
+    // T-345 (c), Sonnet on #46: a question without choices takes any words as its answer, so nothing tells an answer
+    // from talk in the gap. Words said there go to the bot as an ordinary turn, and the card is still read again.
+    @Test
+    fun `words begun after a free-text question's reading was cut go to the bot as a turn, and the card is read again`() {
+        val asked = "Otto asks: What should I call the new list?"
+        val call = call().apply {
+            speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == asked }
+            at(5_000) { CallEvent.Run(it, RunEvent.QuestionAsked("otto", "q_1", "What should I call the new list?", emptyList(), false)) }
+            buroojSays("groceries for the weekend", pressAt = 7_000)
+            run(untilMs = 30_000)
+        }
+
+        assertEquals("an ordinary turn, not the answer", listOf("groceries for the weekend"), call.backend.received.map { it.text })
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertEquals(2, call.spoken().count { it == asked })
     }
 
     // T-345 item 9: the engine's tick is what lets the phone's own rule answer a card when the judge is slow. Without

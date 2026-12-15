@@ -37,7 +37,7 @@ Hold `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock` for every phone
 probe() { n="$RANDOM$RANDOM"; adb shell am broadcast -n dev.burooj.cockpitradio/.wake.DebugWakeNotificationReceiver --es nonce "$n" "$@" >/dev/null; sleep 2; adb logcat -d -s RadioWakeProbe | grep -w "nonce=$n" || echo "probe: no answer (is the debug build installed?)"; }
 radio_notification() { probe; }                 # wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none> reposts=<n>
 radio_dismiss()      { probe --es do dismiss; } # only sends the delete intent a swipe sends; the notification stays, and the answer is read after
-radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio; } # a count only; >0: the mic is open
+radio_recording()    { adb shell "dumpsys audio | grep -A3 -i recording | grep -c dev.burooj.cockpitradio"; } # a count only, counted on the phone so no other app's recording leaves it (T-347); >0: the mic is open
 quick_start_settings() { adb shell am start -a android.settings.CHANNEL_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE dev.burooj.cockpitradio --es android.provider.extra.CHANNEL_ID quick_start; } # Radio's own channel page
 ```
 
