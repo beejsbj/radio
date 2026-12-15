@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.HandOffTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -16,7 +17,7 @@ class UnhandledActionLogTest {
 
     @Test fun `an action's text is never logged`() {
         val actions = listOf(
-            CallAction.StartHandOff(otto, said, "c1"),
+            CallAction.StartHandOff(HandOffTarget.Bot(otto), said, "c1"),
             CallAction.SendToLiveVoice(said),
             CallAction.PassContextToLiveVoice(said, spoken = true),
             CallAction.AnswerQuestion("otto", "q1", said),
@@ -27,7 +28,7 @@ class UnhandledActionLogTest {
     }
 
     @Test fun `the log line names the kind of action`() {
-        assertEquals("no adapter for StartHandOff yet", CallRuntime.unhandled(CallAction.StartHandOff(otto, said, "c1")))
+        assertEquals("no adapter for StartHandOff yet", CallRuntime.unhandled(CallAction.StartHandOff(HandOffTarget.Bot(otto), said, "c1")))
         assertEquals("no adapter for DuckPlayback yet", CallRuntime.unhandled(CallAction.DuckPlayback))
     }
 }

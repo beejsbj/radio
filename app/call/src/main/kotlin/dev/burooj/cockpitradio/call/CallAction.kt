@@ -26,9 +26,9 @@ sealed interface CallAction {
      */
     data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
 
-    /** Live mode: the app passes a job to [bot], because the judge heard an ask or a change
-     *  (ADR 0002; T-226). */
-    data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
+    /** Live mode: the app passes a job to [target], because the judge heard an ask or a change
+     *  (ADR 0002; T-226). Its run reports back under [clientTurnId], as a voice turn's does. */
+    data class StartHandOff(val target: HandOffTarget, val text: String, val clientTurnId: String) : CallAction
 
     /** Live mode: give the live voice Burooj's turn, or context it may speak or must keep silent
      *  (T-225, T-226). */
@@ -125,3 +125,11 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
  * [CallEngine.IDLE_END_MS], [Bye] he said goodbye (T-220).
  */
 enum class EndReason { Burooj, Idle, Bye }
+
+/**
+ * Where a hand-off goes (T-226). Today only a bot; later perhaps the phone-control mode, which is undecided, so
+ * nothing else is built. Each kind is one case here, and the runtime starts each its own way.
+ */
+sealed interface HandOffTarget {
+    data class Bot(val bot: CallBot) : HandOffTarget
+}

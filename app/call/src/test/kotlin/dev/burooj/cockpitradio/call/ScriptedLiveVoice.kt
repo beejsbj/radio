@@ -18,6 +18,9 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
     /** Every turn the live voice was given, with the time. */
     val received = mutableListOf<Pair<Long, String>>()
 
+    /** Context it was given (T-226), with the time and whether it was asked to say something about it. */
+    val contexts = mutableListOf<Triple<Long, String, Boolean>>()
+
     fun answers(text: String) {
         answers += Answer.Reply(text)
     }
@@ -32,6 +35,16 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
 
     internal fun receive(now: Long, text: String): List<Pair<Long, (Long) -> CallEvent>> {
         received += now to text
+        return reply(now)
+    }
+
+    /** Context from the call (T-226). Kept silent, it changes nothing now; to be spoken, it takes the next answer. */
+    internal fun context(now: Long, text: String, spoken: Boolean): List<Pair<Long, (Long) -> CallEvent>> {
+        contexts += Triple(now, text, spoken)
+        return if (spoken) reply(now) else emptyList()
+    }
+
+    private fun reply(now: Long): List<Pair<Long, (Long) -> CallEvent>> {
         return when (val answer = answers.removeFirstOrNull() ?: Answer.Silent) {
             is Answer.Reply -> {
                 val start = now + firstAudioMs

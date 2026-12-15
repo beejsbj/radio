@@ -171,10 +171,11 @@ class LiveModeTimelineTest {
 
     @Test
     fun `the live voice saying it did something starts nothing`() {
-        // ADR 0002: only the call engine starts a hand-off, using the judge (T-226). The live voice's words never do.
+        // ADR 0002: only the call engine starts a hand-off, using the judge (T-226). The live voice's words never do:
+        // Burooj only chats, and the live voice claims a job anyway.
         val call = call()
         call.liveVoice.answers("Done, I've booked the dentist and emailed Rose.")
-        call.burooj.says("book the dentist and tell Rose", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("the dentist is a pain to get hold of", fromMs = 1_000, toMs = 2_500)
 
         call.run(untilMs = 20_000)
 
