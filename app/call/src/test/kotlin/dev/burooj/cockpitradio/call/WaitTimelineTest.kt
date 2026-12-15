@@ -396,6 +396,26 @@ class WaitTimelineTest {
         assertEquals(MarkMoment.Playing, mark.during)
     }
 
+    // T-351 (#43's shortcut): whether the spotter heard a marker is said by the mark, not guessed from its time. A
+    // spotter hit that lands on the very millisecond its transcript arrives was taken for a transcript-only marker.
+    @Test
+    fun `a spotter's hit at the same moment as its transcript keeps its own time`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        // First audio at 8.87 s. The stretch began in the wait; its transcript arrives at 11.05 s, and so does the
+        // spotter's hit (550 ms after the stretch ended, within its lag).
+        call.burooj.says("hmm, I asked that ages ago and it is still so slow. Radio, that felt off", fromMs = 5_000, toMs = 10_500)
+        call.at(11_050) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run()
+
+        val mark = call.marks.single()
+        assertEquals(11_050L, mark.at)
+        assertTrue("the spotter heard it", mark.spotted)
+        assertEquals("placed by the spotter's time, after the answer began", MarkMoment.Playing, mark.during)
+    }
+
     // PR #43 round 4 (T-298, #34): a turn the judge takes back was never a turn for the bot. A mark said after it is
     // not about it, though it never got an answer.
     @Test

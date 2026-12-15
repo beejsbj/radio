@@ -657,7 +657,7 @@ class CallEngine(private val callId: String) {
             if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
             // Marked after the turn rules, so the mark holds what they just sent or kept.
             val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue))
-            return if (markAt != null) actions + markFeltOff(markAt) else actions
+            return if (markAt != null) actions + markFeltOff(markAt, spotted = spotted != null) else actions
         }
         val opened = windowOpenedAt ?: return emptyList()
         val closed = windowClosedAt
@@ -671,7 +671,7 @@ class CallEngine(private val callId: String) {
             heard += stretch.transcript.trim()
             heardEndedAt = event.endedAt
         }
-        return if (markAt != null) markFeltOff(markAt) else emptyList()
+        return if (markAt != null) markFeltOff(markAt, spotted = spotted != null) else emptyList()
     }
 
     private fun endOfTurn(at: Long): List<CallAction> {
@@ -696,7 +696,7 @@ class CallEngine(private val callId: String) {
             spottedMarkAt = at
             return emptyList()
         }
-        return if (heard.saidAsWords) emptyList() else markFeltOff(at)
+        return if (heard.saidAsWords) emptyList() else markFeltOff(at, spotted = true)
     }
 
     /**
@@ -704,7 +704,7 @@ class CallEngine(private val callId: String) {
      * transcript of the [FeltOff.WINDOW_MS] before it (T-214). The same words heard twice (the
      * spotter's hit, then the transcript) make one mark.
      */
-    private fun markFeltOff(at: Long): List<CallAction> {
+    private fun markFeltOff(at: Long, spotted: Boolean): List<CallAction> {
         val current = bot ?: return emptyList()
         lastMarkAt?.let { if (at - it < FeltOff.SAME_MARK_MS) return emptyList() }
         lastMarkAt = at
@@ -714,7 +714,7 @@ class CallEngine(private val callId: String) {
         val unsent = if (settings.handsFree) handsFree.pending() else heard.joinToString(" ")
         verdicts.all.filter { it.sent == null }.forEach { window += TranscriptLine(it.endedAt, Speaker.Burooj, it.text) }
         if (unsent.isNotBlank()) window += TranscriptLine(at, Speaker.Burooj, unsent.trim())
-        return listOf(CallAction.MarkFeltOff(FeltOffMark(at, current.id, settings, window)))
+        return listOf(CallAction.MarkFeltOff(FeltOffMark(at, current.id, settings, window, spotted = spotted)))
     }
 
     /**
