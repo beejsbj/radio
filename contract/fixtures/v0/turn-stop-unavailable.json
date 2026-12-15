@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "stop_unavailable",
+    "message": "The turn is running but could not be signalled; it carries on."
+  }
+}

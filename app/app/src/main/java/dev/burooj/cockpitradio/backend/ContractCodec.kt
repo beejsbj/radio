@@ -71,6 +71,14 @@ object ContractCodec {
             },
         ).toString()
 
+    /** The reply to stopping a turn (`POST /bots/{bot}/turns/{turn}/stop`, T-301): its `result`. */
+    fun decodeTurnStop(body: String): TurnStop =
+        when (val result = json.parseToJsonElement(body).jsonObject.string("result")) {
+            "stopping" -> TurnStop.Stopping
+            "already_finished" -> TurnStop.AlreadyFinished
+            else -> throw IllegalArgumentException("the answer to a stop names no known result: $result")
+        }
+
     /** The body answering an approval card (`POST /bots/{bot}/approvals/{id}`). */
     fun encodeApprovalAnswer(choice: String): String = JsonObject(mapOf("choice" to JsonPrimitive(choice))).toString()
 

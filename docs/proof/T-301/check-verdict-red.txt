@@ -1,0 +1,10 @@
+
+cockpit/tests/test_stop_turn_check.py:47: AttributeError
+=========================== short test summary info ============================
+FAILED cockpit/tests/test_stop_turn_check.py::test_a_stop_that_worked_passes
+FAILED cockpit/tests/test_stop_turn_check.py::test_a_stop_that_was_acknowledged_while_the_turn_still_spoke_fails
+FAILED cockpit/tests/test_stop_turn_check.py::test_a_turn_that_had_already_finished_proves_nothing_whatever_it_said
+FAILED cockpit/tests/test_stop_turn_check.py::test_an_error_answer_fails_whatever_was_said
+FAILED cockpit/tests/test_stop_turn_check.py::test_each_other_part_of_the_rule_still_fails_it
+FAILED cockpit/tests/test_stop_turn_check.py::test_the_exit_codes_tell_the_three_apart
+6 failed in 0.04s

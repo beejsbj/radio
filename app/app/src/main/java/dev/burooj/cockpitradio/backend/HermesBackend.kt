@@ -132,6 +132,13 @@ class HermesBackend(
             exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
         }
 
+    override suspend fun stopTurn(botId: String, turnId: String): TurnStop =
+        withContext(Dispatchers.IO) {
+            exchange(request("bots", botId, "turns", turnId, "stop").post("".toRequestBody(null)).build(), botId) {
+                ContractCodec.decodeTurnStop(it)
+            }
+        }
+
     override suspend fun answerApproval(botId: String, approvalId: String, choice: String) =
         withContext(Dispatchers.IO) {
             val body = ContractCodec.encodeApprovalAnswer(choice).toRequestBody(JSON)

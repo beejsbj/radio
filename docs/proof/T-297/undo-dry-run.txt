@@ -1,11 +1,10 @@
-# T-297 undo, run once from start to finish (docs/dev.md, "Undo", steps 1 to 7)
-# Setup: a scratch clone of main plus this change (origin is a local bare repo). Git and sed steps are real.
-# Not real: `hermes` and `systemctl` are stubs that log their arguments (the second restart is refused first,
-# as a busy gateway does), HERMES_HOME is a throwaway folder, `sed -i` is a Mac shim for GNU sed, there is no flock.
-# Limit: this Mac's python has no yaml, so install.sh's profile-display step printed a traceback here; on
-# bjslab it runs under Hermes Agent's own python. Nothing ran on bjslab.
-# `grep -c` exits 1 when it counts 0 lines: that is the expected "0".
-# scratch clone of main plus this change; origin is a local bare repo; hermes, systemctl are stubs, sed -i is a Mac shim, no flock; HERMES_HOME is throwaway
+# T-297 undo, run once from start to finish, following docs/dev.md "Undo" steps 1 to 8 (T-319 version).
+# Setup: a scratch clone of main plus this change (origin is a local bare repo). Git, sed, py_compile and install.sh
+# are real. Not real: `hermes` and `systemctl` are stubs (the first restart is refused, as a busy gateway does),
+# HERMES_HOME is a throwaway folder, `sed -i` is a Mac shim for GNU sed, there is no flock. Nothing ran on bjslab.
+# "[exit N]" is the status of the last command on the line; for install and restart the real status is the
+# "install exit N" / "restart exit N" line, captured without a pipe. `grep -c` exits 1 when it counts 0.
+# scratch clone of main plus this change; origin is a local bare repo; stub hermes and systemctl; throwaway HERMES_HOME; sed -i is a Mac shim; no flock
 
 $ git fetch origin
 [exit 0]
@@ -14,7 +13,7 @@ $ git status --short
 [exit 0]
 
 $ git switch --detach origin/main
-HEAD is now at f52009c T-297 follow-up round 2: the undo deletes the two adapter lines (a patch reverse fails on a changed comment)
+HEAD is now at 021e7b3 T-319: undo step 5 prints the install's exit status first, so the installer's line is the last line printed
 [exit 0]
 
 $ sed -i -e '/^from \.spoken_style import channel_prompt_for$/d' -e '/^ *channel_prompt=channel_prompt_for(kind),$/d' plugin/cockpit/adapter.py
@@ -29,43 +28,46 @@ $ git diff --stat
  1 file changed, 2 deletions(-)
 [exit 0]
 
+$ python3 -m py_compile plugin/cockpit/adapter.py
+[exit 0]
+
 $ git commit -q -am "undo spoken style (local, not pushed)"
 [exit 0]
 
 $ git status --short
 [exit 0]
 
-$ git diff --stat origin/main
- plugin/cockpit/adapter.py | 2 --
- 1 file changed, 2 deletions(-)
-[exit 0]
-
-$ $lock plugin/install.sh | tail -3
-Traceback (most recent call last):
-  File "<scratch>/install/plugin/sync-routes.py", line 18, in <module>
-    import yaml
-ModuleNotFoundError: No module named 'yaml'
+$ out="$($lock plugin/install.sh 2>&1)"; status=$?; echo "install exit $status"; printf "%s\n" "$out" | tail -5
+install exit 0
 tighten-data: <scratch>/home/plugin-data/cockpit does not exist yet; nothing to tighten
+installed cockpit plugin from 497a6a0d91f8d59d66457d22a7724bda549ecb0e into <scratch>/home/plugins/cockpit (listen 127.0.0.1:8643); restart the gateway to load it
 [exit 0]
 
-$ cat $HERMES_HOME/plugins/cockpit/INSTALLED_FROM; git rev-parse HEAD
-3a60093ce434bf99b3d0b061df3bad2ccac554dc
-3a60093ce434bf99b3d0b061df3bad2ccac554dc
+$ git rev-parse HEAD; cat $HERMES_HOME/plugins/cockpit/INSTALLED_FROM
+497a6a0d91f8d59d66457d22a7724bda549ecb0e
+497a6a0d91f8d59d66457d22a7724bda549ecb0e
 [exit 0]
 
-$ $lock plugin/restart-gateway.sh T-297 "undo spoken style"
+$ $lock plugin/restart-gateway.sh T-297 "undo spoken style"; echo "restart exit $?"
 refused: runs active
 logged: not restarted (exit 1): refused: runs active
-[exit 1]
-# gateway busy: log says
-2026-12-15T05:47:12Z	T-297	undo spoken style	not restarted (exit 1): refused: runs active
+restart exit 1
+[exit 0]
 
-$ $lock plugin/restart-gateway.sh T-297 "undo spoken style"
+$ tail -1 ../gateway-restarts.log
+2026-12-15T06:16:35Z	T-297	undo spoken style	not restarted (exit 1): refused: runs active
+[exit 0]
+
+$ $lock plugin/restart-gateway.sh T-297 "undo spoken style"; echo "restart exit $?"
 
 logged: restarted
+restart exit 0
 [exit 0]
-2026-12-15T05:47:12Z	T-297	undo spoken style	restarted
-# re-apply
+
+$ tail -1 ../gateway-restarts.log
+2026-12-15T06:16:35Z	T-297	undo spoken style	restarted
+[exit 0]
+# step 7 then 8: way out and re-apply
 
 $ git fetch origin
 [exit 0]
@@ -74,12 +76,12 @@ $ git switch main
 Warning: you are leaving 1 commit behind, not connected to
 any of your branches:
 
-  3a60093 undo spoken style (local, not pushed)
+  497a6a0 undo spoken style (local, not pushed)
 
 If you want to keep it by creating a new branch, this may be a good time
 to do so with:
 
- git branch <new-branch-name> 3a60093
+ git branch <new-branch-name> 497a6a0
 
 Switched to branch 'main'
 Your branch is up to date with 'origin/main'.
@@ -90,57 +92,34 @@ Already up to date.
 [exit 0]
 
 $ git rev-parse HEAD origin/main
-f52009c16f670f15e7179e3ccf22699713d8ccea
-f52009c16f670f15e7179e3ccf22699713d8ccea
+021e7b328d3e38366e1a1405e054c07b424cf87b
+021e7b328d3e38366e1a1405e054c07b424cf87b
 [exit 0]
 
 $ git status --short
 [exit 0]
 
-$ $lock plugin/install.sh | tail -1
-Traceback (most recent call last):
-  File "<scratch>/install/plugin/sync-routes.py", line 18, in <module>
-    import yaml
-ModuleNotFoundError: No module named 'yaml'
+$ out="$($lock plugin/install.sh 2>&1)"; status=$?; echo "install exit $status"; printf "%s\n" "$out" | tail -5
+install exit 0
 tighten-data: <scratch>/home/plugin-data/cockpit does not exist yet; nothing to tighten
+installed cockpit plugin from 021e7b328d3e38366e1a1405e054c07b424cf87b into <scratch>/home/plugins/cockpit (listen 127.0.0.1:8643); restart the gateway to load it
 [exit 0]
 
-$ $lock plugin/restart-gateway.sh T-297 "undo spoken style"
+$ $lock plugin/restart-gateway.sh T-297 "undo spoken style"; echo "restart exit $?"
 
 logged: restarted
+restart exit 0
 [exit 0]
-2026-12-15T05:47:12Z	T-297	undo spoken style	restarted
+
+$ tail -1 ../gateway-restarts.log
+2026-12-15T06:16:36Z	T-297	undo spoken style	restarted
+[exit 0]
 
 $ cat $HERMES_HOME/plugins/cockpit/INSTALLED_FROM; git rev-parse origin/main
-f52009c16f670f15e7179e3ccf22699713d8ccea
-f52009c16f670f15e7179e3ccf22699713d8ccea
+021e7b328d3e38366e1a1405e054c07b424cf87b
+021e7b328d3e38366e1a1405e054c07b424cf87b
 [exit 0]
 
 $ grep -c channel_prompt_for plugin/cockpit/adapter.py
 2
 [exit 0]
-
-$ git status -sb | head -2
-## main...origin/main
-[exit 0]
-
-# hermes calls the stubs saw, sorted (install ran twice, restart three times)
-hermes config set display.platforms.cockpit.live_status full
-hermes config set display.platforms.cockpit.live_status full
-hermes config set display.platforms.cockpit.tool_progress off
-hermes config set display.platforms.cockpit.tool_progress off
-hermes config set platforms.cockpit.enabled true
-hermes config set platforms.cockpit.enabled true
-hermes config set platforms.cockpit.extra.host 127.0.0.1
-hermes config set platforms.cockpit.extra.host 127.0.0.1
-hermes config set platforms.cockpit.extra.ntfy_base_url https://ntfy.burooj.dev
-hermes config set platforms.cockpit.extra.ntfy_base_url https://ntfy.burooj.dev
-hermes config set platforms.cockpit.extra.ntfy_token_secret_id scratch-id
-hermes config set platforms.cockpit.extra.ntfy_token_secret_id scratch-id
-hermes config set platforms.cockpit.extra.port 8643
-hermes config set platforms.cockpit.extra.port 8643
-hermes gateway restart
-hermes gateway restart
-hermes gateway restart
-hermes plugins enable cockpit --no-allow-tool-override
-hermes plugins enable cockpit --no-allow-tool-override
