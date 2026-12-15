@@ -74,6 +74,16 @@ package dev.burooj.cockpitradio.call
  *    once closed, only a line that calls a bot by name goes, and opens it again.
  *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
  *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
+ *
+ * Live mode (T-225; [CallMode.Live]): each turn takes the same road as in direct mode (the own-voice gate,
+ * the judge, a move to another bot) and is then given to the live voice as text ([CallAction.SendToLiveVoice])
+ * instead of to the bot. What the live voice says lands in the transcript, and each exchange in the bot's
+ * conversation ([CallAction.KeepLiveExchange]), without a run. When the provider refuses ([LiveVoiceEvent.Refused],
+ * or [CallEvent.Credit] says live mode is gone) or the live voice doesn't begin a reply within
+ * [LIVE_REPLY_TIMEOUT_MS], the call switches to direct mode between turns: at once if the live voice is quiet,
+ * else when it finishes its sentence, with [Cue.SwitchedToDirect]. A turn it never began to answer then goes to
+ * the bot, so nothing Burooj said is lost. Nothing the live voice says starts a hand-off (ADR 0002; T-226 adds
+ * hand-offs, started by the engine through the judge).
  */
 class CallEngine(private val callId: String) {
     private var active = false
@@ -185,6 +195,21 @@ class CallEngine(private val callId: String) {
 
     private var playing: String? = null
 
+    /** Live mode (T-225): turns given to the live voice and not yet answered in words, oldest first. */
+    private class LiveTurn(val id: String, val bot: CallBot, val text: String, val timing: TurnTiming, var heard: Boolean = false)
+
+    private val liveTurns = ArrayDeque<LiveTurn>()
+    private var liveCount = 0
+
+    /** The live voice's audio is playing. */
+    private var liveSpeaking = false
+
+    /** The provider refused: the call moves to direct mode at the next gap between turns. */
+    private var liveLost = false
+
+    /** A reply of either kind is being heard: the bot's, or the live voice's. */
+    private val speaking: Boolean get() = playing != null || liveSpeaking
+
     private var unanswered: CallBot? = null
 
     /** When something last passed between Burooj and a bot: the call's start, a turn sent, a reply
@@ -208,8 +233,8 @@ class CallEngine(private val callId: String) {
             !active -> CallStatus()
             // Hands-free the gate stays open, so listening is what's left when nothing else is on.
             settings.handsFree && gateOpen -> when {
-                playing != null -> CallStatus(speaking = true)
-                sentTurns.isNotEmpty() || held.isNotEmpty() -> CallStatus(asking = true)
+                speaking -> CallStatus(speaking = true)
+                sentTurns.isNotEmpty() || held.isNotEmpty() || liveTurns.isNotEmpty() -> CallStatus(asking = true)
                 // Until Burooj speaks again ([CallEvent.SpeechStarted]).
                 unanswered != null -> CallStatus(unanswered = unanswered)
                 gate?.open == false -> CallStatus(gateClosed = true)
@@ -217,8 +242,8 @@ class CallEngine(private val callId: String) {
             }
             gateOpen -> CallStatus(talking = true)
             windowOpenedAt != null -> CallStatus(recognising = true)
-            playing != null -> CallStatus(speaking = true)
-            sentTurns.isNotEmpty() || held.isNotEmpty() -> CallStatus(asking = true)
+            speaking -> CallStatus(speaking = true)
+            sentTurns.isNotEmpty() || held.isNotEmpty() || liveTurns.isNotEmpty() -> CallStatus(asking = true)
             else -> CallStatus(unanswered = unanswered)
         }
 
@@ -262,7 +287,7 @@ class CallEngine(private val callId: String) {
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
                 // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
-                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) }
+                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) }
                     .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
@@ -273,9 +298,7 @@ class CallEngine(private val callId: String) {
                 emptyList()
             }
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
-            // Rules for these arrive with later tickets (see CallEvent).
-            is CallEvent.LiveVoice,
-            -> emptyList()
+            is CallEvent.LiveVoice -> liveVoice(event)
         }
     }
 
@@ -397,14 +420,79 @@ class CallEngine(private val callId: String) {
         return cue(Cue.NoSignal)
     }
 
-    /**
-     * Live mode ran out of credit: carry on in direct mode. T-225 adds the rest of the rule
-     * (between turns, never mid-sentence).
-     */
-    private fun credit(event: CallEvent.Credit): List<CallAction> {
-        if (event.liveAvailable || mode != CallMode.Live) return emptyList()
+    /** Live mode ran out of credit: carry on in direct mode, between turns (T-225). Coming back doesn't move a
+     *  call back to live mode: the next call starts in it. */
+    private fun credit(event: CallEvent.Credit): List<CallAction> =
+        if (event.liveAvailable) emptyList() else liveLost(event.at)
+
+    /** What the live voice did (T-225). */
+    private fun liveVoice(event: CallEvent.LiveVoice): List<CallAction> {
+        val at = event.at
+        return when (val live = event.event) {
+            is LiveVoiceEvent.Speaking -> if (live.started) {
+                liveSpeaking = true
+                lastActiveAt = at
+                // Its first audio answers the oldest turn not yet answered: that turn's time to first audio.
+                val turn = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
+                turn.heard = true
+                listOf(CallAction.RecordTiming(turn.timing.copy(firstAudioAt = at)))
+            } else {
+                liveSpeaking = false
+                lastActiveAt = at
+                switchToDirectIfLost(at)
+            }
+            is LiveVoiceEvent.Said -> {
+                if (mode != CallMode.Live || live.text.isBlank()) return emptyList()
+                lastActiveAt = at
+                val said = TranscriptLine(at, Speaker.Hermes, live.text.trim())
+                val shown = append(said)
+                val turn = liveTurns.removeFirstOrNull()
+                val to = turn?.bot ?: bot ?: return listOf(shown)
+                val lines = listOfNotNull(turn?.let { TranscriptLine(it.timing.turnEndedAt, Speaker.Burooj, it.text) }, said)
+                listOf(shown, CallAction.KeepLiveExchange(to, turn?.id ?: "$callId-live-said-${++liveCount}", lines))
+            }
+            is LiveVoiceEvent.Refused -> liveLost(at)
+        }
+    }
+
+    /** The live voice is lost: switch to direct mode now if it is quiet, else when its sentence ends. */
+    private fun liveLost(at: Long): List<CallAction> {
+        if (mode != CallMode.Live) return emptyList()
+        liveLost = true
+        return switchToDirectIfLost(at)
+    }
+
+    /** Between turns, a lost live mode becomes direct mode, with the cue. A turn the live voice never began to
+     *  answer goes to the bot instead; one it was answering when it went is not asked twice. */
+    private fun switchToDirectIfLost(at: Long): List<CallAction> {
+        if (!liveLost || mode != CallMode.Live || liveSpeaking) return emptyList()
+        liveLost = false
         mode = CallMode.Direct
-        return listOf<CallAction>(CallAction.SwitchMode(CallMode.Direct)) + cue(Cue.SwitchedToDirect)
+        val unanswered = liveTurns.filter { !it.heard }
+        liveTurns.clear()
+        val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
+        actions += cue(Cue.SwitchedToDirect)
+        for (turn in unanswered) {
+            val again = HeldTurn(turn.text, endedAt = turn.timing.turnEndedAt, speechEndedAt = turn.timing.speechEndedAt)
+            actions += dispatch(at, turn.bot, again, inTranscript = true)
+        }
+        return actions
+    }
+
+    /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
+    private fun liveTimedOut(at: Long): List<CallAction> {
+        val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
+        return if (!liveSpeaking && at - waiting.timing.sentAt >= LIVE_REPLY_TIMEOUT_MS) liveLost(at) else emptyList()
+    }
+
+    /** Live mode: give [turn] to the live voice, as text, instead of to [to]. */
+    private fun liveDispatch(at: Long, to: CallBot, turn: HeldTurn): List<CallAction> {
+        val id = "$callId-live-${++liveCount}"
+        lastActiveAt = at
+        val timing = TurnTiming(id, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at, firstAudioAt = null,
+            outcome = TimingOutcome.Spoken)
+        liveTurns.addLast(LiveTurn(id, to, turn.text, timing))
+        return listOf(append(TranscriptLine(at, Speaker.Burooj, turn.text)), CallAction.SendToLiveVoice(turn.text))
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
@@ -576,8 +664,7 @@ class CallEngine(private val callId: String) {
             held.addLast(HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet, farewell = true))
             return nextHeld(at)
         }
-        // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
-        if (mode != CallMode.Direct) return emptyList()
+        // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
         val turn = HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet)
         if (held.isEmpty() && !mustAsk(text, to)) return dispatch(at, to, turn)
         held.addLast(turn)
@@ -674,16 +761,18 @@ class CallEngine(private val callId: String) {
         return actions
     }
 
-    /** Send [turn] to [to] as one voice turn. */
-    private fun dispatch(at: Long, to: CallBot, turn: HeldTurn): List<CallAction> {
+    /** Send [turn] to [to] as one voice turn, or in live mode to the live voice (T-225). [inTranscript]: its line
+     *  is already in the call's transcript (a live turn that fell back to direct mode). */
+    private fun dispatch(at: Long, to: CallBot, turn: HeldTurn, inTranscript: Boolean = false): List<CallAction> {
+        if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         val clientTurnId = "$callId-turn-${++turnCount}"
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
-        return (if (turn.quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
-            append(TranscriptLine(at, Speaker.Burooj, turn.text)),
+        return (if (turn.quiet) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
+            if (inTranscript) null else append(TranscriptLine(at, Speaker.Burooj, turn.text)),
             CallAction.SendVoiceTurn(to, turn.text, clientTurnId),
         )
     }
@@ -776,7 +865,7 @@ class CallEngine(private val callId: String) {
      *  being said, held, sent or answered, or a reply playing, is not quiet. */
     private fun gateQuiet(at: Long) {
         if (!listening) return
-        val busy = playing != null || sentTurns.isNotEmpty() || held.isNotEmpty() || handsFree.pending().isNotEmpty()
+        val busy = speaking || sentTurns.isNotEmpty() || held.isNotEmpty() || liveTurns.isNotEmpty() || handsFree.pending().isNotEmpty()
         gate?.quiet(at, busy)
     }
 
@@ -800,7 +889,7 @@ class CallEngine(private val callId: String) {
             talkOn -> talkOnFor < TALK_ON_CEILING_MS
             else -> windowOpenedAt != null
         }
-        if (sentTurns.isNotEmpty() || playing != null || turnUnderWay) {
+        if (sentTurns.isNotEmpty() || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
             return emptyList()
@@ -880,6 +969,7 @@ class CallEngine(private val callId: String) {
         val actions = sendHeldByTheRules(at).toMutableList()
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }
+        liveTurns.filter { !it.heard }.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }
         awaitingAudio.values.forEach { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) }
         awaitingAudio.clear()
         if (gateOpen) {
@@ -930,6 +1020,10 @@ class CallEngine(private val callId: String) {
         /** How long a turn that names another bot waits for the judge before the phone's rules
          *  decide where it goes (T-215). */
         const val JUDGE_TIMEOUT_MS = 4_000L
+
+        /** How long the live voice has to begin its reply before the call counts it as refused, for want of a
+         *  network, and carries on in direct mode (T-225). Provisional. */
+        const val LIVE_REPLY_TIMEOUT_MS = 8_000L
 
         /** Ten minutes with nothing said to a bot ends the call (T-220; spec user story 10). */
         const val IDLE_END_MS = 10 * 60 * 1_000L
