@@ -269,6 +269,26 @@ def test_a_marker_with_a_bad_moment_is_refused(tmp_path, change):
     assert (status, answer["error"]["code"]) == (400, "bad_request")
 
 
+# T-365: `$` also matches before a final newline, so `.match` let these through. record_id becomes the stored file's
+# name; the others would be stored and grouped apart from the same value without it.
+@pytest.mark.parametrize("body", [
+    {**TAP, "record_id": "fb_tap_0001\n"},
+    {**TAP, "call_id": "c_0a1b2c3d4e5f\n"},
+    {**TAP, "bot": "otto\n"},
+    {**TAP, "settings": {**SETTINGS, "hands_free_x\n": True}},
+    {**MARKER, "turn_id": "c_0a1b2c3d4e5f-turn-4\n"},
+    {**TIMINGS, "turns": [{**TIMINGS["turns"][0], "turn_id": "c_0a1b2c3d4e5f-turn-1\n"}]},
+    {**TIMINGS, "turns": [{**TIMINGS["turns"][0], "bot": "otto\n"}]},
+], ids=["record_id", "call_id", "bot", "settings key", "marker turn_id", "turn's turn_id", "turn's bot"])
+def test_an_id_or_name_with_a_trailing_newline_is_refused(tmp_path, body):
+    app, key, store = _setup(tmp_path)
+
+    status, answer = run(_post(app, key, body=body))
+
+    assert (status, answer["error"]["code"]) == (400, "bad_request")
+    assert _files(store.root) == []
+
+
 def test_sending_a_record_again_stores_it_once(tmp_path):
     app, key, store = _setup(tmp_path)
 
