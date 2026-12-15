@@ -105,6 +105,33 @@ Recipe C counts how often the canceller leaks at all, which is how often any of 
 
 Totals at the round-3 head, with main `a47d172e` merged in: `:call:test` 447 tests, 0 failures; `:app:testDebugUnitTest` 1272 tests, 0 failures (Mac lane).
 
+## Round 4 (PR #42)
+
+Opus said not ready, Sonnet ready. Both found the same bug. Main `b9fb1dee` (#43, T-310) is merged in. What changed, each with a test that failed first (`round4/red-before.txt`):
+
+| Finding | Now | Tests |
+| --- | --- | --- |
+| Opus 1 (blocker), Sonnet 4: a bare "stop" over a card's reading left a mark that swallowed his next yes, no or "okay", whenever it came | The mark is tied to the stretch that stopped the reading: only that stretch's own words are checked against the card. Any later turn ends it, and so do the card closing and its bot restarting | `after a bare "stop" over a card, a later yes or no is an ordinary turn for the bot` (yes at 7 s, yes at 9 s, no at 7 s, a request at 7 s); `the stop's mark goes when its card closes`; `… when its bot restarts`; `the stop's own words are still kept from the bot while its card is open` |
+| Opus 4: "stop, yes" over a card with a second one waiting reached the bot, and the second card was read straight after the stop | A stop ends readings: cards waiting are held 10 s from the stop and from each turn of his since (`SpokenApprovals.STOP_HOLD_MS`), then read at the next quiet moment. "stop, yes" goes to no one | `"stop, yes" over a card with a second one waiting goes to no one, and the second waits for a gap`; `after a stop, the next card waits until his turns have left a gap` |
+| Sonnet 3: tails stripped anywhere garbled his request ("stop talking about the weather" sent "about the weather") | A tail counts only where it ends the stretch or a clause | rows in `a stop said with the usual tails leaves nothing to send` |
+| Both: what is lost with no voice enrolled was stated too narrowly | `docs/dev.md`, the PR body and the list below say it plainly | — |
+
+**The hold's gap: 10 s.** After a stop, the next card waits until 10 s have passed since the stop and since his last turn, and then for the call to be quiet. That leaves room for what he stopped it to say. His turn's reply plays first, because a card is read only when nothing plays.
+
+**What is lost with no voice enrolled.** Enrolling his voice removes all of these:
+- his stop is lost when the reply says the same stop phrase followed by his next word anywhere, not only at its start: "stop the timer now" over "I'll stop the timer at five";
+- a correction that opens with the reply's own stop phrase and next word and changes a word or two is lost: "wait, tuesday is wet" over "No, wait, Tuesday is dry";
+- the reply's own words can still cut it and be sent as his turn when the next word after the stop is misheard by more than one letter, by any letter in a word under five letters ("wait rein is coming"), or a contraction comes back expanded ("it is" for "it's");
+- a reply's own bare "No, wait." heard back word for word cuts it.
+
+**"Shut up"** stays off the stop list: the orchestrator's call, recorded for Burooj to change once he has tried it.
+
+**Mutations.** `round4/mutations.txt`: six guards removed one at a time, all caught; R1 to R3 are the three rules that clear the stop's mark.
+
+**Merging main** (`b9fb1dee`, T-310): its feedback fixture now carries the `barge_in` setting the app sends (`contract/fixtures/v0/feedback-timings.json`, and the plugin's check of it).
+
+Totals at the round-4 head: `:call:test` 471 tests, 0 failures; `:app:testDebugUnitTest` 1301 tests, 0 failures; `plugin/test.sh` 682 passed, 1 skipped (Mac).
+
 ## What the device recipes measure
 
 `RadioTurnTiming` logs `barge-in duck afterSpeechMs=N`: the time from the front saying speech began to the reply's track being turned down. That is the phone's own part. It leaves out:

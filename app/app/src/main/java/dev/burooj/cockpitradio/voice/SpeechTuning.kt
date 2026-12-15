@@ -1,5 +1,7 @@
 package dev.burooj.cockpitradio.voice
 
+import dev.burooj.cockpitradio.call.Stalls
+
 import android.content.Context
 import android.os.PerformanceHintManager
 import android.os.Process
@@ -70,7 +72,27 @@ class GapCounter {
     var gapMs = 0L
         private set
     private var playsUntil: Long? = null
+    private var rendered = false
 
+    /**
+     * The stalls a listener has heard by [nowMs] (T-310), for a reply stopped part way: the gaps so far,
+     * and the one under way if the queue has played out while the renderer still owes audio. Once
+     * [done], a played-out queue is the reply's end, not a stall. Null when nothing has played yet.
+     */
+    @Synchronized
+    fun heardBy(nowMs: Long): Stalls? {
+        val until = playsUntil ?: return null
+        val open = if (!rendered && nowMs > until) nowMs - until else 0L
+        return Stalls(gaps + if (open > 0) 1 else 0, gapMs + open)
+    }
+
+    /** Every chunk is in: what is queued plays out to the reply's end. */
+    @Synchronized
+    fun done() {
+        rendered = true
+    }
+
+    @Synchronized
     fun chunk(arrivedAtMs: Long, playsForMs: Long) {
         val until = playsUntil
         if (until != null && arrivedAtMs > until) {

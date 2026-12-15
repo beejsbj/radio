@@ -22,6 +22,7 @@ import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.Stalls
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -118,6 +119,11 @@ class VoiceFront(
             onSegment(startedAt, endedAt, transcript)
         fun onEndOfTurn()
         fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean)
+
+        /** A reply stopped ([started] false) with [stalls], how often it ran dry while playing and for how long
+         *  (T-310); null when it never played. */
+        fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean, stalls: Stalls?) =
+            onPlayback(utteranceId, started, finished)
         /** Something outside the call took the audio (a phone call, another app). */
         fun onInterrupted(reason: String)
         fun onProblem(message: String)
@@ -179,6 +185,9 @@ class VoiceFront(
     @Volatile private var track: AudioTrack? = null
     /** T-217: the reply plays turned down while Burooj's speech over it is decided ([duck]). Each reply starts at full volume. */
     @Volatile private var ducked = false
+
+    /** The reply playing now and its gap counter, so a stop can say what stalls were heard (T-310). */
+    @Volatile private var replyGaps: Pair<String, GapCounter>? = null
     private val playingId = AtomicReference<String?>(null)
     private var speakJob: Job? = null
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -789,6 +798,7 @@ class VoiceFront(
             var chunks = 0
             var underruns: Int? = null
             val gapCounter = GapCounter()
+            replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
             // It played: synthesis ran to its end and audio reached the track, with nothing failing (T-218, #35).
             var played = false
@@ -846,18 +856,19 @@ class VoiceFront(
                                 // Read before the write: the track's buffer is smaller than a chunk, so a write
                                 // blocks while the chunk plays; playback began when it was handed over.
                                 val handedToTrackAt = clock()
+                                // The counter hears of the chunk before its write, which blocks while the chunk
+                                // plays: a reply stopped inside the write was playing, not stalled (PR #43 round 3).
+                                // Playback starts when the track has its first chunk, not when the renderer made
+                                // it: making the track is not a gap in the reply (PR #36). A write that fails ends
+                                // the reply, so what it counted is never reported as heard.
+                                val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
+                                val first = firstAudioAt == null
+                                gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
                                 // Tables before T-237 stamped it when the chunk arrived from the engine.
-                                if (written >= 0) {
-                                    // Playback starts when the track has its first chunk, not when the
-                                    // renderer made it: making the track is not a gap in the reply (PR #36).
-                                    val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
-                                    val first = firstAudioAt == null
-                                    gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
-                                    if (first) firstAudioAt = handedToTrackAt
-                                }
+                                if (written >= 0 && first) firstAudioAt = handedToTrackAt
                                 if (written < 0) {
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.
@@ -870,6 +881,7 @@ class VoiceFront(
                         }
                     }
                     renderedAt = clock()
+                    gapCounter.done()
                 }
                 // Read now, with everything written: what comes after is the queue playing out, and
                 // the end of the stream would count as one more underrun.
@@ -910,7 +922,8 @@ class VoiceFront(
                 // made a sound is reported stopped, so nothing takes it as heard (a spoken approval, T-218).
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
-                    listener.onPlayback(utteranceId, started = false, finished = played && failed == null)
+                    listener.onPlayback(utteranceId, started = false, finished = played && failed == null,
+                        stalls = if (firstAudioAt != null) Stalls(gapCounter.gaps, gapCounter.gapMs) else null)
                 }
             }
         }
@@ -939,7 +952,8 @@ class VoiceFront(
         // may hold while it waits for this one.
         synchronized(playbackLock) {
             val id = playingId.getAndSet(null) ?: return
-            listener.onPlayback(id, started = false, finished = false)
+            val stalls = replyGaps?.takeIf { it.first == id }?.second?.heardBy(clock())
+            listener.onPlayback(id, started = false, finished = false, stalls = stalls)
         }
         stopPrimer()
         withPipeline { runCatching { it.cancelSynthesis() } }

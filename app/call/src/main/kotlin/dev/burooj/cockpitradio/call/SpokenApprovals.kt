@@ -149,10 +149,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun heard(at: Long, text: String, spokenFrom: Long?): List<CallAction>? {
         val stopped = stoppedCard
         stoppedCard = null
-        // Said with the stop, over the reading he stopped ("stop, yes"): not an answer to a card he didn't hear whole,
-        // so an answer to it goes to neither; anything else is for the bot (PR #42 round 3).
-        if (stopped != null && asking == null && spokenFrom != null && spokenFrom >= stopped.second) {
-            return if (readsAsAnswer(stopped.first, text)) emptyList() else null
+        if (at < holdUntil) holdUntil = at + STOP_HOLD_MS
+        // Said with the stop, in the stretch that stopped the reading ("stop, yes"): not an answer to a card he didn't
+        // hear whole, so an answer to it goes to neither; anything else is for the bot (PR #42 rounds 3 and 4).
+        if (stopped != null && spokenFrom != null && spokenFrom <= stopped.stretchFrom) {
+            return if (readsAsAnswer(stopped.card, text)) emptyList() else null
         }
         val a = asking ?: return null
         if (a.judging != null || a.card.bot.id in heldBots) return null
@@ -248,6 +249,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** The next card waiting, if none is being asked and no answer waits to be confirmed. */
     private fun next(at: Long): List<CallAction> {
+        if (at < holdUntil) return emptyList()
         if (asking != null || sent.values.any { at - it.at < CLOSE_WAIT_MS }) return emptyList()
         val card = waiting.firstOrNull { it.bot.id !in heldBots } ?: return emptyList()
         waiting.remove(card)
@@ -309,21 +311,32 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * Burooj stopped [utteranceId] by speaking over it (T-217, PR #42 round 3). If it was the card's reading, the card
      * is left on the phone: not read again, and nothing he says next answers it. Its run still waits on it there.
      */
-    internal fun stopped(at: Long, utteranceId: String): List<CallAction> {
+    internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long): List<CallAction> {
         val a = asking?.takeIf { it.readId == utteranceId } ?: return emptyList()
         asking = null
         lines.removeAll { it.reading === a }
-        stoppedCard = a.card to (a.readAt ?: at)
-        return next(at)
+        stoppedCard = Stopped(a.card, stretchFrom)
+        // A stop ends readings: a card waiting is read only once the call has gone on without one for a while (round 4).
+        holdUntil = at + STOP_HOLD_MS
+        return listOf(CallAction.ScheduleTick(holdUntil))
     }
 
-    /** The card whose reading he stopped, and when that reading began: what he said with the stop is checked against it. */
-    private var stoppedCard: Pair<Card, Long>? = null
+    /**
+     * The card whose reading he stopped, with when the stretch that stopped it began: only that stretch's own words
+     * ("stop, yes") are checked against it, never a later turn of his (PR #42 round 4). Gone once any turn is heard,
+     * or the card closes or its bot restarts.
+     */
+    private class Stopped(val card: Card, val stretchFrom: Long)
+    private var stoppedCard: Stopped? = null
+
+    /** Cards waiting aren't read before this: [STOP_HOLD_MS] after a stop, and after each turn of his since. */
+    private var holdUntil = Long.MIN_VALUE
 
     /** [requestId] stopped waiting, answered with [answer] or not at all. */
     internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
         announced += requestId // closed before it was ever read out: a late request event mustn't ask it
         open.remove(requestId)
+        if (stoppedCard?.card?.let { it.id == requestId && it.bot.id == botId } == true) stoppedCard = null
         waiting.removeAll { it.id == requestId && it.bot.id == botId }
         lines.removeAll { it.cardId == requestId }
         sent[requestId]?.takeIf { it.card.bot.id == botId }?.let { (card) ->
@@ -357,6 +370,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** [botId]'s backend restarted: its cards went with it. */
     internal fun restarted(at: Long, botId: String): List<CallAction> {
         open.values.removeAll { it.first == botId }
+        if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
         waiting.removeAll { it.bot.id == botId }
         sent.values.removeAll { it.card.bot.id == botId }
         lines.removeAll { it.bot.id == botId && it.cardId != null }
@@ -391,6 +405,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
         /** How often an unclear answer is asked again before the card is left on the phone. */
         const val MAX_REASKS = 2
+
+        /**
+         * After a stop over a reading, how long a card waiting is held: 10 s from the stop, and from each turn of his
+         * since. A stop ends readings, so the next card waits for a gap in the call, not the moment after "stop"; 10 s
+         * is room for what he stopped it to say, and its reply then plays first, since a card is read only when quiet.
+         */
+        const val STOP_HOLD_MS = 10_000L
 
         /** How long a reading that wasn't heard waits before it is read again. */
         const val REREAD_PAUSE_MS = 4_000L

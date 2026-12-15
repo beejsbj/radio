@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.calling
 
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.FeedbackCodec
@@ -11,10 +12,13 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.Cue
+import dev.burooj.cockpitradio.call.HeardCue
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.call.FeltOffMark
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
+import dev.burooj.cockpitradio.call.Stalls
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TimingOutcome
 import dev.burooj.cockpitradio.call.TranscriptLine
@@ -28,6 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.Json
 
 /**
  * T-214: what a call sends the feedback intake. The call engine decides (its timelines are in
@@ -96,8 +101,164 @@ class CallFeedbackTest {
                 FeedbackRecord.Timings.Turn("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, 550, 2_070, "spoken"),
                 FeedbackRecord.Timings.Turn("c_test-turn-2", "rose", 9_200, 9_750, 10_150, null, 550, null, "no_answer"),
             ),
-            record.turns,
+            record.turns.map { it.copy(waits = null) },
         )
+        // T-310: what wasn't observed is missing, with its cause; nothing is made up.
+        assertEquals(null, record.turns[0].waits!!.stalls)
+        assertEquals("not_reported", record.turns[0].waits!!.missing["stalls"])
+        assertEquals("no_answer", record.turns[1].waits!!.missing["answer"])
+    }
+
+    // T-310 criterion 3: one controlled delayed reply through the app, as the shared fixture.
+    @Test
+    fun `a delayed reply's wait, cues, progress and stall reach the intake as the contract's record`() = runTest {
+        val callId = "c_0a1b2c3d4e5f"
+        val turn1 = "$callId-turn-1"
+        val turn2 = "$callId-turn-2"
+        val engine = CallEngine(callId)
+        // Call time 30.25 s is 2026-12-13T21:04:00.250Z, when the call ends.
+        val feel = CallFeedback(callId, VoiceEngine.Kokoro, 1_797_195_810_000L, newRecordId = { "fb_time_0001" })
+        val bluetoothLocked = PlaybackPlace("bluetooth", true)
+        val settings = CallSettings(handsFree = true)
+        val actions = listOf(
+            CallEvent.CallStarted(0, otto, CallMode.Direct, settings),
+            CallEvent.SpeechStarted(1_000),
+            CallEvent.TurnModelVerdict(2_400, pausedAt = 2_000, complete = true),
+            CallEvent.SpeechSegment(2_550, 1_000, 2_000, "what's the weather in Lisbon"),
+            CallEvent.CueSounding(2_590, true, "Heard you."),
+            CallEvent.Run(2_630, RunEvent.TurnStarted("otto", "t1", turn1)),
+            CallEvent.CueSounding(3_490, false, "Heard you."),
+            // Spoken progress: the bot starts a tool.
+            CallEvent.Run(4_000, RunEvent.Tool("otto", "t1", "web_search", finished = false)),
+            CallEvent.CueSounding(4_040, true, "Working on it."),
+            // The answer comes six seconds after the turn went.
+            CallEvent.Run(8_550, RunEvent.BotMessage("otto", "t1", "m1", "Eighteen degrees and sunny.", complete = true)),
+            CallEvent.Run(8_570, RunEvent.TurnCompleted("otto", "t1", null, "success")),
+            CallEvent.CueSounding(8_610, true, "Done."),
+            CallEvent.Playback(8_870, "$callId-say-1", PlaybackState.Started),
+            // It ran dry once, for 1.5 s, while it played.
+            CallEvent.Playback(13_870, "$callId-say-1", PlaybackState.Finished, Stalls(1, 1_500)),
+            // A second turn the bot never answers.
+            CallEvent.SpeechStarted(15_000),
+            CallEvent.TurnModelVerdict(16_400, pausedAt = 16_000, complete = true),
+            CallEvent.SpeechSegment(16_550, 15_000, 16_000, "and tomorrow"),
+            CallEvent.CueSounding(16_590, true, "Heard you."),
+            CallEvent.Run(16_630, RunEvent.TurnStarted("otto", "t2", turn2)),
+            CallEvent.Run(19_630, RunEvent.TurnCompleted("otto", "t2", null, "failure")),
+            CallEvent.EndRequested(30_250),
+        ).flatMap { engine.handle(it) }
+        actions.filterIsInstance<CallAction.RecordTiming>().forEach { feel.timing(it.timing, bluetoothLocked) }
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+
+        FeedbackSender(fake, this).send(feel.timings("otto", settings, 30_250)!!)
+        advanceUntilIdle()
+
+        val sent = fake.feedback.single()
+        assertEquals(Json.parseToJsonElement(Fixtures.read("feedback-timings.json")), Json.parseToJsonElement(FeedbackCodec.encode(sent)))
+    }
+
+    @Test
+    fun `a mark says which turn it is about, whether Burooj was waiting, the mode and where the audio went`() {
+        val actions = play(
+            CallEvent.CallStarted(0, otto, CallMode.Direct, CallSettings(handsFree = true)),
+            CallEvent.SpeechStarted(1_000),
+            CallEvent.TurnModelVerdict(2_400, pausedAt = 2_000, complete = true),
+            CallEvent.SpeechSegment(2_550, 1_000, 2_000, "what's the weather"),
+            CallEvent.Run(3_000, RunEvent.TurnStarted("otto", "t1", "c_test-turn-1")),
+            CallEvent.SpeechStarted(5_000),
+            CallEvent.SpeechSegment(6_550, 5_000, 6_000, "Radio, that felt off"),
+        )
+        val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
+
+        val record = feedback().marker(mark, PlaybackPlace("speaker", false))
+
+        assertEquals(FeedbackRecord.Marker.About("c_test-turn-1", "waiting", "direct", "speaker", false), record.about)
+    }
+
+    @Test
+    fun `an intake from before T-310 refuses the new fields, and the record is kept in the T-214 shape`() = runTest {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        val tried = mutableListOf<FeedbackRecord>()
+        // As the plugin before T-310 answers: 400 for any field the contract didn't name then.
+        val oldIntake = object : Backend by fake {
+            override suspend fun sendFeedback(record: FeedbackRecord) {
+                tried += record
+                if (FeedbackCodec.encode(record).contains("\"missing\"")) throw BackendException.Http(400, "a turn has fields the contract doesn't name")
+                fake.sendFeedback(record)
+            }
+        }
+        val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
+        val logged = mutableListOf<String>()
+
+        FeedbackSender(oldIntake, this, log = { logged += it }).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        advanceUntilIdle()
+
+        assertEquals("tried once as T-310, once as T-214", 2, tried.size)
+        val kept = fake.feedback.single() as FeedbackRecord.Timings
+        assertEquals(null, kept.turns.single().waits)
+        assertEquals(2_070L, kept.turns.single().firstAudioMs)
+        assertTrue(logged.any { "without its T-310 fields" in it })
+    }
+
+    @Test
+    fun `a T-214 shaped refusal is not tried again in that shape`() = runTest {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        var tries = 0
+        val refuses = object : Backend by fake {
+            override suspend fun sendFeedback(record: FeedbackRecord) {
+                tries++
+                throw BackendException.Http(400, "bad")
+            }
+        }
+        FeedbackSender(refuses, this).send(tapRecord(feedback().ended("otto", "Otto", CallSettings(), 1, true)!!, true, start))
+        advanceUntilIdle()
+
+        assertEquals("a record with nothing of T-310's is refused once, as before", 1, tries)
+    }
+
+    @Test
+    fun `a refusal of a T-310 value is not hidden by sending the record without its T-310 fields`() = runTest {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        var tries = 0
+        val strict = object : Backend by fake {
+            override suspend fun sendFeedback(record: FeedbackRecord) {
+                tries++
+                throw BackendException.Http(400, "turns[0].stall_ms must be a whole number of milliseconds, 0 or more.")
+            }
+        }
+        val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
+        val logged = mutableListOf<String>()
+
+        FeedbackSender(strict, this, log = { logged += it }).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        advanceUntilIdle()
+
+        assertEquals("refused once, not stripped and sent again", 1, tries)
+        assertTrue(logged.any { "was not kept" in it })
+    }
+
+    @Test
+    fun `a turn's cues are cut to what the intake takes, the first ones kept`() {
+        val cues = (0 until 40).map { HeardCue(if (it == 0) Cue.HeardYou else Cue.Working, askedAt = 2_550L + it * 1_000, soundedAt = 2_590L + it * 1_000) }
+        val feel = feedback().apply {
+            timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 60_000, TimingOutcome.Spoken, cues = cues))
+        }
+
+        val sent = feel.timings("otto", CallSettings(), 90_000)!!.turns.single().waits!!.cues
+
+        assertEquals(32, sent.size)
+        assertEquals("heard_you", sent.first().cue)
+        assertEquals(2_590L, sent.first().soundedAtMs)
+    }
+
+    @Test
+    fun `the route is named for the contract`() {
+        assertEquals("bluetooth", routeName(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertEquals("bluetooth", routeName(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET))
+        assertEquals("speaker", routeName(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertEquals("earpiece", routeName(android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+        assertEquals("wired", routeName(android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        assertEquals("other", routeName(android.media.AudioDeviceInfo.TYPE_HDMI))
+        assertNull("no device, no route: not a guess", routeName(null))
     }
 
     @Test
