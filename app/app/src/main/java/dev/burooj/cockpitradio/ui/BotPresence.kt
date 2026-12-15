@@ -38,6 +38,10 @@ enum class BotPresence(val faceState: String, val label: String, val urgent: Boo
     Failed("alerting", "Last turn failed", urgent = true, spoken = "The last turn didn't finish"),
     /** The phone can't follow the bot right now (no signal, or the backend is away). */
     Offline("drowsy", "Offline"),
+    /** In a call (T-289): Burooj is talking and the bot is listening. */
+    Listening("listening", "Listening…"),
+    /** In a call (T-289): the bot's answer is being spoken. A pose, not a fold, so the large face keeps its character. */
+    Speaking("happy", "Speaking…"),
     ;
 
     /** [label] as a screen reader says it: the same words, except where the written form is cut short to fit. */

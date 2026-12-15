@@ -8,9 +8,7 @@ package dev.burooj.cockpitradio.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,8 +67,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -110,22 +103,13 @@ import dev.burooj.cockpitradio.ui.feed.WorkLog
 import dev.burooj.cockpitradio.ui.feed.WorkLogRow
 import dev.burooj.cockpitradio.ui.feed.activityOf
 import dev.burooj.cockpitradio.ui.feed.feedRows
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 
 /**
@@ -359,24 +343,8 @@ internal fun Messages(
     // Follow the end as messages arrive and as a streaming reply grows, but only while Burooj is at
     // the end: once they scroll back to read, the list stays where they put it until they return or
     // send something.
-    var following by remember { mutableStateOf(true) }
-    LaunchedEffect(listState) {
-        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) following = false }
-    }
-    LaunchedEffect(listState) {
-        // Each time a scroll ends (Burooj's or this list's own), follow again only if it ended at the end.
-        snapshotFlow { listState.isScrollInProgress }.drop(1).collect { scrolling ->
-            if (!scrolling) following = !listState.canScrollForward
-        }
-    }
-    // The keyboard (or anything else) shrinking the list lifts it only when Burooj is at the end; scrolled
-    // up, what he is reading stays where it is.
-    val lastItem by rememberUpdatedState(items - 1)
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.viewportSize.height }.drop(1).collect {
-            if (following && lastItem >= 0) listState.scrollToEnd(lastItem)
-        }
-    }
+    // The call's transcript shares this (T-289): see FollowEnd.kt.
+    val follow = rememberFollowEnd(listState, items - 1)
     // Burooj's own new message brings the list back to the end, even from far up (T-222 review):
     // they are looking at what they just sent, and the reply comes in under it.
     var lastId by remember { mutableStateOf(last?.id) }
@@ -389,11 +357,11 @@ internal fun Messages(
         if (last?.id != lastId) {
             lastId = last?.id
             if (last?.author == Author.Burooj) {
-                following = true
+                follow.following = true
                 pinned = last.id
             }
         }
-        if (following && items > 0) listState.scrollToEnd(items - 1)
+        if (follow.following && items > 0) listState.scrollToEnd(items - 1)
         if (messages.isNotEmpty()) placed = true
     }
     // Reaching the top asks for the next older page, once the list has been placed (a list that has only
@@ -407,8 +375,6 @@ internal fun Messages(
     // Only rows that arrive while the screen is open fade in, as T3 Code's fresh rows do (T-269): not what
     // the phone already held when it opened, and not older pages loaded above.
     val arrivals = rememberArrivals(messages, loaded)
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
     Box(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("messages"),
@@ -455,59 +421,13 @@ internal fun Messages(
                 Text("Loading earlier messages…", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
-        // Jump to latest (gap slice 4, T3 Code's floating control): a 44 dp button that slides in while
-        // Burooj is away from the end, and takes him back with a selection tick.
-        val away by remember { derivedStateOf { !following && listState.canScrollForward } }
-        AnimatedVisibility(
-            visible = away,
-            enter = slideInVertically(tween(JUMP_MS)) { it } + fadeIn(tween(JUMP_MS)),
-            exit = slideOutVertically(tween(JUMP_MS)) { it } + fadeOut(tween(JUMP_MS)),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-        ) {
-            // A 48 dp target around the 44 dp button (review of #64).
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button) {
-                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        following = true
-                        scope.launch { if (items > 0) listState.animateToEnd(items - 1) }
-                    }
-                    .semantics { contentDescription = "Jump to latest" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 3.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(painterResource(R.drawable.ic_arrow_downward), contentDescription = null, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
+        JumpToLatest(listState, follow, items - 1, Modifier.padding(bottom = 12.dp))
     }
 }
 
 /** The list's own items after the feed rows. */
 private const val ACTIVITY = "activity"
 private const val PIN_ROOM = "pin-room"
-
-/** T3 Code's jump-to-latest slides in over 240 ms. */
-private const val JUMP_MS = 240
-
-/** Like [scrollToEnd], animated: the jump button's way back. */
-private suspend fun LazyListState.animateToEnd(lastIndex: Int) {
-    // From far up, a short hop first, so the animation isn't a long blur of history.
-    if (lastIndex - firstVisibleItemIndex > 12) scrollToItem(lastIndex - 6)
-    animateScrollToItem(lastIndex)
-    scrollToEnd(lastIndex)
-}
 
 /** T3 Code's entrance: a new row fades in over 220 ms. */
 private const val ENTRANCE_MS = 220
@@ -573,15 +493,6 @@ private fun gapAfter(row: FeedRow, next: FeedRow?): Dp = when (row) {
             null -> null
         },
     )
-}
-
-/** To the very end of the last item, which may be taller than the screen (a long reply streaming in). */
-private suspend fun LazyListState.scrollToEnd(lastIndex: Int) {
-    scrollToItem(lastIndex)
-    val info = layoutInfo
-    val lastItem = info.visibleItemsInfo.lastOrNull() ?: return
-    val overflow = lastItem.offset + lastItem.size - (info.viewportEndOffset - info.afterContentPadding)
-    if (overflow > 0) scrollBy(overflow.toFloat())
 }
 
 @Composable

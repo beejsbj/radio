@@ -109,7 +109,8 @@ private val POSES: Map<String, Pose> = mapOf(
     "drowsy" to Pose(y = 14f, length = 5f, width = 50f, gap = 36f, tilt = 5f, blink = false, breathe = 1.5f),
     "listening" to Pose(length = 64f, width = 23f, lean = 16f, y = 6f, bob = 3f),
     "working" to Pose(length = 54f, width = 20f, y = -2f, lean = -18f, gap = 32f, rock = 2f),
-    "happy" to Pose(length = 66f, width = 34f, lean = -16f, gap = 36f, y = 22f, bob = 4f, bobSpeed = 1.2f),
+    // Lifted a little from Threebot's (y 22, bob 4) for the call's Speaking (T-289), so every shape keeps its eyes clear of its edge.
+    "happy" to Pose(length = 66f, width = 34f, lean = -16f, gap = 36f, y = 16f, bob = 3f, bobSpeed = 1.2f),
     "notifying" to Pose(length = 54f, width = 50f, round = 2f, gap = 38f, y = 18f, bob = 5f, bobSpeed = 1.4f),
 )
 

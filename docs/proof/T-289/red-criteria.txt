@@ -1,0 +1,25 @@
+# T-289 red run: CallScreenTest on the old call screen (commit bbfcd932), Mac lane, 2026-12-15
+
+PASS every control's label is an action, and status is never a control
+FAIL in live mode Hermes is the large face and the bot is beside him
+     java.lang.AssertionError: Failed to retrieve bounds of the node. Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Hermes' (ignoreCase: false))
+FAIL while Burooj talks the face listens
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Otto' (ignoreCase: false))
+FAIL held by a phone call the face goes quiet
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Otto' (ignoreCase: false))
+FAIL while the bot speaks the face speaks
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Otto' (ignoreCase: false))
+FAIL while the call waits for the bot the face thinks
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (ContentDescription = 'Otto' (ignoreCase: false))
+FAIL in live mode a bot's words are labelled as Hermes relaying it
+     java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'Hermes · relaying Otto' (ignoreCase: false) is not displayed! 
+PASS End call is full width and the lowest control
+FAIL the screen is drawn in the bot's own theme
+     java.lang.AssertionError: Failed: assertExists. Reason: Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'call')
+FAIL the transcript stays where Burooj is reading when a new line comes, until he jumps back
+     java.lang.AssertionError: Assert failed: The component with Text + InputText + EditableText contains 'line 042 of the call' (ignoreCase: false) is displayed! 
+
+The two PASS lines are criterion 4's guards: the old screen already had End call full width at the bottom and action labels.
+
+Earlier run (commit 556ecc5e), FaceShapesTest with the new Speaking presence on Threebot's happy pose:
+FAIL every shape keeps its eyes inside its body in every presence: rose Speaking at frame 0: an eye is 1.9 from the edge; wisp Speaking at frame 10: an eye is 2.3 from the edge

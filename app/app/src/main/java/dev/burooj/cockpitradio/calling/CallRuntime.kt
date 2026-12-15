@@ -62,6 +62,8 @@ data class CallUiState(
     val problem: String? = null,
     /** Each bot's name by id, for the transcript's bot lines once the call can move (T-215). */
     val botNames: Map<String, String> = emptyMap(),
+    /** A phone call has the audio (T-273): the call is on hold until it ends. For the screen only (T-289). */
+    val held: Boolean = false,
 )
 
 sealed interface CallPhase {
@@ -336,6 +338,7 @@ class CallRuntime(
     /** A phone call that held this one has ended (T-273): pick up where it was ([afterHold]). */
     fun resumeAfterHold() {
         phoneHeld = false
+        _state.update { it.copy(held = false) }
         // The idle end stops counting while a phone call holds the call (PR #8, round 3).
         post { CallEvent.PhoneHold(now(), held = false) }
         post { afterHold(settings.handsFree, engine.micOpen, now()) }
@@ -344,6 +347,7 @@ class CallRuntime(
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
         phoneHeld = true
+        _state.update { it.copy(held = true) }
         post { CallEvent.PhoneHold(now(), held = true) }
     }
 
