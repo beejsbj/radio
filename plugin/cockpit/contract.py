@@ -64,6 +64,9 @@ SPOKEN_KINDS = (VOICE_TURN, VOICE_MESSAGE)
 # The kind of a bot's message that answers a voice message, on the stream, in history, and as the
 # push's ``voice`` flag. A bot's other messages have no kind on the stream and read back as ``text``.
 VOICE_REPLY = "voice_reply"
+# T-225: a line the live voice said in a live call, appended to the bot's conversation without a run. It is
+# not the bot's own words. Clients that don't know it show it as text.
+LIVE_VOICE = "live_voice"
 
 # The id the default profile is listed under. Hermes Agent's own api_server uses the same handle.
 DEFAULT_PROFILE_BOT_ID = "hermes"

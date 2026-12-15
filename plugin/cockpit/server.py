@@ -21,6 +21,7 @@ from aiohttp.multipart import BadContentDispositionHeader, BadContentDisposition
 from pathlib import Path
 
 from . import appbuild, contract, judge as judging
+from . import live as livemode, live_routes
 from . import feedback as feedback_intake
 from .attachments import AttachmentStore, BadUpload, ID_PATTERN, Stored, UploadError, Upload, clean_name
 from .botchat import LinkFailed, NoBotChat, Refused  # T-268: Bot Chat outcomes
@@ -296,11 +297,13 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                push: Optional[PushRegistry] = None,
                ntfy_base_url: Optional[str] = None, app_dir: Optional[Path] = None,
                attachments=None, judge: Optional[judging.JudgeChain] = None,
-               feedback: Optional[feedback_intake.FeedbackStore] = None) -> web.Application:
+               feedback: Optional[feedback_intake.FeedbackStore] = None,
+               live: Optional[livemode.Live] = None) -> web.Application:
     """``app_dir`` is where published Radio builds are kept (appbuild.py); None serves none.
     ``attachments`` keeps what Burooj attaches to a message (attachments.py); None takes none.
     ``judge`` is the judge chain (T-215); None, or a chain that is off, answers ``no_judge``.
-    ``feedback`` is the feedback intake's store (T-214); None keeps none."""
+    ``feedback`` is the feedback intake's store (T-214); None keeps none.
+    ``live`` mints live-voice credentials (T-225); None answers ``live_off``."""
     @web.middleware
     async def errors(request: web.Request, handler):
         """Every error answers with the contract's JSON body, including the ones aiohttp raises
@@ -828,4 +831,6 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
     app.router.add_get(f"{base}/app/apk", app_apk)
     # T-214's feedback intake lives in its own module (feedback.py).
     feedback_intake.add_routes(app, feedback, DEVICE_KEY)
+    # T-225's live mode: the credential, the memory summary and the transcript append (live_routes.py).
+    live_routes.add_routes(app, base, bridge, hub, live, UnknownBot, BotNotRouted)
     return app
