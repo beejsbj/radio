@@ -63,6 +63,7 @@ def live(test_home, tmp_path):
         return key
 
     adapter.after_dequeue = None  # an async callable run after a dequeue, before the follow-up's start hook (T-320)
+    adapter.final_reply = None  # an async callable: the chain's last reply, which the outer loop sends after every nested hook
     adapter.follow_up_outcomes = []  # the outcomes the follow-ups' completion hooks get, in order (default: success)
 
     async def run_chain(event, key):
@@ -96,6 +97,10 @@ def live(test_home, tmp_path):
 
     async def runner_turn(event):
         await run_chain(event, adapter._event_session_key(event))
+        if adapter.final_reply is not None:
+            # ``_process_message_background`` sends the merged final reply here: after the follow-ups' completion
+            # hooks (they fired as the recursion unwound) and before the first turn's own completion hook.
+            await adapter.final_reply()
         return None
 
     adapter._message_handler = runner_turn

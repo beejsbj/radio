@@ -279,7 +279,11 @@ class CockpitAdapter(BasePlatformAdapter):
         self._turn_ids: dict[str, str] = {}
         self._idle_held: set[str] = set()  # T-301: bots whose idle status a stop in progress holds back
         self._turn_ledger = TurnLedger()  # T-301: which turn runs for each bot, and which are done
-        self._turn_events: dict[str, MessageEvent] = {}  # T-320: the event of each bot's running turn
+        # T-320: per bot, the event of the running turn; the event that opened the chain of turns it belongs to (its
+        # own completion hook comes last, after every reply); and the outcome the running follow-up's hook reported.
+        self._turn_events: dict[str, MessageEvent] = {}
+        self._chain_openers: dict[str, MessageEvent] = {}
+        self._deferred_outcomes: dict[str, str] = {}
         # T-224: which turn answers a voice message, so its replies are marked as voice replies.
         self._reply_forms = ReplyForms()
         self._working: set[str] = set()
@@ -666,7 +670,9 @@ class CockpitAdapter(BasePlatformAdapter):
         self._loop = self._loop or asyncio.get_running_loop()
         bot_id = str(event.source.chat_id)
         previous = self._turn_events.get(bot_id)
-        if previous is not None and not self._is_running_turn(bot_id, event):
+        if previous is None:
+            self._chain_openers[bot_id] = event
+        elif not self._is_running_turn(bot_id, event):
             # T-320: a follow-up Hermes Agent ran inside the previous turn's task (its hooks fire here, after the
             # previous turn's reply was delivered and before this turn's run). That turn ends now, under its own id.
             # The outcome is not known here; Hermes Agent's own completion hook for it comes last, after the whole
@@ -683,18 +689,32 @@ class CockpitAdapter(BasePlatformAdapter):
 
     async def on_processing_complete(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
         bot_id = str(event.source.chat_id)
-        if not self._is_running_turn(bot_id, event):
-            # T-320: this turn already ended when the next turn started (or a later turn's end closed it). Hermes
-            # Agent's completion hooks nest, so the outermost turn's comes last: it adds nothing.
-            return
-        self._end_turn(bot_id, event, getattr(outcome, "value", str(outcome)))
+        value = getattr(outcome, "value", str(outcome))
+        opener = self._chain_openers.get(bot_id)
+        if opener is not None and self._same_event(event, opener):
+            # T-320: the hook of the event that opened the chain comes last. Every reply has been sent by now,
+            # including the last turn's, which Hermes Agent's outer loop sends after that turn's own hook. The turn
+            # still running (the last follow-up, or the opener itself) ends here, under its own id.
+            del self._chain_openers[bot_id]
+            outcome_of_last = self._deferred_outcomes.pop(bot_id, value)
+            running = self._turn_events.get(bot_id)
+            if running is not None:
+                self._end_turn(bot_id, running, outcome_of_last)
+        elif self._is_running_turn(bot_id, event):
+            # A follow-up's own hook: its reply is still to come from the outer loop, so only note how it ended.
+            self._deferred_outcomes[bot_id] = value
+        # else: an earlier turn of the chain, already ended when the next turn started: nothing to add.
+
+    @staticmethod
+    def _same_event(a: MessageEvent, b: MessageEvent) -> bool:
+        """Hermes Agent passes one event object to a turn's start and completion hooks; the client message id is the
+        fallback for a copy of it."""
+        return a is b or (a.message_id is not None and a.message_id == b.message_id)
 
     def _is_running_turn(self, bot_id: str, event: MessageEvent) -> bool:
-        """Is ``event`` the one whose turn is running for this bot? Hermes Agent passes the same event object to a
-        turn's start and completion hooks; the client message id is the fallback for a copy of it."""
+        """Is ``event`` the one whose turn is running for this bot?"""
         running = self._turn_events.get(bot_id)
-        return running is not None and (
-            running is event or (event.message_id is not None and running.message_id == event.message_id))
+        return running is not None and self._same_event(running, event)
 
     def _end_turn(self, bot_id: str, event: MessageEvent, outcome: str) -> None:
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):

@@ -191,3 +191,137 @@ def test_what_turn_a_had_open_is_completed_under_a_before_the_follow_up_starts(l
     a = run(go())
     order = [(e["type"], e["data"].get("turn_id")) for e in events if e["type"] not in ("message.delta", "message.user")]
     assert order[:3] == [("turn.started", a), ("message.completed", a), ("turn.completed", a)], order
+
+
+# The chain's last reply (Sonnet on #41, round 2) ----------------------------------------------------------------------
+
+async def _voice_chain(live, events, follow_ups, replies=True):
+    """A voice message A and hooked voice follow-ups. Each turn but the last gets its reply delivered after the
+    dequeue; the last turn's reply is sent by the outer loop (``final_reply``), after every nested completion hook.
+    Returns the turn ids."""
+    for message_id in follow_ups:
+        live._reply_forms.note(message_id, "voice_message")
+    count = {"n": 0}
+
+    async def after_dequeue():
+        count["n"] += 1
+        await live.send("otto", f"reply to turn {count['n']}")
+
+    async def final_reply():
+        await live.send("otto", f"final reply to turn {count['n'] + 1}")
+
+    if replies:
+        live.after_dequeue, live.final_reply = after_dequeue, final_reply
+    await live.send_text("otto", "synthetic question", "a1", kind="voice_message")
+    await _wait(lambda: live._turn_ids.get("otto"), "no turn started")
+    ids = [live._turn_ids["otto"]]
+    turn = live.turns_by_bot["otto"]
+    for message_id in follow_ups:
+        _queue(live, turn.key, turn.event, message_id=message_id)
+        turn.release.set()
+        await _wait(lambda: live.turns_by_bot["otto"] is not turn, "the follow-up did not start")
+        turn = live.turns_by_bot["otto"]
+        ids.append(live._turn_ids["otto"])
+    turn.release.set()
+    await _wait(lambda: _completed(events) >= len(ids), "the chain did not end")
+    await asyncio.sleep(0.2)
+    return ids
+
+
+def _replies_then_ends(events, ids):
+    """For each turn: (its replies' turn ids and kinds, in order) must all come before its own turn.completed."""
+    seen = []
+    for e in events:
+        if e["type"] == "message.completed" and e["data"]["text"].startswith(("reply", "final")):
+            seen.append(("reply", e["data"]["text"], e["data"]["turn_id"], e["data"].get("kind")))
+        elif e["type"] in ("turn.started", "turn.completed"):
+            seen.append((e["type"], None, e["data"]["turn_id"], None))
+    return seen
+
+
+def test_the_last_turns_reply_comes_before_its_turn_completed_under_its_id_and_voice_kind(live):
+    live.drains, live.drain_hooks = True, True
+    events = _record(live)
+    a, b = run(_voice_chain(live, events, ["a2"], True))
+    assert _replies_then_ends(events, [a, b]) == [
+        ("turn.started", None, a, None),
+        ("reply", "reply to turn 1", a, "voice_reply"),
+        ("turn.completed", None, a, None),
+        ("turn.started", None, b, None),
+        ("reply", "final reply to turn 2", b, "voice_reply"),
+        ("turn.completed", None, b, None)]
+
+
+def test_in_a_chain_of_three_every_turns_reply_comes_before_its_own_turn_completed(live):
+    live.drains, live.drain_hooks = True, True
+    events = _record(live)
+    a, b, c = run(_voice_chain(live, events, ["a2", "a3"], True))
+    assert _replies_then_ends(events, [a, b, c]) == [
+        ("turn.started", None, a, None), ("reply", "reply to turn 1", a, "voice_reply"), ("turn.completed", None, a, None),
+        ("turn.started", None, b, None), ("reply", "reply to turn 2", b, "voice_reply"), ("turn.completed", None, b, None),
+        ("turn.started", None, c, None), ("reply", "final reply to turn 3", c, "voice_reply"), ("turn.completed", None, c, None)]
+
+
+def test_a_single_turns_final_reply_from_the_outer_loop_comes_before_its_turn_completed(live):
+    live.drains, live.drain_hooks = True, True
+    events = _record(live)
+    (a,) = run(_voice_chain(live, events, [], True))
+    assert _replies_then_ends(events, [a]) == [
+        ("turn.started", None, a, None), ("reply", "final reply to turn 1", a, "voice_reply"),
+        ("turn.completed", None, a, None)]
+
+
+def test_a_failing_last_turn_still_reports_its_own_failure_after_its_reply(live):
+    from gateway.platforms.event import ProcessingOutcome
+    live.drains, live.drain_hooks = True, True
+    live.follow_up_outcomes = [ProcessingOutcome.FAILURE]
+    events = _record(live)
+    a, b = run(_voice_chain(live, events, ["a2"], True))
+    assert [(e["type"], e["data"]["turn_id"], e["data"]["outcome"]) for e in events if e["type"] == "turn.completed"] == [
+        ("turn.completed", a, "success"), ("turn.completed", b, "failure")]
+    kinds = [(e["type"], e["data"]["turn_id"]) for e in events if e["type"] in ("message.completed", "turn.completed")
+             and e["data"].get("turn_id") == b]
+    assert kinds == [("message.completed", b), ("turn.completed", b)]
+
+
+# The paths the review named as untested ------------------------------------------------------------------------------
+
+def test_a_stop_that_dequeues_through_get_pending_message_does_not_end_the_turn(live):
+    """``/stop`` (and the compression deferral) call ``get_pending_message`` too. It only retires the turn's ledger
+    entry (T-301): it publishes no ``turn.completed`` and leaves the turn's reply under its id."""
+    live.drains = False
+    events = _record(live)
+
+    async def go():
+        a = await _start(live, "otto", "a1")
+        turn_a = live.turns_by_bot["otto"]
+        _queue(live, turn_a.key, turn_a.event, message_id="a2")
+        live.get_pending_message(turn_a.key)  # what `/stop` does
+        sent = await live.send("otto", "the reply while it winds down")
+        turn_a.release.set()
+        await _wait(lambda: _completed(events) >= 1, "A did not complete")
+        return a, sent
+
+    a, sent = run(go())
+    assert _turns(events) == [("turn.started", a, "a1", None), ("turn.completed", a, "a1", "success")]
+    assert [e["data"]["turn_id"] for e in events if e["type"] == "message.completed"] == [a]
+
+
+def test_a_turn_whose_completion_never_came_is_ended_with_success_when_the_next_turn_starts(live):
+    """A start hook with no completion before it (a hook that errored): the stale turn is closed under its own id,
+    where it used to be overwritten without a word."""
+    from gateway.platforms.event import MessageEvent
+
+    async def go():
+        a_event = MessageEvent(text="a", source=live.build_source(chat_id="otto", chat_name="Otto", chat_type="dm",
+                                                                    user_id="u", user_name="n"), message_id="s1")
+        b_event = MessageEvent(text="b", source=a_event.source, message_id="s2")
+        await live.on_processing_start(a_event)
+        a = live._turn_ids["otto"]
+        events = _record(live)
+        await live.on_processing_start(b_event)
+        return a, events
+
+    a, events = run(go())
+    assert [(e["type"], e["data"]["turn_id"], e["data"].get("outcome")) for e in events if e["type"] == "turn.completed"] \
+        == [("turn.completed", a, "success")]
