@@ -22,9 +22,10 @@ With a voice enrolled, a line reaches a bot only with **authority**:
 
 Under the guard, the phone's rules answering alone (the chain off with `NameOnly`, or a chain known to be on that fails
 or is slower than 4 s) give an unnamed line none. With the default `WithoutJudge.Open`, the chain off holds nothing; and
-before the call knows whether the chain is on, a failure holds nothing either (#48 round 1). A held line stays on the
+before the call knows whether the chain is on, an unreachable plugin or a timeout holds nothing either (#48 round 1); a
+`judge_failed` says the chain is on, so it holds (#48 round 2). A held line stays on the
 phone, Radio asks "Who was that for?" once, and the gate closes. A bot's name, alone or after "for", within 10 s of a
-line's own hold sends it to that bot, in order, at most the newest three. A new named request, or the 10 s, lets them go. Hermes Agent
+line's own hold sends it to that bot, in order, with every other line still inside its own window. A new named request, or the 10 s, lets them go. Hermes Agent
 can't run a turn on trial, so admission is deferred (T-309: "If the backend cannot isolate speculative work, defer its
 admission"). T-298's fast send of an unnamed line while the judge watches is off under the guard.
 
@@ -64,6 +65,10 @@ batch caught all 6.
 Review round 1 (#48) added rules: a claim's forms (B1), each held line's own 10 s and the cap of three (B2), the
 unknown judge state (item 1), the queued bare name (item 2) and the take-back without a hold (item 3). One mutation
 each, 13 in all, in one Mac lock (`mutations-round1.txt`): all 13 caught.
+
+Review round 2 (#48) changed three: `judge_failed` holds (it proves the chain is on), a claim sends every held line
+still in its window (no cap), and a name waits behind a line still awaiting its verdict. The `?` check went (the
+phone's recognizer writes no punctuation). One mutation each (`mutations-round2.txt`).
 
 ## Changed on purpose
 

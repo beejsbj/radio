@@ -48,11 +48,12 @@ class CallJudgeTest {
         assertTrue(logged.none { "dinner" in it })
     }
 
-    @Test fun `when every provider failed, the phone's rules decide as a failure, and the next line asks again`() = runTest {
+    @Test fun `when every provider failed, the phone's rules decide as the chain on and failing, and the next line asks again`() = runTest {
         var asked = 0
         val judge = callJudge(backend { _, _ -> asked++; throw BackendException.JudgeFailed("every provider failed") })
 
-        repeat(2) { assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.Failed), judge.answer(roseForDinner)) }
+        // judge_failed comes only from a chain that is on, so it is told apart from an unreachable plugin (#48 round 2).
+        repeat(2) { assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.ChainFailed), judge.answer(roseForDinner)) }
 
         assertEquals("a chain that failed this time may answer next time (T-312)", 2, asked)
     }

@@ -10,8 +10,8 @@ package dev.burooj.cockpitradio.call
  *
  * The phone's rules answering for a missing, failed or slow chain give a line with no name none: it is [held] here,
  * not sent, Radio asks who it was for, and the gate closes. Saying a bot's name and nothing more ([bareName]) sends the
- * held lines to that bot, in order: each line only within [CLAIM_MS] of its own hold, and at most the newest
- * [MOST_CLAIMED]. Otherwise they are let go ([expired]), never having left the phone, the transcript or a mark.
+ * held lines to that bot, in order: each line only within [CLAIM_MS] of its own hold. Otherwise they are let go
+ * ([expired]), never having left the phone, the transcript or a mark.
  */
 internal class AsideGuard {
     private class Held(val line: JudgeQueue.Line, val at: Long)
@@ -28,10 +28,10 @@ internal class AsideGuard {
         return first
     }
 
-    /** The held lines still inside their own time at [at], in order, the newest [MOST_CLAIMED] of them (#48 round 1).
-     *  All are released either way. */
+    /** The held lines still inside their own time at [at], in order, every one of them: the windows bound the run,
+     *  and a request without its head is worse than none (#48 round 2). All are released either way. */
     fun claimed(at: Long): List<JudgeQueue.Line> {
-        val lines = waiting.filter { at - it.at <= CLAIM_MS }.map { it.line }.takeLast(MOST_CLAIMED)
+        val lines = waiting.filter { at - it.at <= CLAIM_MS }.map { it.line }
         waiting.clear()
         return lines
     }
@@ -47,13 +47,6 @@ internal class AsideGuard {
         /** How long a held line waits for a bot's name, counted from its own hold. Chosen, not measured. */
         const val CLAIM_MS = 10_000L
 
-        /**
-         * The most held lines one name sends (#48 round 1). A request split by pauses rarely runs past three lines;
-         * a longer unnamed run is more likely a conversation with the room, and the newest lines are the ones the name
-         * follows. The older ones are let go. Chosen, not measured.
-         */
-        const val MOST_CLAIMED = 3
-
         /** Words that may come before a bare name or the claim: "oh, Otto", "um, that was for Otto". Never "yes" or
          *  "okay": "Otto, yes" may answer a card, and must never send a held aside. */
         private val OPENERS = setOf("oh", "um", "uh", "hey", "so", "sorry", "well")
@@ -68,11 +61,11 @@ internal class AsideGuard {
         /**
          * The bot [transcript] claims held lines for, if it is one of [bots]: its name alone ("Otto."), or with an
          * explicit "for" ("for Otto", "that's for Rose", "that was for Otto"), give or take an opener or a "please".
-         * Never a question ("is it Rose?", "that was for Otto?"), and never a name with other words ("it's Rose",
-         * "was that Otto"): a claim is no looser than a line that calls a bot by name (#48 round 1, Opus B1).
+         * Never a name with other words ("it's Rose", "is it Rose", "was that Otto"): a claim is no looser than a line
+         * that calls a bot by name (#48 round 1, Opus B1). Punctuation plays no part: the phone's recognizer writes
+         * none, so a name alone said as a question ("Otto?") claims (#48 round 2).
          */
         fun bareName(transcript: String, bots: List<CallBot>): CallBot? {
-            if ('?' in transcript) return null
             var words = transcript.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
             words = words.dropWhile { it in OPENERS }.dropLastWhile { it in CLOSERS }
             for (bot in bots) {

@@ -5,6 +5,7 @@ import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.JudgeChainFailed
 import dev.burooj.cockpitradio.call.JudgeOff
 import dev.burooj.cockpitradio.call.JudgeQuestion
 
@@ -16,7 +17,8 @@ class PluginJudge(private val backend: Backend) : Judge {
     /** The backend said its judge chain is off. That holds for the rest of the call, so it isn't
      *  asked again: one round trip, not one per line. Thrown as [JudgeOff], so the call knows it has
      *  no judge (T-312). A backend that is unreachable, or whose providers all failed this time
-     *  ([BackendException.JudgeFailed]), is asked again, since that may pass. */
+     *  ([BackendException.JudgeFailed]), is asked again, since that may pass. A `judge_failed` is thrown as
+     *  [JudgeChainFailed]: it proves the chain is on, so the call holds the line (#48 round 2). */
     @Volatile private var off: JudgeOff? = null
 
     override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
@@ -27,6 +29,8 @@ class PluginJudge(private val backend: Backend) : Judge {
                     .let { JudgeAnswer.Addressed(it.botId, it.toABot) }
             } catch (e: BackendException.NoJudge) {
                 throw JudgeOff().also { off = it }
+            } catch (e: BackendException.JudgeFailed) {
+                throw JudgeChainFailed()
             }
             else -> throw UnsupportedOperationException("the plugin judges addressing only")
         }

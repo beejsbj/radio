@@ -93,7 +93,8 @@ package dev.burooj.cockpitradio.call
  *    approval, the bot's memory), so by default ([Admission.Isolated]) a line that doesn't call a bot by name waits
  *    for the judge's verdict and goes only if it was for the bot; a line that does goes at once, watched as above.
  *    [Admission.Fast] is T-298's send-at-once path, where a tool can run before the take-back. A verdict the judge
- *    couldn't give (its chain failed or was too slow: [Fallback.Failed]) admits only a line that calls a bot by name;
+ *    couldn't give (its chain failed, [Fallback.ChainFailed]; or, once the call knows the chain is on, it was unreachable
+ *    or too slow, [Fallback.Failed]) admits only a line that calls a bot by name;
  *    the rest are held ([AsideGuard]): never sent, never on the screen, the gate closes, and Radio asks "Who was that
  *    for?" once; a bot's name within 10 s sends them. With the chain off ([Fallback.NoJudge]),
  *    [CallSettings.withoutJudge] decides; the default lets lines go as before, and the stricter settings hold the same way.
@@ -767,7 +768,9 @@ class CallEngine(private val callId: String) {
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
-        if (guarded && asides.holding) claim(at, text, to)?.let { return it }
+        // A name said while another line still waits for its verdict waits behind it, and claims once that line is
+        // placed or held, so Radio doesn't ask again for it (#48 round 2, Sonnet N3).
+        if (guarded && asides.holding && !verdicts.holding) claim(at, text, to)?.let { return it }
         val line = JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet)
         if (!verdicts.holding && !waitsForJudge(line, to)) {
             val actions = dispatch(at, to, line, watch = gate != null && !guarded)
@@ -899,6 +902,8 @@ class CallEngine(private val callId: String) {
             // Admission.Fast is T-298's path whole: there the rules decide, and the line was sent anyway. Before the call
             // knows the judge is on, a failure is taken as the judge being off, with today's behaviour (#48 round 1).
             Fallback.Failed -> settings.admission == Admission.Isolated && judgeHeard
+            // judge_failed comes only from a chain that is on (#48 round 2): hold, as for a failure once it is known on.
+            Fallback.ChainFailed -> settings.admission == Admission.Isolated
             Fallback.NoJudge -> when (settings.withoutJudge) {
                 WithoutJudge.Open -> false
                 WithoutJudge.NameOnly -> true
@@ -952,7 +957,8 @@ class CallEngine(private val callId: String) {
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
         // T-312: the call has no judge, so a line stops waiting on it.
         if (answer.fallback == Fallback.NoJudge) judgeOff = true
-        if (answer.fallback == null) judgeHeard = true
+        // A verdict, or the plugin's judge_failed, says the chain is on (#48 round 2).
+        if (answer.fallback == null || answer.fallback == Fallback.ChainFailed) judgeHeard = true
         return if (verdicts.answered(event.questionId, answer)) drain(event.at) else emptyList()
     }
 

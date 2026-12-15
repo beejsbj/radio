@@ -47,9 +47,11 @@ sealed interface JudgeAnswer {
 
 /**
  * Why the phone's own rules gave an answer instead of the judge's chain (T-312): the call has [NoJudge] (the chain is
- * off), or the chain [Failed] this time (unreachable, every provider failed, too slow). Null on an answer: the chain gave it.
+ * off); the chain is on and every provider in it failed this time, [ChainFailed] (the plugin's `judge_failed`, #48
+ * round 2); or the judge [Failed] this time in a way that doesn't say whether its chain is on (unreachable, too slow).
+ * Null on an answer: the chain gave it.
  */
-enum class Fallback { NoJudge, Failed }
+enum class Fallback { NoJudge, ChainFailed, Failed }
 
 /** The judge's chain is off: there is no judge to ask for the rest of the call (T-312). */
 class JudgeOff(message: String = "The judge chain is off.") : RuntimeException(message)
@@ -64,7 +66,8 @@ class JudgeChainFailed(message: String = "The judge chain failed.") : RuntimeExc
  * name only: what Burooj said is never logged.
  *
  * Only a failure falls back. An answer from the chain, however unsure, is the answer. A fallback answer says which it
- * was (T-312): [Fallback.NoJudge] for no chain or [JudgeOff], [Fallback.Failed] for any other failure.
+ * was (T-312): [Fallback.NoJudge] for no chain or [JudgeOff], [Fallback.ChainFailed] for [JudgeChainFailed], and
+ * [Fallback.Failed] for any other failure.
  */
 class FallbackJudge(
     val chain: Judge?,
@@ -78,6 +81,7 @@ class FallbackJudge(
             throw e
         } catch (e: Exception) {
             if (e is JudgeOff) fallback = Fallback.NoJudge
+            if (e is JudgeChainFailed) fallback = Fallback.ChainFailed
             e::class.simpleName ?: "Exception"
         }
         return when (question) {
