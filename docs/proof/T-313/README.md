@@ -1,28 +1,43 @@
-# T-313: correct Otto mid-reply without losing the first word or approving the old request
+# T-313 — correct a request during a direct call
 
-Synthetic bots, timelines and fakes only: no phone, no real voice, nothing billed. Design and its provisional calls: `docs/dev.md`, "Corrections (T-313)", and the notes on T-313.
+The synthetic examples use stand-in bots and effects. No recording, device, live model or deployment is needed. The PR and tracker receipt record the exact final revision, counts and remaining gaps.
 
-## Criteria and evidence
+## Unattended checks
 
-| Criterion | Evidence |
+On the Radio Mac build lane, from the repository root with the Mac build lock supplied by the wrapper (T-206 decision 23), run
+
+```sh
+COCKPIT_RADIO_CONFIG=/nonexistent radio-mac-gradle "$PWD" --continue \
+  :call:test --tests '*Correction*' --tests '*BargeIn*' --tests '*HandsFree*' \
+  --tests '*OwnVoice*' --tests '*QueuedReplies*' \
+  :app:testDebugUnitTest --tests '*CorrectionRoutesTest' --tests '*SpokenAnswersTest' \
+  --tests '*StopOutcomeTest' --tests '*TakeBackTurnTest'
+COCKPIT_RADIO_CONFIG=/nonexistent radio-mac-gradle "$PWD" --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest
+```
+
+On bjslab, in a clean copy of the same revision with Hermes Agent importable, run
+
+```sh
+cockpit resources run --profile local-small -- plugin/test.sh -rs
+```
+
+All three commands must exit 0. The plugin run must include all three cases in `test_correction_stop_hermes.py`. A run that skips the Hermes Agent adapter tests cannot establish the stop outcomes.
+
+## What distinguishes a pass
+
+| Criterion | Observable checks |
 | --- | --- |
-| 1. Early overlapping speech keeps the correction's first word, ducks promptly and cuts the obsolete reply; "mm-hm", echo and other speakers leave the request alone | `CorrectionTimelineTest` (8): "stop, don't" + "send that email" sends "don't send that email"; enrolled, "don't do that, use the other one" ducks at once and is sent whole; "mm-hm" in his voice, another voice, and the reply's echo cut nothing. Red first: `red-criterion-1.txt`, 3 of 8 failed (the 5 that passed are guards) |
-| 2. Stopping speech vs changing work: only the matching request; one running job, a second unrelated job, late audio or results; no global stop, no lost task, no second start, no stale playback | `CorrectionWorkTimelineTest`: a correction stops only its job, by its id, and its replacement goes once; a new request while a job runs stops nothing; correcting Otto's job leaves Rose's running; late words from a stopped job never play; "scratch that" stops and sends nothing. `CorrectionRulesTest`: which request a line corrects |
-| 3. A fake pending approval replaced before its answer: a late yes authorises neither version; a fresh clear yes applies once, a mumble asks again, no denies; a locked-start call never approves by voice | `CorrectionWorkTimelineTest`: in red, the late yes approved the replaced card (`a_t_1`); now it approves neither and reaches no bot, and a fresh yes approves the new card once; mumble then no; locked start |
-| 4. Through the plugin: a successful stop, an already completed change, an unknown outcome; say what happened with no claim of reversal; nothing conflicting while uncertain; the effect counted apart from speech | `plugin/cockpit/tests/test_correction_stop_hermes.py` (3, real Hermes Agent adapter base class, a stand-in run with a synthetic effect counter): stopping (no effect), already_finished (one effect, unchanged), 503 stop_unavailable (the run goes on, one effect); one run, nothing queued, no `/stop`. `StopOutcomeTest`: the route's answers become the engine's outcome, anything else Unknown. `CorrectionWorkTimelineTest`: what is said for each, the replacement held while the outcome is unknown, and the scripted backend's own effect count |
+| 1. First word | `CorrectionTimelineTest` ducks on speech start. “Stop, don’t” and “send that email” reach the bot as one correction, even if the second transcript beats the interruption verdict. Friday precedes Saturday. Only the original reply is cut. “Mm-hm”, another voice and echo do not cut it. `CorrectionRoutesTest` drives the runtime with a held synthetic reply, fake communication devices and a fake audio front on Bluetooth SCO and speaker. It checks the selected route before and after the correction, one duck, a cut, and the exact words sent. |
+| 2. Which request | `CorrectionRulesTest` and `CorrectionWorkTimelineTest` check that only the named job receives a stop. A second job survives, also when it belongs to the same bot. A retry, repeated completion and repeated stop answer produce one replacement. An obsolete queued reply never resumes. |
+| 3. Stale answers | `SpokenAnswersTest` decodes both recorded card kinds including their run ids. The work timelines reject a late card, a late yes verdict and a yes racing the gate. They check one fresh approval, a re-ask, a denial, and no approval on a locked start. |
+| 4. Actual outcome | `StopOutcomeTest` checks the runtime’s result mapping. The plugin tests issue HTTP stops against the real adapter base class and count synthetic effects independently. The counts are 0 for a timely signal, 1 for an already finished job and 1 for an unavailable stop. A separate timeline makes an effect survive a signal. The call may report the signal but cannot claim cancellation or reversal. A local send error and a different bot’s response cannot release a waiting replacement. |
 
-Red for criteria 2 to 4: `red-criteria-2-4.txt`, 14 of the 18 new call tests failed (the 4 that passed are guards). The plugin tests pin T-301's route and so had no red phase; a mutation of the route fails them (`mutations.txt`).
+## Regression evidence
 
-## Mutations
+Lane A’s initial red runs are in `red-criterion-1.txt` and `red-criteria-2-4.txt`. Its pre-integration switches are in `mutations.txt`. Those counts predate #56.
 
-`mutations.txt`: 13 of 13 caught in the app and call engine, plus one in the plugin.
+The first integration probe failed 6 of 83 call checks and 2 of 10 app checks. It sent only “don’t”, reversed Friday and Saturday, lost a later line, repeated a replacement and approved an obsolete card. The recorded streams lost both card run ids. The expanded work probe failed 6 of 21, including a yes reaching the old card before the addressing verdict, a lost unrelated approval, and a replacement released at 5.30 s instead of 9.27 s by either the wrong bot or a local send failure.
 
-## Suites
+## Outside this proof
 
-At `78d0f210`, Mac lane: `:call:test` 497 tests, 0 failures; `:app:testDebugUnitTest` 1303 tests, 0 failures (one lock); `plugin/test.sh` 685 passed, 1 skipped.
-
-## Not run
-
-- **Device proofs on the speaker and over Bluetooth** (criterion 1's routes): not run; for the device runner, after 2 am. The timelines use synthetic timings; how promptly the duck lands and how echo behaves on each route are unmeasured on the S23+.
-- **Live Hermes Agent turns:** the plugin tests drive the real adapter base class with a stand-in run, not a model; nothing billed.
-- **Main not merged yet** (#56 first, by the orchestrator's order): `HandsFreeTurns` overlaps with #56's items 2 and 3 and will be reconciled then.
+The two routes use synthetic inputs. Physical duck latency, acoustic echo, voice-print accuracy and locked S23+ Bluetooth behaviour remain unmeasured. T-314 owns the human call. The tests do not exercise a paid judge or send a real request to a bot. The provisional marker rules and limits are in [the development guide](../../dev.md#corrections-t-313).

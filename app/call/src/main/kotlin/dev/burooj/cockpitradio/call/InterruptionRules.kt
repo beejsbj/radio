@@ -5,9 +5,9 @@ package dev.burooj.cockpitradio.call
  * Used when the plugin's judge chain can't answer (it is off by default, and today it answers only who a line was
  * for) and when the judge takes too long.
  *
- * Provisional (noted on T-217): only a stretch that begins with a stop phrase cuts the reply. Anything else restores
- * it, as speech over a reply was ignored before T-217: a sentence of his that starts some other way is lost, as
- * before, rather than a radio or a TV in the room cutting every reply. The judge chain is where that gets better.
+ * With a voice enrolled, the own-voice check must first recognise Burooj. His corrections can
+ * begin without a stop phrase. With no enrolment only a stop phrase cuts a reply, since Radio
+ * cannot tell him from a TV or a passenger.
  *
  * The stop phrases, the one list the docs and T-217 give: stop, wait, hold on, hang on, hold up, pause, never mind.
  * Words said to someone in the room ("quiet", "enough", "shush", "cancel that") are not on it (PR #42 round 2).

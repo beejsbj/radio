@@ -13,7 +13,8 @@ package dev.burooj.cockpitradio.call
  * Tied to the reply that ducked ([utterance], PR #42 round 2): a "stop" cuts that reply only, never one that began
  * after it, and only the stretch that began with the duck is claimed, never a later line of his.
  *
- * One stretch at a time: speech that begins while one is being decided is ignored, as speech over a reply was before.
+ * One decision at a time. [HandsFreeTurns] holds any continuation until the verdict, separately from
+ * what was said over a different reply.
  *
  * A duck has a watchdog (PR #42 round 3): if the stretch's words haven't come [DUCK_WATCHDOG_MS] after it began, the
  * volume comes back ([watchdog]) and the stretch stays claimed, so words that come later are still decided.

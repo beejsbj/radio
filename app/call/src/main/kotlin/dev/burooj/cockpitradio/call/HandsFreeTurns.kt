@@ -33,8 +33,8 @@ package dev.burooj.cockpitradio.call
  *    rather than carried into the next turn. Within a turn, a command from an earlier stretch no
  *    longer acts once Burooj has carried on (a confirmed phrase still comes off the text), and a
  *    trailing phrase stops waiting for the spotter once a later stretch with speech has ended.
- *  - Speech that starts while a reply is playing is not taken as a turn, and command phrases heard
- *    then are ignored (barge-in is T-217's).
+ *  - Speech over a reply belongs to barge-in. The spotter is ignored then. After a cut, the words
+ *    after the stop phrase and a verified continuation over that reply join the turn.
  *  - A stretch the own-voice gate turns away (T-216, [otherVoice]) leaves the turn as it was before
  *    the stretch began: no words, no new pause, and a "hold on" still holds.
  *
