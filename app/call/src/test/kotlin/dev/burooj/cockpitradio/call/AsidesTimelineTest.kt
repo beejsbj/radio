@@ -165,7 +165,7 @@ class AsidesTimelineTest {
     @Test
     fun `a judge too slow to answer never admits a line that names no bot, but Otto's name still works`() {
         val call = call(judgeMs = 200)
-        call.judgeLatencyFor = { q -> if ((q as JudgeQuestion.Addressed).transcript == "delete the old ones") 6_000L else null }
+        call.judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == "delete the old ones") 6_000L else null }
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.backend.answers("otto", "Deleted.", afterMs = 1_000)
         // The judge answers a first line, so the call knows it is on (#48 round 1); then it is too slow.
@@ -311,7 +311,7 @@ class AsidesTimelineTest {
     @Test
     fun `a slow verdict on an aside holds Otto's name behind it, and the order survives`() {
         val call = call(chain = LineJudge(room = setOf(aside)))
-        call.judgeLatencyFor = { q -> if ((q as JudgeQuestion.Addressed).transcript == aside) 3_500L else null }
+        call.judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == aside) 3_500L else null }
         call.backend.answers("otto", "Three old files.", afterMs = 2_000)
         call.backend.answers("otto", "The video.", afterMs = 1_000)
         call.burooj.says("list the old files in my downloads", fromMs = 1_000, toMs = 2_500)
@@ -343,7 +343,7 @@ class AsidesTimelineTest {
     @Test
     fun `a stale yes to the room while an approval waits never reaches Otto, even when the judge is too slow`() {
         val call = call()
-        call.judgeLatencyFor = { q -> if ((q as JudgeQuestion.Addressed).transcript == "yes") 6_000L else null }
+        call.judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == "yes") 6_000L else null }
         call.backend.answers("otto", "Done.", afterMs = 15_000)
         call.burooj.says("clear out my downloads", fromMs = 1_000, toMs = 2_500)
         call.at(7_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "run rm -r /tmp/downloads-old")) }
@@ -520,7 +520,7 @@ class AsidesTimelineTest {
     @Test
     fun `round 2 - a name said while a held run waits on another line's verdict sends them all, and Radio asks once`() {
         val call = call(chain = downFor("delete"), judgeMs = 200)
-        call.judgeLatencyFor = { q -> if ("backups" in (q as JudgeQuestion.Addressed).transcript) 3_000L else null }
+        call.judgeLatencyFor = { q -> if ("backups" in (q as? JudgeQuestion.Addressed)?.transcript.orEmpty()) 3_000L else null }
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500) // the judge answers: it is on
         call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_000) // the judge is down: held, Radio asks
@@ -558,7 +558,7 @@ class AsidesTimelineTest {
     @Test
     fun `item 2 - a bare name said while an unnamed line waits for its verdict settles that line for the named bot`() {
         val call = call(chain = downFor("delete"), judgeMs = 200)
-        call.judgeLatencyFor = { q -> if ("delete" in (q as JudgeQuestion.Addressed).transcript) 3_000L else null }
+        call.judgeLatencyFor = { q -> if ("delete" in (q as? JudgeQuestion.Addressed)?.transcript.orEmpty()) 3_000L else null }
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500) // the judge answers: it is on
         call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_000) // its verdict fails at about 11.55 s

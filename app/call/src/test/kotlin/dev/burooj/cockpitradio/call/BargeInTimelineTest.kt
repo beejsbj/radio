@@ -17,7 +17,7 @@ class BargeInTimelineTest {
     private val roster = listOf(otto)
 
     /** The plugin answered 503 `no_judge`: its chain is off, the default. */
-    private val chainOff = Judge { throw IllegalStateException("no_judge") }
+    private val chainOff = Judge { throw JudgeOff() } // as PluginJudge throws it for no_judge
 
     private val long = "Monday is sunny and warm, Tuesday brings light rain in the afternoon, and the rest of the week stays mild and dry."
 
@@ -164,14 +164,15 @@ class BargeInTimelineTest {
         }
         val call = call(judge = slow)
         call.judgeLatencyMs = 6_000
-        // The first turn's watch also runs out (at 7.05 s), so the reply plays from 7.35 s to about 14.2 s.
-        call.burooj.says("stop", fromMs = 8_000, toMs = 8_400)
+        // Under Admission.Isolated (T-312) the first turn waits out its verdict: at 7.05 s the 4 s limit passes, and
+        // before the call knows the judge is on that lets it go. Its reply plays from about 8.57 s to about 15.4 s.
+        call.burooj.says("stop", fromMs = 9_000, toMs = 9_400)
 
         call.run(untilMs = 30_000)
 
-        // Its segment is in at 8.95 s; at 12.95 s the rules say "stop", before the chain's "mm-hm" would come.
-        assertEquals(listOf(8_000L to true), call.speaker.volume)
-        assertEquals(listOf(12_950L), call.speaker.stoppedAt)
+        // Its segment is in at 9.95 s; at 13.95 s the rules say "stop", before the chain's "mm-hm" would come.
+        assertEquals(listOf(9_000L to true), call.speaker.volume)
+        assertEquals(listOf(13_950L), call.speaker.stoppedAt)
         assertEquals(listOf("what's the weather this week"), call.sent())
     }
 
