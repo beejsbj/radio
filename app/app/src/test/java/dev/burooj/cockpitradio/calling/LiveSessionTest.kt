@@ -329,7 +329,8 @@ class LiveSessionTest {
         provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me look."}""")
         toolCall("c1", "weather")
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
-        assertEquals(listOf("speaking", "tool: weather {}"), List(2) { next() })
+        // The tool call goes to the runtime as it arrives, not behind the audio (round 3, N5): either may come first.
+        assertEquals(setOf("speaking", "tool: weather {}"), List(2) { next() }.toSet())
         // Nothing more goes until the output is back: the reply isn't over, so the engine hears no stop.
         assertEquals(null, provider.received.poll(300, TimeUnit.MILLISECONDS))
         assertEquals(null, heard.poll(100, TimeUnit.MILLISECONDS))
@@ -395,6 +396,43 @@ class LiveSessionTest {
         assertEquals("""{"type":"response.create"}""", sent())
         // The session never logs what the context said.
         assertFalse(logs.any { it.contains("added") || it.contains("Otto") })
+    }
+
+    // PR #45 round 3, N5 (Opus): the tool call must reach the runtime while the preamble still plays, so the tool's
+    // time runs under the preamble, not after it. Here the player's write is held: the call must not wait for it.
+    @Test fun `a tool call reaches the runtime while the preamble's audio is still being written`() {
+        session.open()
+        session.say("what's the weather")
+        sent(); sent()
+        val held = java.util.concurrent.CountDownLatch(1)
+        player.gate = held
+
+        provider.send(audio(1, 2))
+        while (player.waiting == 0) Thread.sleep(5)
+        toolCall("c1", "weather")
+
+        assertEquals("tool: weather {}", heard.poll(2, TimeUnit.SECONDS))
+        held.countDown()
+    }
+
+    // PR #45 round 3, N4 (Opus): a reply that said only its preamble ("Let me check.") and then lost the connection
+    // while waiting on its tool hasn't answered: its turn must go to the bot at the fallback, so no words are reported.
+    @Test fun `a preamble before a tool wait the connection cut is not taken as the answer`() {
+        session.open()
+        session.say("what's on my calendar")
+        sent(); sent()
+
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+        toolCall("c1", "calendar")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(setOf("speaking", "tool: calendar {}"), List(2) { next() }.toSet())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+
+        provider.socket.close(1011, null)
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */

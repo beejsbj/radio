@@ -106,8 +106,6 @@ class LiveSession(
         class End(override val generation: Int, val words: Boolean = true) : Op
         class Stopped(override val generation: Int) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
-        /** A read tool the reply calls (T-226): reported in the same order as the reply's audio and words. */
-        class ToolCall(override val generation: Int, val callId: String, val name: String, val arguments: String) : Op
     }
 
     init {
@@ -245,12 +243,15 @@ class LiveSession(
 
     /** [words] false: the reply was cut short, so what it said so far is not its answer, and its turn goes to the bot. */
     private fun refuse(reason: LiveRefusal, words: Boolean = true) {
+        // A reply still waiting on its tools has said only its preamble ("Let me check."): not its answer, so its turn
+        // goes to the bot at the fallback (PR #45 round 3, N4).
+        val midTools = synchronized(lock) { awaitingTools || toolCalls.isNotEmpty() }
         if (!stopTaking(reason)) return
         // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
         // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
         // was cut before its words goes to the bot instead of counting as answered (PR #36 round 3).
         queue.trySend(Op.Refused(generation.get(), reason))
-        queue.trySend(Op.End(generation.get(), words))
+        queue.trySend(Op.End(generation.get(), words && !midTools))
     }
 
     /** Take nothing more from the provider. False if that was already so. */
@@ -324,7 +325,6 @@ class LiveSession(
                 }
             }
             is Op.Refused -> Unit
-            is Op.ToolCall -> listener.onToolCall(op.callId, op.name, op.arguments)
         }
     }
 
@@ -352,7 +352,9 @@ class LiveSession(
                         toolCalls[event.callId] = null
                     }
                     log("live: tool call name=${event.name}")
-                    queue.trySend(Op.ToolCall(generation.get(), event.callId, event.name, event.arguments))
+                    // At once, not behind the preamble's audio in the player's queue: the tool runs while it plays
+                    // (PR #45 round 3, N5).
+                    listener.onToolCall(event.callId, event.name, event.arguments)
                 }
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {

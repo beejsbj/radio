@@ -137,6 +137,21 @@ class LiveSessionEngineTest {
         assertEquals(listOf("second", "third"), sentToBot)
     }
 
+    @Test fun `a preamble said before a tool wait the connection cut is not the answer, so the turn goes to the bot`() {
+        // PR #45 round 3, N4 (Opus): "Let me check." then a tool call, then the socket drops while the tool runs.
+        says("what's on my calendar")
+        provider.takeTurn()
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"calendar","arguments":"{}"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(1) // speaking
+        provider.socket.close(1011, null)
+        relay(2) // the refusal and the voice's stop
+
+        assertEquals("the question goes again, to the bot", listOf("what's on my calendar"), sentToBot)
+    }
+
     private class Provider : WebSocketListener() {
         private val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()
