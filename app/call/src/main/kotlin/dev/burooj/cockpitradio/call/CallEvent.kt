@@ -186,8 +186,9 @@ sealed interface RunEvent {
     data class CardClosed(override val botId: String, val requestId: String, val answer: String? = null) : RunEvent
 
     /** The backend didn't take the call's answer to [requestId] (T-218): Hermes Agent refused Radio as the one
-     *  answering, the card had closed, or the answer couldn't be sent. Nothing was decided by voice. */
-    data class AnswerNotTaken(override val botId: String, val requestId: String) : RunEvent
+     *  answering, the card had closed, or the answer couldn't be sent. Nothing was decided by voice. [locked]: the
+     *  runtime sent nothing, because the phone was locked or its screen dark at the moment of the answer. */
+    data class AnswerNotTaken(override val botId: String, val requestId: String, val locked: Boolean = false) : RunEvent
 
     /** The backend restarted, so any turn it was running is lost. */
     data class BackendRestarted(override val botId: String) : RunEvent

@@ -238,7 +238,7 @@ class SpokenApprovalsTimelineTest {
         }
 
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
-        assertEquals("Otto needs your OK for something too long to read out. It's on the phone.", call.spoken().first())
+        assertEquals("Otto needs your OK for something I can't read out. It's on the phone.", call.spoken().first())
         assertEquals(listOf("yes"), call.backend.received.map { it.text })
     }
 
@@ -385,5 +385,151 @@ class SpokenApprovalsTimelineTest {
 
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
         assertEquals(listOf("yes"), call.backend.received.map { it.text })
+    }
+
+    // #35 round 3 (Opus 1, Sonnet 1 and 6): only a reading that played out whole was heard ----------------------------
+
+    private val reading = "Otto wants to add 'buy cat food' to tududi. Yes or no?"
+
+    @Test
+    fun `a reading that never played is not heard, so a yeah after it approves nothing, and the card is read again`() {
+        val call = call().apply {
+            // Another app has the audio: nothing plays, and the old front reported the end as Finished (Opus's P1).
+            speaker.fails(ScriptedSpeaker.Failure.FinishedUnheard) { it == reading }
+            ottoAsksApproval(ms = 5_000)
+            buroojSays("yeah", pressAt = 8_300) // three seconds after the failed reading
+            run(untilMs = 12_000)
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.spoken().count { it == reading } >= 1) // read again, and this time heard
+
+        call.apply {
+            buroojSays("yes", pressAt = 25_000)
+            run()
+        }
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+    }
+
+    @Test
+    fun `a reading cut off partway is read again, and a yes after the whole of it approves`() {
+        val call = call().apply {
+            // The output goes a second into the reading (a Bluetooth drop): the front reports a stop.
+            speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
+            ottoAsksApproval(ms = 5_000)
+            buroojSays("yes", pressAt = 12_000)
+            run()
+        }
+
+        assertEquals(2, call.spoken().count { it == reading })
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty())
+    }
+
+    @Test
+    fun `a reading that keeps failing is left on the phone, not read for ever`() {
+        val call = call().apply {
+            repeat(5) { speaker.fails(ScriptedSpeaker.Failure.FinishedUnheard) { it == reading } }
+            ottoAsksApproval(ms = 5_000)
+            ticks(untilMs = 30_000)
+            run(untilMs = 30_000)
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertEquals("I'll leave that one on the phone.", call.spoken().last())
+    }
+
+    // Hands-free (Sonnet 2): never read over his turn; his speech over a reading answers nothing --------------------
+
+    @Test
+    fun `hands-free, an approval that arrives mid-turn is read only once his turn is over`() {
+        val call = call(settings = CallSettings(handsFree = true)).apply {
+            burooj.handsFree = true
+            burooj.says("tell me what the weather does tomorrow and then the day after", fromMs = 4_000, toMs = 7_000)
+            ottoAsksApproval(ms = 5_000)
+            ticks(untilMs = 20_000)
+            run(untilMs = 20_000)
+        }
+
+        val readOut = call.speaker.spoken.first { it.text == reading }
+        assertTrue("read at ${readOut.at}, over his turn", readOut.at > 7_000)
+        assertEquals(listOf("tell me what the weather does tomorrow and then the day after"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `hands-free, a yes begun over the reading approves nothing, and one after it does`() {
+        val call = call(settings = CallSettings(handsFree = true)).apply {
+            burooj.handsFree = true
+            ottoAsksApproval(ms = 5_000)
+            burooj.says("yes", fromMs = 6_000, toMs = 6_400) // the reading plays from 5.3 s to 8.6 s
+            burooj.says("yes", fromMs = 12_000, toMs = 12_400)
+            ticks(untilMs = 30_000)
+            run(untilMs = 11_000)
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty())
+
+        call.run(untilMs = 30_000)
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty())
+    }
+
+    // Sonnet 3: a question whose choices are Yes and No is an approval in all but name ----------------------------
+
+    @Test
+    fun `a yes or no question takes only a clear yes or no`() {
+        val call = call().apply {
+            at(5_000) { CallEvent.Run(it, RunEvent.QuestionAsked("otto", "q_1", "Delete the old list?", choices = listOf("Yes", "No"))) }
+            buroojSays("yes but wait", pressAt = 10_000)
+            buroojSays("yes please read it again", pressAt = 20_000)
+            buroojSays("yes", pressAt = 30_000)
+            run()
+        }
+
+        assertEquals(
+            listOf(
+                "Otto asks: Delete the old list? Yes or No?",
+                "Sorry, was that a yes or a no? Delete the old list?",
+                "Sorry, was that a yes or a no? Delete the old list?",
+                "Got it: Yes.",
+            ),
+            call.spoken(),
+        )
+        assertEquals(listOf(CallAction.AnswerQuestion("otto", "q_1", "Yes")), call.backend.cardAnswers)
+    }
+
+    // The lock at answer time (orchestrator's call, T-309 story 28) -----------------------------------------------
+
+    @Test
+    fun `an answer the phone refuses because it locked since the call began is not taken, and the card stays open`() {
+        val call = call().apply {
+            backend.phoneLockedAtAnswer = true
+            ottoAsksApproval()
+            buroojSays("yes", pressAt = 10_000)
+            run()
+        }
+
+        assertEquals("The phone is locked, so I didn't answer. It's on the phone.", call.spoken().last())
+        assertTrue(call.spoken().none { it == "Approved." })
+        assertTrue(call.backend.received.isEmpty())
+    }
+
+    // Sonnet 4: a card whose close never arrives holds the call only as long as the card itself can wait -----------
+
+    @Test
+    fun `a card whose close is lost stops holding its run once the card's own wait is over`() {
+        val call = call().apply {
+            backend.ignores("otto")
+            buroojSays("clean up my temp files", pressAt = 1_000)
+            at(3_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "call-1-turn-1")) }
+            ottoAsksApproval(text = "") // announced only; its close never reaches the call
+            ticks(untilMs = 590_000)
+            run(untilMs = 590_000)
+        }
+
+        val given = call.actions.filter { it.value is CallAction.NoAnswer }.map { it.at }
+        assertEquals(1, given.size)
+        assertTrue("given up at ${given.single()}", given.single() > 5_000 + SpokenApprovals.CARD_WAIT_MS)
     }
 }

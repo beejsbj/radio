@@ -62,4 +62,12 @@ class SpokenApprovalsWordsTest {
         }
         assertEquals("run rm -r /tmp/cockpit-t218", SpokenApprovals.approvalWords("rm -r /tmp/cockpit-t218", ""))
     }
+
+    @Test
+    fun `a command with a look-alike letter is never read out, so a path heard is the path that runs`() {
+        // Opus, #35 round 3: a Cyrillic "х" or a full-width "ｘ" sounds like "x" but names another path. Only ASCII is read.
+        for (command in listOf("rm -r /tmp/\u0445", "rm -r /tmp/\uFF58", "rm -r /tmp/caf\u00e9")) {
+            assertEquals(command, "", SpokenApprovals.approvalWords(command, "recursive delete"))
+        }
+    }
 }

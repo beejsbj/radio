@@ -15,9 +15,12 @@ package dev.burooj.cockpitradio.call
  *    meanwhile (answered on the phone, expired, its run ended) is never answered, and nor is one that replaced it.
  *  - A call that started on a locked phone ([startedLocked]) reads cards out but answers none: anyone near the
  *    microphone can start one (the Feel page's promise; T-293 gap 7).
- *  - Only speech that began after the read-out finished playing answers it. A turn begun before the card was read
- *    out is a turn for the bot, as it was meant; one begun over the read-out (Talk pressed into it, cutting it)
- *    answers nothing, and the card is read again. A one-way action needs an answer to the question as heard.
+ *  - Only speech that began after the read-out played out whole answers it: playback reported it Started, then
+ *    Finished. A turn begun before the card was read out is a turn for the bot, as it was meant; one begun over the
+ *    read-out (Talk pressed into it, cutting it) answers nothing, and the card is read again. A read-out that never
+ *    played or was cut off (another app had the audio, the output went) wasn't heard: it is read again once the call
+ *    is quiet, [MAX_REASKS] times at most. A one-way action needs an answer to the question as heard.
+ *  - A question whose choices are Yes and No is an approval in all but name: it takes only a clear yes or no.
  *  - What this class says waits for quiet: nothing playing, and Burooj not mid-turn ([quiet]). One line at a time,
  *    so a confirmation never cuts the next card's read-out, nor a read-out his turn.
  *  - Only one card is asked at a time; the next waits until the last answer is confirmed. What is said is said as
@@ -42,7 +45,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /**
      * The card being asked: how often it was asked again, the judge's question about the answer if one is out, and
-     * when its latest reading was said ([readAt]) and finished playing ([heardAt]), by utterance [readId].
+     * when its latest reading was said ([readAt]) and played out whole ([heardAt]), by utterance [readId]: it
+     * [started] playing, then finished. [cut]: it never played, or stopped short, so it must be read again.
      */
     private class Asking(val card: Card, val question: String) {
         var reasks = 0
@@ -50,6 +54,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         var readAt: Long? = null
         var heardAt: Long? = null
         var readId: String? = null
+        var started = false
+        var cut = false
     }
     private class Judging(val questionId: String, val transcript: String, val askedAt: Long)
 
@@ -69,8 +75,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** Every card already announced, so a replayed event isn't read out twice. */
     private val announced = mutableSetOf<String>()
 
-    /** Cards announced and not yet closed, by id: the bot each one's run waits on. */
-    private val open = mutableMapOf<String, String>()
+    /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
+    private val open = mutableMapOf<String, Pair<String, Long>>()
 
     /** Cards answered by voice, waiting for the stream to say they closed: what the call answered. */
     private val sent = mutableMapOf<String, Sent>()
@@ -87,7 +93,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             else -> return emptyList()
         }
         if (!announced.add(card.id)) return emptyList()
-        open[card.id] = bot.id
+        open[card.id] = bot.id to at
         waiting.addLast(card)
         return next(at)
     }
@@ -97,7 +103,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         val name = card.bot.name
         val (text, answerable) = when (card) {
             is Approval -> when {
-                card.words.isEmpty() -> "$name needs your OK for something too long to read out. It's on the phone." to false
+                card.words.isEmpty() -> "$name needs your OK for something I can't read out. It's on the phone." to false
                 startedLocked -> "$name wants to ${card.words}. Approve it on the phone." to false
                 ONCE !in card.choices || DENY !in card.choices -> "$name wants to ${card.words}. It's on the phone." to false
                 else -> "$name wants to ${card.words}. Yes or no?" to true
@@ -136,16 +142,19 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     }
 
     private fun answer(at: Long, a: Asking, text: String): List<CallAction> = when (val card = a.card) {
-        is Approval -> {
-            val questionId = "$callId-card-${++judgeCount}"
-            a.judging = Judging(questionId, text, at)
-            listOf(CallAction.AskJudge(questionId, JudgeQuestion.YesOrNo(text)), CallAction.ScheduleTick(at + CallEngine.JUDGE_TIMEOUT_MS))
-        }
-        is Question -> {
+        is Approval -> askJudge(at, a, text)
+        is Question -> if (yesAndNo(card.choices) != null) askJudge(at, a, text) else {
             val chosen = if (card.choices.isEmpty()) text.trim().takeUnless { isMumble(it) } else choiceIn(text, card.choices)
             if (chosen != null) send(at, card, CallAction.AnswerQuestion(card.bot.id, card.id, chosen))
             else askAgain(at, a, if (card.choices.isEmpty()) "Sorry, I didn't catch that. ${card.text}" else "Sorry, which one? ${listed(card.choices)}?")
         }
+    }
+
+    /** Ask the judge whether [text] is a clear yes or no. */
+    private fun askJudge(at: Long, a: Asking, text: String): List<CallAction> {
+        val questionId = "$callId-card-${++judgeCount}"
+        a.judging = Judging(questionId, text, at)
+        return listOf(CallAction.AskJudge(questionId, JudgeQuestion.YesOrNo(text)), CallAction.ScheduleTick(at + CallEngine.JUDGE_TIMEOUT_MS))
     }
 
     /** The judge answered [questionId]; null if it isn't one of the cards' questions. */
@@ -166,13 +175,22 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     private fun decided(at: Long, a: Asking, answer: JudgeAnswer.YesOrNo): List<CallAction> {
         a.judging = null
-        val card = a.card as? Approval ?: return emptyList()
-        // Never an approval from a call started on a locked phone, whatever asked for it (T-293 gap 7).
+        // Never an answer from a call started on a locked phone, whatever asked for it (T-293 gap 7).
         if (startedLocked) return emptyList()
-        return when (answer) {
-            JudgeAnswer.YesOrNo.Yes -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = true))
-            JudgeAnswer.YesOrNo.No -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = false))
-            JudgeAnswer.YesOrNo.Unclear -> askAgain(at, a, "Sorry, was that a yes or a no? ${card.bot.name} wants to ${card.words}.")
+        return when (val card = a.card) {
+            is Approval -> when (answer) {
+                JudgeAnswer.YesOrNo.Yes -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = true))
+                JudgeAnswer.YesOrNo.No -> send(at, card, CallAction.AnswerApproval(card.bot.id, card.id, approved = false))
+                JudgeAnswer.YesOrNo.Unclear -> askAgain(at, a, "Sorry, was that a yes or a no? ${card.bot.name} wants to ${card.words}.")
+            }
+            is Question -> {
+                val (yes, no) = yesAndNo(card.choices) ?: return emptyList()
+                when (answer) {
+                    JudgeAnswer.YesOrNo.Yes -> send(at, card, CallAction.AnswerQuestion(card.bot.id, card.id, yes))
+                    JudgeAnswer.YesOrNo.No -> send(at, card, CallAction.AnswerQuestion(card.bot.id, card.id, no))
+                    JudgeAnswer.YesOrNo.Unclear -> askAgain(at, a, "Sorry, was that a yes or a no? ${card.text}")
+                }
+            }
         }
     }
 
@@ -188,6 +206,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         a.readAt = null
         a.heardAt = null
         a.readId = null
+        a.started = false
+        a.cut = false
         if (a.reasks >= MAX_REASKS) {
             asking = null
             lines.addLast(Line(a.card.bot, "I'll leave that one on the phone."))
@@ -211,19 +231,32 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * the clock its answer must come after.
      */
     internal fun quiet(at: Long): List<CallAction> {
-        val line = lines.removeFirstOrNull() ?: return emptyList()
+        // A reading that wasn't heard, and that no answer of his has asked again: read it again now.
+        val again = asking?.takeIf { a -> a.cut && lines.none { it.reading === a } }?.let { askAgain(at, it, it.question) }.orEmpty()
+        val line = lines.removeFirstOrNull() ?: return again
         val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, line.text)
         line.reading?.takeIf { it === asking }?.let { a ->
             a.readAt = at
             a.readId = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
         }
-        return actions
+        return again + actions
     }
 
-    /** Playback of [utteranceId] reached [state]: a reading that finished has been heard whole. */
+    /**
+     * Playback of [utteranceId] reached [state]. A reading that started and then finished has been heard whole. One
+     * that ended without starting (another app had the audio, synthesis failed), or stopped (the output went, a reply
+     * or his Talk cut it), wasn't: it is read again.
+     */
     internal fun playback(at: Long, utteranceId: String, state: PlaybackState) {
-        val a = asking ?: return
-        if (state == PlaybackState.Finished && a.readId == utteranceId) a.heardAt = at
+        val a = asking?.takeIf { it.readId == utteranceId } ?: return
+        when {
+            state == PlaybackState.Started -> a.started = true
+            state == PlaybackState.Finished && a.started -> a.heardAt = at
+            else -> {
+                a.readId = null
+                a.cut = true
+            }
+        }
     }
 
     /** [requestId] stopped waiting, answered with [answer] or not at all. */
@@ -248,17 +281,21 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return next(at)
     }
 
-    /** The backend didn't take the call's answer to [requestId]: the card is the phone's now. */
-    internal fun notTaken(at: Long, botId: String, requestId: String): List<CallAction> {
+    /**
+     * The backend didn't take the call's answer to [requestId], or the runtime didn't send it because the phone was
+     * [locked] at that moment: the card is the phone's now.
+     */
+    internal fun notTaken(at: Long, botId: String, requestId: String, locked: Boolean = false): List<CallAction> {
         val (card) = sent[requestId]?.takeIf { it.card.bot.id == botId } ?: return emptyList()
         sent.remove(requestId)
-        lines.addLast(Line(card.bot, "That didn't go through. It's on the phone."))
+        val said = if (locked) "The phone is locked, so I didn't answer. It's on the phone." else "That didn't go through. It's on the phone."
+        lines.addLast(Line(card.bot, said))
         return next(at)
     }
 
     /** [botId]'s backend restarted: its cards went with it. */
     internal fun restarted(at: Long, botId: String): List<CallAction> {
-        open.values.removeAll { it == botId }
+        open.values.removeAll { it.first == botId }
         waiting.removeAll { it.bot.id == botId }
         sent.values.removeAll { it.card.bot.id == botId }
         lines.removeAll { it.bot.id == botId && it.cardId != null }
@@ -280,8 +317,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return next(at)
     }
 
-    /** Whether [botId]'s run waits on a card the call knows of, read out or not, until it closes. */
-    internal fun holds(botId: String): Boolean = open.values.any { it == botId }
+    /**
+     * Whether [botId]'s run waits on a card the call knows of, read out or not, until it closes; at most
+     * [CARD_WAIT_MS], so a close event that never arrives can't keep the run, and the call, waiting for ever.
+     */
+    internal fun holds(botId: String, at: Long): Boolean = open.values.any { (bot, since) -> bot == botId && at - since < CARD_WAIT_MS }
 
     companion object {
         /** The only answers voice gives an approval: once, or deny. */
@@ -290,6 +330,12 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
         /** How often an unclear answer is asked again before the card is left on the phone. */
         const val MAX_REASKS = 2
+
+        /**
+         * How long a run waits on a card: Hermes Agent's approval wait (300 s, then it denies) and half a minute for
+         * the close to reach the call. Past it, a card whose close was lost no longer holds the run.
+         */
+        const val CARD_WAIT_MS = 330_000L
 
         /** How long the next card waits for the last answer's confirmation before it is read anyway. */
         const val CLOSE_WAIT_MS = 10_000L
@@ -315,8 +361,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             return "run $c" + (why?.let { ", flagged as $it" } ?: "")
         }
 
-        /** Letters, digits, spaces and / . _ - : = , @ + ' " (no line breaks). */
-        private val READABLE = Regex("[\\p{L}\\p{N} /._\\-:=,@+'\"]+")
+        /** ASCII letters, digits, spaces and / . _ - : = , @ + ' " (no line breaks): a look-alike letter isn't read. */
+        private val READABLE = Regex("[A-Za-z0-9 /._\\-:=,@+'\"]+")
 
         /** "a", "a or b", "a, b, or c". */
         private fun listed(choices: List<String>): String = when (choices.size) {
@@ -364,6 +410,15 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             return choices.getOrNull(place)
         }
 
+        /** The Yes choice and the No choice, when a question's choices are only those two. */
+        private fun yesAndNo(choices: List<String>): Pair<String, String>? {
+            if (choices.size != 2) return null
+            val plain = choices.map { it.trim().trimEnd('.', '!').lowercase() }
+            val yes = plain.indexOf("yes")
+            val no = plain.indexOf("no")
+            return if (yes >= 0 && no >= 0) choices[yes] to choices[no] else null
+        }
+
         private fun isMumble(text: String): Boolean = tokens(text).all { it in YesOrNoRules.FILLERS }
     }
 }
@@ -371,23 +426,29 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 /**
  * The phone's own rule for "was that a clear yes or no?" (T-218), used when the judge chain doesn't answer (its
  * default). Clear means a short answer made only of a closed set of words: a yes ("yes", "okay", "do it", "go
- * ahead"), or a no ("no", "nope", "don't", "not now"), with "please" or "thanks" at most. Anything more, a dismissal
- * ("fine, forget it"), a condition ("sure, after lunch"), a question with its "?" lost ("are you sure"), or a yes and
- * a no together, is [JudgeAnswer.YesOrNo.Unclear], so the call asks again rather than guess: an approval is a
- * one-way door.
+ * ahead"), or a no ("no", "nope", "don't", "not now"), with "please", "thanks" or "thank you" at most. Anything
+ * more, a dismissal ("fine, forget it"), a condition ("sure, after lunch"), a question with its "?" lost ("are you
+ * sure", "you sure"), an acknowledgement ("oh, okay": a filler before "okay"), or a yes and a no together, is
+ * [JudgeAnswer.YesOrNo.Unclear], so the call asks again rather than guess: an approval is a one-way door.
  */
 object YesOrNoRules {
     internal val FILLERS = setOf("um", "uh", "er", "erm", "hmm", "hm", "mm", "mmm", "ah", "oh")
     private val YES = setOf("yes", "yeah", "yep", "yup", "yea", "sure", "ok", "okay", "approve", "approved", "affirmative")
     private val NO = setOf("no", "nope", "nah", "don't", "dont", "deny", "denied", "cancel", "stop", "negative")
-    private val POLITE = setOf("please", "thanks", "thank", "you")
+    private val POLITE = setOf("please", "thanks")
+    private val POLITE_PHRASES = listOf(listOf("thank", "you"))
+    private val OKAY = setOf("ok", "okay")
     private val YES_PHRASES = listOf(listOf("go", "for", "it"), listOf("do", "it"), listOf("go", "ahead"))
     private val NO_PHRASES = listOf(listOf("don't", "do", "that"), listOf("don't", "do", "it"), listOf("do", "not"), listOf("not", "now"))
     private const val MAX_WORDS = 6
     private val WORD = Regex("[\\p{L}\\p{N}']+")
 
     fun judge(transcript: String): JudgeAnswer.YesOrNo {
-        val words = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.filter { it !in FILLERS }.toList()
+        val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
+        // "oh, okay", "hmm okay": as often "I see" as "go ahead" (provisional, T-218: drop this line to take them as yes).
+        val firstOkay = said.indexOfFirst { it in OKAY }
+        if (firstOkay > 0 && said.take(firstOkay).any { it in FILLERS }) return JudgeAnswer.YesOrNo.Unclear
+        val words = said.filter { it !in FILLERS }
         if (words.isEmpty() || words.size > MAX_WORDS || '?' in transcript) return JudgeAnswer.YesOrNo.Unclear
         var yes = false
         var no = false
@@ -396,7 +457,9 @@ object YesOrNoRules {
             val rest = words.subList(i, words.size)
             val noPhrase = NO_PHRASES.firstOrNull { rest.take(it.size) == it }
             val yesPhrase = YES_PHRASES.firstOrNull { rest.take(it.size) == it }
+            val politePhrase = POLITE_PHRASES.firstOrNull { rest.take(it.size) == it }
             when {
+                politePhrase != null -> i += politePhrase.size
                 noPhrase != null -> { no = true; i += noPhrase.size }
                 yesPhrase != null -> { yes = true; i += yesPhrase.size }
                 words[i] in YES -> { yes = true; i++ }

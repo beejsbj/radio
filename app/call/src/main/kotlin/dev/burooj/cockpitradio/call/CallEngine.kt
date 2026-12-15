@@ -771,7 +771,7 @@ class CallEngine(private val callId: String) {
             is RunEvent.ApprovalRequested, is RunEvent.QuestionAsked ->
                 bot?.takeIf { it.id == run.botId }?.let { cards.requested(event.at, it, run) }.orEmpty()
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
-            is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId)
+            is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
             is RunEvent.BackendRestarted ->
                 cards.restarted(event.at, run.botId) + sentTurns.keys.toList().flatMap { noAnswer(event.at, it) }
@@ -888,7 +888,7 @@ class CallEngine(private val callId: String) {
         if (ended) return actions
         for ((client, turn) in sentTurns.entries.toList()) {
             // A run waiting on Burooj's answer to a card is waiting on him, not lost (T-218).
-            if (cards.holds(turn.bot.id)) {
+            if (cards.holds(turn.bot.id, at)) {
                 turn.lastHeardAt = at
                 continue
             }

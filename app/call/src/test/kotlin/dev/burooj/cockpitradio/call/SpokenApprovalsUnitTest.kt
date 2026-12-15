@@ -14,9 +14,10 @@ class SpokenApprovalsUnitTest {
         override fun cue(cue: Cue) = emptyList<CallAction>()
     }).apply { startedLocked = false }
 
-    /** Read the card out and let its reading finish; returns the end time. */
+    /** Read the card out and let its reading play out whole; returns the end time. */
     private fun readOut(at: Long): Long {
         val id = cards.quiet(at).filterIsInstance<CallAction.Speak>().single().utteranceId
+        cards.playback(at + 300, id, PlaybackState.Started)
         cards.playback(at + 3_000, id, PlaybackState.Finished)
         return at + 3_000
     }
@@ -56,8 +57,8 @@ class SpokenApprovalsUnitTest {
     fun `a card the call could only announce still holds its bot's run until it closes`() {
         cards.requested(1_000, otto, RunEvent.ApprovalRequested("otto", "a_1", ""))
         cards.quiet(1_000)
-        assertTrue(cards.holds("otto"))
+        assertTrue(cards.holds("otto", 8_000))
         cards.closed(9_000, "otto", "a_1", answer = "once")
-        assertTrue(!cards.holds("otto"))
+        assertTrue(!cards.holds("otto", 9_000))
     }
 }

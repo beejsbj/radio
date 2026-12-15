@@ -45,6 +45,16 @@ class YesOrNoRulesTest {
     }
 
     @Test
+    fun `a clipped question or an acknowledgement is unclear, and thanks after a yes is still a yes`() {
+        // Opus, #35 round 3: "you" was a polite word, so "you sure" (a clipped "are you sure") was a yes. And
+        // "oh okay" is as often "I see" as "go ahead": a filler before "okay" makes it unclear (provisional, T-218).
+        val unclear = arrayOf("you sure", "you okay", "you ok", "oh okay", "hmm okay", "ah okay", "uh okay", "yes you")
+        assertEquals(unclear.associateWith { JudgeAnswer.YesOrNo.Unclear }, judged(*unclear))
+        val yes = arrayOf("okay", "sure", "okay thanks", "okay thank you", "yes, thank you", "thank you, yes", "um, yes")
+        assertEquals(yes.associateWith { JudgeAnswer.YesOrNo.Yes }, judged(*yes))
+    }
+
+    @Test
     fun `the call's judge falls back to the rule when it has no chain`() {
         var answer: Result<JudgeAnswer>? = null
         val ask: suspend () -> JudgeAnswer = { FallbackJudge(chain = null).answer(JudgeQuestion.YesOrNo("yes")) }
