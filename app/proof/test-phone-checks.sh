@@ -58,21 +58,26 @@ check "radio_log: another app's crash with a later line exactly like Radio's Pro
   "$(grep -c 'com.example.notes' "$STAND_IN_EGRESS")"
 
 # Every proof script: whatever a script reads off the phone should be filtered there. This is a tripwire for the common
-# shapes, not a proof. A line (continuation lines joined) that runs dumpsys, logcat, bugreport or ps through adb passes
-# only in one of these shapes, and a new script that reads another common way fails here:
+# shapes, not a proof. A line (continuation lines joined) that runs dumpsys, logcat, bugreport, ps, pm list, content
+# query or cmd notification through adb passes only in one of these shapes, and a new script that reads another common
+# way fails here:
 #   - logcat -c (clears, reads nothing);
 #   - logcat with -s and Radio's tags only (Radio..., CockpitRadio...); radio_log reads crashes;
 #   - dumpsys package, activity services or activity processes, for "$package" or "$pkg" alone;
-#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or sh -c "..."), in which every dumpsys and ps is
-#     piped to grep (not grep -v) before the next command, or which hands the dump to a case.
+#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or sh -c "..."), in which every read is piped to grep
+#     (not an inverted one) before the next command, and that grep only counts (-c), prints only what matched (-o),
+#     names Radio, or reads the phone's own state (window, power, battery, thermalservice, connectivity); or which
+#     hands the dump to a case.
 # What it can't see: a command built in a variable first (shell "$cmd"), a script pushed to the phone and run there,
-# a grep that keeps everything (grep .), a read through run-as, or adb pull. No proof script does those today.
+# a grep that keeps everything (grep .), a read through run-as, adb pull, or any read not named above. No proof script
+# does those today.
 radio_tags='^(Radio|CockpitRadio)[A-Za-z]*(:[VDIWEFS])?$'
+reads='(dumpsys|(shell|exec-out)\ +[\"\x27]?(ps|pm\ +list|content\ +query|cmd\ +notification))\ '
 reads_ok() { # one line; 0 when every read in it has an allowed shape
   local l=$1 pre rest seg a t
   [[ $l =~ bugreport ]] && return 1
   rest=$l
-  while [[ $rest =~ (^|[^[:alnum:]_./-])logcat(\ |$) ]]; do # the word, not a file name
+  while [[ $rest =~ (^|[^[:alnum:]_./-])logcat([^[:alnum:]_.-]|$) ]]; do # the word, not a file name
     rest=" ${rest#*"${BASH_REMATCH[0]}"}"
     a=${rest%%[|>;)&]*}
     [[ $a =~ ^\ +-c\ *$ ]] && continue
@@ -85,12 +90,14 @@ reads_ok() { # one line; 0 when every read in it has an allowed shape
   # A quoted on-phone command that hands the dump to a case: the case is the filter.
   [[ $l =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*dumpsys.*case\  ]] && return 0
   pre=""; rest=$l
-  while [[ $rest =~ (dumpsys|(shell|exec-out)\ +[\"\']?ps)\  ]]; do
+  while [[ $rest =~ $reads ]]; do
     a=${BASH_REMATCH[0]}
     pre="$pre${rest%%"$a"*}$a"; rest=${rest#*"$a"}
-    if [[ $pre =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*$ || $a =~ [\"\']ps\ $ ]]; then
+    if [[ $pre =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*$ || ( $a != dumpsys\  && $a =~ [\"\'] ) ]]; then
       seg=${rest%%[;\"\'\)]*}; seg=${seg%%&&*}
-      [[ $seg =~ \|\ *grep\  && ! $seg =~ grep\ +-v ]] || return 1
+      [[ $seg =~ \|\ *grep\  && ! $seg =~ grep\ +(-[[:alpha:]]*v|--invert) ]] || return 1
+      [[ $seg =~ grep\ +(-[[:alpha:]]+\ +)*-[[:alpha:]]*[co] || $seg =~ package|pkg|cockpitradio|Radio ]] && continue
+      [[ $a == dumpsys\  && $rest =~ ^(window|power|battery|thermalservice|connectivity)[\ \|] ]] || return 1
     elif [[ $a == dumpsys\  && $pre =~ (shell|exec-out)\ +dumpsys\ $ ]]; then
       [[ $rest =~ ^(package|activity\ services|activity\ processes)\ +\"\$\{?(package|pkg)\}?\"\ *($|\||\)|&&) ]] || return 1
     else
@@ -108,7 +115,7 @@ unfiltered_reads() {
       while IFS= read -r l; do
         n=${l%%:*}; l=${l#*:}
         [[ $l =~ ^[[:space:]]*# ]] && continue
-        [[ $l =~ dumpsys|logcat|bugreport|(shell|exec-out)\ +[\"\']?ps\  ]] || continue
+        [[ $l =~ dumpsys|logcat|bugreport|$reads ]] || continue
         [[ $l =~ (^|[^[:alnum:]_])(adb|ADB)([^[:alnum:]_]|$)|shell|exec-out ]] || continue
         reads_ok "$l" || echo "$f:$n:$l"
       done
@@ -144,6 +151,14 @@ $ADB shell dumpsys window
 "${adb[@]}" bugreport "$out/bugreport.zip"
 "${adb[@]}" shell ps -A
 "${adb[@]}" shell "ps -A"
+"${adb[@]}" shell "dumpsys window | grep -iv nothing"
+"${adb[@]}" shell "dumpsys window | grep --invert-match nothing"
+"${adb[@]}" shell "logcat"
+"${adb[@]}" logcat>"$out/all.log"
+"${adb[@]}" shell pm list packages
+"${adb[@]}" shell content query --uri content://sms/inbox
+"${adb[@]}" shell "cmd notification list"
+"${adb[@]}" shell "dumpsys notification | grep -E 'pkg='"
 BAD
 cat >"$work/guard/good.sh" <<'GOOD'
 "${adb[@]}" logcat -c
@@ -156,10 +171,11 @@ cat >"$work/guard/good.sh" <<'GOOD'
   | grep -E 'ServiceRecord|isForeground'
 "${adb[@]}" shell "d=\$(dumpsys audio) || exit 0; case \"\$d\" in *Radio*) echo yes ;; esac"
 "${adb[@]}" shell "ps -A | grep $package"
+"${adb[@]}" shell "dumpsys notification | grep -c $package"
 # "${adb[@]}" shell dumpsys window   (a comment)
 step "PROOF: dumpsys activity services while locked"
 GOOD
-check "guard: every unfiltered read fails it, one line per shape" 26 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
+check "guard: every unfiltered read fails it, one line per shape" 34 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
 check "guard: the filtered shapes pass it" "" "$(unfiltered_reads "$work/guard/good.sh")"
 
 if scripts=$(cd "$here/../.." && git ls-files 'app/proof/*.sh' 'docs/proof/*.sh' 'tools/*.sh' 2>/dev/null) && [ -n "$scripts" ]; then
