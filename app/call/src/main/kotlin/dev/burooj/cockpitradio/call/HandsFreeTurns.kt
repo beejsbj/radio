@@ -376,7 +376,11 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         val text = heard.joinToString(" ")
         val quiet = !ownSpeech
         val endedAt = heardEndedAt
+        // A stretch begun over a reply and still under way stays ignored: its ignore is its own, not the turn's
+        // (T-355: a stop's words sent as a turn mustn't make the next reply's backchannel a turn).
+        val ignoring = ignoringStretch
         reset()
+        ignoringStretch = ignoring
         return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
     }
 
