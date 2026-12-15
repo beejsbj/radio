@@ -286,17 +286,17 @@ class LiveHandOffTimelineTest {
         // Sonnet K9, Opus 6: words heard only while a cue played.
         val call = call()
         call.liveVoice.answers("Hm?")
-        // Heard only while a cue played: not Burooj's own speech.
+        // Heard only while a cue played, and short enough to be its echo (MAX_ECHO_WORDS): not Burooj's own speech.
         call.at(1_000) { CallEvent.CueSounding(it, true, "Working.") }
         call.at(1_900) { CallEvent.CueSounding(it, false, "Working.") }
-        call.burooj.stretch("add milk to the list", 1_100, 1_800).forEach { (t, make) -> call.at(t, make) }
+        call.burooj.stretch("add milk to list", 1_100, 1_800).forEach { (t, make) -> call.at(t, make) }
 
         call.run(untilMs = 30_000)
 
         assertTrue("the echo reached the live voice: ${call.liveVoice.received}",
-            call.liveVoice.received.any { it.second == "add milk to the list" })
+            call.liveVoice.received.any { it.second == "add milk to list" })
         assertTrue("and started no run", call.handOffs().isEmpty() && call.backend.received.isEmpty())
-        assertTrue(call.noteFor("add milk to the list")!!.startsWith("The app has passed nothing"))
+        assertTrue(call.noteFor("add milk to list")!!.startsWith("The app has passed nothing"))
     }
 
     // Sonnet K6: a run that fails or never answers is told to the live voice as not done.
