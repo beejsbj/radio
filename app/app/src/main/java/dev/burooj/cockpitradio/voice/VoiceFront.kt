@@ -710,14 +710,18 @@ class VoiceFront(
             } else {
                 Log.w(TAG, "microphone loop didn't stop; leaving its recorder unreleased")
             }
-            // Not if the gate has opened again meanwhile: a new microphone is feeding the recogniser by now.
-            if (dropTurn && stopped && !gateOpen) dropTurnInFlight()
+            if (dropTurn && stopped) dropTurnIfShut()
         }
     }
 
-    /** Throw away the turn the recogniser has half-heard, without freeing the models. */
-    private fun dropTurnInFlight() {
-        withPipeline { runCatching { it.cancelCurrentTurn() } }
+    /**
+     * Throw away the turn the recogniser has half-heard, without freeing the models; not if the gate has opened again
+     * meanwhile, as a new microphone is feeding the recogniser by then (T-281). The check and the drop share the write
+     * lock: opening the gate checks the pipeline under the read lock, and every frame into the recogniser takes it, so a
+     * gate that reopens meanwhile feeds the new turn only once the drop is done; none of the new turn is dropped.
+     */
+    private fun dropTurnIfShut() {
+        native.write { if (!gateOpen) pipeline?.let { runCatching { it.cancelCurrentTurn() } } }
     }
 
     /**
@@ -730,7 +734,7 @@ class VoiceFront(
     override fun closeGate(dropTurn: Boolean) {
         if (handsFree) {
             // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
-            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { if (!gateOpen) dropTurnInFlight() }
+            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { dropTurnIfShut() }
             return
         }
         if (!gateOpen) {
