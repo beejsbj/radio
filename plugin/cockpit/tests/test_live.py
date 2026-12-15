@@ -225,8 +225,10 @@ def test_the_live_voice_is_radio_and_knows_the_calls_bot(tmp_path):
     assert "What Otto knows:\nNotes:\n- Tududi is the task list." in prompt  # the bot on the call
     assert "Hermes" not in prompt and "Custodian of Cockpit." not in prompt
     assert "Never say something is done" in prompt  # ADR 0002
-    # Nothing reaches the bot from a live call until T-226: the voice must not promise that it does (Sonnet N1).
-    assert "Nothing said on this call reaches Otto." in prompt and "will take it" not in prompt
+    # T-226: the app passes asks to the bot; the voice says it is passing it on, and says "done" only once the app
+    # tells it the bot has finished (ADR 0002).
+    assert "the app passes it to Otto" in prompt and '"Otto has finished"' in prompt
+    assert "Nothing said on this call reaches Otto." not in prompt
 
 
 def test_the_name_and_the_bots_it_knows_are_one_setting(tmp_path):

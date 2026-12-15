@@ -1,0 +1,312 @@
+"""The live voice's read tools (T-226; ADR 0002: read tools only), over HTTP, against fake sources: no network, no
+Google, no tududi, no billing. Every tool reads; none starts a run or writes; the phone only relays their output."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from cockpit import contract, live, live_tools
+from cockpit.history import MessageLog
+from cockpit.hub import EventHub
+from cockpit.keys import DeviceKeyStore
+from cockpit.ntfy import NtfyToken
+from cockpit.server import create_app
+
+from .conftest import FIXED_EPOCH, FIXED_LOG_ID, check_fixture, fixed_clock, run
+from .test_contract import auth
+from .test_live import BOTS_WITH_HERMES, LiveBridge, _memories
+
+ZONE = ZoneInfo("America/Toronto")
+NOW = datetime(2026, 12, 15, 9, 30, tzinfo=ZONE)
+HOME = live_tools.Place("Toronto", 43.65, -79.38)
+CONFIGURED = live_tools.ToolSettings(home=HOME, gog="/opt/gog", tududi_url="https://tududi.example",
+                                     tududi_token_file="/secret/agent.env")
+TOKEN = "tududi-test-token"
+
+FORECAST = {
+    "current": {"temperature_2m": -3.1, "apparent_temperature": -8.0, "precipitation": 0.2, "weather_code": 71,
+                "wind_speed_10m": 18.0},
+    "daily": {"time": ["2026-12-15"], "temperature_2m_max": [-1.0], "temperature_2m_min": [-6.5],
+              "precipitation_probability_max": [60], "weather_code": [73]},
+}
+GEOCODED = {"results": [{"name": "Hamilton", "admin1": "Ontario", "country": "Canada", "latitude": 43.25,
+                         "longitude": -79.84}]}
+EVENTS = [{"summary": "Dentist", "start": {"dateTime": "2026-12-15T14:00:00-05:00"},
+           "end": {"dateTime": "2026-12-15T15:00:00-05:00"}, "location": "Main St"}]
+PLAN = {"started_at": "2026-12-15T08:00:00Z", "items": [
+    {"start_minute": 600, "task": {"name": "Buy cat food", "status": "not_started"}},
+    {"start_minute": None, "task": {"name": "Call the depot", "status": "in_progress"}}]}
+
+
+class Sources:
+    """What the tools would reach, scripted, with every request kept."""
+
+    def __init__(self):
+        self.fetched: list[tuple[str, dict, dict]] = []
+        self.ran: list[list[str]] = []
+        self.tokens: list[str] = []
+        self.fail = False
+
+    async def fetch(self, url, params, headers):
+        self.fetched.append((url, dict(params), dict(headers)))
+        if self.fail:
+            raise live_tools.ToolUnavailable("unreachable")
+        if url == live_tools.GEOCODING_URL:
+            return GEOCODED if params["name"] != "Nowhereville" else {}
+        if url == live_tools.FORECAST_URL:
+            return FORECAST
+        if url.endswith("/api/daily-plan"):
+            return PLAN
+        raise AssertionError(url)
+
+    async def run(self, args):
+        self.ran.append(args)
+        return json.dumps(EVENTS)
+
+    def token(self, path):
+        self.tokens.append(path)
+        return TOKEN
+
+    def tools(self, settings=CONFIGURED):
+        return live_tools.Tools(settings, fetch=self.fetch, run=self.run, token=self.token, now=lambda: NOW)
+
+
+def _call(tools, name, arguments=None):
+    return run(tools.call(name, arguments or {}))
+
+
+# The tools ----------------------------------------------------------------------------------------
+
+
+def test_the_read_tools_return_data():
+    sources = Sources()
+    tools = sources.tools()
+
+    assert _call(tools, "current_time") == {"now": "2026-12-15T09:30-05:00", "weekday": "Tuesday",
+                                            "timezone": "America/Toronto"}
+    weather = _call(tools, "weather")
+    assert weather["place"] == "Toronto"
+    assert weather["now"] == {"temperature_c": -3.1, "feels_like_c": -8.0, "precipitation_mm": 0.2, "wind_kmh": 18.0,
+                              "sky": "light snow"}
+    assert weather["days"] == [{"date": "2026-12-15", "high_c": -1.0, "low_c": -6.5, "chance_of_rain_percent": 60,
+                                "sky": "snow"}]
+    assert _call(tools, "weather", {"place": "Hamilton"})["place"] == "Hamilton, Ontario, Canada"
+    assert _call(tools, "calendar") == {"from": "2026-12-15", "days": 1, "events": [
+        {"title": "Dentist", "start": "2026-12-15T14:00:00-05:00", "end": "2026-12-15T15:00:00-05:00",
+         "place": "Main St"}]}
+    assert _call(tools, "todays_plan") == {"date": "2026-12-15", "started": True, "items": [
+        {"task": "Buy cat food", "status": "not_started", "starts": "10:00"},
+        {"task": "Call the depot", "status": "in_progress", "starts": None}]}
+
+
+def test_each_source_is_reached_read_only():
+    sources = Sources()
+    tools = sources.tools()
+    _call(tools, "calendar", {"date": "2026-12-16", "days": 2})
+    _call(tools, "todays_plan", {"date": "2026-12-16"})
+
+    # gog runs one command, read-only, and itself refuses every other command.
+    assert len(sources.ran) == 1
+    args = sources.ran[0]
+    assert args[:3] == ["/opt/gog", "calendar", "events"]
+    assert "--readonly" in args and "--no-input" in args and "--enable-commands-exact=calendar.events" in args
+    assert "--from=2026-12-16" in args and "--days=2" in args
+    # tududi is read with GET only (the fetch seam has no other method), with its token from the protected file.
+    url, params, headers = sources.fetched[-1]
+    assert url == "https://tududi.example/api/daily-plan" and params == {"date": "2026-12-16"}
+    assert headers == {"Authorization": f"Bearer {TOKEN}"}
+    assert sources.tokens == ["/secret/agent.env"]
+
+
+def test_calendar_and_the_plan_are_off_until_configured():
+    tools = Sources().tools(live_tools.ToolSettings())
+    assert tools.names == ["current_time", "weather"]
+    assert [d["name"] for d in tools.definitions()] == ["current_time", "weather"]
+    for name in ("calendar", "todays_plan", "create_task", "send_message"):
+        try:
+            _call(tools, name)
+        except live_tools.ToolUnknown:
+            continue
+        raise AssertionError(f"{name} ran")
+
+
+def test_bad_arguments_are_refused_by_name_only():
+    tools = Sources().tools()
+    for name, arguments in (("weather", {"days": 0}), ("weather", {"place": "Nowhereville"}),
+                            ("calendar", {"date": "tomorrow"}), ("calendar", {"days": 30})):
+        try:
+            _call(tools, name, arguments)
+        except live_tools.ToolBadArguments as exc:
+            assert "Nowhereville" not in str(exc) and "tomorrow" not in str(exc)
+            continue
+        raise AssertionError(f"{name} {arguments} ran")
+    # Weather with no place and no home asks for a place.
+    try:
+        _call(Sources().tools(live_tools.ToolSettings()), "weather")
+    except live_tools.ToolBadArguments as exc:
+        assert "place" in str(exc)
+    else:
+        raise AssertionError("weather ran without a place")
+
+
+def test_the_token_file_must_be_owner_only(tmp_path):
+    secret = tmp_path / "agent.env"
+    secret.write_text("TUDUDI_API_TOKEN='abc123'\n", "utf-8")
+    secret.chmod(0o600)
+    assert live_tools.read_token(str(secret)) == "abc123"
+    secret.chmod(0o644)
+    try:
+        live_tools.read_token(str(secret))
+    except live_tools.ToolUnavailable:
+        pass
+    else:
+        raise AssertionError("a world-readable token was read")
+
+
+def test_config_turns_tools_on_and_names_its_problems():
+    settings, problems = live_tools.settings_from_config({
+        "timezone": "America/Toronto", "home": {"name": "Toronto", "latitude": 43.65, "longitude": -79.38},
+        "calendar": {"gog": "/home/admin/.local/bin/gog"},
+        "tududi": {"url": "https://tududi.example/", "token_file": "~/.config/tududi/agent.env"}})
+    assert problems == []
+    assert settings.tududi_url == "https://tududi.example" and settings.gog == "/home/admin/.local/bin/gog"
+    off, problems = live_tools.settings_from_config({"timezone": "Mars/Base", "home": {"name": "x"},
+                                                     "calendar": {}, "tududi": {"url": "http://plain"}})
+    assert off == live_tools.ToolSettings()
+    assert len(problems) == 4
+    whole, _ = live.from_config({"tools": {"calendar": {"gog": "/opt/gog"}}})
+    assert whole.tools.gog == "/opt/gog"
+
+
+# Over HTTP ----------------------------------------------------------------------------------------
+
+
+def _setup(tmp_path, sources):
+    keys = DeviceKeyStore(tmp_path / "devices.json")
+    device_key = keys.issue("radio-test")
+    hub = EventHub(clock=fixed_clock, epoch=FIXED_EPOCH, log=MessageLog(log_id=FIXED_LOG_ID))
+    bridge = LiveBridge(hub, _memories(tmp_path))
+
+    async def listed():
+        return BOTS_WITH_HERMES
+
+    bridge.list_bots = listed
+    livemode = live.Live(live.Settings(tools=CONFIGURED), key=NtfyToken(env={}, env_name=live.KEY_ENV, label="key"),
+                         tools=sources.tools())
+    return create_app(bridge, keys, hub, heartbeat_seconds=0.2, live=livemode), device_key, hub, bridge
+
+
+def _over_http(tmp_path, go, sources=None):
+    sources = sources or Sources()
+    app, device_key, hub, bridge = _setup(tmp_path, sources)
+
+    async def main():
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            return await go(client, device_key)
+        finally:
+            await client.close()
+
+    return run(main()), app, hub, bridge
+
+
+def test_a_tool_call_over_http_returns_its_result(tmp_path):
+    async def go(client, key):
+        resp = await client.post("/cockpit/v0/live/tools/todays_plan", json={"arguments": {}}, headers=auth(key))
+        return resp.status, resp.headers.get("Cache-Control"), await resp.json()
+
+    (status, cache, body), _app, _hub, _bridge = _over_http(tmp_path, go)
+    assert status == 200 and cache == "no-store"
+    assert body["contract"] == contract.CONTRACT_VERSION and body["tool"] == "todays_plan"
+    assert body["result"]["items"][0]["task"] == "Buy cat food"
+    check_fixture("live-tool.json", body)
+
+
+def test_a_tool_call_starts_no_run_and_writes_nothing(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="cockpit")
+
+    async def go(client, key):
+        statuses = []
+        for name in ("current_time", "weather", "calendar", "todays_plan"):
+            r = await client.post(f"/cockpit/v0/live/tools/{name}", json={"arguments": {}}, headers=auth(key))
+            statuses.append(r.status)
+        return statuses
+
+    statuses, app, hub, bridge = _over_http(tmp_path, go)
+    pages = [run(hub.log.page(bot["id"])) for bot in BOTS_WITH_HERMES]
+    radio = run(hub.log.page(contract.RADIO_CONVERSATION))
+    assert statuses == [200, 200, 200, 200]
+    # No bot was sent anything, no Hermes Agent session was reached, and nothing went into the log.
+    assert bridge.sent == []
+    assert not hasattr(bridge, "append_transcript")
+    assert all(not page["messages"] for page in pages) and not radio["messages"]
+    # The log has each tool's name and outcome, never what it returned or was asked.
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert logged.count("no run started") == 4
+    for secret in ("Dentist", "Buy cat food", "Main St", TOKEN, "Toronto"):
+        assert secret not in logged
+
+
+def test_the_tools_route_only_reads(tmp_path):
+    async def go(client, key):
+        writes = []
+        for method in ("GET", "PUT", "PATCH", "DELETE"):
+            r = await client.request(method, "/cockpit/v0/live/tools/todays_plan", headers=auth(key), json={})
+            writes.append(r.status)
+        unauthenticated = await client.post("/cockpit/v0/live/tools/current_time", json={"arguments": {}})
+        return writes, unauthenticated.status
+
+    (writes, unauthenticated), app, _hub, _bridge = _over_http(tmp_path, go)
+    assert writes == [405, 405, 405, 405]
+    assert unauthenticated == 401
+    # Every live route, and what it may do: mint, read a tool or a summary, keep Radio's own conversation.
+    live_routes = {(r.method, r.resource.canonical) for r in app.router.routes()
+                   if "/live/" in r.resource.canonical or r.resource.canonical.endswith("/summary")}
+    assert live_routes - {("HEAD", "/cockpit/v0/bots/{bot}/summary")} == {
+        ("POST", "/cockpit/v0/live/credential"), ("POST", "/cockpit/v0/live/tools/{name}"),
+        ("POST", "/cockpit/v0/live/transcript"), ("GET", "/cockpit/v0/bots/{bot}/summary")}
+
+
+def test_a_tool_that_fails_says_so_and_an_unknown_one_is_refused(tmp_path):
+    sources = Sources()
+    sources.fail = True
+
+    async def go(client, key):
+        out = []
+        for name, arguments in (("weather", {}), ("create_task", {"name": "buy cat food"}), ("weather", {"days": 99})):
+            r = await client.post(f"/cockpit/v0/live/tools/{name}", json={"arguments": arguments}, headers=auth(key))
+            out.append((r.status, (await r.json())["error"]["code"]))
+        return out
+
+    out, _app, _hub, bridge = _over_http(tmp_path, go, sources)
+    assert out == [(503, "tool_unavailable"), (404, "unknown_tool"), (400, "bad_request")]
+    assert bridge.sent == []
+
+
+def test_the_minted_session_declares_only_the_read_tools():
+    sources = Sources()
+    seen = {}
+
+    class Provider:
+        async def client_secret(self, key, session, ttl_seconds):
+            seen.update(session)
+            return live.Credential("ek_test", 1_800_000_600)
+
+    livemode = live.Live(live.Settings(tools=CONFIGURED), provider=Provider(),
+                         key=NtfyToken(env={live.KEY_ENV: "sk-test"}, env_name=live.KEY_ENV, label="key"),
+                         tools=sources.tools())
+
+    async def summary_of(_bot):
+        return {"summary": ""}
+
+    run(livemode.mint("otto", "Otto", summary_of))
+    assert [t["name"] for t in seen["tools"]] == ["current_time", "weather", "calendar", "todays_plan"]
+    assert all(t["type"] == "function" for t in seen["tools"]) and seen["tool_choice"] == "auto"
+    assert "only look things up" in seen["instructions"]
+    assert "passing it on" in seen["instructions"] and "has finished" in seen["instructions"]
