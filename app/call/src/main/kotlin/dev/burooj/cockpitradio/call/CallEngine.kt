@@ -110,6 +110,8 @@ class CallEngine(private val callId: String) {
 
     /** Burooj's lines waiting on the judge, held or watched, in the order he said them (T-215, T-298). */
     private val verdicts = JudgeQueue()
+    /** Speech over a reply, being decided (T-217). */
+    private val bargeIn = BargeIn()
     private var questionCount = 0
 
     /** Turns whose reply is in and may be spoken, waiting for the reply playing now to end (PR #34 round 2, N1). */
@@ -247,7 +249,9 @@ class CallEngine(private val callId: String) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     // With the own-voice gate, only once the stretch proves to be his ([segment]).
                     if (playing == null && gate == null) unanswered = null
-                    apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
+                    // Over a reply: duck it, or cut it (T-217), before the turn rules see the stretch.
+                    val over = speechOverReply(event.at)
+                    over + apply(event.at, handsFree.speechStarted(event.at, replyPlaying = playing != null))
                 } else emptyList()
             }
             is CallEvent.TurnModelVerdict -> if (listening) apply(event.at, handsFree.verdict(event)) else emptyList()
@@ -454,13 +458,17 @@ class CallEngine(private val callId: String) {
     }
 
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
+        // The stretch that ducked a reply is the barge-in's, not a turn's (T-217).
+        val barged = listening && bargeIn.owns(event)
         gate?.let { g ->
             if (!g.admitted(event.ownVoice)) {
+                // Another voice over the reply: the volume comes back, and nothing is asked.
+                val resumed = if (barged) restore() else emptyList()
                 // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
                 // the spotter heard in it is someone else's too, and so is one that comes later.
                 spottedMarkAt = null
                 g.dropped(event.startedAt, event.endedAt)
-                return if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
+                return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
             }
             if (event.transcript.isNotBlank()) {
                 // His own voice is him using the call, even in a line not for a bot (a mark, a line kept back): it
@@ -505,7 +513,8 @@ class CallEngine(private val callId: String) {
             // one that was only the marker: that was said).
             val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
             // Marked after the turn rules, so the mark holds what they just sent or kept.
-            val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue))
+            val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue)) +
+                if (barged) bargedIn(event.at, stretch.copy(transcript = words), cueWordsOnly = duringCue && cueWordsOnly(words, event.startedAt)) else emptyList()
             return if (markAt != null) actions + markFeltOff(markAt) else actions
         }
         val opened = windowOpenedAt ?: return emptyList()
@@ -670,12 +679,78 @@ class CallEngine(private val callId: String) {
         if (gate != null && roster.none { it.id == current.id }) roster + current else roster
 
     private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
+        (event.answer as? JudgeAnswer.Interruption)?.let { answer ->
+            return bargeIn.answered(event.questionId)?.let { interrupted(event.at, it, answer) }.orEmpty()
+        }
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
         return if (verdicts.answered(event.questionId, answer)) drain(event.at) else emptyList()
     }
 
     /** The judge took too long: the phone's own rules decide, still in order. */
-    private fun judgeTimedOut(at: Long): List<CallAction> = drain(at)
+    private fun judgeTimedOut(at: Long): List<CallAction> =
+        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.transcript)) }.orEmpty()
+
+    /**
+     * Burooj began speaking at [at] while a reply plays, in a hands-free call (T-217). By [CallSettings.bargeIn]:
+     * the reply ducks and the stretch waits for the judge, or it is cut at once, or nothing happens (as before).
+     * The own-voice gate can't help here: it knows whose voice it was only once the stretch has ended.
+     */
+    private fun speechOverReply(at: Long): List<CallAction> {
+        // T-225's live voice speaking counts here too, once it lands (lane C's hook: `|| liveSpeaking`).
+        if (playing == null) return emptyList()
+        return when (settings.bargeIn) {
+            BargeInStyle.Off -> emptyList()
+            BargeInStyle.StopAtOnce -> {
+                playing = null
+                listOf(CallAction.StopPlayback)
+            }
+            BargeInStyle.DuckThenJudge -> if (bargeIn.started(at)) listOf(CallAction.DuckPlayback) else emptyList()
+        }
+    }
+
+    /** The stretch that ducked the reply is in, Burooj's own as far as the gate knows: [stretch] holds his words
+     *  only. Nothing said, or only the reply's or a sounding cue's own words heard back ([cueWordsOnly], a part of a
+     *  cue that [CueEcho] leaves, T-219), restore it; anything else goes to the judge. */
+    private fun bargedIn(at: Long, stretch: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
+        val reply = playingLine?.takeIf { playing != null }?.text.orEmpty()
+        if (stretch.transcript.isBlank() || cueWordsOnly || InterruptionRules.echoOf(stretch.transcript, reply)) return restore()
+        val questionId = "$callId-judge-${++questionCount}"
+        bargeIn.asked(questionId, at, stretch)
+        return listOf(
+            CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript)),
+            CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS),
+        )
+    }
+
+    /** Whether every word of [words] is a word of a cue that sounded when the stretch began at [startedAt]. */
+    private fun cueWordsOnly(words: String, startedAt: Long): Boolean {
+        fun split(text: String) = text.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+        val said = soundedCues.filter { it.covers(startedAt) }.flatMap { split(it.phrase) }.toSet()
+        return split(words).let { it.isNotEmpty() && said.containsAll(it) }
+    }
+
+    /** The reply's volume comes back; the stretch over it was nothing to act on. */
+    private fun restore(): List<CallAction> {
+        bargeIn.clear()
+        return if (playing != null) listOf(CallAction.ResumePlayback) else emptyList()
+    }
+
+    /**
+     * The judge (or the phone's rules) said what [stretch], spoken over a reply, was. "Stop" cuts the reply, and what
+     * followed the stop word is his turn, as if said with no reply playing; "mm-hm" or another speaker restore it.
+     */
+    private fun interrupted(at: Long, stretch: CallEvent.SpeechSegment, answer: JudgeAnswer.Interruption): List<CallAction> {
+        if (answer != JudgeAnswer.Interruption.Stop) return restore()
+        val actions = mutableListOf<CallAction>()
+        if (playing != null) {
+            playing = null
+            actions += CallAction.StopPlayback
+        }
+        val rest = InterruptionRules.withoutStop(stretch.transcript)
+        if (rest.isBlank() || !listening) return actions
+        handsFree.speechStarted(stretch.startedAt, replyPlaying = false)
+        return actions + apply(at, handsFree.segment(stretch.copy(transcript = rest)))
+    }
 
     /** A watched line is decided (T-298): one the gate turns away is taken back; one it lets through is acknowledged
      *  now ("heard you" waited for this, so it never plays for a line taken back), and has its reply spoken if that

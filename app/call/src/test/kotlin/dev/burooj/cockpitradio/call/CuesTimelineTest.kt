@@ -658,6 +658,9 @@ class CuesTimelineTest {
     fun `R3 a leak does not chain through the bot's working cue`() {
         val call = handsFreeCall().apply {
             leak = "you"
+            // T-217: a leak heard over a reply ducks it and is put to the judge; the phone's rules answer, as in a call
+            // with the chain off ("you" isn't "stop": the reply plays on).
+            judge = FallbackJudge(null)
             repeat(10) { backend.answers("otto", "Done that.", afterMs = 2_000) }
             burooj.says("add milk to the list", fromMs = 1_000, toMs = 2_000)
         }

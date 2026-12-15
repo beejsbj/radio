@@ -68,7 +68,11 @@ class FallbackJudge(
                 onFallback(failure)
                 AddressingRules.addressed(question.transcript, question.currentBotId, question.bots)
             }
-            // The phone has rules for addressing only; the other questions arrive with later tickets.
+            is JudgeQuestion.Interruption -> {
+                onFallback(failure)
+                InterruptionRules.interruption(question.transcript)
+            }
+            // The phone has rules for addressing and interruptions only; the other questions arrive with later tickets.
             else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")
         }
     }

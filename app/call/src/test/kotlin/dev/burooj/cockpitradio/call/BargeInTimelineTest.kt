@@ -139,6 +139,20 @@ class BargeInTimelineTest {
     }
 
     @Test
+    fun `a cue's own words heard over the reply restore it, unjudged`() {
+        val call = call(enrolled = false)
+        // A cue sounds over the reply, and the echo canceller lets the end of it through.
+        call.at(6_000) { CallEvent.CueSounding(it, true, "Working on it.") }
+        call.at(6_900) { CallEvent.CueSounding(it, false, "Working on it.") }
+        call.burooj.someoneElseSays("on it", fromMs = 6_200, toMs = 6_600)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("restored when its transcript is in", listOf(6_200L to true, 7_150L to false), call.speaker.volume)
+        assertEquals("not asked about", emptyList<String>(), call.interruptionsAsked())
+    }
+
+    @Test
     fun `a slow judge leaves the phone's rules to decide`() {
         // The chain answers every question in 6 s; past the 4 s limit the phone's rules decide.
         val slow = Judge { q ->
