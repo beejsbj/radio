@@ -144,6 +144,19 @@ interface Backend {
     suspend fun sendFeedback(record: FeedbackRecord) {}
 
     /**
+     * Live mode (T-225): a short-lived credential for one live call with [botId]. Fails with [LiveUnavailable]
+     * when the backend has no live voice (off, the default) or its provider refused; the call is then direct.
+     */
+    suspend fun liveCredential(botId: String): LiveCredential = throw LiveUnavailable(LiveUnavailableReason.Off)
+
+    /**
+     * Live mode (T-225): an exchange with the live voice is kept in Radio's own conversation on the backend, never
+     * a bot's (the live voice is Radio, the app). [exchangeId] makes a retry the same append. A backend without
+     * live mode keeps nothing.
+     */
+    suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {}
+
+    /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
      * older than position [before], oldest first. Fails with [BackendException.NoBotChat] when the bot has none.
      */

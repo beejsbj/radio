@@ -26,10 +26,18 @@ data class FeelSettings(
     val pauseMs: Long = CallSettings().pauseMs,
     val voiceEngine: VoiceEngine = VoiceEngine.Default,
     val wakeListening: WakeListening = WakeListening.WithHeadset,
+    /** Live or direct (T-225). Direct until a live credential works and live mode has been tried on the phone. */
+    val mode: ModeChoice = ModeChoice.Direct,
 ) {
     /** What the call engine runs with. */
     fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs)
 }
+
+/**
+ * The mode switch (T-225; spec story 33). [Auto]: live while the backend can mint a live credential, direct
+ * otherwise. [Live]: live, and a cue says so when it can't be. [Direct]: never live, so never paid.
+ */
+enum class ModeChoice { Auto, Live, Direct }
 
 /** A call's Feel settings by their contract names, as feedback records carry them (docs/contract/v0.md). */
 fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String, Any?> = linkedMapOf(
@@ -62,6 +70,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putLong(PAUSE_MS, next.pauseMs)
             .putString(VOICE_ENGINE, next.voiceEngine.id)
             .putString(WAKE_LISTENING, next.wakeListening.name)
+            .putString(MODE, next.mode.name)
             .apply()
         _settings.value = next
     }
@@ -74,6 +83,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             pauseMs = prefs.getLong(PAUSE_MS, defaults.pauseMs).coerceIn(FeelPage.PAUSE_RANGE_MS),
             voiceEngine = VoiceEngine.fromId(prefs.getString(VOICE_ENGINE, null)) ?: defaults.voiceEngine,
             wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
+            mode = ModeChoice.entries.firstOrNull { it.name == prefs.getString(MODE, null) } ?: defaults.mode,
         )
     }
 
@@ -84,6 +94,7 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val PAUSE_MS = "pause_ms"
         private const val VOICE_ENGINE = "voice_engine"
         private const val WAKE_LISTENING = "wake_listening"
+        private const val MODE = "mode"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -174,7 +185,7 @@ object FeelPage {
                     key = "wake_listening",
                     title = "Wake phrases",
                     help = "\"Hey Otto\", \"Hey Radio\" and the other names start a call. Heard on the phone only: no audio leaves it or is kept. " +
-                        "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone. " +
+                        "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone. Nor does any call while the phone is locked or its screen has gone dark: unlock it to answer by voice. " +
                         "Without a headset, under the default setting, it does not touch the microphone. " +
                         "Always on does the same all day, with Android's microphone indicator on and a cost in battery. Applies at once.",
                     options = listOf(
@@ -190,6 +201,18 @@ object FeelPage {
         FeelSection(
             "Voice",
             listOf(
+                FeelChoice(
+                    key = "mode",
+                    title = "Mode",
+                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
+                        "It can't pass anything on to the bot yet: for that, use Direct. " +
+                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
+                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
+                        "between turns, with a cue. Applies from the next call.",
+                    options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
+                    read = { it.mode },
+                    write = { s, v -> s.copy(mode = v) },
+                ),
                 FeelChoice(
                     key = "voice_engine",
                     title = "Voice engine",

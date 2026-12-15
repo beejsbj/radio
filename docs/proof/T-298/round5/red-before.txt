@@ -1,0 +1,15 @@
+# PR #34 round 5, red first (Opus N3 and N1 on bc8ec89)
+
+## N3: :call:test FlowingTurnsOrderTimelineTest + OwnVoiceGateTimelineTest, before the settleForTheEnd fix
+> Task :call:test FAILED
+FlowingTurnsOrderTimelineTest > a line the judge already called for the room is not sent when End comes before the earlier verdict FAILED
+    java.lang.AssertionError at FlowingTurnsOrderTimelineTest.kt:146
+45 tests completed, 1 failed
+BUILD FAILED in 20s
+
+## N1: :app:testDebugUnitTest TakeBackTurnTest, the stop launched on the call's scope (where the runtime launched it before)
+> Task :app:testDebugUnitTest FAILED
+TakeBackTurnTest > a stop sent in the batch that ends the call still leaves the phone FAILED
+    java.lang.AssertionError at TakeBackTurnTest.kt:89
+6 tests completed, 1 failed
+BUILD FAILED in 40s

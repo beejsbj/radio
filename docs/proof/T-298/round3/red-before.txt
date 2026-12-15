@@ -1,0 +1,9 @@
+> Task :call:test FAILED
+FlowingTurnsOrderTimelineTest > "heard you" for a line sent at once plays when the judge says it was for the bot FAILED
+    java.lang.AssertionError: sent at 3.05 s, acknowledged at its verdict expected:<[3350]> but was:<[3050]>
+FlowingTurnsOrderTimelineTest > a take-back clears the "no answer" chip its own line left FAILED
+    java.lang.AssertionError: taken back: no chip for a line no longer on the screen expected:<CallStatus(talking=false, recognising=false, speaking=false, asking=false, unanswered=null, gateClosed=true)> but was:<CallStatus(talking=false, recognising=false, speaking=false, asking=false, unanswered=CallBot(id=otto, name=Otto, voice=am_michael), gateClosed=false)>
+FlowingTurnsOrderTimelineTest > "heard you" waits for the verdict, and never plays for a line taken back FAILED
+    java.lang.AssertionError: one "heard you", for the line to Otto, when it is sent expected:<[10350]> but was:<[3050, 10350]>
+11 tests completed, 3 failed
+BUILD FAILED in 23s
