@@ -205,6 +205,7 @@ object FeelPage {
                     key = "mode",
                     title = "Mode",
                     help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
+                        "It can't pass anything on to the bot yet: for that, use Direct. " +
                         "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
                         "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
                         "between turns, with a cue. Applies from the next call.",

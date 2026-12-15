@@ -3,9 +3,12 @@
 Three things the phone needs for a live call, and one rule they share: the provider's key never leaves
 bjslab.
 
-- **A short-lived credential.** ``Live.mint`` asks OpenAI for a client secret (``ek_…``) that opens one
-  Realtime session for ``ttl_seconds`` and nothing else. The live voice's instructions, with the bots'
-  summaries, are fixed inside it here, so the phone neither holds the key nor writes the prompt.
+- **A short-lived credential.** ``Live.mint`` asks OpenAI for a client secret (``ek_…``) good for opening
+  Realtime sessions for ``ttl_seconds`` (60 by default: the phone opens its session within a second). A session
+  already open goes on after that. The live voice's instructions, with the bots' summaries, are set in the
+  secret here, so the phone never holds the key and doesn't write the prompt. The holder of a credential could
+  still change its session (``session.update``), and the provider shows the session, instructions included, to
+  it: the phone is trusted with both, and keeps neither.
 - **A read-only bot summary** (``read_summary``): what a bot's Hermes Agent memory holds (its
   ``memories/MEMORY.md`` and ``USER.md``), capped. Nothing here writes a bot's memory, and no route does.
 - **The persona** (``Persona``): the live voice is Radio, the app, not a bot and not a Hermes Agent profile
@@ -18,8 +21,13 @@ never in a bot's history or a Hermes Agent session.
 
 **Off until configured.** Live mode answers ``live_off`` unless the key is there: in the gateway's
 environment as ``COCKPIT_LIVE_OPENAI_KEY`` (deliberately not ``OPENAI_API_KEY``, which the gateway may hold
-for other uses and other credit), or read from Bitwarden by ``key_secret_id``. Minting a credential costs
-nothing; a session opened with one is billed by OpenAI, against the approved $10 of prepaid credit.
+for other uses), or read from Bitwarden by ``key_secret_id``. Minting a credential costs nothing; a session
+opened with one is billed by OpenAI to the key's project, which should hold only the approved $10 of prepaid
+credit (``docs/dev.md``, "Live mode").
+
+**What leaves bjslab.** Each mint sends the bots' summaries (the call's bot's ``MEMORY.md`` and ``USER.md``,
+"About Burooj" included, and any ``context_bots``') to OpenAI, at the start of every Auto or Live call, before
+a word is said.
 
     platforms:
       cockpit:
@@ -30,7 +38,7 @@ nothing; a session opened with one is billed by OpenAI, against the approved $10
             context_bots: []                       # the default: only the call's bot; or bot ids, or "all"
             model: gpt-realtime-2.1
             voice: marin
-            ttl_seconds: 600
+            ttl_seconds: 60
 
 Logs carry outcomes and timings, never the key, a credential, a summary or a transcript.
 """
@@ -63,7 +71,7 @@ ALL_BOTS = "all"
 MAX_CONTEXT_BOTS = 8
 DEFAULT_MODEL = "gpt-realtime-2.1"
 DEFAULT_VOICE = "marin"
-DEFAULT_TTL = 600
+DEFAULT_TTL = 60
 MIN_TTL, MAX_TTL = 60, 3600
 MINT_TIMEOUT = 10.0
 
@@ -175,14 +183,15 @@ def read_summary(home: Path, limit: int = MAX_SUMMARY_CHARS) -> dict[str, Any]:
 def instructions(persona: Persona, bot_name: str, summaries: list[tuple[str, str]]) -> str:
     """The live voice's prompt. Its name comes from ``persona``; nothing here names it (T-225 design guard).
     ``summaries`` are ``(bot name, summary)``, the call's bot first. ADR 0002: it has no tools and never starts
-    or claims work; the app hands asks to the bot."""
+    or claims work. Until the app hands asks on (T-226), it says plainly that nothing was passed on."""
     parts = [
         f"You are {persona.name}, the app Burooj uses to talk with his bots, and the voice on his calls with them. "
         f"You are not one of the bots. This call is with {bot_name}.",
         "Talk the way people talk on the phone: short, warm, natural sentences. Never read out lists, links or code.",
         "You have no tools and you can't do anything yourself. Never say something is done, booked, sent, "
-        "changed or checked. When Burooj asks for something to be done, say in a few words that "
-        f"{bot_name} will take it; the app passes it on.",
+        "changed or checked. Nothing said on this call reaches "
+        f"{bot_name}. When Burooj asks for something to be done, say in a few words that it hasn't been done "
+        f"and can't be from here: he can ask {bot_name} in direct mode.",
         "Each of Burooj's turns reaches you as text his phone recognised. Answer it aloud.",
     ]
     for name, summary in summaries:

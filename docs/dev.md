@@ -436,11 +436,23 @@ An interruption (a phone call, another app's audio) holds the cues, so none play
 
 ## Live mode (T-225)
 
-In live mode a fast speech-to-speech model, the live voice, chats with Burooj while the bot stays reachable. The live voice is Radio, the app: not a bot and not a Hermes Agent profile. Burooj's speech is still recognised on the phone and passes the same gate as in direct mode (the own-voice check, then the judge's "to whom"); only an admitted turn reaches the live voice, and it goes as text. His voice never leaves the phone. The live voice answers aloud, from what the bots' read-only summaries tell it, and each exchange is kept in Radio's own conversation in the plugin's log (ADR 0004; `GET /cockpit/v0/live/history`), never in a bot's history or Hermes Agent session. The live voice never starts a hand-off (ADR 0002); that is T-226's, through the call engine.
+In live mode a fast speech-to-speech model, the live voice, chats with Burooj. The live voice is Radio, the app: not a bot and not a Hermes Agent profile. Burooj's speech is still recognised on the phone and passes the same gate as in direct mode (the own-voice check, then the judge's "to whom"); only an admitted turn reaches the live voice, and it goes as text. His voice never leaves the phone. The live voice answers aloud, from what the bots' read-only summaries tell it, and each exchange is kept in Radio's own conversation in the plugin's log (ADR 0004), never in a bot's history or Hermes Agent session. Nothing read back yet: no route serves Radio's conversation until a client needs it.
 
-**Off on both sides by default.** The plugin has no live voice until it has a key, and the Feel page's **Mode** switch is **Direct** until Burooj picks Auto or Live. Auto is live whenever the backend can mint a credential and direct otherwise; Live says so, with the "switching to direct mode" cue, when it can't be. A call that loses live mode mid-way (credit, quota, key, network, or the live voice silent for 8 s) carries on in direct mode, between turns, never mid-sentence, and a turn the live voice never began answering goes to the bot instead.
+**The bot isn't reachable from a live call yet.** Nothing said in live mode reaches the bot: hand-offs are T-226's, started by the call engine (ADR 0002), and the live voice never starts one. Until then the live voice is told to say plainly that nothing was done and that Burooj can ask the bot in direct mode, and the Feel page says the same.
 
-**The key never reaches the phone.** The plugin reads the provider key from `COCKPIT_LIVE_OPENAI_KEY` in the gateway's environment, or from Bitwarden by `key_secret_id` (the id lives in `~/.hermes/config.yaml` on bjslab, never in this repository). It is deliberately not `OPENAI_API_KEY`, which other tools on bjslab use with other credit. For each call the plugin mints a short-lived client credential (`POST /cockpit/v0/live/credential`, `docs/contract/v0.md`), and the phone opens the provider's WebSocket with that alone.
+**Off on both sides by default.** The plugin has no live voice until it has a key, and the Feel page's **Mode** switch is **Direct** until Burooj picks Auto or Live. Direct never asks for a credential (`LiveStart`, tested). Auto is live whenever the backend can mint a credential within 4 s and direct otherwise; Live says so, with the "switching to direct mode" cue, when it can't be. Ending a call while it waits for its credential ends it at once. A call that loses live mode mid-way (credit, quota, key, network, or the live voice not starting a reply within 8 s of being free to) carries on in direct mode, between turns, never mid-sentence, and every turn the live voice didn't answer in words goes to the bot instead. With a key present but the credit spent, Auto starts live, loses it on the first turn and plays the "switching to direct mode" cue on every call: remove the key when the credit is gone.
+
+**The key never reaches the phone.** The plugin reads the provider key from `COCKPIT_LIVE_OPENAI_KEY` in the gateway's environment, or from Bitwarden by `key_secret_id` (the id lives in `~/.hermes/config.yaml` on bjslab, never in this repository). It is deliberately not `OPENAI_API_KEY`, which other tools on bjslab use, so the wrong key isn't picked up by accident. For each call the plugin mints a short-lived client credential (`POST /cockpit/v0/live/credential`, `docs/contract/v0.md`), good for opening sessions for 60 s, at most 4 a minute for each device, and the phone opens the provider's WebSocket with that alone. A session already open goes on after the credential lapses.
+
+**What leaves bjslab.** Each Auto or Live call start sends the bots' memory summaries to OpenAI inside the credential request, before a word is said, even if the call stays silent: the call's bot's `MEMORY.md` and `USER.md` ("About Burooj"), up to 4,000 characters each bot, and those of `context_bots`. Then each admitted turn goes as text, and the live voice's replies come back. The provider shows the session, instructions and summaries included, to the phone, which keeps none of it.
+
+**Before going live: a project that holds only the $10 (Burooj).** Prepaid credit belongs to an OpenAI organization or project, not to a key, so a separate variable doesn't separate the money. Before buying the credit:
+
+1. Make a separate OpenAI project (or organization) for live mode, with nothing else in it.
+2. Put only the approved $10 of prepaid credit on it, with **auto-recharge off**.
+3. Make the live key in that project, and store it in Bitwarden as the secret `key_secret_id` names.
+
+Then live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend at most that $10.
 
 ```yaml
 platforms:
@@ -451,13 +463,14 @@ platforms:
         context_bots: []            # whose summaries it gets besides the call's bot's: bot ids, or all; none by default
         model: gpt-realtime-2.1     # the default
         voice: marin                # the default
-        ttl_seconds: 600            # how long a minted credential opens a session, 60-3600
+        ttl_seconds: 60             # how long a minted credential can open sessions, 60-3600
         key_secret_id: <Bitwarden secret id>   # or COCKPIT_LIVE_OPENAI_KEY in the gateway's environment
 ```
 
 Restart the gateway after changing it (plugin lock, restart log, as above). A bad value keeps its default and is logged as a problem with `live`.
 
-- **Spending.** Every minted credential and every live reply bills the key's account. The only approved spend is the $10 of prepaid OpenAI credit for live mode, with no top-up. With the credit gone, the provider refuses, and calls go direct.
+- **Spending.** Minting a credential costs nothing; a session's replies bill the key's project. The only approved spend is the $10 of prepaid OpenAI credit for live mode, with no top-up. With the credit gone, the provider refuses, and calls go direct.
+- **Known gaps (follow-ups).** After the call moves to another bot, the live voice still knows only the first bot's summary (T-226 passes the new one). The live voice takes no audio focus: it can talk into a phone call or over navigation prompts, and over a card read out in a bot's voice (T-339). Radio's conversation can miss an exchange after a network failure; it is best-effort.
 - **Provider (provisional).** The OpenAI Realtime API (`gpt-realtime-2.1`), because it mints short-lived client credentials (`/v1/realtime/client_secrets`) and GPT-Live, as documented on 2026-12-15, does not: its phone path is a server-side WebRTC exchange. To change it, add a provider beside `OpenAIRealtime` in `plugin/cockpit/live.py` and a matching session in the app (`calling/LiveSession.kt`, `LiveProtocol.kt`).
 - **Logs.** The plugin logs a mint's outcome and time, the app the turn's length in characters and the refusal's reason: never what was said, a summary, or the credential.
-- **Phone proofs:** `docs/proof/T-225/README.md`. They need the $10 of credit.
+- **Phone proofs:** `docs/proof/T-225/README.md`. Most need the $10 of credit; the recipe marks the ones that don't.
