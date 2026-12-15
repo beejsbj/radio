@@ -44,6 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -255,7 +260,8 @@ private fun StatusChips(state: CallUiState) {
         // One meaning per colour (PICK.md): amber is direct mode, green the gate open.
         Chip(
             if (state.mode == CallMode.Direct) "Direct mode" else "Live mode",
-            dot = if (state.mode == CallMode.Direct) extras.directMode else MaterialTheme.colorScheme.primary,
+            // Live mode's dot is the theme's secondary: the bot's accent can be green, which is the gate's.
+            dot = if (state.mode == CallMode.Direct) extras.directMode else MaterialTheme.colorScheme.secondary,
         )
         when {
             state.held -> Chip("On hold", dot = MaterialTheme.colorScheme.outline)
@@ -353,6 +359,13 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.Ended -> "Call ended"
 }
 
+/** The top 24 dp fade out, so a line scrolled half out of the card leaves no cut glyphs at its edge. */
+private fun Modifier.fadeTop(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    val fade = 24.dp.toPx() / size.height
+    drawRect(Brush.verticalGradient(0f to Color.Transparent, fade to Color.Black), blendMode = BlendMode.DstIn)
+}
+
 /** One transcript line as the screen shows it: who said it, what, and whether a bot did (its name takes the accent). */
 private data class Line(val who: String, val text: String, val ofBot: Boolean)
 
@@ -371,7 +384,7 @@ private fun Transcript(lines: List<Line>, modifier: Modifier) {
     Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Box {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("transcript"),
+                Modifier.fillMaxSize().testTag("transcript").fadeTop(),
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
