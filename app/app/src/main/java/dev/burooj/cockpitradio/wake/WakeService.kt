@@ -73,6 +73,10 @@ class WakeService : Service() {
     private var stopping = false
     private var statusShown = ""
     private var listeningSince = 0L
+
+    // Whether the last refresh saw the microphone open. A run can end off the main thread (a wake phrase takes the
+    // capture there), so an end is found against this, not against the listener just before the update (#29 round 2).
+    private var sawListening = false
     private val wakes = AtomicInteger()
 
     // After the microphone stopped by itself: how many times in a row, and whether a retry is due ("Paused").
@@ -160,7 +164,6 @@ class WakeService : Service() {
             return
         }
         val notificationShown = QuickStart.blockedReason(this) == null
-        val wasListening = listener.listening
         val inputs = ListeningInputs(
             setting = setting,
             headsetOrCar = headsets.connected(),
@@ -181,16 +184,18 @@ class WakeService : Service() {
             return
         }
         val listening = listener.listening
-        if (listening && !wasListening) listeningSince = android.os.SystemClock.elapsedRealtime()
-        if (!listening && wasListening) {
-            // A capture that ran a while was healthy: a later refusal starts the back-off over (T-293 part 3).
+        if (listening && !sawListening) listeningSince = android.os.SystemClock.elapsedRealtime()
+        if (!listening && sawListening) {
+            // A capture that ran a while was healthy, however it ended (a stop, the policy, a wake phrase): a later
+            // refusal starts the back-off over (T-293 part 3).
             if (android.os.SystemClock.elapsedRealtime() - listeningSince > STABLE_MS) failures = 0
             // Numbers only, for the false-wake and battery proofs (docs/proof/T-220): never what was said.
             Log.i(TAG, "wake-listening-stopped listenedS=${(android.os.SystemClock.elapsedRealtime() - listeningSince) / 1000} wakes=${wakes.get()}")
         }
+        sawListening = listening
         showStatus(
             when {
-                listening -> "Listening for wake phrases"
+                listening -> LISTENING
                 spotterLoaded && spotter.current == null -> "Wake phrases unavailable"
                 paused -> "Paused: microphone unavailable"
                 else -> "Ready"
@@ -225,6 +230,8 @@ class WakeService : Service() {
         if (ran && android.os.SystemClock.elapsedRealtime() - listeningSince > STABLE_MS) failures = 0
         val wait = RETRY_MS[minOf(failures, RETRY_MS.lastIndex)]
         failures++
+        // This end is counted here; the refresh below must not take it for a healthy run's end and forgive it.
+        sawListening = false
         Log.w(TAG, "$why; trying again in ${wait / 1000} s")
         paused = true
         handler.removeCallbacks(retry)
@@ -269,6 +276,7 @@ class WakeService : Service() {
         stopping = true
         if (running === this) running = null
         listener.shutDown()
+        sawListening = false
         // A start before onDestroy() begins again from scratch: no retry left waiting, nothing paused.
         handler.removeCallbacks(retry)
         handler.removeCallbacks(settle)
@@ -290,6 +298,7 @@ class WakeService : Service() {
 
     /** The notification was swiped away: post what it showed again. */
     fun repost() {
+        reposts.incrementAndGet()
         getSystemService(NotificationManager::class.java).notify(QuickStart.NOTIFICATION_ID, notification(statusShown.ifEmpty { "Ready" }))
     }
 
@@ -307,12 +316,20 @@ class WakeService : Service() {
     private fun refused(e: Exception): Boolean {
         Log.w(TAG, "Android would not start the microphone service from here: ${e.message}")
         standDown()
+        // As stop(): a service already in the foreground leaves the plain notification standDown() posted (#29, Sonnet).
+        stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf()
         return false
     }
 
     companion object {
         private const val TAG = "RadioWake"
+
+        /** What the notification says while the microphone is open for wake phrases. */
+        internal const val LISTENING = "Listening for wake phrases"
+
+        /** How many times a swipe brought the notification back, in this process: for the debug probe (T-293). */
+        internal val reposts = AtomicInteger()
 
         /** The service that is running, for the delete intent of its notification to reach. Main thread only. */
         @Volatile
