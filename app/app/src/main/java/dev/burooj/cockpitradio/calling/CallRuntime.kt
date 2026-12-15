@@ -434,10 +434,11 @@ class CallRuntime(
             // judge chain on, the bot acts on a line meant for the room (tools that need no approval, memory) and keeps it.
             // The engine never sends such a line at once while the bot works on one of the call's turns, since the
             // gateway's interrupt mode would hand that turn over to it; work the bot does for anyone else, Radio can't see.
-            // Upgrade with T-301's per-turn stop route (noted on T-298).
+            // Upgrade with T-301's per-turn stop route (PR #37, still open): once it merges, call
+            // backend.stopTurn(botId, turnId) here, after TurnStarted; on 404, 503 or 501 log and don't retry (noted on T-298).
             is CallAction.TakeBackTurn -> {
-                Log.i(TAG, "taken back: ${action.clientTurnId} to ${action.bot.id}, meant for the room")
-                _state.update { state -> state.copy(lines = state.lines - action.line) }
+                Log.i(TAG, takeBackLog(action))
+                _state.update { takenBack(it, action) }
             }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
@@ -577,6 +578,15 @@ class CallRuntime(
         /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
          *  question carries what Burooj said). */
         fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
+
+        /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
+         *  the same words at another time too. */
+        fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
+            state.copy(lines = state.lines - action.line)
+
+        /** What the log says of a take-back: ids only, never the line. */
+        fun takeBackLog(action: CallAction.TakeBackTurn): String =
+            "taken back: ${action.clientTurnId} to ${action.bot.id}, meant for the room"
 
         /** The screen's phase for the engine's [status], once the voice and the stream are up. */
         fun phaseOf(status: CallStatus): CallPhase = when {
