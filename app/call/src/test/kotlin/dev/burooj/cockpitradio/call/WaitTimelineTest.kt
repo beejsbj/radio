@@ -278,6 +278,59 @@ class WaitTimelineTest {
         assertEquals(MarkMoment.Waiting, mark.during)
     }
 
+    // PR #43 round 4 (Opus r3 1, Codex): a hit the engine held for its transcript keeps its own time. The stretch's
+    // start is only for a marker the transcript alone heard.
+    @Test
+    fun `a marker the spotter timed late in a stretch that began in the wait is about the answer playing`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        // First audio at 8.87 s. The stretch began in the wait; the marker closes it, after the answer began.
+        call.burooj.says("hmm, I asked that ages ago and it is still so slow. Radio, that felt off", fromMs = 5_000, toMs = 10_500)
+        call.at(10_200) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run()
+
+        val mark = call.marks.single()
+        assertEquals(8_870L, call.timings.first().firstAudioAt)
+        assertEquals("the spotter's own time", 10_200L, mark.at)
+        assertEquals("call-1-turn-1", mark.turnId)
+        assertEquals(MarkMoment.Playing, mark.during)
+    }
+
+    // PR #43 round 4 (T-298, #34): a turn the judge takes back was never a turn for the bot. A mark said after it is
+    // not about it, though it never got an answer.
+    @Test
+    fun `a mark after a turn the judge took back is not about that turn`() {
+        val door = "honey, can you grab the door"
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(object : Judge {
+                override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
+                    val q = question as JudgeQuestion.Addressed
+                    return if (q.transcript == door) JudgeAnswer.Addressed(null, toABot = false)
+                    else AddressingRules.addressed(q.transcript, q.currentBotId, q.bots)
+                }
+            })
+            judgeLatencyFor = { 2_500 }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = listOf(otto), ownVoice = true) }
+            ticks(untilMs = 30_000)
+        }
+        call.backend.answers("otto", "Sure.", afterMs = 1_200)
+        // Sent at once at 3.05 s, taken back when its verdict comes at 5.55 s: its reply never plays.
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("Radio, that felt off", fromMs = 9_000, toMs = 10_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("call-1-turn-1"), call.actions.mapNotNull { (it.value as? CallAction.TakeBackTurn)?.clientTurnId })
+        val mark = call.marks.single()
+        assertNull("not the taken-back turn", mark.turnId)
+        assertEquals(MarkMoment.Listening, mark.during)
+        assertTrue("no timing for a turn that was never the bot's", call.timings.none { it.clientTurnId == "call-1-turn-1" })
+    }
+
     // PR #43 round 2 (Opus 2): "that felt off. What about tomorrow?" in one breath.
     @Test
     fun `a mark said in one breath with a new question is about the last turn, not the question`() {
