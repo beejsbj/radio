@@ -195,10 +195,12 @@ class LargeTextTest {
         }
     }
 
-    @Config(sdk = [34], qualifiers = "w360dp-h5000dp-xhdpi")
+    // A window tall enough to hold the whole page, so every text is measured where it is drawn, not where the
+    // window ends. 8000 dp since the barge-in (T-217) and mode (T-225) switches both joined the page.
+    @Config(sdk = [34], qualifiers = "w360dp-h8000dp-xhdpi")
     @Test fun `the Feel page at 360 dp and 1_3x text`() = feelAtLargeText(1.3f)
 
-    @Config(sdk = [34], qualifiers = "w360dp-h5000dp-xhdpi")
+    @Config(sdk = [34], qualifiers = "w360dp-h8000dp-xhdpi")
     @Test fun `the Feel page at 360 dp and 2x text`() = feelAtLargeText(2f)
 
     private companion object {

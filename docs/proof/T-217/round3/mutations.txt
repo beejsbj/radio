@@ -1,0 +1,42 @@
+# PR #42 round 3: mutations
+
+One guard removed at a time (Mac lane, one lock with the green run and the full suites), then :call:test --tests '*BargeInTimelineTest*' --tests '*InterruptionRulesTest*' --tests '*BargeInCardsTimelineTest*'. Each source was put back after its run. 9 of 9 caught.
+
+mut-MA: caught
+    BargeInTimelineTest > his voice, verified, questioning the reply's own "wait" cuts it FAILED
+    InterruptionRulesTest > his voice, verified, is never the reply's echo FAILED
+  ^ MA verified voice checked for echo
+mut-MB: caught
+    BargeInTimelineTest > "stop" with a correction that repeats the reply cuts it and sends the correction, enrolled or not FAILED
+    BargeInTimelineTest > "wait" with a correction that repeats the reply cuts it and sends the correction, enrolled or not FAILED
+    InterruptionRulesTest > unenrolled, a stretch that starts with a stop phrase is echo only if the reply says that phrase FAILED
+  ^ MB loose echo without the reply saying the stop
+mut-MC: caught
+    BargeInTimelineTest > a short echo of the reply's own stop phrase, misheard, never cuts it and is never sent FAILED
+    InterruptionRulesTest > unenrolled, a stretch that starts with a stop phrase is echo only if the reply says that phrase FAILED
+  ^ MC no letter-off match
+mut-MD: caught
+    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+  ^ MD end-only tails stripped anywhere
+mut-ME: caught
+    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+  ^ ME new tails dropped
+mut-MF: caught
+    BargeInTimelineTest > a duck whose words never come gives the volume back after the watchdog FAILED
+    BargeInTimelineTest > a stretch longer than the watchdog still cuts the reply once its words are in FAILED
+  ^ MF no duck watchdog
+mut-MG: caught
+    BargeInTimelineTest > a stretch longer than the watchdog still cuts the reply once its words are in FAILED
+  ^ MG watchdog drops the stretch
+mut-MH: caught
+    BargeInCardsTimelineTest > "stop, yes" over a card's reading answers nothing, and the yes goes to no one FAILED
+    BargeInCardsTimelineTest > "stop" over a card's reading ends it, and the card is left on the phone, not read again FAILED
+    BargeInCardsTimelineTest > "stop" with a request over a card's reading sends the request to the bot FAILED
+  ^ MH a stopped card is read again
+mut-MI: caught
+    BargeInCardsTimelineTest > "stop, yes" over a card's reading answers nothing, and the yes goes to no one FAILED
+  ^ MI "stop, yes" over a card reaches the bot
+
+MA and MB are the two halves of the echo rule: MA (a verified voice checked for echo anyway) is caught by Sonnet's case, his "no wait tuesday is dry" over a reply that says it; the flight and email corrections don't catch MA alone, because those replies never say "wait" or "stop", so the second half already lets them through. MB (a loose match counts without the reply saying the stop) is caught by both corrections, unenrolled.
+
+Full suites after the batch, at this head: :call:test 447 tests, 0 failures; :app:testDebugUnitTest 1272 tests, 0 failures.
