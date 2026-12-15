@@ -49,6 +49,11 @@ package dev.burooj.cockpitradio.call
  * app sends every second. A wake phrase, the side key, the tile and the lock-screen button only start
  * a call; none of them starts a hand-off (ADR 0002).
  *
+ * Approvals and questions (T-218, [SpokenApprovals]): the call's own bot's card is read out in its voice
+ * ("Otto wants to add 'buy cat food' to tududi. Yes or no?"), and Burooj's next turn answers it instead of going
+ * to the bot: a clear yes or no as the judge hears it, or the choice he names. A call that started on a locked
+ * phone reads cards out and answers none.
+ *
  * Feel feedback (T-214):
  *  - "Radio, that felt off", with or without lead-in words ("Okay, Radio, …"), in either kind of
  *    call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot, the

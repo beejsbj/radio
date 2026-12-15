@@ -20,9 +20,9 @@ package dev.burooj.cockpitradio.call
  *
  * The engine owns the call; this class owns only the cards. [mouth] is how it speaks and cues.
  */
-internal class SpokenApprovals(private val callId: String, private val mouth: Mouth) {
+class SpokenApprovals internal constructor(private val callId: String, private val mouth: Mouth) {
     /** How the cards are heard: [say] speaks as [CallBot], into the transcript; [cue] plays a cue (if the switch is on). */
-    interface Mouth {
+    internal interface Mouth {
         fun say(at: Long, bot: CallBot, text: String): List<CallAction>
         fun cue(cue: Cue): List<CallAction>
     }
@@ -40,7 +40,7 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     private class Judging(val questionId: String, val transcript: String, val askedAt: Long)
 
     /** True until the runtime says the phone was unlocked when the call started. */
-    var startedLocked = true
+    internal var startedLocked = true
 
     private var asking: Asking? = null
     private val waiting = ArrayDeque<Card>()
@@ -53,10 +53,10 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     private var judgeCount = 0
 
     /** Burooj's next turn is the answer to a card, not a turn for the bot. */
-    val awaitsAnswer: Boolean get() = asking.let { it != null && it.judging == null }
+    internal val awaitsAnswer: Boolean get() = asking.let { it != null && it.judging == null }
 
     /** [bot] asks for an approval or asks a question ([run]). */
-    fun requested(at: Long, bot: CallBot, run: RunEvent): List<CallAction> {
+    internal fun requested(at: Long, bot: CallBot, run: RunEvent): List<CallAction> {
         val card = when (run) {
             is RunEvent.ApprovalRequested -> Approval(bot, run.requestId, run.text.trim(), run.choices)
             is RunEvent.QuestionAsked -> Question(bot, run.requestId, run.text.trim(), run.choices, run.multiSelect)
@@ -97,7 +97,7 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     }
 
     /** Burooj's turn [text], as the answer to the card being asked. */
-    fun answer(at: Long, text: String): List<CallAction> {
+    internal fun answer(at: Long, text: String): List<CallAction> {
         val a = asking ?: return emptyList()
         return when (val card = a.card) {
             is Approval -> {
@@ -114,7 +114,7 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     }
 
     /** The judge answered [questionId]; null if it isn't one of the cards' questions. */
-    fun judged(at: Long, questionId: String, answer: JudgeAnswer.YesOrNo): List<CallAction>? {
+    internal fun judged(at: Long, questionId: String, answer: JudgeAnswer.YesOrNo): List<CallAction>? {
         val a = asking?.takeIf { it.judging?.questionId == questionId }
             // A question about a card that has closed since, or been replaced: nothing to answer (T-218, the stale check).
             ?: return if (questionId.startsWith("$callId-card-")) emptyList() else null
@@ -122,7 +122,7 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     }
 
     /** The judge took too long: the phone's own rule decides. */
-    fun tick(at: Long): List<CallAction> {
+    internal fun tick(at: Long): List<CallAction> {
         val a = asking ?: return emptyList()
         val judging = a.judging?.takeIf { at - it.askedAt >= CallEngine.JUDGE_TIMEOUT_MS } ?: return emptyList()
         return decided(at, a, YesOrNoRules.judge(judging.transcript))
@@ -163,7 +163,7 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     }
 
     /** [requestId] stopped waiting, answered with [answer] or not at all. */
-    fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
+    internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
         announced += requestId // closed before it was ever read out: a late request event mustn't ask it
         waiting.removeAll { it.id == requestId && it.bot.id == botId }
         sent.remove(requestId)?.takeIf { it.bot.id == botId }?.let { card ->
@@ -184,13 +184,13 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     }
 
     /** The backend didn't take the call's answer to [requestId]: the card is the phone's now. */
-    fun notTaken(at: Long, botId: String, requestId: String): List<CallAction> {
+    internal fun notTaken(at: Long, botId: String, requestId: String): List<CallAction> {
         val card = sent.remove(requestId)?.takeIf { it.bot.id == botId } ?: return emptyList()
         return mouth.say(at, card.bot, "That didn't go through. It's on the phone.")
     }
 
     /** [botId]'s backend restarted: its cards went with it. */
-    fun restarted(at: Long, botId: String): List<CallAction> {
+    internal fun restarted(at: Long, botId: String): List<CallAction> {
         waiting.removeAll { it.bot.id == botId }
         sent.values.removeAll { it.bot.id == botId }
         if (asking?.card?.bot?.id == botId) {
@@ -201,7 +201,7 @@ internal class SpokenApprovals(private val callId: String, private val mouth: Mo
     }
 
     /** Whether [botId]'s run waits on a card the call knows of: being asked, waiting to be, or answered and not yet closed. */
-    fun holds(botId: String): Boolean =
+    internal fun holds(botId: String): Boolean =
         asking?.card?.bot?.id == botId || waiting.any { it.bot.id == botId } || sent.values.any { it.bot.id == botId }
 
     companion object {

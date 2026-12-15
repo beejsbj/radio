@@ -1,0 +1,82 @@
+package dev.burooj.cockpitradio.calling
+
+import android.app.KeyguardManager
+import dev.burooj.cockpitradio.backend.ContractCodec
+import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.Fixtures
+import dev.burooj.cockpitradio.call.RunEvent
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * T-218 on the app's side: the plugin's recorded approval and question streams as the call engine sees them, the
+ * only choices a spoken answer can send, and the lock state a call starts with.
+ */
+@RunWith(RobolectricTestRunner::class)
+// Robolectric runs API 35 and later only on Java 21; the build uses JDK 17.
+@Config(sdk = [34])
+class SpokenAnswersTest {
+    private fun recorded(name: String): List<RunEvent> =
+        Json.parseToJsonElement(Fixtures.read(name)).jsonArray.map { ContractCodec.decodeEvent(it.toString()) }.mapNotNull { it.toRunEvent() }
+
+    @Test fun `a recorded approval reaches the call as its command, with its choices, and closes with Burooj's choice`() {
+        val (_, requested, resolved) = recorded("stream-approval.json")
+        assertEquals(
+            RunEvent.ApprovalRequested("otto", "a_0000000000000001", "run rm -r /tmp/cockpit-t222, flagged as recursive delete",
+                listOf("once", "session", "always", "deny")),
+            requested,
+        )
+        // Hermes Agent's own prompt names Hermes; the call never reads it out.
+        assertFalse((requested as RunEvent.ApprovalRequested).text.contains("Hermes"))
+        assertEquals(RunEvent.CardClosed("otto", "a_0000000000000001", "once"), resolved)
+    }
+
+    @Test fun `a recorded question reaches the call with its choices, and closes with the answer`() {
+        val (_, asked, answered) = recorded("stream-question.json")
+        assertEquals(
+            RunEvent.QuestionAsked("otto", "q_0000000000000001", "Which shift should I log today?",
+                listOf("Afternoon 12-5", "Evening 5-9", "Full day"), multiSelect = false),
+            asked,
+        )
+        assertEquals(RunEvent.CardClosed("otto", "q_0000000000000001", "Evening 5-9"), answered)
+    }
+
+    @Test fun `a card that expired or was withdrawn closes with no answer`() {
+        assertEquals(RunEvent.CardClosed("otto", "a1", null),
+            ConversationEvent.ApprovalResolved(1, "otto", "a1", choice = null, outcome = "expired").toRunEvent())
+        assertEquals(RunEvent.CardClosed("otto", "q1", null),
+            ConversationEvent.QuestionAnswered(2, "otto", "q1", answer = null, outcome = "withdrawn").toRunEvent())
+    }
+
+    @Test fun `a spoken answer approves once or denies, and a call started locked sends neither`() {
+        assertEquals("once", CallRuntime.approvalChoice(approved = true, startedLocked = false))
+        assertEquals("deny", CallRuntime.approvalChoice(approved = false, startedLocked = false))
+        assertNull(CallRuntime.approvalChoice(approved = true, startedLocked = true))
+        assertNull(CallRuntime.approvalChoice(approved = false, startedLocked = true))
+    }
+
+    @Test fun `the phone counts as locked when the keyguard shows or the device needs its PIN`() {
+        val context = RuntimeEnvironment.getApplication()
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        keyguard.setKeyguardLocked(false)
+        keyguard.setIsDeviceLocked(false)
+        assertFalse(CallService.phoneLocked(context))
+
+        keyguard.setKeyguardLocked(true)
+        assertTrue(CallService.phoneLocked(context))
+
+        keyguard.setKeyguardLocked(false)
+        keyguard.setIsDeviceLocked(true)
+        assertTrue(CallService.phoneLocked(context))
+    }
+}
