@@ -12,6 +12,8 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.Cue
+import dev.burooj.cockpitradio.call.HeardCue
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.call.FeltOffMark
 import dev.burooj.cockpitradio.call.PlaybackState
@@ -212,6 +214,40 @@ class CallFeedbackTest {
         advanceUntilIdle()
 
         assertEquals("a record with nothing of T-310's is refused once, as before", 1, tries)
+    }
+
+    @Test
+    fun `a refusal of a T-310 value is not hidden by sending the record without its T-310 fields`() = runTest {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        var tries = 0
+        val strict = object : Backend by fake {
+            override suspend fun sendFeedback(record: FeedbackRecord) {
+                tries++
+                throw BackendException.Http(400, "turns[0].stall_ms must be a whole number of milliseconds, 0 or more.")
+            }
+        }
+        val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
+        val logged = mutableListOf<String>()
+
+        FeedbackSender(strict, this, log = { logged += it }).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        advanceUntilIdle()
+
+        assertEquals("refused once, not stripped and sent again", 1, tries)
+        assertTrue(logged.any { "was not kept" in it })
+    }
+
+    @Test
+    fun `a turn's cues are cut to what the intake takes, the first ones kept`() {
+        val cues = (0 until 40).map { HeardCue(if (it == 0) Cue.HeardYou else Cue.Working, askedAt = 2_550L + it * 1_000, soundedAt = 2_590L + it * 1_000) }
+        val feel = feedback().apply {
+            timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 60_000, TimingOutcome.Spoken, cues = cues))
+        }
+
+        val sent = feel.timings("otto", CallSettings(), 90_000)!!.turns.single().waits!!.cues
+
+        assertEquals(32, sent.size)
+        assertEquals("heard_you", sent.first().cue)
+        assertEquals(2_590L, sent.first().soundedAtMs)
     }
 
     @Test

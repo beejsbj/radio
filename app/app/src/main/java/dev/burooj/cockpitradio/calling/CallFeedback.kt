@@ -131,7 +131,8 @@ class CallFeedback(
             WaitFrom.TurnEnd -> "turn_end"
             null -> null
         },
-        cues = t.cues.map { FeedbackRecord.Timings.Cue(cueName(it.cue), it.askedAt, it.soundedAt) },
+        // The intake takes at most [MAX_CUES]: the first ones, which hold the first cue and progress the wait is read beside.
+        cues = t.cues.take(MAX_CUES).map { FeedbackRecord.Timings.Cue(cueName(it.cue), it.askedAt, it.soundedAt) },
         playbackEndedAtMs = t.playbackEndedAt,
         playbackEnd = when (t.playbackEnd) {
             PlaybackEnd.Finished -> "finished"
@@ -181,6 +182,9 @@ class CallFeedback(
         const val MAX_LINES = 60
         const val MAX_LINE_CHARS = 2_000
         const val MAX_TURNS = 500
+
+        /** The cues one turn may carry, as the intake takes them (plugin `MAX_CUES`). */
+        const val MAX_CUES = 32
 
         /** The intake's body cap, 64 KiB, less room to spare: a record over it would be refused
          *  with 413 and not tried again. */
@@ -284,6 +288,9 @@ class FeedbackSender(
     // shortcut: records live only in memory while they are retried (about 40 s), so a record made
     // while bjslab can't be reached for longer is lost. Upgrade to a WorkManager queue, like the
     // outbox, if feedback goes missing in practice.
+    /** The plugin's 400 for fields its contract doesn't name (`feedback.py`, before and after T-310). */
+    private fun namesUnknownFields(e: BackendException.Http) = e.message?.contains("fields the contract doesn't name") == true
+
     fun send(record: FeedbackRecord): Job = scope.launch {
         val kind = FeedbackCodec.kind(record)
         var sending = record
@@ -295,9 +302,10 @@ class FeedbackSender(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // An intake from before T-310 refuses the fields it doesn't name (400). Send the record once
-                // more as T-214 shaped it, so a plugin deployed after the app loses only what T-310 adds.
-                if ((e as? BackendException.Http)?.status == 400 && sending.hasT310Fields) {
+                // An intake from before T-310 refuses the fields it doesn't name (400, saying so). Send the
+                // record once more as T-214 shaped it, so a plugin deployed after the app loses only what
+                // T-310 adds. Any other refusal (a value the intake won't take) is not hidden that way.
+                if (e is BackendException.Http && e.status == 400 && sending.hasT310Fields && namesUnknownFields(e)) {
                     log("feedback: the backend refused the $kind record's T-310 fields; sending it without them")
                     sending = sending.inT214Shape()
                     try {

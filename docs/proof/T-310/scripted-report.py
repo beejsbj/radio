@@ -4,7 +4,11 @@ then plugin/feedback-report.py over it. SCRIPTED, not measured: every number her
 exercise the report (a speaker call against a locked Bluetooth one, a stall, an estimated start, a
 record from before T-310). Device numbers are in README.md, apart.
 
-    python3 -I docs/proof/T-310/scripted-report.py          # from the repository root
+    ~/.hermes/hermes-agent/venv/bin/python docs/proof/T-310/scripted-report.py
+
+from the repository root. It imports the plugin, which needs aiohttp: use the Python plugin/test.sh
+uses, Hermes Agent's venv where it is installed; elsewhere, run plugin/test.sh once (it installs
+aiohttp into plugin/.testdeps) and then `PYTHONPATH=plugin/.testdeps python3 docs/proof/T-310/scripted-report.py`.
 """
 
 from __future__ import annotations

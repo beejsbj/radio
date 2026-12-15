@@ -14,7 +14,9 @@ package dev.burooj.cockpitradio.call
  *   first audio; the clock holds it until the reply stops, so what happened while it played is in it.
  *   A call that ends while a reply plays records it then, as [PlaybackEnd.CallEnded].
  * - For a mark: the turn it is about, whether Burooj was waiting for an answer or hearing one, and
- *   the call's mode.
+ *   the call's mode. These are placed by when he said it (the spotter's hit, or the end of the stretch
+ *   it was said in), against when each turn was sent, began to play and stopped, not by the call's
+ *   state when the transcript arrived; turns sent in the same step come after the mark.
  *
  * It never invents a value: what it didn't see stays null, and [TurnTiming.missing] says why.
  */
@@ -44,8 +46,14 @@ internal class WaitClock {
     /** Cues asked for and not yet heard to sound: the player's report matches the oldest by its words. */
     private val unsounded = ArrayDeque<AskedCue>()
 
-    /** The newest turn sent, for a mark made while nothing waits or plays. */
-    private var lastTurn: String? = null
+    /** When a turn was sent, when its answer began to play, and when it stopped (or stopped waiting). */
+    private class Span(val turnId: String, val sentAt: Long) {
+        var firstAudioAt: Long? = null
+        var endedAt: Long? = null
+    }
+
+    /** The call's recent turns, oldest first: what a mark is placed by. */
+    private val spans = ArrayDeque<Span>()
 
     fun saw(event: CallEvent, actions: List<CallAction>): List<CallAction> {
         when (event) {
@@ -54,13 +62,18 @@ internal class WaitClock {
             is CallEvent.CueSounding -> if (event.sounding) sounded(event.at, event.phrase)
             else -> Unit
         }
+        // Marks first, among the turns sent before this step: "that felt off. What about tomorrow?" in
+        // one breath is about what came before the question, not the question.
+        val saidBy = (event as? CallEvent.SpeechSegment)?.endedAt
+        val marks = ArrayDeque(actions.filterIsInstance<CallAction.MarkFeltOff>().map { placed(it.mark, saidBy) })
         // Turns sent in this step are waiting before any cue of the step is asked: "heard you" comes
         // just ahead of the turn it acknowledges.
         for (action in actions) {
             when (action) {
                 is CallAction.SendVoiceTurn -> {
                     waiting[action.clientTurnId] = Waiting()
-                    lastTurn = action.clientTurnId
+                    spans += Span(action.clientTurnId, event.at)
+                    while (spans.size > MAX_SPANS) spans.removeFirst()
                 }
                 is CallAction.Speak -> speakAt[action.utteranceId] = event.at
                 else -> Unit
@@ -72,7 +85,7 @@ internal class WaitClock {
                 is CallAction.PlayCue -> asked(event.at, action)
                 is CallAction.SwitchMode -> mode = action.mode
                 is CallAction.MarkFeltOff -> {
-                    out += CallAction.MarkFeltOff(placed(action.mark))
+                    out += CallAction.MarkFeltOff(marks.removeFirst())
                     continue
                 }
                 is CallAction.RecordTiming -> {
@@ -87,6 +100,7 @@ internal class WaitClock {
         if (event is CallEvent.Playback && event.state != PlaybackState.Started) {
             speakAt.remove(event.utteranceId)
             playing.remove(event.utteranceId)?.let { timing ->
+                span(timing.clientTurnId)?.endedAt = event.at
                 out += CallAction.RecordTiming(timing.copy(
                     playbackEndedAt = event.at,
                     playbackEnd = if (event.state == PlaybackState.Finished) PlaybackEnd.Finished else PlaybackEnd.Stopped,
@@ -113,9 +127,16 @@ internal class WaitClock {
         }
     }
 
-    /** A cue asked for now is heard by every turn still waiting for its answer. */
+    /**
+     * A cue asked for now is heard by every turn still waiting for its answer. An older cue with the
+     * same words that hasn't sounded by now was skipped by the player (held, not rendered, or dropped by
+     * a stop), so the next report of those words is this one's, not its. Shortcut: two cues with the
+     * same words asked within one cue's length, both queued, give the first's sounding to the second
+     * and leave the first unsounded; matching by the player's own id would be exact.
+     */
     private fun asked(at: Long, action: CallAction.PlayCue) {
         val cue = AskedCue(action.cue, action.cue.phrase(action.bot?.name), at)
+        unsounded.removeAll { it.phrase == cue.phrase }
         unsounded += cue
         while (unsounded.size > MAX_UNSOUNDED) unsounded.removeFirst()
         waiting.values.forEach { it.cues += cue }
@@ -138,34 +159,52 @@ internal class WaitClock {
             speakAt = timing.speakAt ?: utterance?.let { speakAt[it] },
             cues = timing.cues.ifEmpty { turn?.cues?.map { HeardCue(it.cue, it.askedAt, it.soundedAt) }.orEmpty() },
         )
+        val span = span(full.clientTurnId)
+        span?.firstAudioAt = full.firstAudioAt
         if (utterance != null && event is CallEvent.Playback && event.state == PlaybackState.Started && full.firstAudioAt != null) {
             speakAt.remove(utterance)
             playing[utterance] = full
             return null
         }
+        span?.endedAt = event.at
         return CallAction.RecordTiming(full)
     }
 
     /** Replies still playing as the call ends: recorded now, before the end, cut short by it. */
     private fun endedWhilePlaying(at: Long): List<CallAction> {
-        val ended = playing.values.map { CallAction.RecordTiming(it.copy(playbackEndedAt = at, playbackEnd = PlaybackEnd.CallEnded)) }
+        val ended = playing.values.map {
+            span(it.clientTurnId)?.endedAt = at
+            CallAction.RecordTiming(it.copy(playbackEndedAt = at, playbackEnd = PlaybackEnd.CallEnded))
+        }
         playing.clear()
         return ended
     }
 
-    /** Which turn [mark] is about: the reply playing, else the newest turn waiting, else the newest sent. */
-    private fun placed(mark: FeltOffMark): FeltOffMark {
-        val heard = playing.values.lastOrNull()?.clientTurnId
-        val waited = waiting.keys.lastOrNull()
+    private fun span(turnId: String): Span? = spans.lastOrNull { it.turnId == turnId }
+
+    /**
+     * Which turn [mark] is about, at the moment it was said: the mark's own time, or the end of the
+     * stretch it was said in ([saidBy]) if that is earlier (a marker heard only in the transcript is
+     * stamped when the transcript arrived). The reply playing then, else the newest turn waiting then,
+     * else the newest turn sent before.
+     */
+    private fun placed(mark: FeltOffMark, saidBy: Long?): FeltOffMark {
+        val t = saidBy?.let { minOf(mark.at, it) } ?: mark.at
+        fun open(span: Span) = span.endedAt.let { it == null || t < it }
+        val heard = spans.lastOrNull { s -> s.firstAudioAt.let { it != null && it <= t } && open(s) }
+        val waited = spans.lastOrNull { s -> s.sentAt <= t && s.firstAudioAt.let { it == null || t < it } && open(s) }
         return when {
-            heard != null -> mark.copy(turnId = heard, during = MarkMoment.Playing, mode = mode)
-            waited != null -> mark.copy(turnId = waited, during = MarkMoment.Waiting, mode = mode)
-            else -> mark.copy(turnId = lastTurn, during = MarkMoment.Listening, mode = mode)
+            heard != null -> mark.copy(turnId = heard.turnId, during = MarkMoment.Playing, mode = mode)
+            waited != null -> mark.copy(turnId = waited.turnId, during = MarkMoment.Waiting, mode = mode)
+            else -> mark.copy(turnId = spans.lastOrNull { it.sentAt <= t }?.turnId, during = MarkMoment.Listening, mode = mode)
         }
     }
 
     private companion object {
         /** Cues whose sounding is still expected; older ones were skipped by the player. */
         const val MAX_UNSOUNDED = 16
+
+        /** Turns kept for placing marks: far more than a mark's moment can reach back. */
+        const val MAX_SPANS = 32
     }
 }

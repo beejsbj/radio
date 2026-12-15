@@ -32,7 +32,7 @@ The engine records a turn's timing when its playback **ends**, not at first audi
 
 ## Scripted comparison (synthetic, not a measurement)
 
-`PYTHONPATH=plugin/.testdeps python3 docs/proof/T-310/scripted-report.py` builds 20 synthetic turns (10 on the speaker unlocked; 10 over Bluetooth locked, slower render, every third stalling, one cut short, one unanswered), one estimated start, one marker, and the contract fixtures, saves them through the real intake and runs the report:
+`~/.hermes/hermes-agent/venv/bin/python docs/proof/T-310/scripted-report.py`, from the repository root, builds 20 synthetic turns (10 on the speaker unlocked; 10 over Bluetooth locked, slower render, every third stalling, one cut short, one unanswered), one estimated start, one marker, and the contract fixtures, saves them through the real intake and runs the report. It imports the plugin, which needs aiohttp, so it runs with the Python `plugin/test.sh` uses: Hermes Agent's venv where it is installed; elsewhere, run `plugin/test.sh` once (it puts aiohttp in `plugin/.testdeps`) and use `PYTHONPATH=plugin/.testdeps python3`. Output:
 
 ```
 wait, last word to answer audio: median 2900 ms, p90 3750 ms, worst 6870 ms (n=20)

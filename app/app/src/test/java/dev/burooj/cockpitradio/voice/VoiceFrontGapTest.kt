@@ -9,6 +9,7 @@ import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
 import audio.soniqo.speech.SpeechSynthesisResult
+import dev.burooj.cockpitradio.call.Stalls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +50,9 @@ class VoiceFrontGapTest {
     private val pipeline = ScriptedPipeline(now)
     private val track = ControlledTrack()
     @Volatile private var openPrimer: () -> AutoCloseable = { AutoCloseable { } }
+    /** What the front told the call when each reply stopped playing: id, finished, stalls (T-310). */
+    private val stopped = java.util.concurrent.CopyOnWriteArrayList<Triple<String, Boolean, Stalls?>>()
+    private val playbackEnded = CountDownLatch(1)
     /** How long making the reply's track takes, on the test's clock. */
     @Volatile private var trackTakes = 0L
 
@@ -61,6 +65,12 @@ class VoiceFrontGapTest {
             override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
             override fun onEndOfTurn() {}
             override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {}
+            override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean, stalls: Stalls?) {
+                if (!started) {
+                    stopped += Triple(utteranceId, finished, stalls)
+                    playbackEnded.countDown()
+                }
+            }
             override fun onInterrupted(reason: String) {}
             override fun onProblem(message: String) {}
         },
@@ -240,5 +250,24 @@ class VoiceFrontGapTest {
         }
 
         override fun getUnderrunCount(): Int = if (endOfStreamIsAnUnderrun && tailRan) 1 else 0
+    }
+
+    // PR #43 round 2 (Sonnet 2): the call hears the reply's stalls from the front, the gap counter's own.
+    @Test fun `a smooth reply tells the call it had no stalls, not that it wasn't counted`() {
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000, 600L to 24_000)
+
+        speak()
+
+        assertTrue(playbackEnded.await(10, TimeUnit.SECONDS))
+        assertEquals(Triple("u1", true, Stalls(0, 0)), stopped.single())
+    }
+
+    @Test fun `a reply that ran dry tells the call how often and for how long`() {
+        pipeline.chunks = listOf(0L to 24_000, 300L to 24_000, 1_400L to 24_000)
+
+        speak()
+
+        assertTrue(playbackEnded.await(10, TimeUnit.SECONDS))
+        assertEquals(Triple("u1", true, Stalls(1, 400)), stopped.single())
     }
 }

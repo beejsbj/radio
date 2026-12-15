@@ -191,7 +191,7 @@ class WaitTimelineTest {
         assertEquals(PlaybackEnd.CallEnded, timing.playbackEnd)
         assertEquals(5_000L, timing.playbackEndedAt)
         assertNull("the speaker never said how it went", timing.stalls)
-        assertEquals(MissingCause.NotReported, timing.missing[Measure.Stalls])
+        assertEquals("the end of the call is why", MissingCause.CallEnded, timing.missing[Measure.Stalls])
         val order = call.actions.map { it.value }
         assertTrue(order.indexOfFirst { it is CallAction.RecordTiming } < order.indexOfFirst { it is CallAction.EndCall })
     }
@@ -223,6 +223,82 @@ class WaitTimelineTest {
         val timing = call.timings.single()
         assertEquals(emptyList<HeardCue>(), timing.cues)
         assertEquals(2_550L + 6_020 + 300 - 2_000, timing.firstAudioMs)
+    }
+
+    // PR #43 round 2 (Opus 1): a mark is placed by when it was said, not by when its transcript arrived.
+    @Test
+    fun `a mark said wholly before the answer began is about the wait, though its transcript came after`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        // Sent at 2.55 s, first audio at 8.87 s. The marker ends at 8.6 s; its transcript is ready at 9.15 s.
+        call.burooj.says("Radio, that felt off", fromMs = 7_600, toMs = 8_600)
+
+        call.run()
+
+        val mark = call.marks.single()
+        assertEquals(9_150L, mark.at)
+        assertEquals(8_870L, call.timings.single().firstAudioAt)
+        assertEquals(MarkMoment.Waiting, mark.during)
+        assertEquals("call-1-turn-1", mark.turnId)
+    }
+
+    @Test
+    fun `a mark the spotter heard before the answer began is about the wait`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        call.burooj.says("Radio, that felt off", fromMs = 7_600, toMs = 8_600)
+        call.at(8_400) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run()
+
+        val mark = call.marks.single()
+        assertEquals(8_400L, mark.at)
+        assertTrue("the mark's own time is before the answer", mark.at < call.timings.single().firstAudioAt!!)
+        assertEquals(MarkMoment.Waiting, mark.during)
+        assertEquals("call-1-turn-1", mark.turnId)
+    }
+
+    // PR #43 round 2 (Opus 2): "that felt off. What about tomorrow?" in one breath.
+    @Test
+    fun `a mark said in one breath with a new question is about the last turn, not the question`() {
+        val call = handsFreeCall()
+        call.backend.answers("otto", reply, afterMs = 1_000)
+        call.backend.answers("otto", "Tomorrow looks wet.", afterMs = 1_000)
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        // The reply has played out by 12 s.
+        call.burooj.says("Radio, that felt off. What about tomorrow?", fromMs = 12_000, toMs = 14_000)
+
+        call.run()
+
+        assertEquals("the question still went", listOf("what's the weather in Lisbon", "What about tomorrow?"),
+            call.backend.received.map { it.text })
+        val mark = call.marks.single()
+        assertEquals("call-1-turn-1", mark.turnId)
+        assertEquals(MarkMoment.Listening, mark.during)
+    }
+
+    // PR #43 round 2 (Sonnet 1): a cue the player skipped never takes a later cue's sounding.
+    @Test
+    fun `a skipped cue is not credited with a later cue that has the same words`() {
+        val call = handsFreeCall()
+        call.backend.answers("otto", reply, afterMs = 10_000)
+        call.backend.answers("otto", "Tomorrow looks wet.", afterMs = 1_000)
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("and tomorrow", fromMs = 5_000, toMs = 6_000)
+        // The first turn's "heard you" (2.55 s) is skipped by the player; the second's sounds.
+        call.skipCuesBeforeMs = 3_000
+
+        call.run()
+
+        val first = call.timings.single { it.clientTurnId == "call-1-turn-1" }
+        val second = call.timings.single { it.clientTurnId == "call-1-turn-2" }
+        val skipped = first.cues.first { it.cue == Cue.HeardYou }
+        assertEquals(2_550L, skipped.askedAt)
+        assertNull("it never sounded", skipped.soundedAt)
+        val heard = second.cues.single { it.cue == Cue.HeardYou }
+        assertEquals("the second turn's cue sounded 40 ms after it was asked", heard.askedAt + 40, heard.soundedAt)
     }
 
     // An estimated start: the audio front didn't say when Burooj stopped speaking.

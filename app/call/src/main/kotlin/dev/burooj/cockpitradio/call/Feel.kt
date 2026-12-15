@@ -115,9 +115,10 @@ object FeltOff {
  * from then, the reply playing at the time even if it began earlier, and the words of a turn not
  * yet sent (stamped [at]).
  *
- * Which turn it is about (T-310), filled in by [WaitClock]: [turnId] is the turn whose reply was
- * playing, else the newest turn still waiting for its answer, else the newest turn sent (null before
- * any); [during] says which of those it was, so a pause heard before Otto answered and one heard in
+ * Which turn it is about (T-310), filled in by [WaitClock] at the moment it was said (not when its
+ * transcript arrived): [turnId] is the turn whose reply was playing, else the newest turn still
+ * waiting for its answer, else the newest turn sent before it (null before any); [during] says which
+ * of those it was, so a pause heard before Otto answered and one heard in
  * his reply are told apart. [mode] is the call's mode at the moment.
  */
 data class FeltOffMark(
@@ -169,14 +170,15 @@ enum class TimingOutcome {
  * - [speakAt]: when the reply was asked to play.
  * - [firstAudioAt]: when the reply's own first audio played, or null if none did. Never a cue's: no
  *   cue or progress sound starts the answer clock. It is the phone's stamp, a proxy for the ear: when
- *   the runtime heard that the speaker's track began, before the device's output latency (a
- *   Bluetooth headset adds its own) and the primer's silence.
+ *   the runtime heard that the speaker's track began, before the device's output latency (the
+ *   mixer, and a Bluetooth headset's own), so what Burooj hears comes later, never earlier.
  * - [cues]: the cues and progress Burooj heard (or was meant to) while he waited: from the turn's
  *   sending to its answer's first audio.
  * - [playbackEndedAt], [playbackEnd]: when and how the reply stopped playing. [PlaybackEnd.Stopped]
  *   is a reply cut short (interrupted).
- * - [stalls]: how often the reply ran dry while playing, and the silence that added (T-237's gap
- *   counter). Null when the speaker didn't count.
+ * - [stalls]: how often the reply ran dry while playing, and the silence that added, estimated by
+ *   T-237's gap counter from when the reply's audio arrived and how long it plays (not the platform's
+ *   underruns). Null when the speaker didn't count, or the call ended before it said.
  */
 data class TurnTiming(
     val clientTurnId: String,
@@ -230,7 +232,7 @@ data class TurnTiming(
                 if (firstAudioAt == null) put(Measure.Answer, unheard)
                 val played = if (firstAudioAt == null) unheard else MissingCause.NotReported
                 if (playbackEnd == null) put(Measure.PlaybackEnd, played)
-                if (stalls == null) put(Measure.Stalls, played)
+                if (stalls == null) put(Measure.Stalls, if (playbackEnd == PlaybackEnd.CallEnded) MissingCause.CallEnded else played)
             }
         }
 }
