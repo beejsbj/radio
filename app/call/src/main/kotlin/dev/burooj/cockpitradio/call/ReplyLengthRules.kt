@@ -14,7 +14,9 @@ package dev.burooj.cockpitradio.call
  *    nothing: "don't explain it in detail", "it doesn't have to be detailed" and "don't give me the long version" are
  *    the usual style, which is already brief. All it does is cancel an ask of its own kind he made elsewhere: "explain
  *    it, but not in detail" is usual, and "I want the long version, not the short version" is long. Only a bare "no"
- *    straight before a verb isn't a refusal, as a recogniser may drop the comma: "no explain it again".
+ *    straight before a verb isn't a refusal, as a recogniser may drop the comma: "no explain it again". Past "and" or
+ *    "then" it still covers asks of the kind it turned down ("don't explain the backup and the restore in detail"),
+ *    never the other kind ("don't explain it in detail and give me the short version" is short).
  *  - **A whole-turn limit wins** ([WHOLE_TURN]): "keep it short", "in short", "the short version" are short wherever
  *    they sit and whatever else the turn asks: "please keep it short and explain it in detail".
  *  - Otherwise a turn that holds both kinds asks for a short explanation, so it is short: "briefly explain how the
@@ -81,6 +83,10 @@ object ReplyLengthRules {
     /** Words that start another part of the ask: "explain the plan in detail and briefly mention the risks". */
     private val PART_BREAKS = setOf("and", "then", "but")
 
+    /** Part breaks that end a refusal outright: "not the short version but the long version". After "and" or "then" it
+     *  still covers asks of the kind it turned down: "don't explain the backup and the restore in detail". */
+    private val CONTRASTS = setOf("but")
+
     /** Words that may stand between a reporting verb and the ask it reports: "Sam asked me to explain it". */
     private val REPORT_JOINING = setOf(
         "me", "you", "him", "her", "us", "them", "to", "that", "the", "a", "an", "i", "we", "he", "she", "they",
@@ -126,9 +132,12 @@ object ReplyLengthRules {
             var reporting = false
             // A refusal earlier in this part: every ask after it decides nothing.
             var refusing = false
+            // The kind of ask refused in an earlier part of this clause: asks of that kind stay refused.
+            var carried: Kind? = null
             var i = 0
             while (i < said.size) {
-                if (said[i] in PART_BREAKS || CORRECTIONS.any { starts(said, i, it) }) refusing = false
+                if (said[i] in PART_BREAKS) refusing = false
+                if (said[i] in CONTRASTS || CORRECTIONS.any { starts(said, i, it) }) { refusing = false; carried = null }
                 val match = ASKS.firstOrNull { starts(said, i, it.first) }
                 if (match == null) {
                     if (refusal(said, i)) refusing = true
@@ -140,7 +149,9 @@ object ReplyLengthRules {
                 i += phrase.size
                 if (reporting || reported(clauses, c, at)) { reporting = true; continue }
                 if (task(clauses, c, at) || relayed(said, at) || said.drop(i).any { it in LATER }) continue
-                asks += Ask(kind, phrase, refusing, clause.start + at)
+                val refused = refusing || kind == carried
+                carried = if (refused) kind else null
+                asks += Ask(kind, phrase, refused, clause.start + at)
             }
         }
         val flat = clauses.flatMap { it.words }

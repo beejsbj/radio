@@ -109,6 +109,7 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "explain part one briefly, then part two in depth" to long,
             "explain part one briefly then part two in depth" to long,
             "explain the plan in detail and give me the risks in one sentence" to long,
+            "explain the plan briefly but the risks in detail" to long,
             "briefly, explain the plan in detail" to short,
             "in one sentence, explain the plan in detail" to short,
             "explain the backup and restore briefly" to short,
@@ -215,6 +216,10 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "don't elaborate and give me the short version" to short,
             "skip the long version and give me the short version" to short,
             "don't give me the long version and then give me the short version" to short,
+            // ...but past "and" or "then" it still covers asks of the kind it turned down; "but" ends it outright.
+            "don't explain the backup and the restore in detail" to usual,
+            "don't explain the backup in detail and walk me through the restore step by step" to usual,
+            "don't explain it in detail but walk me through the steps" to long,
             // A refused ask cancels only an ask of its own kind he kept elsewhere, never the other kind.
             "I want the long version, not the short version" to long,
             "I said explain it in detail, not just the gist" to long,
