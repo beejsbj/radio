@@ -35,8 +35,8 @@ Needs the S23+ on ADB. Enrolled, a hands-free call, then 10 minutes in a room wi
 1. `adb logcat -d -s RadioVoiceFront > <a file on bjslab>`. Keep the file there: it has timings and counts, no words, but it is the phone's.
    Include a stretch of 20 s or more without a pause, and a reply playing while he talks (transcripts were slowest while a reply rendered).
 2. P = `grep -c "pause atMs"` (pauses the detector heard). A = the numbers in `grep -o "paired with a stretch whose pause was [0-9]* ms ago"`: the age of the stretch each transcript was paired with, which is the figure `STALE_MS` is checked against. U = `grep -c "transcript with no finished stretch"`. G = the sum of the numbers in the `let go without a transcript` lines.
-3. The oldest few: sort A and take the top five, and count how many are over 5000 ms.
-4. Expect G = U = 0 and A well under 5000 ms when the pairing never slips. Record **only the numbers** here: P, the number of transcripts, the largest A, how many A are over 5000 ms, U and G. An A over 5000 ms (or a G above 0) is a late transcript: the first fail-open case. A U above 0 is a transcript with nothing to pair with, which is a slip or a late one; the two are told apart by the A and G lines around it.
+3. The largest few A: sort A and take the top five. A can never pass 5000 ms: a stretch older than that is let go (counted in G) before a transcript is paired, so a late transcript is not an A over 5000 but a G.
+4. Expect G = U = 0 and A well under 5000 ms when the pairing never slips. Record **only the numbers** here: P, the number of transcripts, the largest A, U and G. An A close to 5000 ms is near the limit. A G above 0 is a stretch let go for want of a transcript: a late transcript (the first fail-open case) or one that never came; how late it was is not measured. A U above 0 is a transcript with nothing to pair with, which is a slip or a late one; the two are told apart by the A and G lines around it.
 5. The long-stretch check costs one voice print (6 s of audio); the `own voice ... in N ms` line after a 20 s stretch shows its time on the phone.
 
 Result: not run: device run after 2 am by the device runner.
