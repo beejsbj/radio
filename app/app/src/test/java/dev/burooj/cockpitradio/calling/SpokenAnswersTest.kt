@@ -66,6 +66,13 @@ class SpokenAnswersTest {
         assertNull(CallRuntime.approvalChoice(approved = false, startedLocked = true))
     }
 
+    @Test fun `a spoken answer is sent only while the phone is unlocked with its screen on, not only at the start`() {
+        assertTrue(CallRuntime.mayAnswerByVoice(startedLocked = false, lockedNow = false))
+        assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = false, lockedNow = true)) // locked since the call began
+        assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = false))
+        assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = true))
+    }
+
     @Test fun `the phone counts as locked when the keyguard shows or the device needs its PIN`() {
         val context = RuntimeEnvironment.getApplication()
         val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))

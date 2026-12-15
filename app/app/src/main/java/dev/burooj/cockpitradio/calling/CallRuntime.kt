@@ -126,6 +126,8 @@ class CallRuntime(
     private val ownVoice: OwnVoiceProfile? = null,
     /** The phone was locked when the call started (T-218): it answers no approval or question by voice. Unknown is locked. */
     val startedLocked: Boolean = true,
+    /** Whether the phone is locked, or its screen dark, now: a spoken answer is sent only when it isn't (T-218). */
+    private val lockedNow: () -> Boolean = { CallService.phoneLocked(context) },
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -489,6 +491,13 @@ class CallRuntime(
      * Radio, the card closed, no signal), the engine hears so and says it. Never in a dry run; never logs the answer.
      */
     private fun answerCard(botId: String, requestId: String, send: suspend () -> Unit) {
+        if (!mayAnswerByVoice(startedLocked, lockedNow())) {
+            // Locked or dark at the moment of the answer, though the call began unlocked: whoever spoke may not be
+            // Burooj (T-309 story 28). Nothing is sent; the call says the card needs the phone, and it stays open.
+            Log.i(TAG, "the phone is locked: not answering ${botId}'s card by voice")
+            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId, locked = true)) }
+            return
+        }
         if (dryRun) {
             // Nothing went out, so the call must not wait for a close that won't come: the card stays the phone's.
             Log.i(TAG, "dry run: not answering ${botId}'s card")
@@ -605,6 +614,12 @@ class CallRuntime(
          * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would
          * change what the bot may do from then on. None at all from a call that started on a locked phone.
          */
+        /**
+         * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
+         * phone is locked or its screen dark ([lockedNow]), whenever the call started.
+         */
+        fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean): Boolean = !startedLocked && !lockedNow
+
         fun approvalChoice(approved: Boolean, startedLocked: Boolean): String? = when {
             startedLocked -> null
             approved -> SpokenApprovals.ONCE
