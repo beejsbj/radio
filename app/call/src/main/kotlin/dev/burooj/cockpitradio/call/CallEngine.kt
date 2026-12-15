@@ -222,9 +222,9 @@ class CallEngine(private val callId: String) {
         val quiet: Boolean = false,
         /** Started by the engine from a live turn the judge heard as an ask (T-226). */
         val handOff: Boolean = false,
-        /** Its reply is in, and waits for the judge's answer about the turn before it is spoken (T-298). */
+        /** Its outcome is in and waits for the judge, Talk, a stop or another reply. */
         var parked: Boolean = false,
-        /** A hand-off whose run ended with no answer, its word held while Burooj talks, as a result is (T-226). */
+        /** The run failed while Talk was held, even if a bot message arrived first (T-226). */
         var failed: Boolean = false,
     )
 
@@ -1390,16 +1390,13 @@ class CallEngine(private val callId: String) {
 
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
-        val reply = replies[client]
-        if (reply == null && sentTurns[client]?.failed != true) return emptyList()
+        val reply = replies[client] ?: return emptyList()
         val held = heldBack(at, client)
         if (playing != null || talking() || held) {
             sentTurns[client]?.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
             return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
-        // A held hand-off that didn't finish: told now, in live mode or, if live mode was lost meanwhile, direct.
-        if (reply == null) return noAnswer(at, client)
         val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
@@ -1495,7 +1492,7 @@ class CallEngine(private val callId: String) {
         // That turn was a "bye": the call is over, and its turns still out were timed as its end.
         if (ended) return actions
         for ((client, turn) in sentTurns.entries.toList()) {
-            // Its reply is in, waiting only for the judge (T-298).
+            // A parked outcome is already in. It cannot time out.
             if (turn.parked) continue
             // A run waiting on Burooj's answer to a card is waiting on him, not lost (T-218).
             if (cards.holds(turn.bot.id, at)) {
@@ -1580,7 +1577,9 @@ class CallEngine(private val callId: String) {
             // One held back by a stop keeps its place; a later one may play first (T-355).
             val client = readyReplies.firstOrNull { it !in sentTurns || !heldBack(at, it) } ?: break
             readyReplies.remove(client)
-            if (client in sentTurns) actions += speakReply(at, client)
+            val turn = sentTurns[client] ?: continue
+            // A bot message can precede a failed TurnCompleted. Only the run's outcome decides what to relay.
+            actions += if (turn.failed) noAnswer(at, client) else speakReply(at, client)
         }
         return actions
     }
@@ -1615,7 +1614,7 @@ class CallEngine(private val callId: String) {
         // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
         readyReplies.forEach { client ->
-            val bot = sentTurns[client]?.bot ?: return@forEach
+            val bot = sentTurns[client]?.takeUnless { it.failed }?.bot ?: return@forEach
             replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it)) }
         }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
