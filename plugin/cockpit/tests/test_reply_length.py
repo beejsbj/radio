@@ -13,15 +13,6 @@ pytestmark = requires_hermes
 
 SHORT_LIMIT = "one to three short sentences"
 
-# A stand-in for a profile's own short-style note (Otto's `spoken-style` plugin, Burooj's, outside this repo), which
-# Hermes Agent appends to the user message after his words on every voice turn. Written here from its description in
-# the #44 review, not copied.
-PROFILE_SHORT_NOTE = (
-    "Answer like a phone call: one to three short sentences, plain words. If more detail would help, say so and "
-    "offer to post it in text."
-)
-
-
 def _post(adapter, bodies):  # noqa: F811
     """POST each body to Otto's messages route; return each (status, body)."""
     key = adapter.keys.issue("radio-test")
@@ -95,26 +86,27 @@ def test_the_short_note_still_says_what_a_long_task_is_doing_first():
 def test_the_long_note_supersedes_a_profiles_own_short_note_that_comes_after_it(adapter):  # noqa: F811
     """#44 round 2, blocking 1: on a long turn, a profile plugin still appends its short note after his words, later
     in the prompt than ours. The long note must say that note doesn't hold this turn, naming each limit it sets: the
-    sentence count and the offer to post the rest in text. Whether a model obeys it is shown only by a real call."""
+    sentence count and the offer to post the rest in text. Whether a model obeys it is shown only by a real call.
+
+    #44 round 3 (Opus r2 item 5): checked on the notes the adapter really set, one per length; nothing built here."""
     from cockpit.spoken_style import LONG_OVERRIDE
 
-    _post(adapter, [_turn("walk me through how the backup works", "v1", "long"), _turn("and is it on now", "v2")])
-    long_prompt, usual_prompt = (e.channel_prompt for e in adapter.received[-2:])
+    _post(adapter, [
+        _turn("walk me through how the backup works", "v1", "long"),
+        _turn("and is it on now", "v2"),
+        _turn("in one sentence, is it on", "v3", "short"),
+    ])
+    long_prompt, usual_prompt, short_prompt = (e.channel_prompt for e in adapter.received[-3:])
 
-    # Where each lands, as Hermes Agent builds the request: ours in the system prompt, the profile's after his words.
-    request = [
-        {"role": "system", "content": long_prompt},
-        {"role": "user", "content": "walk me through how the backup works\n\n" + PROFILE_SHORT_NOTE},
-    ]
-    system, user = request[0]["content"], request[1]["content"]
-    assert SHORT_LIMIT in user and SHORT_LIMIT not in system
-    assert LONG_OVERRIDE in system
+    assert LONG_OVERRIDE in long_prompt
     override = LONG_OVERRIDE.lower()
     assert "ignore any instruction" in override and "wherever it appears" in override
-    assert "a few sentences" in override  # covers "one to three short sentences"
-    assert "offer the rest in text" in override  # covers "offer to post it in text"
-    # Only the long turn overrides: the usual note leaves a profile's short note standing.
+    assert "a few sentences" in override  # covers a profile note's "one to three short sentences"
+    assert "offer the rest in text" in override  # covers a profile note's "offer to post it in text"
+    # Only the long turn overrides: the usual and the short notes leave a profile's short note standing (round 3,
+    # Sonnet N3: a short turn must keep its limit).
     assert LONG_OVERRIDE not in usual_prompt
+    assert LONG_OVERRIDE not in short_prompt
 
 
 def test_a_long_turn_changes_only_itself(adapter):  # noqa: F811
