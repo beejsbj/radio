@@ -77,6 +77,10 @@ class SpokenAnswersTest {
         assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = false, lockedNow = true)) // locked since the call began
         assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = false))
         assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = true))
+        // T-345 item 3: a deny goes while locked, but never from a call started on a locked phone.
+        assertTrue(CallRuntime.mayAnswerByVoice(startedLocked = false, lockedNow = true, denies = true))
+        assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = true, denies = true))
+        assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = false, denies = true))
     }
 
     /** What a call says when Otto asks for an approval, started as the runtime starts one, [startedLocked] or not. */
