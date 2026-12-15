@@ -49,6 +49,13 @@ package dev.burooj.cockpitradio.call
  * app sends every second. A wake phrase, the side key, the tile and the lock-screen button only start
  * a call; none of them starts a hand-off (ADR 0002).
  *
+ * Approvals and questions (T-218, [SpokenApprovals]): the call's own bot's card is read out in its voice
+ * ("Otto wants to add 'buy cat food' to tududi. Yes or no?") once the call is quiet, and Burooj's next turn
+ * answers it instead of going to the bot, if he began it after the reading finished: a clear yes or no as the
+ * judge hears it, or the choice he names. A turn begun before the reading goes to the bot; one begun over it
+ * answers nothing, and the card is read again. A call that started on a locked phone reads cards out and answers
+ * none.
+ *
  * Feel feedback (T-214):
  *  - "Radio, that felt off", with or without lead-in words ("Okay, Radio, …"), in either kind of
  *    call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot, the
@@ -85,8 +92,11 @@ class CallEngine(private val callId: String) {
     /** The network is down and Burooj has been told so; reset when it comes back. */
     private var offline = false
 
-    /** Approval requests already announced, so a replayed event doesn't cue twice. */
-    private val announcedApprovals = mutableSetOf<String>()
+    /** Approvals and questions, read out and answered by voice (T-218): [SpokenApprovals]. */
+    private val cards = SpokenApprovals(callId, object : SpokenApprovals.Mouth {
+        override fun say(at: Long, bot: CallBot, text: String) = speak(at, bot, text)
+        override fun cue(cue: Cue) = this@CallEngine.cue(cue)
+    })
 
     private val handsFree = HandsFreeTurns(settings)
 
@@ -120,6 +130,9 @@ class CallEngine(private val callId: String) {
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
     private var gateOpen = false
     private var windowOpenedAt: Long? = null
+
+    /** Hands-free: when the speech of the turn being said began, so a card knows whether it was said after its reading (T-218). */
+    private var turnFrom: Long? = null
     private var windowClosedAt: Long? = null
     private val heard = mutableListOf<String>()
 
@@ -226,7 +239,7 @@ class CallEngine(private val callId: String) {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
-        return when (event) {
+        val actions = when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
             is CallEvent.TalkReleased -> talkReleased(event)
@@ -262,7 +275,7 @@ class CallEngine(private val callId: String) {
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
                 // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
-                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) }
+                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + cards.tick(event.at) }
                     .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
@@ -277,6 +290,20 @@ class CallEngine(private val callId: String) {
             is CallEvent.LiveVoice,
             -> emptyList()
         }
+        return actions + whenQuiet(event.at)
+    }
+
+    /**
+     * Once the call is quiet (nothing playing, Burooj not mid-turn), the cards say their next line (T-218): a card is
+     * never read over his turn or over another line, and a confirmation never cuts the next card's reading.
+     */
+    private fun whenQuiet(at: Long): List<CallAction> {
+        if (!active || ended || playing != null) return emptyList()
+        if (settings.handsFree) {
+            if (handsFree.inProgress) return emptyList()
+            if (handsFree.pending().isEmpty()) turnFrom = null
+        } else if (gateOpen || windowOpenedAt != null) return emptyList()
+        return cards.quiet(at)
     }
 
     /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
@@ -329,6 +356,7 @@ class CallEngine(private val callId: String) {
         roster = event.roster
         handsFree.settings = settings
         if (event.ownVoice) ownVoice = OwnVoiceGate(settings.gateQuietMs).also { it.heard(event.at) }
+        cards.startedLocked = event.startedLocked
         return if (settings.handsFree) openHandsFreeGate(event.at) else emptyList()
     }
 
@@ -367,7 +395,7 @@ class CallEngine(private val callId: String) {
     private fun apply(at: Long, step: HandsFreeTurns.Step): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
-        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet) }
+        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom) }
         return actions
     }
 
@@ -505,6 +533,7 @@ class CallEngine(private val callId: String) {
             // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well (not
             // one that was only the marker: that was said).
             val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
+            if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
             // Marked after the turn rules, so the mark holds what they just sent or kept.
             val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue))
             return if (markAt != null) actions + markFeltOff(markAt) else actions
@@ -528,11 +557,12 @@ class CallEngine(private val callId: String) {
         if (settings.handsFree || gateOpen || windowOpenedAt == null) return emptyList()
         val text = heard.joinToString(" ").trim()
         val speechEndedAt = heardEndedAt
+        val pressedAt = windowOpenedAt
         heard.clear()
         heardEndedAt = null
         windowOpenedAt = null
         windowClosedAt = null
-        return sendTurn(at, text, speechEndedAt)
+        return sendTurn(at, text, speechEndedAt, spokenFrom = pressedAt)
     }
 
     /** The keyword spotter heard the marker at [at]. If the stretch it was said in is already
@@ -570,7 +600,10 @@ class CallEngine(private val callId: String) {
      * Burooj's turn is over: send what he said to the current bot, unless it names another bot (or
      * an earlier turn still waits for the judge), in which case it waits its turn (T-215).
      */
-    private fun sendTurn(at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false): List<CallAction> {
+    private fun sendTurn(
+        at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false, spokenFrom: Long? = null,
+    ): List<CallAction> {
+        turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
@@ -579,6 +612,13 @@ class CallEngine(private val callId: String) {
             if (gate == null) return farewell(at, text)
             held.addLast(HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet, farewell = true))
             return nextHeld(at)
+        }
+        // A card being asked takes this turn as its answer if it was said after the card was heard; one said over the
+        // reading is kept from the bot too. Either way it never goes to the bot (T-218). Push-to-talk's speech began at
+        // the press; hands-free's at its first stretch with words.
+        cards.heard(at, text, spokenFrom)?.let { answered ->
+            lastActiveAt = at
+            return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
@@ -626,6 +666,7 @@ class CallEngine(private val callId: String) {
         if (gate != null && roster.none { it.id == current.id }) roster + current else roster
 
     private fun judgeAnswered(event: CallEvent.JudgeAnswered): List<CallAction> {
+        (event.answer as? JudgeAnswer.YesOrNo)?.let { return cards.judged(event.at, event.questionId, it).orEmpty() }
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
         val head = held.firstOrNull()?.takeIf { it.questionId == event.questionId } ?: return emptyList()
         return decided(event.at, head, answer)
@@ -726,9 +767,14 @@ class CallEngine(private val callId: String) {
                 emptyList()
             }
             is RunEvent.Tool -> toolRan(event.at, run)
-            is RunEvent.ApprovalRequested -> approvalRequested(run)
+            // Only the call's own bot's cards are read out; another bot's wait on the phone (T-218).
+            is RunEvent.ApprovalRequested, is RunEvent.QuestionAsked ->
+                bot?.takeIf { it.id == run.botId }?.let { cards.requested(event.at, it, run) }.orEmpty()
+            is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
+            is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
-            is RunEvent.BackendRestarted -> sentTurns.keys.toList().flatMap { noAnswer(event.at, it) }
+            is RunEvent.BackendRestarted ->
+                cards.restarted(event.at, run.botId) + sentTurns.keys.toList().flatMap { noAnswer(event.at, it) }
             else -> emptyList()
         }
 
@@ -747,10 +793,14 @@ class CallEngine(private val callId: String) {
         return cue(Cue.Working)
     }
 
-    private fun approvalRequested(run: RunEvent.ApprovalRequested): List<CallAction> {
-        if (run.botId != bot?.id || !announcedApprovals.add(run.requestId)) return emptyList()
-        // Only a cue: approvals still need the phone. Answering by voice needs the locked-phone guard first (see AnswerApproval).
-        return cue(Cue.NeedsYesOrNo)
+    /** Say [text] in [to]'s voice, as that bot (T-218: a card read out). */
+    private fun speak(at: Long, to: CallBot, text: String): List<CallAction> {
+        val utteranceId = "$callId-say-${++utteranceCount}"
+        playing = utteranceId
+        lastActiveAt = at
+        val line = TranscriptLine(at, Speaker.Bot(to.id), text)
+        playingLine = line
+        return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice))
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
@@ -837,6 +887,11 @@ class CallEngine(private val callId: String) {
         // That turn was a "bye": the call is over, and its turns still out were timed as its end.
         if (ended) return actions
         for ((client, turn) in sentTurns.entries.toList()) {
+            // A run waiting on Burooj's answer to a card is waiting on him, not lost (T-218).
+            if (cards.holds(turn.bot.id, at)) {
+                turn.lastHeardAt = at
+                continue
+            }
             val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
             if (at - turn.lastHeardAt >= limit) actions += noAnswer(at, client)
         }
@@ -870,6 +925,7 @@ class CallEngine(private val callId: String) {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
         if (event.state != PlaybackState.Started && event.utteranceId == playing) playing = null
+        cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.
         val timing = awaitingAudio.remove(event.utteranceId) ?: return emptyList()
         return listOf(CallAction.RecordTiming(
