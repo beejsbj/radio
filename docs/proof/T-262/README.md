@@ -33,3 +33,21 @@ Which test fails varies from run to run, and a full run sometimes passes. `origi
 (`summary.txt`). The logs do not name the source; the one report I read listed `CallServiceTest`'s deliberate
 fatal-error test as the suppressed cause, which is a lead, not a proof. It is ticket T-270. The lane here runs the
 `calling` package on its own, and I left `CallServiceTest` alone: #37 and #42 are changing that area.
+
+## Accepted: half a word from before a pause on a very fast resume (T-281 item 3)
+
+Closing the microphone for a pause drops the recogniser's turn in flight once the old microphone has stopped feeding
+it. If the screen is back and the gate open before then, the drop is skipped, because the recogniser is already hearing
+the new turn and a drop would take that with it (T-281 made the check and the drop one step under the pipeline's write
+lock, so a drop that does run can no longer take the new turn's first audio). In that case a half-word spoken just
+before the pause can join the next recording.
+
+Accepted, not fixed:
+- the window is the old microphone's stop: one read of 512 samples, about 32 ms, and never more than
+  `MIC_STOP_TIMEOUT_MS` (1 s);
+- what can join is Burooj's own speech, on his own phone, and it shows in the recorder's live words before anything is
+  sent;
+- a fix would make opening the gate wait for the old microphone to stop, a wait on every resume to remove a rare
+  fragment.
+
+Not checked on the phone: what `cancelCurrentTurn()` in the speech-core library drops (T-281 left it out of scope).
