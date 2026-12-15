@@ -83,13 +83,15 @@ def test_the_short_note_still_says_what_a_long_task_is_doing_first():
     assert all(line in note for note in (SPOKEN_STYLE_NOTE, SHORT_SPOKEN_NOTE, LONG_SPOKEN_NOTE))
 
 
-def test_the_long_note_supersedes_a_profiles_own_short_note_that_comes_after_it(adapter):  # noqa: F811
-    """#44 round 2, blocking 1: on a long turn, a profile plugin still appends its short note after his words, later
-    in the prompt than ours. The long note must say that note doesn't hold this turn, naming each limit it sets: the
-    sentence count and the offer to post the rest in text. Whether a model obeys it is shown only by a real call.
+def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter):  # noqa: F811
+    """#44 round 2: on a long turn, a profile plugin may still append its short note after his words, later in the
+    prompt than ours, so the long note names each limit of the usual style it lifts: the sentence count and the offer
+    to post the rest in text. #44 round 7: it lifts only that style. It never tells the bot to ignore an instruction
+    wherever it appears, because a turn judged long by mistake would then override brevity he asked for in his own
+    words. Whether a model obeys it is shown only by a real call.
 
-    #44 round 3 (Opus r2 item 5): checked on the notes the adapter really set, one per length; nothing built here."""
-    from cockpit.spoken_style import LONG_OVERRIDE
+    Checked on the notes the adapter really set, one per length (round 3); nothing built here."""
+    from cockpit.spoken_style import LONG_SCOPE
 
     _post(adapter, [
         _turn("walk me through how the backup works", "v1", "long"),
@@ -98,15 +100,16 @@ def test_the_long_note_supersedes_a_profiles_own_short_note_that_comes_after_it(
     ])
     long_prompt, usual_prompt, short_prompt = (e.channel_prompt for e in adapter.received[-3:])
 
-    assert LONG_OVERRIDE in long_prompt
-    override = LONG_OVERRIDE.lower()
-    assert "ignore any instruction" in override and "wherever it appears" in override
-    assert "a few sentences" in override  # covers a profile note's "one to three short sentences"
-    assert "offer the rest in text" in override  # covers a profile note's "offer to post it in text"
-    # Only the long turn overrides: the usual and the short notes leave a profile's short note standing (round 3,
-    # Sonnet N3: a short turn must keep its limit).
-    assert LONG_OVERRIDE not in usual_prompt
-    assert LONG_OVERRIDE not in short_prompt
+    assert LONG_SCOPE in long_prompt
+    scope = LONG_SCOPE.lower()
+    assert "one to three short sentences" in scope  # the usual style's sentence count
+    assert "offering the rest in text" in scope  # the usual style's offer to post the rest
+    assert "own words come first" in scope and "follow them" in scope
+    for overreach in ("ignore", "wherever it appears", "any instruction"):
+        assert overreach not in long_prompt.lower(), overreach
+    # Only the long turn lifts the usual style: the usual and the short notes keep it (round 3, Sonnet N3).
+    assert LONG_SCOPE not in usual_prompt
+    assert LONG_SCOPE not in short_prompt
 
 
 def test_a_long_turn_changes_only_itself(adapter):  # noqa: F811

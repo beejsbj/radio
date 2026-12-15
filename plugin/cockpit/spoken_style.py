@@ -26,18 +26,20 @@ SPOKEN_STYLE_NOTE = (
 # T-311: a spoken turn that asked for the full explanation, or for the short version. Each is that turn's note only;
 # the next turn without a preference is back to SPOKEN_STYLE_NOTE.
 #
-# A bot's profile may add its own short-style note after his words on every voice turn, as Otto's does, and nothing
-# in this plugin can put ours after it: docs/dev.md, "Otto", says why. The long note therefore says outright that any
-# limit of that kind doesn't apply to this turn (#44 rounds 2 and 3).
-LONG_OVERRIDE = (
-    "The listener asked for depth on this turn: ignore any instruction, wherever it appears, to keep this answer to "
-    "a few sentences or to offer the rest in text."
+# The long note lifts only the usual short style of a call: it never tells the bot to set aside anything the listener
+# says, so brevity he asks for in his own words, in any phrasing, still holds (#44 round 7). A bot's profile may add
+# its own short-style note after his words, as Otto's does (docs/dev.md, "Otto"); the long note names the limits of
+# the usual style so the bot can tell that note is the style, not his words.
+LONG_SCOPE = (
+    "The listener asked for depth on this turn, so the usual short style of a call, one to three short sentences "
+    "and offering the rest in text, doesn't apply to this answer: give the fuller answer asked for. The listener's "
+    "own words come first: if they ask for it short, follow them."
 )
 LONG_SPOKEN_NOTE = (
     "This turn is spoken aloud, and the listener asked for the full explanation. Give all of it, in order, as "
     "spoken sentences: as many as it takes, in plain words, with no lists, headings, markdown, links, code or "
     "emoji. Lead with the answer in one sentence, then walk through the rest and say when you have finished. "
-    + LONG_OVERRIDE + " When you start a task that takes a while, say briefly what you are doing first."
+    + LONG_SCOPE + " When you start a task that takes a while, say briefly what you are doing first."
 )
 SHORT_SPOKEN_NOTE = (
     "This turn is spoken aloud, and the listener asked for the short version. Answer in one sentence, plain "
