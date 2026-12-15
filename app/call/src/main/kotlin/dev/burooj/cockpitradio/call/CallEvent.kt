@@ -16,6 +16,9 @@ sealed interface CallEvent {
      * [roster] is every bot the call can move to (T-215), when it is known at the start.
      * [ownVoice] says Burooj has enrolled his voice, so the audio front checks every stretch of a
      * hands-free call against it and the own-voice gate runs (T-216). Without it, nothing changes.
+     * [startedLocked] says the phone was locked when the call began (a wake phrase in the pocket, the side key
+     * over the keyguard): such a call reads approvals and questions out but never answers one (T-218, T-293 gap 7).
+     * Unknown counts as locked, so it is true unless the runtime saw the phone unlocked.
      */
     data class CallStarted(
         override val at: Long,
@@ -24,6 +27,7 @@ sealed interface CallEvent {
         val settings: CallSettings = CallSettings(),
         val roster: List<CallBot> = emptyList(),
         val ownVoice: Boolean = false,
+        val startedLocked: Boolean = true,
     ) : CallEvent
 
     /** The backend's bot list arrived: [bots] are the bots the call can move to from now on, each
@@ -161,9 +165,37 @@ sealed interface RunEvent {
     /** The bot started or finished a tool (T-222). */
     data class Tool(override val botId: String, val turnId: String?, val name: String, val finished: Boolean) : RunEvent
 
-    /** The bot asks for approval or asks a question (T-218). */
-    data class ApprovalRequested(override val botId: String, val requestId: String, val text: String) : RunEvent
-    data class QuestionAsked(override val botId: String, val requestId: String, val text: String) : RunEvent
+    /**
+     * The bot's run waits for Burooj's OK (T-218). [text] is what the bot wants to do, as words that follow
+     * "Otto wants to" ("add 'buy cat food' to tududi", "run rm -r /tmp/x"; [SpokenApprovals.approvalWords]),
+     * or empty when it can't be read out whole. [choices] are the answers the card takes (`once`, `deny`, …).
+     */
+    data class ApprovalRequested(
+        override val botId: String,
+        val requestId: String,
+        val text: String,
+        val choices: List<String> = listOf(SpokenApprovals.ONCE, SpokenApprovals.DENY),
+    ) : RunEvent
+
+    /** The bot asks Burooj something (T-218). [choices] are the answers it takes; empty means any words.
+     *  A [multiSelect] question takes several of them at once. */
+    data class QuestionAsked(
+        override val botId: String,
+        val requestId: String,
+        val text: String,
+        val choices: List<String> = emptyList(),
+        val multiSelect: Boolean = false,
+    ) : RunEvent
+
+    /** An approval or question stopped waiting, however it ended (T-218): answered with [answer] (the approval's
+     *  choice, `once` or `deny`, or the question's answer), here or on the phone; or expired, or its run ended,
+     *  when [answer] is null. */
+    data class CardClosed(override val botId: String, val requestId: String, val answer: String? = null) : RunEvent
+
+    /** The backend didn't take the call's answer to [requestId] (T-218): Hermes Agent refused Radio as the one
+     *  answering, the card had closed, or the answer couldn't be sent. Nothing was decided by voice. [locked]: the
+     *  runtime sent nothing, because the phone was locked or its screen dark at the moment of the answer. */
+    data class AnswerNotTaken(override val botId: String, val requestId: String, val locked: Boolean = false) : RunEvent
 
     /** The backend restarted, so any turn it was running is lost. */
     data class BackendRestarted(override val botId: String) : RunEvent

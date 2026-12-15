@@ -301,6 +301,30 @@ class WaitTimelineTest {
         assertEquals("the second turn's cue sounded 40 ms after it was asked", heard.askedAt + 40, heard.soundedAt)
     }
 
+    // #35 (T-218) on main: a card read out while Otto works is the call's audio, not his answer.
+    @Test
+    fun `a card read out while the turn waits is not the answer's first audio`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 8_000)
+        // Otto asks for an approval 1.5 s after the turn went; the call is quiet, so it is read out at once.
+        call.at(4_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+        // A mark while the card is read: Burooj is still waiting for Otto's answer.
+        call.burooj.says("Radio, that felt off", fromMs = 5_000, toMs = 6_000)
+
+        call.run()
+
+        val card = call.speaker.spoken.first()
+        assertTrue("the card was read while Otto worked", "buy cat food" in card.text && card.at == 4_300L)
+        val timing = call.timings.single()
+        assertEquals("the answer's own first audio, 300 ms after it was asked to play", timing.speakAt!! + 300, timing.firstAudioAt)
+        assertTrue("not the card's", timing.firstAudioAt!! > 10_000)
+        assertEquals(timing.firstAudioAt!! - 2_000, timing.firstAudioMs)
+        val mark = call.marks.single()
+        assertEquals("call-1-turn-1", mark.turnId)
+        assertEquals(MarkMoment.Waiting, mark.during)
+    }
+
     // An estimated start: the audio front didn't say when Burooj stopped speaking.
     @Test
     fun `a wait counted from the turn's end is marked as an estimate`() {

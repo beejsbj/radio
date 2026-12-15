@@ -795,6 +795,8 @@ class VoiceFront(
             val gapCounter = GapCounter()
             replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
+            // It played: synthesis ran to its end and audio reached the track, with nothing failing (T-218, #35).
+            var played = false
             try {
                 beforeFocus(utteranceId)
                 // Null: a newer reply replaced this one before it got here; it touches nothing.
@@ -879,6 +881,7 @@ class VoiceFront(
                 if (ran == null) return@launch
                 // Let the buffered tail play out, but never wait longer than it could take.
                 val tr = t ?: return@launch
+                played = firstAudioAt != null
                 val deadline = clock() + frames * 1_000 / maxOf(sampleRate, 1) + DRAIN_MARGIN_MS
                 while (isActive && playingId.get() == utteranceId && failed == null &&
                     tr.playState == AudioTrack.PLAYSTATE_PLAYING && tr.playbackHeadPosition < frames && clock() < deadline
@@ -906,10 +909,12 @@ class VoiceFront(
                 )
                 Log.i(TAG, "spoke $timing")
                 _spoken.tryEmit(timing)
-                // Exactly one end report per utterance: here, unless stopPlayback already made it.
+                // Exactly one end report per utterance: here, unless stopPlayback already made it. Finished only when
+                // it played; one that failed (another app had the audio, the output went, synthesis threw) or never
+                // made a sound is reported stopped, so nothing takes it as heard (a spoken approval, T-218).
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
-                    listener.onPlayback(utteranceId, started = false, finished = true,
+                    listener.onPlayback(utteranceId, started = false, finished = played && failed == null,
                         stalls = if (firstAudioAt != null) Stalls(gapCounter.gaps, gapCounter.gapMs) else null)
                 }
             }
