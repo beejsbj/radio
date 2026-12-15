@@ -21,6 +21,8 @@ service=$package/.calling.CallService
 adb=(adb -s "$serial")
 # shellcheck source=private-files.sh
 source "$(dirname "${BASH_SOURCE[0]}")/private-files.sh"
+# shellcheck source=phone-checks.sh
+source "$(dirname "${BASH_SOURCE[0]}")/phone-checks.sh"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
 locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
@@ -73,8 +75,7 @@ sleep 3
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services: call ended)"
 
 step "Radio's log"
-"${adb[@]}" logcat -d -v time -s RadioCallService RadioCall RadioVoiceFront AndroidRuntime \
-  | grep -v -i 'key' | tail -40
+radio_log "$package" RadioCallService RadioCall RadioVoiceFront | grep -v -i 'key' | tail -40
 
 step "no audio stored: Radio's private files"
 check_no_audio_files || audio_failed=1

@@ -124,6 +124,6 @@ volume
 echo "$(locked)  (the phone was never woken or unlocked)"
 
 step "Radio's log"
-"${adb[@]}" logcat -d -v time -s RadioBench AndroidRuntime | tail -30
+radio_log "$package" RadioBench | tail -30
 (( gave_up )) && exit 6
 exit 0

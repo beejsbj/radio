@@ -180,7 +180,7 @@ step "the microphone's record (before)"
 mic_record
 
 step "Radio's standing with Android (before)"
-"${adb[@]}" shell dumpsys deviceidle whitelist | grep -i cockpitradio || echo "not on the deviceidle allowlist"
+"${adb[@]}" shell "dumpsys deviceidle whitelist | grep -i cockpitradio" || echo "not on the deviceidle allowlist"
 "${adb[@]}" shell am get-standby-bucket "$package"
 "${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
 
@@ -195,7 +195,7 @@ start_call() {
   sleep 5
   locked
   "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground|foregroundServiceType' | head -6
-  "${adb[@]}" shell dumpsys activity oom | grep -E 'cockpitradio' | head -3
+  "${adb[@]}" shell "dumpsys activity oom | grep -E cockpitradio" | head -3
   placement
 }
 "${adb[@]}" shell "run-as $package sh -c 'rm -rf files/probe'"
@@ -259,14 +259,14 @@ while read -r -u 3 kind rest; do
     [[ $status != "$last" ]] && { echo "$(date -u +%T) $status"; last=$status; }
     if (( polls % 3 == 1 )); then
       placement; threads
-      "${adb[@]}" shell dumpsys activity oom | grep -E 'cockpitradio' | head -2
+      "${adb[@]}" shell "dumpsys activity oom | grep -E cockpitradio" | head -2
     fi
     case $status in done*|failed*|refused*) break ;; esac
     (( polls > 180 )) && { echo "run took over 30 minutes; moving on"; break; }
   done
 done 3< "$plan"
 
-for u in "${undo[@]}"; do
+for u in ${undo[@]+"${undo[@]}"}; do  # (empty-safe under set -u on bash 3.2, as the Mac tests run it)
   step "undo: adb shell $u"
   # shellcheck disable=SC2086
   "${adb[@]}" shell $u
@@ -284,7 +284,7 @@ sleep 3
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services: call ended)"
 
 step "Radio's standing with Android (after)"
-"${adb[@]}" shell dumpsys deviceidle whitelist | grep -i cockpitradio || echo "not on the deviceidle allowlist"
+"${adb[@]}" shell "dumpsys deviceidle whitelist | grep -i cockpitradio" || echo "not on the deviceidle allowlist"
 "${adb[@]}" shell am get-standby-bucket "$package"
 "${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
 
@@ -292,8 +292,7 @@ step "the microphone's record (after)"
 mic_record
 
 step "Radio's log"
-"${adb[@]}" logcat -d -v time -s RadioVoiceFront RadioProbe RadioCall RadioCallService AndroidRuntime \
-  | grep -v -i 'key' | tail -80
+radio_log "$package" RadioVoiceFront RadioProbe RadioCall RadioCallService | grep -v -i 'key' | tail -80
 
 step "phone left as it was"
 volume

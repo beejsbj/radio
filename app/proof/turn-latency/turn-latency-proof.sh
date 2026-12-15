@@ -137,7 +137,7 @@ run_set() {
   step "PROOF: $dir"
   "${adb[@]}" logcat -d -v time -s RadioTurnProof
   step "turn ends, turn-model verdicts and keyword hits"
-  "${adb[@]}" logcat -d -v time -s RadioTurnTiming RadioVoiceFront RadioCall RadioCallService AndroidRuntime | tail -400
+  radio_log "$package" RadioTurnTiming RadioVoiceFront RadioCall RadioCallService | tail -400
   "${adb[@]}" shell am start-foreground-service -n "$service" -a dev.burooj.cockpitradio.action.END_CALL >/dev/null 2>&1
   call_started=false
   sleep 3

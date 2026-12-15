@@ -39,3 +39,13 @@ check_charging() {
   if [ "$level" -le "$min" ]; then echo "the battery is at $level%, not over $min%; stopping without touching anything"; return 1; fi
   return 0
 }
+
+# Radio's log (T-347, PR #50 round 1): the lines under Radio's own [tags], and AndroidRuntime's crash lines only from a
+# process that was Radio's. Read and filtered on the phone, so another app's crash trace never leaves it: AndroidRuntime
+# is every app's tag, and `logcat -s ... AndroidRuntime` would bring every app's crashes to bjslab. A crash's lines
+# carry the dead process's pid, so Radio's are found by the "Process: <package>, PID: <pid>" line of its own crash.
+# shellcheck disable=SC2154  # adb is the caller's
+radio_log() { # package, then Radio's tags
+  local pkg=$1; shift
+  "${adb[@]}" shell "p=\$(logcat -d -v time -s AndroidRuntime | grep -oE 'Process: $pkg, PID: [0-9]+' | grep -oE '[0-9]+\$' | tr '\n' '|'); p=\${p%|}; logcat -d -v time -s $* AndroidRuntime | grep -E \"^[^ ]+ [^ ]+ [A-Z]/Radio[A-Za-z]*\\(|/AndroidRuntime\\( *(\${p:-none})\\):\""
+}

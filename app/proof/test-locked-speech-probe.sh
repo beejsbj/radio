@@ -24,13 +24,16 @@ SH
 cat > "$work/bin/adb" <<SH
 #!/usr/bin/env bash
 # A locked phone whose media volume is $work/volume. adb -s SERIAL ...
+# shellcheck source=app/proof/stand-in-phone.sh
+source "$here/stand-in-phone.sh"
 [ "\$1" = "-s" ] && shift 2
 echo "\$*" >> "$work/log"
 case "\$*" in
   get-state) echo device ;;
   *"list packages -U dev.burooj.cockpitradio"*) [ -n "\${FAKE_NO_UID:-}" ] || echo "package:dev.burooj.cockpitradio uid:10345" ;;
-  # The phone's shell runs the line it is given: here against a stand-in dump with another app's recording in it.
-  *"dumpsys audio"*) line="\$*"; line="\${line#shell }"; dumpsys() { cat "$work/audio-dump"; }; eval "\$line" ;;
+  # The phone's shell runs the line it is given, on a phone where another app records, crashes and is allowlisted;
+  # what comes back is in \$STAND_IN_EGRESS (T-347, PR #50 round 1).
+  *"dumpsys audio"*|*"dumpsys deviceidle"*|*"dumpsys activity oom"*|*"logcat -d"*) stand_in_phone "\$@" ;;
   *"settings get global low_power"*) echo "\${FAKE_LOW_POWER-0}" ;;
   *"dumpsys window"*) echo "  isKeyguardShowing=\${FAKE_KEYGUARD:-true}" ;;
   *"media_session volume --stream 3 --get"*) echo "volume is \$(cat "$work/volume")" ;;
@@ -85,15 +88,9 @@ esac
 exit 0
 SH
 chmod +x "$work/bin/adb" "$work/bin/sleep"
-# T-347 item 7: a dump with Radio's recording, another app's (a call in a messenger), and a uid that only begins like
-# Radio's. Only Radio's lines may leave the phone.
-cat > "$work/audio-dump" <<'DUMP'
-  RecordActivityMonitor dump time: 12:00:00
-  rec: session:41 -- source:VOICE_COMMUNICATION -- uid:10111 -- pack:com.example.messenger -- silenced:false
-  rec: session:57 -- source:VOICE_RECOGNITION -- uid:10345 -- pack:dev.burooj.cockpitradio -- silenced:false
-  rec: session:58 -- source:MIC -- uid:103456 -- pack:dev.burooj.cockpitradio.other -- silenced:false
-DUMP
 export PATH="$work/bin:$PATH"
+# Everything the stand-in phone gave back to bjslab (stand-in-phone.sh).
+export STAND_IN_EGRESS="$work/egress"
 export PHONE_SETTINGS_LOG="$work/settings.log"
 echo "run cut-short --ei replies 1" > "$work/plan"
 echo apk > "$work/fake.apk"
@@ -109,6 +106,19 @@ check "mic record: Radio's own session is logged" "yes" "$(grep -q 'session:57' 
 check "mic record: another app's session is never read" "0" "$(grep -c 'messenger\|10111' "$work/stdout")"
 check "mic record: a uid or package that only begins like Radio's is not Radio's" "0" "$(grep -c 'session:58' "$work/stdout")"
 check "the call was ended before the volume was put back" "yes" "$([ -n "$end_line" ] && [ -n "$restore_line" ] && [ "$end_line" -lt "$restore_line" ] && echo yes || echo no)"
+
+# T-347 item 7 and PR #50 round 1 (Opus 1, 2): a whole run, on a phone where a messenger records, has crashed and is
+# allowlisted. Each read about another app is filtered on the phone: nothing of the messenger's, or of a look-alike
+# package's, reaches bjslab, and Radio's own lines do (the control: a filter that passed nothing would pass too).
+echo "restart-call" > "$work/whole-plan"
+: > "$work/log"; : > "$work/egress"; echo 7 > "$work/volume"
+bash "$probe" - "$work/whole-plan" "$work/out" > "$work/stdout" 2>&1
+check "a whole run: it got to Radio's log" "yes" "$(grep -q "Radio's log" "$work/stdout" && echo yes || echo no)"
+check "a whole run: nothing of another app left the phone" "0" "$(grep -c 'messenger\|10111\|cockpitradio\.other\|look-alike' "$work/egress")"
+check "a whole run: Radio's own recording session came back" "yes" "$(grep -q 'session:57' "$work/stdout" && echo yes || echo no)"
+check "a whole run: Radio's own allowlist entry came back" "yes" "$(grep -q 'user,dev.burooj.cockpitradio,10345' "$work/stdout" && echo yes || echo no)"
+check "a whole run: Radio's own process came back" "yes" "$(grep -q '2345:dev.burooj.cockpitradio/' "$work/stdout" && echo yes || echo no)"
+check "a whole run: Radio's own crash came back" "yes" "$(grep -q "radio's own crash" "$work/stdout" && echo yes || echo no)"
 
 # T-237 PR #36 round 2 (Opus, Haiku): on every exit before a call has started, nothing is hung up. A queued
 # run that stops on an unlocked phone must not end Burooj's own live call. Each case starts a fresh log.
