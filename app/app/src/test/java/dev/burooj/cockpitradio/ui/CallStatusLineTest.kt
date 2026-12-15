@@ -38,4 +38,12 @@ class CallStatusLineTest {
         assertTrue(line, line.contains("on this metered network"))
         assertTrue(line, line.startsWith("Wi-Fi dropped"))
     }
+
+    // T-296: a long name is shortened in the status line, so what the call is doing stays on the screen.
+    @Test fun `a long bot name is said by its first word in the status line`() {
+        assertEquals("Otto", shortName("Otto"))
+        assertEquals("the accountant", shortName("the accountant"))
+        assertEquals("Bartholomew", shortName("Bartholomew the Allotment Planner"))
+        assertEquals("Ivy-with-a-lo…", shortName("Ivy-with-a-long-synthetic-name"))
+    }
 }
