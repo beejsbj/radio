@@ -299,6 +299,25 @@ class LiveHandOffTimelineTest {
         assertTrue(call.noteFor("add milk to list")!!.startsWith("The app has passed nothing"))
     }
 
+    // Sonnet 3, round 3: a cue's echo between the question and his answer answers nothing, so his yes still counts.
+    @Test
+    fun `a quiet turn between the question and his yes leaves the question standing`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Hm?")
+        call.liveVoice.answers("Okay, Otto's on it.")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.at(8_000) { CallEvent.CueSounding(it, true, "Working.") }
+        call.at(8_900) { CallEvent.CueSounding(it, false, "Working.") }
+        call.burooj.stretch("yes", 8_100, 8_800).forEach { (t, make) -> call.at(t, make) }
+        call.burooj.says("yes please", fromMs = 14_000, toMs = 14_600)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("I need to buy cat food"), call.handOffs().map { it.value.text })
+        assertTrue("on his own yes, not the echo", call.handOffs().single().at >= 14_600)
+    }
+
     // Sonnet K6: a run that fails or never answers is told to the live voice as not done.
 
     @Test
@@ -345,5 +364,132 @@ class LiveHandOffTimelineTest {
         assertTrue("live mode was lost", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
         assertTrue("Burooj hears the no-answer cue", call.cues().any { it.value == Cue.NoSignal })
         assertTrue("the call says Otto didn't answer", call.actions.any { (it.value as? CallAction.NoAnswer)?.bot == otto })
+    }
+
+    // PR #45 round 3, B1 (Opus): a natural yes to "Want me to pass that to Otto?" passes the line he was asked about,
+    // never the answer itself; a yes that only points back at that line ("send it", "add it") adds nothing.
+    @Test
+    fun `a natural yes passes the line he was asked about, not the answer`() {
+        for (answer in listOf("yes, send it", "yes please do", "please do", "yeah, pass it on", "yes, add it",
+            "yeah, put it on the list")) {
+            val call = call()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Okay, Otto's on it.")
+            call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+            call.burooj.says(answer, fromMs = 8_000, toMs = 8_600)
+
+            call.run(untilMs = 30_000)
+
+            assertEquals(answer, listOf("I need to buy cat food"), call.handOffs().map { it.value.text })
+            assertTrue(answer, call.noteFor(answer)!!.startsWith("Burooj said yes: the app has passed his earlier line to Otto"))
+        }
+    }
+
+    @Test
+    fun `a yes with a new ask after it passes both, the new one once the first is done`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Okay, both to Otto.")
+        call.backend.answers("otto", "Added cat food.", afterMs = 4_000)
+        call.backend.answers("otto", "Added eggs.", afterMs = 2_000)
+        call.liveVoice.answers("Otto added cat food.")
+        call.liveVoice.answers("Otto added eggs.")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("yes, and add eggs too", fromMs = 8_000, toMs = 9_000)
+
+        call.run(untilMs = 40_000)
+
+        val handOffs = call.handOffs()
+        assertEquals(listOf("I need to buy cat food", "add eggs too"), handOffs.map { it.value.text })
+        val firstDone = call.events.filterIsInstance<CallEvent.Run>().first { it.event is RunEvent.TurnCompleted }.at
+        assertTrue("the second waits for the first, not to interrupt it", handOffs[1].at >= firstDone)
+        assertTrue(call.noteFor("yes, and add eggs too")!!.contains("as a second job"))
+    }
+
+    @Test
+    fun `an answer that isn't a yes tells the voice outright that the earlier line was not passed`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Take your time.")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("hmm, let me think", fromMs = 8_000, toMs = 8_600)
+
+        call.run(untilMs = 30_000)
+
+        assertTrue(call.handOffs().isEmpty())
+        assertTrue(call.noteFor("hmm, let me think")!!.startsWith("Burooj didn't say yes: the app has NOT passed his earlier line"))
+    }
+
+    // N3 (Opus) and Sonnet 4: the gateway's busy-input mode is interrupt, so a hand-off sent while the bot still works
+    // on the one before would cut that one short. The second waits for the first's run to end.
+    @Test
+    fun `two asks in a row - the second is passed once the first's run is done, and each result is told in order`() {
+        val call = call()
+        call.liveVoice.answers("Passing that to Otto.")
+        call.liveVoice.answers("That too, once Otto's done.")
+        call.backend.answers("otto", "Added milk.", afterMs = 9_000)
+        call.backend.answers("otto", "Added eggs.", afterMs = 2_000)
+        call.liveVoice.answers("Otto added milk.")
+        call.liveVoice.answers("Otto added eggs.")
+        call.burooj.says("add milk to my list", fromMs = 1_000, toMs = 2_000)
+        // After the voice's "Passing that to Otto." has ended, while Otto still works on the milk.
+        call.burooj.says("add eggs to my list", fromMs = 6_000, toMs = 7_000)
+
+        call.run(untilMs = 40_000)
+
+        val handOffs = call.handOffs()
+        assertEquals(listOf("add milk to my list", "add eggs to my list"), handOffs.map { it.value.text })
+        val firstDone = call.events.filterIsInstance<CallEvent.Run>().first { it.event is RunEvent.TurnCompleted }.at
+        assertTrue("the second waits for the first: ${handOffs[1].at} >= $firstDone", handOffs[1].at >= firstDone)
+        assertTrue(call.noteFor("add eggs to my list")!!.contains("once the job before it is done"))
+        assertEquals(listOf("Otto has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."),
+            call.liveVoice.contexts.filter { it.third }.map { it.second })
+    }
+
+    // Sonnet 1: the yes started the run; if live mode is lost before the voice answers it, the bare "yes" must not go
+    // to the bot as a turn of its own.
+    @Test
+    fun `a yes whose answer live mode lost is not sent to the bot as a turn`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.ignores()
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("yes", fromMs = 8_000, toMs = 8_400)
+
+        call.run(untilMs = 40_000)
+
+        assertTrue("live mode was lost", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        assertEquals(listOf("I need to buy cat food"), call.backend.received.map { it.text })
+    }
+
+    // Sonnet 2: the question has an end. A yes long after it, or after a card took his answer, starts nothing.
+    @Test
+    fun `a yes after the question has lapsed starts nothing`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Yes to what?")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        val late = 2_000 + CallEngine.CONFIRM_MS + 5_000
+        call.burooj.says("yes", fromMs = late, toMs = late + 400)
+
+        call.run(untilMs = late + 20_000)
+
+        assertTrue(call.handOffs().isEmpty())
+    }
+
+    @Test
+    fun `a card that takes his yes ends the question, so a later yes starts nothing`() {
+        val call = call(locked = false)
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Okay.")
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.at(3_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'eggs' to tududi")) }
+        call.burooj.says("yes", fromMs = 14_000, toMs = 14_400)
+        call.burooj.says("do it", fromMs = 20_000, toMs = 20_400)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals("the yes answered the card", listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        assertTrue("and the question about cat food is over", call.handOffs().isEmpty())
     }
 }
