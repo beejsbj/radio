@@ -42,8 +42,8 @@ sealed interface CallAction {
     data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
 
     /** Live mode: give the live voice Burooj's turn, or context it may speak or must keep silent
-     *  (T-225, T-226). */
-    data class SendToLiveVoice(val text: String) : CallAction
+     *  (T-225, T-226). [clientTurnId] is the live turn's own id, as its timing names it (T-351). */
+    data class SendToLiveVoice(val text: String, val clientTurnId: String) : CallAction
 
     /**
      * Live mode (T-225): an exchange with the live voice, [lines] (Burooj's turn, then what the live voice said),

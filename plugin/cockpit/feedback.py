@@ -155,7 +155,7 @@ def _signed_int(value: Any, field: str) -> Optional[int]:
 
 
 def _id(value: Any, field: str) -> str:
-    if not isinstance(value, str) or not _SHORT_ID.match(value):
+    if not isinstance(value, str) or not _SHORT_ID.fullmatch(value):
         raise _bad(f"{field} must be 1-128 letters, digits or _.:- characters.")
     return value
 
@@ -176,7 +176,7 @@ def _settings(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or not value or len(value) > MAX_SETTINGS:
         raise _bad(f"settings must be an object of 1-{MAX_SETTINGS} Feel settings.")
     for key, setting in value.items():
-        if not _SETTING_KEY.match(key):
+        if not _SETTING_KEY.fullmatch(key):
             raise _bad("settings keys must be snake_case names.")
         if isinstance(setting, str):
             if len(setting) > MAX_SETTING_CHARS:
@@ -216,7 +216,8 @@ def _one_of(value: Any, allowed: tuple[str, ...], field: str) -> Optional[str]:
 
 
 def _name(value: Any, field: str) -> Optional[str]:
-    if value is not None and (not isinstance(value, str) or not _NAME.match(value)):
+    # fullmatch: `$` also matches before a final newline, so match would take "speaker\n" (T-351).
+    if value is not None and (not isinstance(value, str) or not _NAME.fullmatch(value)):
         raise _bad(f"{field} must be a snake_case name of at most 32 characters, or null.")
     return value
 
@@ -344,7 +345,7 @@ def validate(body: Any) -> dict[str, Any]:
     if kind not in KINDS:
         raise _bad(f"kind must be one of {', '.join(KINDS)}.")
     record_id = body.get("record_id")
-    if not isinstance(record_id, str) or not _RECORD_ID.match(record_id):
+    if not isinstance(record_id, str) or not _RECORD_ID.fullmatch(record_id):
         raise _bad("record_id must be 8-64 letters, digits, _ or -.")
     common = {"kind", "record_id", "call_id", "bot", "at", "settings"}
     record: dict[str, Any] = {

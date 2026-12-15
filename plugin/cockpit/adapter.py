@@ -463,8 +463,9 @@ class CockpitAdapter(BasePlatformAdapter):
             return await decline(self, bot_id, text, client_message_id, kind, attachments)
         # A voice turn, and a voice message (T-224), is a voice message holding only its transcript: no
         # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
-        # and the auxiliary.voice_chat route read. T-297: the same turn carries the short spoken style as its
-        # channel prompt, so every bot answers briefly, whatever plugins its profile has.
+        # and the auxiliary.voice_chat route read. T-297: the same turn carries the spoken style as its
+        # channel prompt (T-360: plain spoken form, length matched to the conversation), so every bot answers in it,
+        # whatever plugins its profile has.
         #
         # Spoken words are the person's literal text, never a gateway control (T-218): Hermes Agent would otherwise
         # take a bare "yes" or "always" as /approve while an approval blocks, and the next message as the answer to

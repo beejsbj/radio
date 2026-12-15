@@ -16,14 +16,14 @@ set -uo pipefail
 apk=${1:?usage: cue-latency-proof.sh APK OUTDIR [RUNS]}
 out=${2:?usage: cue-latency-proof.sh APK OUTDIR [RUNS]}
 runs=${3:-10}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 adb=(adb -s "$serial")
 mkdir -p "$out"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 svc() { "${adb[@]}" shell am start-foreground-service -n "$service" -a "dev.burooj.cockpitradio.action.$1" "${@:2}" >/dev/null; }
 fire() { svc DEBUG_CUE --es event "$1" --es to rose --es toname Rose; }
 setting() { svc DEBUG_SETTING "$@"; }
@@ -32,7 +32,7 @@ count() { "${adb[@]}" logcat -d -s RadioCue:I | grep -c "$1"; }
 step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked); echo "$lock_state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 
 step "media volume to 0"
