@@ -83,7 +83,7 @@ Opus said not ready, Sonnet ready. What changed, each with a test that failed fi
 | Opus 2, Sonnet 2: a short misheard echo ("wait tuesdy", "never mind tuesdy", "no wait tuesdays") cut the reply and sent the slip | The same anchored rule, with a word a letter off counting as the reply's | `a short echo of the reply's own stop phrase, misheard, never cuts it and is never sent` |
 | Opus 3: "wait, that is wrong" sent "is wrong" | "it", "that", "there", "now", "right now" and "up" are a tail only with nothing of his after them | `a stop said with the usual tails leaves nothing to send` |
 | Sonnet 4: "right now", "a bit", "up" went to the bot | They are tails ("up" and "right now" only at the end). "Shut up" is still not a stop: "shut" is not on the stop list, and the list is unchanged | the same |
-| Opus 4, Sonnet 3: "stop" over a card's reading had it read again | A stop ends the reading and leaves the card on the phone, not read again. "stop, yes" over a card he could answer by voice answers nothing and goes to no one; over one he can't, "yes" goes to the bot as an ordinary turn (pinned) | `BargeInCardsTimelineTest` (4) |
+| Opus 4, Sonnet 3: "stop" over a card's reading had it read again | A stop ends the reading and leaves the card on the phone, not read again. "stop, yes" over a card he could answer by voice answers nothing and goes to no one; over one he can't, "yes" goes to the bot as an ordinary turn (pinned). A request said with the stop ("stop, what's on my list today") goes to the bot; before, it was kept from the bot and the card read again | `BargeInCardsTimelineTest` (4) |
 | Sonnet 5: a duck with no segment stayed at 0.2 volume until the reply ended | A 10 s watchdog gives the volume back (`BargeIn.DUCK_WATCHDOG_MS`, with its reason). The stretch stays claimed, so a stop among words that come later still cuts | `a duck whose words never come gives the volume back after the watchdog`; `a stretch longer than the watchdog still cuts the reply once its words are in` |
 | Sonnet 6: this README's test count | Fixed above | — |
 
@@ -101,7 +101,9 @@ Opus said not ready, Sonnet ready. What changed, each with a test that failed fi
 
 Recipe C counts how often the canceller leaks at all, which is how often any of the unenrolled cases can arise.
 
-**Mutations.** `round3/mutations.txt`: one guard removed at a time, each half of the echo rule included; each makes a test fail.
+**Mutations.** `round3/mutations.txt`: nine guards removed one at a time, each half of the echo rule included; all nine make a test fail.
+
+Totals at the round-3 head, with main `a47d172e` merged in: `:call:test` 447 tests, 0 failures; `:app:testDebugUnitTest` 1272 tests, 0 failures (Mac lane).
 
 ## What the device recipes measure
 
