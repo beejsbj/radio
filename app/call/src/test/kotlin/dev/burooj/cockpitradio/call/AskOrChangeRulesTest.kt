@@ -273,6 +273,15 @@ class AskOrChangeRulesTest {
         }
     }
 
+    // Codex on #45: a bot's name of two words ("Burooj Inc", which the wake phrases allow) is matched whole, in order.
+    @Test fun `the question names a bot of two words by both, in order`() {
+        assertTrue(AskOrChangeRules.asksToPass("Want me to pass that to Burooj Inc?", "Burooj Inc"))
+        for (said in listOf("Want me to pass that to Burooj?", "Want me to pass that to Inc Burooj?")) {
+            assertTrue(said, !AskOrChangeRules.asksToPass(said, "Burooj Inc"))
+        }
+        assertEquals(AskOrChangeRules.Reply.Yes, AskOrChangeRules.confirmation("yes", "Burooj Inc").reply)
+    }
+
     @Test fun `anything else answers neither, and is a line of its own`() {
         for (answer in listOf("what's the weather", "add eggs", "hmm, let me think", "please add eggs", "")) {
             assertEquals(answer, AskOrChangeRules.Reply.Neither, AskOrChangeRules.confirmation(answer, "Otto").reply)

@@ -39,6 +39,9 @@ class LiveSessionTest {
         override fun onToolCall(callId: String, name: String, arguments: String) { heard.put("tool: $name $arguments") }
     }
     private val logs = CopyOnWriteArrayList<String>()
+
+    /** Run on each log line, on the thread that logs it: a test holds a moment of the session with it. */
+    @Volatile private var onLog: ((String) -> Unit)? = null
     private lateinit var session: LiveSession
 
     @Before fun setUp() {
@@ -51,7 +54,7 @@ class LiveSessionTest {
             model = "gpt-realtime-2.1",
             personaName = "Radio",
         )
-        session = LiveSession(credential, player, listener, OkHttpClient(), log = { logs += it })
+        session = LiveSession(credential, player, listener, OkHttpClient(), log = { logs += it; onLog?.invoke(it) })
     }
 
     @After fun tearDown() {
@@ -433,6 +436,54 @@ class LiveSessionTest {
 
         assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
         assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    // Codex on #45: the tool's output went back, and the connection was cut before the reply carried on. What it said
+    // is still only its preamble, not the answer, so its turn goes to the bot at the fallback.
+    @Test fun `a preamble whose tool came back, cut before the reply carried on, is not taken as the answer`() {
+        session.open()
+        session.say("what's on my calendar")
+        sent(); sent()
+
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+        toolCall("c1", "calendar")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(setOf("speaking", "tool: calendar {}"), List(2) { next() }.toSet())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+        session.toolResult("c1", """{"result":{"events":[]}}""")
+        assertTrue(sent().contains(""""type":"function_call_output""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+
+        provider.socket.close(1011, null)
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    // Codex on #45: a stop from the runtime's queue that lands while the tool outputs go back must not slip its cancel
+    // in before the reply carries on: that cancel would cancel nothing, and the reply would start after the stop.
+    @Test fun `a stop as the tool outputs go back cancels the reply that carries on`() {
+        session.open()
+        session.say("what's the weather")
+        sent(); sent()
+        toolCall("c1", "weather")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals("tool: weather {}", next())
+        while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
+        // The stop comes from another thread just as the outputs are being sent, and is given time to finish there.
+        onLog = { line ->
+            if (line.startsWith("live: tool outputs sent")) {
+                onLog = null
+                Thread { session.stop() }.apply { start() }.join(300)
+            }
+        }
+
+        session.toolResult("c1", """{"result":{"sky":"snow"}}""")
+
+        assertTrue(sent().contains(""""type":"function_call_output""""))
+        assertEquals("""{"type":"response.create"}""", sent())
+        assertEquals("""{"type":"response.cancel"}""", sent())
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
