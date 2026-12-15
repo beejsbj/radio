@@ -31,9 +31,9 @@ SPOKEN_STYLE_NOTE = (
 # its own short-style note after his words, as Otto's does (docs/dev.md, "Otto"); the long note names the limits of
 # the usual style so the bot can tell that note is the style, not his words.
 LONG_SCOPE = (
-    "The listener asked for depth on this turn, so the usual short style of a call, one to three short sentences "
-    "and offering the rest in text, doesn't apply to this answer: give the fuller answer asked for. The listener's "
-    "own words come first: if they ask for it short, follow them."
+    "The listener asked for depth on this turn, so the usual short style of a call, a few short sentences with "
+    "the rest offered in text, doesn't apply to this answer: give the fuller answer asked for. The listener's own "
+    "words come first: if they ask for it short, follow them."
 )
 LONG_SPOKEN_NOTE = (
     "This turn is spoken aloud, and the listener asked for the full explanation. Give all of it, in order, as "

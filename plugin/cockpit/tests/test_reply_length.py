@@ -102,8 +102,8 @@ def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter): 
 
     assert LONG_SCOPE in long_prompt
     scope = LONG_SCOPE.lower()
-    assert "one to three short sentences" in scope  # the usual style's sentence count
-    assert "offering the rest in text" in scope  # the usual style's offer to post the rest
+    assert "a few short sentences" in scope  # the usual style's sentence count
+    assert "the rest offered in text" in scope  # the usual style's offer to post the rest
     assert "own words come first" in scope and "follow them" in scope
     for overreach in ("ignore", "wherever it appears", "any instruction"):
         assert overreach not in long_prompt.lower(), overreach
