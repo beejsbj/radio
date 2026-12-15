@@ -55,31 +55,64 @@ check "radio_log: Radio's crash in a pid another app later reused comes back" 1 
 check "radio_log: the reused pid's later crash stays on the phone" 0 "$(grep -c 'messenger crash in a reused pid' "$STAND_IN_EGRESS")"
 check "radio_log: a crash whose text names Radio's Process line stays on the phone" 0 "$(grep -c 'sibling reported' "$STAND_IN_EGRESS")"
 
-# Every proof script (PR #50 rounds 1 and 2): whatever a script reads off the phone is filtered there. A line that runs
-# dumpsys or logcat through adb passes only in one of these shapes, and a new script that reads any other way fails here:
+# Every proof script: whatever a script reads off the phone should be filtered there. This is a tripwire for the common
+# shapes, not a proof. A line (continuation lines joined) that runs dumpsys, logcat, bugreport or ps through adb passes
+# only in one of these shapes, and a new script that reads another common way fails here:
 #   - logcat -c (clears, reads nothing);
-#   - logcat with -s and Radio's tags, and no AndroidRuntime and no "*:" (every app's lines); radio_log reads crashes;
-#   - dumpsys package, activity services or activity processes, for "$package" or "$pkg" only;
-#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or a case), whose filter runs on the phone.
-# What it can't see: a command built in a variable first (shell "$cmd"). No proof script does that today.
-unfiltered_reads() {
-  local hit l
-  grep -nHE 'dumpsys|logcat' "$@" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | while IFS= read -r hit; do
-    l=${hit#*:}; l=${l#*:}
-    if [[ $l =~ (\}\"|shell|exec-out)\ +[\"\']?logcat ]]; then
-      [[ $l =~ logcat\ -c ]] && continue
-      [[ $l =~ logcat\ [^|]*-s\  && ! $l =~ AndroidRuntime && ! $l =~ \*: ]] && continue
-      echo "$hit"
-    elif [[ $l =~ (shell|exec-out)\ +[\"\'][^\"\']*dumpsys ]]; then
-      [[ $l =~ (shell|exec-out)\ +[\"\'][^\"\']*dumpsys[^\"\']*(\||case\ ) ]] && continue
-      echo "$hit"
-    elif [[ $l =~ (shell|exec-out)\ +dumpsys ]]; then
-      [[ $l =~ (shell|exec-out)\ +dumpsys\ (package|activity\ services|activity\ processes)\ \"\$\{?(package|pkg)\}?\" ]] && continue
-      echo "$hit"
+#   - logcat with -s and Radio's tags only (Radio..., CockpitRadio...); radio_log reads crashes;
+#   - dumpsys package, activity services or activity processes, for "$package" or "$pkg" alone;
+#   - a quoted on-phone command, shell "dumpsys ... | grep ..." (or sh -c "..."), in which every dumpsys and ps is
+#     piped to grep (not grep -v) before the next command, or which hands the dump to a case.
+# What it can't see: a command built in a variable first (shell "$cmd"), a script pushed to the phone and run there,
+# a grep that keeps everything (grep .), a read through run-as, or adb pull. No proof script does those today.
+radio_tags='^(Radio|CockpitRadio)[A-Za-z]*(:[VDIWEFS])?$'
+reads_ok() { # one line; 0 when every read in it has an allowed shape
+  local l=$1 pre rest seg a t
+  [[ $l =~ bugreport ]] && return 1
+  rest=$l
+  while [[ $rest =~ (^|[^[:alnum:]_./-])logcat(\ |$) ]]; do # the word, not a file name
+    rest=" ${rest#*"${BASH_REMATCH[0]}"}"
+    a=${rest%%[|>;)&]*}
+    [[ $a =~ ^\ +-c\ *$ ]] && continue
+    [[ $a =~ \ -s\  ]] || return 1
+    for t in ${a#* -s }; do # one word per tag
+      t=${t//[\"\']/}
+      [[ $t =~ $radio_tags ]] || return 1
+    done
+  done
+  # A quoted on-phone command that hands the dump to a case: the case is the filter.
+  [[ $l =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*dumpsys.*case\  ]] && return 0
+  pre=""; rest=$l
+  while [[ $rest =~ (dumpsys|(shell|exec-out)\ +[\"\']?ps)\  ]]; do
+    a=${BASH_REMATCH[0]}
+    pre="$pre${rest%%"$a"*}$a"; rest=${rest#*"$a"}
+    if [[ $pre =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*$ || $a =~ [\"\']ps\ $ ]]; then
+      seg=${rest%%[;\"\'\)]*}; seg=${seg%%&&*}
+      [[ $seg =~ \|\ *grep\  && ! $seg =~ grep\ +-v ]] || return 1
+    elif [[ $a == dumpsys\  && $pre =~ (shell|exec-out)\ +dumpsys\ $ ]]; then
+      [[ $rest =~ ^(package|activity\ services|activity\ processes)\ +\"\$\{?(package|pkg)\}?\"\ *($|\||\)|&&) ]] || return 1
+    else
+      return 1
     fi
   done
+  return 0
 }
-# The guard itself, on lines that must fail it (Opus's mutation C, and one per item-4 dump) and lines that must pass.
+unfiltered_reads() {
+  local f n l
+  for f in "$@"; do
+    awk '{ if (c != "") line = c " " $0; else { line = $0; start = FNR } }
+         /\\$/ { c = substr(line, 1, length(line) - 1); next }
+         { c = ""; print start ":" line }' "$f" |
+      while IFS= read -r l; do
+        n=${l%%:*}; l=${l#*:}
+        [[ $l =~ ^[[:space:]]*# ]] && continue
+        [[ $l =~ dumpsys|logcat|bugreport|(shell|exec-out)\ +[\"\']?ps\  ]] || continue
+        [[ $l =~ (^|[^[:alnum:]_])(adb|ADB)([^[:alnum:]_]|$)|shell|exec-out ]] || continue
+        reads_ok "$l" || echo "$f:$n:$l"
+      done
+  done
+}
+# The guard itself, on lines that must fail it (one per shape it catches) and lines that must pass.
 mkdir -p "$work/guard"
 cat >"$work/guard/bad.sh" <<'BAD'
 "${adb[@]}" shell "logcat -d -v time" | grep -E "Radio|AndroidRuntime"
@@ -96,18 +129,35 @@ cat >"$work/guard/bad.sh" <<'BAD'
 "${adb[@]}" shell "dumpsys battery"
 "${adb[@]}" exec-out dumpsys audio
 "${adb[@]}" shell dumpsys package | grep "$package"
+"${adb[@]}" shell \
+  dumpsys window | grep isKeyguardShowing
+"${adb[@]}" shell sh -c "dumpsys window"
+"${adb[@]}" shell "dumpsys window | grep isKeyguardShowing; dumpsys power"
+adb -s "$serial" logcat -d
+$ADB shell dumpsys window
+"${adb[@]}" shell "dumpsys window | cat"
+"${adb[@]}" shell "dumpsys window | grep -v nothing"
+"${adb[@]}" logcat -d -s RadioCall OtherAppTag
+"${adb[@]}" shell dumpsys package "$package" com.example.messenger
+"${adb[@]}" bugreport "$out/bugreport.zip"
+"${adb[@]}" shell ps -A
+"${adb[@]}" shell "ps -A"
 BAD
 cat >"$work/guard/good.sh" <<'GOOD'
 "${adb[@]}" logcat -c
 "${adb[@]}" logcat -d -v time -s RadioTurnProof
+"${adb[@]}" logcat -d -s CockpitRadioOutbox:I | grep -q "Delivered the queue"
 "${adb[@]}" shell "dumpsys window | grep -E 'isKeyguardShowing'" | tr -d '\r'
 "${adb[@]}" shell dumpsys package "$package" | grep -m1 versionName
 "${adb[@]}" shell dumpsys activity services "$pkg" | grep -q CallService
+"${adb[@]}" shell dumpsys activity services "$package" \
+  | grep -E 'ServiceRecord|isForeground'
 "${adb[@]}" shell "d=\$(dumpsys audio) || exit 0; case \"\$d\" in *Radio*) echo yes ;; esac"
+"${adb[@]}" shell "ps -A | grep $package"
 # "${adb[@]}" shell dumpsys window   (a comment)
 step "PROOF: dumpsys activity services while locked"
 GOOD
-check "guard: every unfiltered read fails it" 14 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
+check "guard: every unfiltered read fails it, one line per shape" 26 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
 check "guard: the filtered shapes pass it" "" "$(unfiltered_reads "$work/guard/good.sh")"
 
 if scripts=$(cd "$here/../.." && git ls-files 'app/proof/*.sh' 'docs/proof/*.sh' 'tools/*.sh' 2>/dev/null) && [ -n "$scripts" ]; then
