@@ -629,7 +629,8 @@ class CallEngine(private val callId: String) {
         // A card being asked takes this turn as its answer if it was said after the card was heard; one said over the
         // reading is kept from the bot too. Either way it never goes to the bot (T-218). Push-to-talk's speech began at
         // the press; hands-free's at its first stretch with words.
-        cards.heard(at, text, spokenFrom)?.let { answered ->
+        // A spoken answer must pass the gate (T-309): once Burooj has turned away, his "yes" is the room's (T-312).
+        if (!(guarded && gate?.open == false)) cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }

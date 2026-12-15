@@ -74,6 +74,7 @@ _Avoid_: filter, wake check
 
 **Aside**:
 Something Burooj says to someone in the room during a call. The gate keeps it on the phone: it never reaches a bot, the transcript, the bot's memory or a feedback excerpt, and it closes the gate.
+With a voice enrolled, a line is kept as one until it shows it is for a bot: it calls the bot by name, or the judge's chain says so. The phone's rules alone never do (T-312).
 _Avoid_: side remark, interjection
 
 **Own-voice check**:

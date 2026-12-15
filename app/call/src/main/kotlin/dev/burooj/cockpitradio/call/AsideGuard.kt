@@ -46,9 +46,10 @@ internal class AsideGuard {
         /** How long a held line waits for a bot's name. Chosen, not measured. */
         const val CLAIM_MS = 10_000L
 
-        /** Words that may come with a bare name: "yes, Otto", "that was for Otto", "Otto, please". */
+        /** Words that may come with a bare name: "that was for Otto", "Otto, please", "sorry, I meant Otto". Never a
+         *  "yes" or an "okay": "Otto, yes" may answer a card, and must never send a held aside. */
         private val FILLER = setOf(
-            "yes", "yeah", "yep", "ok", "okay", "oh", "um", "uh", "hey", "that", "was", "is", "it", "its", "for", "to",
+            "oh", "um", "uh", "hey", "that", "was", "is", "it", "its", "for", "to",
             "you", "please", "sorry", "i", "meant", "talking", "the", "last", "one", "bit",
         )
 

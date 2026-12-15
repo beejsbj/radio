@@ -44,7 +44,8 @@ class AsideTimelineTest {
             burooj.checksVoice = true
             backend.tools["drafts"] = "delete_files"
             val settings = CallSettings(handsFree = true, gateQuietMs = 60_000, asideGuard = guard)
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true) }
+            // Unlocked, so a card can be answered by voice (T-218).
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true, startedLocked = false) }
             ticks(untilMs = 90_000)
         }
 
@@ -304,21 +305,70 @@ class AsideTimelineTest {
     }
 
     @Test
-    fun `a "yes" said to the room while an approval waits answers nothing`() {
+    fun `a "yes" said to the room after turning away doesn't answer the approval Otto waits on`() {
         for (guard in listOf(true, false)) {
             val call = call(guard = guard)
-            call.backend.answers("otto", "Shall I clear 40 files?", afterMs = 1_200)
+            call.backend.answers("otto", "Clearing them.", afterMs = 20_000)
             call.burooj.says("Otto, clean up my downloads", fromMs = 1_000, toMs = 2_500)
-            call.at(6_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "req-1", "clear 40 files")) }
-            call.burooj.says("yes", fromMs = 8_000, toMs = 8_400)
+            // Said while Otto works; the phone's rules hear no name in it, so the guard holds it and closes the gate.
+            call.burooj.says("honey, can you grab the door", fromMs = 4_000, toMs = 5_000)
+            call.at(6_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "clear 40 files")) }
+            // The read-out, "Otto wants to clear 40 files. Yes or no?", plays out by about 8.9 s.
+            call.burooj.says("yes", fromMs = 10_000, toMs = 10_400)
 
             call.run(untilMs = 40_000)
 
-            assertTrue("never by voice, with the guard ${if (guard) "on" else "off"}", call.actions.none { it.value is CallAction.AnswerApproval })
-            val yes = call.sent().filter { it.second == "yes" }
-            if (guard) assertEquals("the guard keeps it on the phone", emptyList<Pair<String, String>>(), yes)
-            else assertEquals("the failure: a stale yes reaches Otto while he waits for one", listOf("otto" to "yes"), yes)
+            assertTrue("the card was read out", call.speaker.spoken.any { it.text.endsWith("Yes or no?") })
+            if (guard) {
+                assertEquals("no answer: the gate was closed", emptyList<CallAction>(), call.backend.cardAnswers)
+                assertTrue("and the yes is no turn either", call.sent().none { it.second == "yes" })
+            } else {
+                assertEquals("the failure: the room's yes approves", listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+            }
         }
+    }
+
+    @Test
+    fun `with the gate open, a spoken yes still answers the approval`() {
+        val call = call()
+        call.backend.answers("otto", "Clearing them.", afterMs = 20_000)
+        call.burooj.says("Otto, clean up my downloads", fromMs = 1_000, toMs = 2_500)
+        call.at(6_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "clear 40 files")) }
+        call.burooj.says("yes", fromMs = 10_000, toMs = 10_400)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        assertTrue(Cue.WhoFor !in call.cueNames())
+    }
+
+    @Test
+    fun `a mark while an aside still waits for the chain keeps it out of the excerpt`() {
+        val call = call(Chain(mapOf(aside to toTheRoom)))
+        // Waits for the chain until 5.55 s.
+        call.burooj.says(aside, fromMs = 1_000, toMs = 2_500)
+        // Marked at 4.75 s.
+        call.burooj.says("Radio, that felt off", fromMs = 3_200, toMs = 4_200)
+
+        call.run(untilMs = 30_000)
+
+        val excerpt = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single().transcript.map { it.text }
+        assertTrue("no aside in the excerpt: $excerpt", excerpt.none { aside in it })
+    }
+
+    @Test
+    fun `once a held line's time runs out, a later unnamed line doesn't join it`() {
+        val call = call()
+        call.backend.answers("otto", "Yes?", afterMs = 1_200)
+        // Held at 3.05 s, let go at 13.05 s.
+        call.burooj.says(aside, fromMs = 1_000, toMs = 2_500)
+        // The gate is closed and nothing is held: it stays on the phone.
+        call.burooj.says("what's for dinner", fromMs = 20_000, toMs = 21_000)
+        call.burooj.says("Otto", fromMs = 23_000, toMs = 23_400)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf("otto" to "Otto"), call.sent())
     }
 
     @Test
