@@ -50,6 +50,17 @@ Red first: `round3/red-before.txt`, the 5 new timelines against 40cff52: the 3 f
 | Merged main (#37, #38, #40) | Two timelines adjusted, marked in the tests: the takeover guard's run never starts, so it is taken back with no stop; T-283's `a gate the judge closed stays closed after a phone call's hold` now sees its room line reach Otto and be taken back (its point, the later unnamed line never leaving, holds) |
 | Live voice (#36) | Still open. Whichever lands second adds the guard: no fast send while the call's voice is Live, since the live voice can't take a turn back |
 
+## Round 5 (Opus's and Sonnet's re-checks of bc8ec89: ready; two one-line fixes before landing)
+
+| Item | Here |
+| --- | --- |
+| N3: a room line reached Otto on End | `settleForTheEnd` uses a held line's verdict when it is in, waiting behind an earlier one, instead of the phone's rules (which always say "for a bot"). Test: `a line the judge already called for the room is not sent when End comes before the earlier verdict`. Red before the fix (`round5/red-before.txt`) |
+| N1: the stop was cancelled at the call's end | The runtime sends the stop on `sends`, the scope that outlives the call (`CallRuntime.stopOutlivingTheCall`), not the call's scope that `finish()` cancels in the same batch. Tests: `TakeBackTurnTest`'s `a stop sent in the batch that ends the call still leaves the phone` (red with the call's scope, where the runtime launched it before), and the engine pin `a room line taken back as "Otto, bye" ends the call has its stop emitted before the end` |
+| Known gaps, named, not fixed | N2: a call that ends before the room line's run starts never stops that run. A typed message sent in the same seconds joins the room line's run (contract v0), so the stop ends it too. The stop doesn't reach after a 503 (not retried) or in the N2 case |
+| Contract basis | "Voice turns never join a running turn" and "an id retires at the next dequeue" come from #37's stand-in gateway tests. No real bot turn has run against them yet |
+| Renames | The takeover guard is now `a completion that arrives under a taken-back turn's ids is never spoken as a later line's answer` (the T-320 case); T-283's message says "the unnamed line after the hold never leaves" |
+| Green | `:call:test` 329/0; `:app:testDebugUnitTest` 1214/0 (`round5/tests-final.txt`) |
+
 ## Criteria
 
 | Criterion | Proof | Result |
