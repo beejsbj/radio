@@ -72,9 +72,11 @@ check "radio_log: another app's crash with a later line exactly like Radio's Pro
 # a grep that keeps everything (grep .), a read through run-as, adb pull, or any read not named above. No proof script
 # does those today.
 radio_tags='^(Radio|CockpitRadio)[A-Za-z]*(:[VDIWEFS])?$'
+# The phone's own state a grep on window, power, battery, thermalservice or connectivity may print: these fields only.
+own_fields='isKeyguardShowing|mWakefulness|powered|level|temperature|status|Thermal Status'
 reads='(dumpsys|(shell|exec-out)\ +[\"\x27]?(ps|pm\ +list|content\ +query|cmd\ +notification))\ '
 reads_ok() { # one line; 0 when every read in it has an allowed shape
-  local l=$1 pre rest seg a t
+  local l=$1 pre rest seg a t g narrow
   [[ $l =~ bugreport ]] && return 1
   rest=$l
   while [[ $rest =~ (^|[^[:alnum:]_./-])logcat([^[:alnum:]_.-]|$) ]]; do # the word, not a file name
@@ -94,10 +96,26 @@ reads_ok() { # one line; 0 when every read in it has an allowed shape
     a=${BASH_REMATCH[0]}
     pre="$pre${rest%%"$a"*}$a"; rest=${rest#*"$a"}
     if [[ $pre =~ (shell|exec-out)\ +(sh\ +-c\ +)?[\"\'][^\"\']*$ || ( $a != dumpsys\  && $a =~ [\"\'] ) ]]; then
-      seg=${rest%%[;\"\'\)]*}; seg=${seg%%&&*}
-      [[ $seg =~ \|\ *grep\  && ! $seg =~ grep\ +(-[[:alpha:]]*v|--invert) ]] || return 1
-      [[ $seg =~ grep\ +(-[[:alpha:]]+\ +)*-[[:alpha:]]*[co] || $seg =~ package|pkg|cockpitradio|Radio ]] && continue
-      [[ $a == dumpsys\  && $rest =~ ^(window|power|battery|thermalservice|connectivity)[\ \|] ]] || return 1
+      seg=${rest%%[;\"]*}; seg=${seg%%&&*}
+      # A | inside a quoted pattern is part of the pattern, not a pipe.
+      g=""
+      while [[ $seg =~ ^([^\']*)\'([^\']*)\'(.*)$ ]]; do
+        g="$g${BASH_REMATCH[1]}'${BASH_REMATCH[2]//|/ OR }'"; seg=${BASH_REMATCH[3]}
+      done
+      seg=$g$seg
+      [[ $seg =~ \| ]] || return 1
+      # Every command after the read is a grep (each can only narrow), none inverted, with context or a list of
+      # patterns; and one of them counts, names Radio, or picks a field of the phone's own state.
+      narrow=0
+      while [[ $seg =~ \| ]]; do
+        seg=${seg#*|}; g=" ${seg%%|*}"
+        [[ $g =~ ^\ +grep\  ]] || return 1
+        [[ $g =~ \ (-[[:alpha:]]*[vABCf]|--(invert|after|before|context|file)) || $g =~ \ -e\ .*\ -e\  ]] && return 1
+        [[ $g =~ \ -[[:alpha:]]*c || $g =~ \$\{?(package|pkg|uid)\}?|cockpitradio|Radio ]] && narrow=1
+        [[ $a == dumpsys\  && $rest =~ ^(window|power|battery|thermalservice|connectivity)[\ \|] && $g =~ $own_fields ]] &&
+          narrow=1
+      done
+      ((narrow)) || return 1
     elif [[ $a == dumpsys\  && $pre =~ (shell|exec-out)\ +dumpsys\ $ ]]; then
       [[ $rest =~ ^(package|activity\ services|activity\ processes)\ +\"\$\{?(package|pkg)\}?\"\ *($|\||\)|&&) ]] || return 1
     else
@@ -159,6 +177,13 @@ $ADB shell dumpsys window
 "${adb[@]}" shell content query --uri content://sms/inbox
 "${adb[@]}" shell "cmd notification list"
 "${adb[@]}" shell "dumpsys notification | grep -E 'pkg='"
+"${adb[@]}" shell "dumpsys notification | grep -Eo 'pkg=[^ ]+'"
+"${adb[@]}" shell "dumpsys notification | grep -o 'pkg=[a-z.]*'"
+"${adb[@]}" shell "dumpsys notification | grep -o '.*'"
+"${adb[@]}" shell "pm list packages | grep -o '.*'"
+"${adb[@]}" shell "dumpsys window | grep -E 'mCurrentFocus'"
+"${adb[@]}" shell "dumpsys activity activities | grep -A40 Radio"
+"${adb[@]}" shell "dumpsys audio | grep -e Radio -e ."
 BAD
 cat >"$work/guard/good.sh" <<'GOOD'
 "${adb[@]}" logcat -c
@@ -172,10 +197,12 @@ cat >"$work/guard/good.sh" <<'GOOD'
 "${adb[@]}" shell "d=\$(dumpsys audio) || exit 0; case \"\$d\" in *Radio*) echo yes ;; esac"
 "${adb[@]}" shell "ps -A | grep $package"
 "${adb[@]}" shell "dumpsys notification | grep -c $package"
+"${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'"
+"${adb[@]}" shell "dumpsys activity activities | grep -m1 topResumedActivity | grep -c $package"
 # "${adb[@]}" shell dumpsys window   (a comment)
 step "PROOF: dumpsys activity services while locked"
 GOOD
-check "guard: every unfiltered read fails it, one line per shape" 34 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
+check "guard: every unfiltered read fails it, one line per shape" 41 "$(unfiltered_reads "$work/guard/bad.sh" | wc -l | tr -d ' ')"
 check "guard: the filtered shapes pass it" "" "$(unfiltered_reads "$work/guard/good.sh")"
 
 if scripts=$(cd "$here/../.." && git ls-files 'app/proof/*.sh' 'docs/proof/*.sh' 'tools/*.sh' 2>/dev/null) && [ -n "$scripts" ]; then
