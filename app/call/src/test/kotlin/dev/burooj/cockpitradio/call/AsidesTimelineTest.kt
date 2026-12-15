@@ -336,6 +336,48 @@ class AsidesTimelineTest {
         assertTrue(call.actions.none { it.value is CallAction.AnswerApproval })
     }
 
+    @Test
+    fun `a name in the middle of a line is not a call, so it waits for the judge, who keeps it off Otto`() {
+        val call = call(chain = LineJudge(room = setOf("tell Otto I said hi")))
+        call.burooj.says("tell Otto I said hi", fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("the judge was asked, as for any line that calls no bot", listOf("tell Otto I said hi"),
+            (call.judge as FallbackJudge).let { (it.chain as LineJudge).asked })
+        assertEquals(emptyList<String>(), call.sent())
+    }
+
+    @Test
+    fun `with Admission Fast and NameOnly, the first line is taken back once the judge is known to be off, and Otto's name claims it`() {
+        val call = call(chain = null, judgeMs = 150,
+            settings = CallSettings(handsFree = true, admission = Admission.Fast, withoutJudge = WithoutJudge.NameOnly))
+        call.burooj.says("book a table for two", fromMs = 1_000, toMs = 2_500)
+        // "Who was that for?" plays from about 3.2 s; the claim comes after it.
+        call.burooj.says("that was for Otto", fromMs = 7_000, toMs = 8_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("Fast sends the first line at once", endsAt, call.sentAt("book a table for two"))
+        assertTrue("taken back once the verdict says the judge is off",
+            call.actions.any { (it.value as? CallAction.TakeBackTurn)?.line?.text == "book a table for two" })
+        assertEquals(1, call.whoFor())
+        assertEquals("sent at once, then again when Otto's name claims it; the name itself is no turn",
+            listOf("book a table for two", "book a table for two"), call.sent())
+    }
+
+    @Test
+    fun `"Otto, yes" is not a bare name, so it never sends a held aside`() {
+        val call = call(chain = null, judgeMs = 150, settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly))
+        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("Otto, yes", fromMs = 7_000, toMs = 8_000)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("Otto, yes"), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
+    }
+
     companion object {
         const val JUDGE_MS = 2_500L
     }
