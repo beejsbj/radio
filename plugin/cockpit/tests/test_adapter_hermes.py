@@ -662,8 +662,8 @@ def test_a_spoken_yes_reaches_hermes_as_literal_words_never_as_an_approval(adapt
     """T-218. Hermes Agent turns a bare "yes" (or "always") into /approve while an approval blocks, and lets the next
     message answer an open question, for any event that may control the gateway (gateway/run_busy.py,
     run_inbound.py). A spoken turn or voice message must never do either: anyone near the microphone of a locked
-    phone can start a call. Radio answers a card only through the card routes, which the call guards. Typed text,
-    from Burooj's own unlocked phone, keeps the gateway's behaviour."""
+    phone can start a call. Radio answers a card only through the card routes. Typed text, from Burooj's own
+    unlocked phone, keeps the gateway's behaviour."""
     _post_turns(adapter, [("yes", "v1", "voice_turn"), ("always", "vm1", "voice_message"), ("yes", "c1", None)])
 
     assert [(e.message_id, e.allow_gateway_control) for e in adapter.received[-3:]] == [
