@@ -1,0 +1,8 @@
+# mutation: ending the turn at the next turn's start, and the already-ended check, removed (a turn ends only in its own completion hook, as on main)
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_hooked_follow_up_does_not_take_turn_a_completion_or_its_id
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_chain_of_three_completes_each_turn_once_under_its_own_id
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_failing_follow_up_reports_its_own_failure_and_a_still_completes_once
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_reply_edited_in_after_the_dequeue_still_belongs_to_a_and_arrives_before_a_completes
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_reply_sent_in_after_the_dequeue_still_belongs_to_a_and_arrives_before_a_completes
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_what_turn_a_had_open_is_completed_under_a_before_the_follow_up_starts
+6 failed, 2 passed in 1.82s
