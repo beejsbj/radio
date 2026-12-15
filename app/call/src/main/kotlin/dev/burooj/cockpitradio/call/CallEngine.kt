@@ -557,7 +557,7 @@ class CallEngine(private val callId: String) {
         val timing = TurnTiming(id, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at, firstAudioAt = null,
             outcome = TimingOutcome.Spoken)
         liveTurns.addLast(LiveTurn(id, to, turn.text, timing))
-        return listOf(append(TranscriptLine(at, Speaker.Burooj, turn.text)), CallAction.SendToLiveVoice(turn.text))
+        return listOf(append(TranscriptLine(at, Speaker.Burooj, turn.text)), CallAction.SendToLiveVoice(turn.text, id))
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {

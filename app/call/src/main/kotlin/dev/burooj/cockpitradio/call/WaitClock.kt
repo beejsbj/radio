@@ -13,8 +13,8 @@ package dev.burooj.cockpitradio.call
  * - How the reply stopped playing, and its stalls. The engine records a turn's timing at the reply's
  *   first audio; the clock holds it until the reply stops, so what happened while it played is in it.
  *   A call that ends while a reply plays records it then, as [PlaybackEnd.CallEnded].
- * - For a mark: the turn it is about, whether Burooj was waiting for an answer or hearing one, and
- *   the call's mode. These are placed by when he said it (the spotter's hit whenever there was one; only a
+ * - For a mark: the turn it is about (a live turn too: T-351), whether Burooj was waiting for an answer or
+ *   hearing one, and the call's mode when he said it. These are placed by when he said it (the spotter's hit whenever there was one; only a
  *   marker the transcript alone heard is placed at the start of its stretch, where the marker comes: T-261),
  *   against when each turn was sent, began to play and stopped, not by the call's state when the transcript
  *   arrived; turns sent in the same step come after the mark.
@@ -49,8 +49,9 @@ internal class WaitClock {
     /** Cues asked for and not yet heard to sound: the player's report matches the oldest by its words. */
     private val unsounded = ArrayDeque<AskedCue>()
 
-    /** When a turn was sent, when its answer began to play, and when it stopped (or stopped waiting). */
-    private class Span(val turnId: String, val sentAt: Long) {
+    /** When a turn was sent, when its answer began to play, and when it stopped (or stopped waiting). A [live]
+     *  turn went to the live voice, whose reply begins and ends with its own speaking, not a player's (T-351). */
+    private class Span(val turnId: String, val sentAt: Long, val live: Boolean = false) {
         var firstAudioAt: Long? = null
         var endedAt: Long? = null
     }
@@ -58,13 +59,20 @@ internal class WaitClock {
     /** The call's recent turns, oldest first: what a mark is placed by. */
     private val spans = ArrayDeque<Span>()
 
+    /** The call's mode from each time it changed, oldest first: a mark takes the mode it was said in (T-351). */
+    private val modes = ArrayDeque<Pair<Long, CallMode>>()
+
     fun saw(event: CallEvent, actions: List<CallAction>): List<CallAction> {
         // A turn taken back in this step is gone before anything of the step is placed.
         actions.forEach { if (it is CallAction.TakeBackTurn) forget(it.clientTurnId) }
         when (event) {
-            is CallEvent.CallStarted -> mode = event.mode
+            is CallEvent.CallStarted -> switched(event.at, event.mode)
             is CallEvent.Run -> run(event.at, event.event)
             is CallEvent.CueSounding -> if (event.sounding) sounded(event.at, event.phrase)
+            // The live voice stopped speaking: the reply it was giving has ended.
+            is CallEvent.LiveVoice -> if ((event.event as? LiveVoiceEvent.Speaking)?.started == false) {
+                spans.firstOrNull { it.live && it.firstAudioAt != null && it.endedAt == null }?.endedAt = event.at
+            }
             else -> Unit
         }
         // Marks first, among the turns sent before this step: "that felt off. What about tomorrow?" in
@@ -84,6 +92,11 @@ internal class WaitClock {
                     spans += Span(action.clientTurnId, event.at)
                     while (spans.size > MAX_SPANS) spans.removeFirst()
                 }
+                // A live turn is a turn a mark can be about, though no bot has it (T-351).
+                is CallAction.SendToLiveVoice -> {
+                    spans += Span(action.clientTurnId, event.at, live = true)
+                    while (spans.size > MAX_SPANS) spans.removeFirst()
+                }
                 is CallAction.Speak -> speakAt[action.utteranceId] = event.at
                 else -> Unit
             }
@@ -92,7 +105,12 @@ internal class WaitClock {
         for (action in actions) {
             when (action) {
                 is CallAction.PlayCue -> asked(event.at, action)
-                is CallAction.SwitchMode -> mode = action.mode
+                is CallAction.SwitchMode -> {
+                    // Out of live mode, the live voice answers nothing more: its unanswered turns stop waiting here
+                    // (the engine sends them to the bot as new turns).
+                    if (action.mode != CallMode.Live) spans.forEach { if (it.live && it.endedAt == null) it.endedAt = event.at }
+                    switched(event.at, action.mode)
+                }
                 is CallAction.MarkFeltOff -> {
                     out += CallAction.MarkFeltOff(marks.removeFirst())
                     continue
@@ -184,6 +202,8 @@ internal class WaitClock {
             playing[utterance] = full
             return null
         }
+        // A live reply's first audio: it plays on until the live voice stops speaking.
+        if (event is CallEvent.LiveVoice && span?.live == true && full.firstAudioAt != null) return CallAction.RecordTiming(full)
         span?.endedAt = event.at
         return CallAction.RecordTiming(full)
     }
@@ -199,6 +219,15 @@ internal class WaitClock {
     }
 
     private fun span(turnId: String): Span? = spans.lastOrNull { it.turnId == turnId }
+
+    private fun switched(at: Long, to: CallMode) {
+        mode = to
+        modes += at to to
+        while (modes.size > MAX_SPANS) modes.removeFirst()
+    }
+
+    /** The call's mode at [t]; before the first change this clock saw, the mode it has now. */
+    private fun modeAt(t: Long): CallMode = modes.lastOrNull { it.first <= t }?.second ?: mode
 
     /** [turnId] was taken back: out of every list, as if it had never been sent. */
     private fun forget(turnId: String) {
@@ -222,9 +251,9 @@ internal class WaitClock {
         val heard = spans.lastOrNull { s -> s.firstAudioAt.let { it != null && it <= t } && open(s) }
         val waited = spans.lastOrNull { s -> s.sentAt <= t && s.firstAudioAt.let { it == null || t < it } && open(s) }
         return when {
-            heard != null -> mark.copy(turnId = heard.turnId, during = MarkMoment.Playing, mode = mode)
-            waited != null -> mark.copy(turnId = waited.turnId, during = MarkMoment.Waiting, mode = mode)
-            else -> mark.copy(turnId = spans.lastOrNull { it.sentAt <= t }?.turnId, during = MarkMoment.Listening, mode = mode)
+            heard != null -> mark.copy(turnId = heard.turnId, during = MarkMoment.Playing, mode = modeAt(t))
+            waited != null -> mark.copy(turnId = waited.turnId, during = MarkMoment.Waiting, mode = modeAt(t))
+            else -> mark.copy(turnId = spans.lastOrNull { it.sentAt <= t }?.turnId, during = MarkMoment.Listening, mode = modeAt(t))
         }
     }
 
