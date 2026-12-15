@@ -633,7 +633,8 @@ class LiveHandOffTimelineTest {
             call.liveVoice.answers("Otto's on it.")
             call.liveVoice.answers("Rose is on it.")
             call.backend.answers("otto", "Added eggs.", afterMs = 7_000)
-            call.backend.answers("rose", "Added milk.", afterMs = 4_000)
+            // Rose finishes first, despite being asked second.
+            call.backend.answers("rose", "Added milk.", afterMs = 3_800)
             call.pressAndSay("Otto, add eggs to my list", pressAt = 500)
             call.pressAndSay("Rose, add milk to my list", pressAt = 3_500)
             // Talk held from 8 s to 11 s, while both runs finish.
@@ -649,7 +650,7 @@ class LiveHandOffTimelineTest {
             val relayed = call.liveVoice.contexts.filter { it.third }
             assertEquals("ended at $endAt", listOf("Rose has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."),
                 relayed.map { it.second })
-            assertEquals(listOf(11_000 + call.burooj.sttMs, 11_000 + call.burooj.sttMs), relayed.map { it.first })
+            assertEquals(List(2) { 11_000 + call.burooj.sttMs }, relayed.map { it.first })
         }
     }
 
@@ -670,14 +671,17 @@ class LiveHandOffTimelineTest {
         assertEquals(11_000 + call.burooj.sttMs, told.single().first)
     }
 
+    private fun failureAfterMessage() = pushToTalkCall().apply {
+        liveVoice.answers("Otto's on it.")
+        backend.fails("otto", afterMs = 7_000)
+        pressAndSay("Otto, add eggs to my list", pressAt = 500)
+        at(8_000) { CallEvent.TalkPressed(it) }
+        at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true)) }
+    }
+
     @Test
     fun `a failed hand-off held during Talk never relays a message as a successful result`() {
-        val call = pushToTalkCall()
-        call.liveVoice.answers("Otto's on it.")
-        call.backend.fails("otto", afterMs = 7_000)
-        call.pressAndSay("Otto, add eggs to my list", pressAt = 500)
-        call.at(8_000) { CallEvent.TalkPressed(it) }
-        call.at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true)) }
+        val call = failureAfterMessage()
         call.at(11_000) { CallEvent.TalkReleased(it) }
 
         call.run(untilMs = 30_000)
@@ -685,6 +689,16 @@ class LiveHandOffTimelineTest {
         val told = call.liveVoice.contexts.filter { it.third }.single()
         assertEquals("Otto could not finish that job. It is not done; tell Burooj so.", told.second)
         assertEquals(11_000 + call.burooj.sttMs, told.first)
+        assertTrue(call.transcript.none { it.text == "Added eggs." })
+    }
+
+    @Test
+    fun `hanging up during Talk keeps a failed hand-off's message out of the transcript`() {
+        val call = failureAfterMessage()
+        call.at(10_000) { CallEvent.EndRequested(it) }
+        call.run(untilMs = 30_000)
+
+        assertTrue(call.liveVoice.contexts.none { it.third })
         assertTrue(call.transcript.none { it.text == "Added eggs." })
     }
 
