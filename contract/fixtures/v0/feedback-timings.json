@@ -7,6 +7,7 @@
   "settings": {
     "barge_in": "duck_then_judge",
     "end_of_turn": "turn_model",
+    "gate": "conversation",
     "hands_free": true,
     "hold_on_max_ms": 30000,
     "pause_ms": 1200,

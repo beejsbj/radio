@@ -1,0 +1,39 @@
+T-299 mutations, on 15762118 plus main (74c06e25), in one Mac lock. Each mutation is applied, its tests run, the file restored. Results from this run's XMLs only.
+
+== BASE call: rc 0
+   call: tests 35, failed 0
+== BASE app: rc 0
+   app: tests 14, failed 0
+== S1 switch-off: the gate stays open after a turn (forced open for a conversation): rc 1
+   call: tests 35, failed 3
+      PerTurnGateTimelineTest > per turn, a Talk press lets the next line through without a name
+      PerTurnGateTimelineTest > per turn, the first line after the call starts needs no name
+      PerTurnGateTimelineTest > per turn, a line that names no bot reaches none, and one that calls Otto reaches him
+== S2 a Talk press opens nothing: rc 1
+   call: tests 35, failed 1
+      PerTurnGateTimelineTest > per turn, a Talk press lets the next line through without a name
+== S3 the call ignores the setting: rc 1
+   call: tests 35, failed 3
+      PerTurnGateTimelineTest > per turn, a Talk press lets the next line through without a name
+      PerTurnGateTimelineTest > per turn, the first line after the call starts needs no name
+      PerTurnGateTimelineTest > per turn, a line that names no bot reaches none, and one that calls Otto reaches him
+== S4 the next call does not carry the switch: rc 1
+   app: tests 14, failed 1
+      FeelGateTest > tapping one turn on the page is carried by the next call and named in its feedback
+== S5 the store does not keep it: rc 1
+   app: tests 14, failed 1
+      FeelGateTest > tapping one turn on the page is carried by the next call and named in its feedback
+== S6 feedback names it wrongly: rc 1
+   app: tests 14, failed 1
+      FeelGateTest > tapping one turn on the page is carried by the next call and named in its feedback
+== SHOTS: rc 0
+   app: tests 4, failed 0
+== FINAL :call:test :app:testDebugUnitTest: rc 1
+   call: tests 476, failed 0
+   app: tests 1314, failed 3
+      FeelLayoutTest > every touch target on the Feel page is at least 48 dp, at 1_3x font
+      CallFeedbackTest > the spoken marker reaches the intake with the call's settings, its voice engine and the words before it
+      CallFeedbackTest > a delayed reply's wait, cues, progress and stall reach the intake as the contract's record
+DONE
+
+The FINAL run's 3 app failures were the new gate key (2 exact feedback-settings checks) and FeelLayoutTest's 3200 dp viewport; see the PR. Rerun after the fix: suites.txt.
