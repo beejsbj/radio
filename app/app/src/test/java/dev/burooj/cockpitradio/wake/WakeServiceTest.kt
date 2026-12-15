@@ -232,6 +232,23 @@ class WakeServiceTest {
         assertEquals("Listening for wake phrases", shownText)
     }
 
+    // T-293 (h, a provisional decision): after the service stops for a reason other than the switch (here the microphone
+    // permission taken away), nothing listens and a swipe stands. The lock-screen button comes back when Radio next opens.
+    @Test
+    fun `after a stop for another reason a swipe stands, and opening Radio brings the button back`() {
+        val controller = start()
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        controller.startCommand(0, 2)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+
+        swipe()
+        assertNull("the swipe stands", shadowOf(manager).getNotification(QuickStart.NOTIFICATION_ID))
+
+        WakeStarter.sync(context, inFront = true)
+
+        assertEquals("Ready", shownText)
+    }
+
     // T-293 item 1 (Haiku, PR #8 round 5): the same instance started again before onDestroy() listens again, and its
     // notification must come back after a swipe as it did the first time.
     @Test

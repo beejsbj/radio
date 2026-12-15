@@ -195,6 +195,10 @@ class CallEngine(private val callId: String) {
      *  end doesn't count that time (PR #8, round 3). */
     private var heldSince: Long? = null
 
+    // Talk-on's own clock for its ceiling: the press, moved later by any phone hold since. Not [windowOpenedAt], which
+    // also decides which speech belongs to the turn (#27 round 3).
+    private var talkOnFrom = 0L
+
     /** Whether the microphone is on: Burooj's gate is open. A hands-free call's gate stays open
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
@@ -419,6 +423,9 @@ class CallEngine(private val callId: String) {
             actions += CallAction.StopPlayback
         }
         unanswered = null
+        // The press is Burooj using the call; Talk left on then holds the end off, up to its ceiling (T-293).
+        lastActiveAt = event.at
+        talkOnFrom = event.at
         gateOpen = true
         windowOpenedAt = event.at
         windowClosedAt = null
@@ -453,6 +460,9 @@ class CallEngine(private val callId: String) {
                 return if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
             }
             if (event.transcript.isNotBlank()) {
+                // His own voice is him using the call, even in a line not for a bot (a mark, a line kept back): it
+                // restarts the idle quiet. Talk the gate turns away (above) doesn't (T-293, #27 round 2).
+                lastActiveAt = event.at
                 g.heard(event.endedAt)
                 if (playing == null) unanswered = null
             }
@@ -735,6 +745,7 @@ class CallEngine(private val callId: String) {
 
     private fun approvalRequested(run: RunEvent.ApprovalRequested): List<CallAction> {
         if (run.botId != bot?.id || !announcedApprovals.add(run.requestId)) return emptyList()
+        // Only a cue: approvals still need the phone. Answering by voice needs the locked-phone guard first (see AnswerApproval).
         return cue(Cue.NeedsYesOrNo)
     }
 
@@ -770,21 +781,33 @@ class CallEngine(private val callId: String) {
     }
 
     /**
-     * Ten minutes with nothing said to a bot and nothing under way: the call is forgotten. "Under way" is a turn
-     * being said or waiting to end (either way of talking), a turn sent or held for the judge, and a reply playing.
+     * Ten minutes with nothing said to a bot: the call is forgotten (T-293; provisional). What restarts the quiet: a
+     * turn sent and awaited, a reply playing, the press of Talk, a push-to-talk turn being recognised, the turn being
+     * said in a hands-free call with no voice enrolled, and, with one enrolled, any stretch the own-voice gate admits
+     * as his (in [segment]). Speech the gate hasn't judged yet, and a turn waiting for the judge, hold the end off
+     * until they are decided, without restarting it; talk the gate turns away doesn't count at all.
+     *
+     * Push-to-talk with Talk on: the front reports nothing between the press and the release, so talk and a forgotten
+     * Talk look the same. Talk on holds the end off for [TALK_ON_CEILING_MS] of live time after the press, then the
+     * call ends. A phone call's hold stops both clocks, until [HOLD_CEILING_MS].
      */
     private fun idleEnd(at: Long): List<CallAction> {
-        if (heldSince != null) return emptyList()
-        // A hands-free call's gate and window are open all call long; what is under way there is Burooj speaking, or
-        // words heard that haven't been sent. Push-to-talk: the key held, the turn being recognised, words not yet sent.
-        val turnUnderWay = if (settings.handsFree) handsFree.inProgress else gateOpen || windowOpenedAt != null || heard.isNotEmpty()
-        val underWay = sentTurns.isNotEmpty() || held.isNotEmpty() || playing != null || turnUnderWay
-        if (underWay) {
-            // Whatever is going on counts as the call being used: the quiet starts again when it is over.
+        heldSince?.let { since -> return if (at - since >= HOLD_CEILING_MS) end(at, EndReason.Idle) else emptyList() }
+        val talkOn = !settings.handsFree && gateOpen
+        val talkOnFor = if (talkOn) at - talkOnFrom else 0L
+        val turnUnderWay = when {
+            settings.handsFree -> gate == null && handsFree.inProgress
+            talkOn -> talkOnFor < TALK_ON_CEILING_MS
+            else -> windowOpenedAt != null
+        }
+        if (sentTurns.isNotEmpty() || playing != null || turnUnderWay) {
+            // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
             return emptyList()
         }
-        return if (at - lastActiveAt >= IDLE_END_MS) end(at, EndReason.Idle) else emptyList()
+        if (talkOn) return end(at, EndReason.Idle)
+        val undecided = held.isNotEmpty() || (settings.handsFree && handsFree.inProgress)
+        return if (!undecided && at - lastActiveAt >= IDLE_END_MS) end(at, EndReason.Idle) else emptyList()
     }
 
     private fun phoneHold(event: CallEvent.PhoneHold): List<CallAction> {
@@ -795,6 +818,8 @@ class CallEngine(private val callId: String) {
             // The quiet starts again where the hold found it: the live quiet before the hold, or none if something
             // (a reply finishing) happened during it. Counting it from lastActiveAt + the hold would count twice.
             lastActiveAt = event.at - (since - lastActiveAt).coerceAtLeast(0)
+            // Talk-on's ceiling counts live time only: the part of the hold since the press doesn't count.
+            talkOnFrom += (event.at - maxOf(since, talkOnFrom)).coerceAtLeast(0)
             heldSince = null
         }
         return emptyList()
@@ -908,6 +933,12 @@ class CallEngine(private val callId: String) {
 
         /** Ten minutes with nothing said to a bot ends the call (T-220; spec user story 10). */
         const val IDLE_END_MS = 10 * 60 * 1_000L
+
+        /** A phone call that holds the call this long ends it, as a forgotten call, with no warning (T-293; provisional). */
+        const val HOLD_CEILING_MS = 2 * 60 * 60 * 1_000L
+
+        /** Push-to-talk's Talk left on this long after its press ends the call, as a forgotten call (T-293; provisional). */
+        const val TALK_ON_CEILING_MS = 30 * 60 * 1_000L
 
         /** How many transcript lines the engine keeps for a mark's window (T-214). A window holds
          *  a few; this only bounds a very long call. */

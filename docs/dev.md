@@ -363,7 +363,25 @@ How an agent turns the records into tracker tickets: [feedback-grouping.md](feed
 
 **Battery (an estimate, not measured).** With no headset and the default setting: none beyond the idle service. Listening costs the open microphone, which keeps the CPU out of deep sleep, plus the keyword model (3.3 M parameters, streaming, 16 kHz). For a phone like the S23+ expect roughly one to three points of battery per hour of listening, so "Always on" is a real cost across a day and the headset default is cheap. Measure it with `adb shell dumpsys batterystats --reset`, an hour of listening with the screen off, then `adb shell dumpsys batterystats dev.burooj.cockpitradio`.
 
-**Ending a call.** "Bye" ("goodbye", "ok bye Otto", "thanks, bye for now": a turn that is only a farewell; never sent to the bot), the End button or the tile, or ten minutes with nothing said to a bot. In a hands-free call, with a voice enrolled (T-216), a "bye" goes through the own-voice gate like any other turn, so a goodbye to someone in the room does not end the call. The trade-off: a bare "bye" the judge hears as meant for the room does not end the call either, and the call then ends by itself after ten minutes with nothing said to a bot. **With no voice enrolled (or in push-to-talk) a "bye" from anyone ends the call, as before.** The quiet is counted from the call's start, each turn sent and each reply's end, and never while a turn is waiting for its bot, a reply plays, or a phone call holds the call (the engine's `PhoneHold` event: a long phone call does not use up the ten minutes). Known and left as it is: speech the gate turns away, and a push-to-talk Talk left open, keep counting as "under way", so a forgotten call in either state does not idle out. The timer needs the engine's ticks, which the runtime sends every second.
+**Ending a call.** "Bye" ("goodbye", "ok bye Otto", "thanks, bye for now": a turn that is only a farewell; never sent to the bot), the End button or the tile, or ten minutes with nothing said to a bot. In a hands-free call, with a voice enrolled (T-216), a "bye" goes through the own-voice gate like any other turn, so a goodbye to someone in the room does not end the call. The trade-off: a bare "bye" the judge hears as meant for the room does not end the call either, and the call then ends by itself after ten minutes with nothing said to a bot. **With no voice enrolled (or in push-to-talk) a "bye" from anyone ends the call, as before.** The quiet is counted from the call's start, each turn sent and each reply's end, and never while a turn is waiting for its bot, a reply plays, or a phone call holds the call (the engine's `PhoneHold` event: a long phone call does not use up the ten minutes).
+
+**Forgotten calls (T-293, decisions, provisional).**
+- **What restarts the quiet:**
+  - a turn sent and awaited;
+  - a reply playing;
+  - the press of Talk, and a push-to-talk turn being recognised;
+  - in a hands-free call with no voice enrolled, the turn being said;
+  - with a voice enrolled, any stretch the own-voice gate admits as Burooj's, even a line not for a bot (a "that felt off" mark, a line the judge keeps back).
+- **What holds the end off without restarting it:** speech the gate hasn't judged yet, and a turn waiting for the judge.
+- **What doesn't count at all:** talk in the room that the gate turns away.
+- **Push-to-talk with Talk left on:** the front reports nothing between the press and the release, so the engine can't tell talk from a forgotten Talk. Talk on holds the end off for 30 minutes of live time after the press (`TALK_ON_CEILING_MS`), and then the call ends. A phone call's hold pauses that clock, as it pauses the quiet (#27 round 3). Words still in the front at that moment are lost. The alternative, not built: have the front report speech starts in push-to-talk, which also touches the "that felt off" marker rules.
+- **A phone call that holds the call:** after two hours (`HOLD_CEILING_MS`) the call ends, with no warning.
+- **Known, and left as they are:**
+  - A hands-free call with no voice enrolled, in a room where people talk, never idles out: each stretch goes to the bot as a turn.
+  - A reply whose playback never reports finished keeps the call open (as on main).
+- **To reverse:** `CallEngine.idleEnd`, and the `lastActiveAt` lines marked T-293 in `CallEngine`.
+
+The timer needs the engine's ticks, which the runtime sends every second.
 
 **The in-app updater.** Its call hold reads `Calls.active`, true from the moment `CallService` accepts any start (wake phrase, side key, tile, button) until the call ends, so an install cannot replace the process while a call is still looking up its bot's voice.
 
