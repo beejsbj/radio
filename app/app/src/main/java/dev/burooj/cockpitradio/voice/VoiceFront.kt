@@ -794,6 +794,8 @@ class VoiceFront(
             var renderedAt = handedAt
             var chunks = 0
             var underruns: Int? = null
+            // When synthesis threw: the stall under way then counts as far as it went (T-351).
+            var threwAt: Long? = null
             val gapCounter = GapCounter()
             replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
@@ -894,6 +896,7 @@ class VoiceFront(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                threwAt = clock()
                 failed = e.message ?: e.javaClass.simpleName
             } finally {
                 stopPrimer(utteranceId)
@@ -917,8 +920,11 @@ class VoiceFront(
                 // made a sound is reported stopped, so nothing takes it as heard (a spoken approval, T-218).
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
+                    // A stall still open when synthesis threw counts as far as it went, as a stop's does (T-351);
+                    // a reply that rendered to its end has only its closed gaps.
                     listener.onPlayback(utteranceId, started = false, finished = played && failed == null,
-                        stalls = if (firstAudioAt != null) Stalls(gapCounter.gaps, gapCounter.gapMs) else null)
+                        stalls = if (firstAudioAt == null) null
+                        else threwAt?.let { gapCounter.heardBy(it) } ?: Stalls(gapCounter.gaps, gapCounter.gapMs))
                 }
             }
         }

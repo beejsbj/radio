@@ -129,7 +129,9 @@ internal class WaitClock {
                 if (turn.botStartedAt == null) turn.botStartedAt = at
             }
             is RunEvent.TurnCompleted -> {
-                val client = run.clientTurnId?.takeIf { it in waiting } ?: run.turnId?.let { backendTurns[it] } ?: return
+                // Only the backend's own completion, which names its turn. The runtime reports a send the phone
+                // couldn't make as a completion with no backend turn id: the bot never had the turn (T-351).
+                val client = run.turnId?.let { backendTurns[it] } ?: return
                 waiting[client]?.let { if (it.botDoneAt == null) it.botDoneAt = at }
             }
             else -> Unit
