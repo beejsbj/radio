@@ -126,7 +126,11 @@ Opus said not ready, Sonnet ready. Both found the same bug. Main `b9fb1dee` (#43
 
 **"Shut up"** stays off the stop list: the orchestrator's call, recorded for Burooj to change once he has tried it.
 
-**Mutations.** `round4/mutations.txt`: six guards removed one at a time, one for each rule that clears the stop's mark.
+**Mutations.** `round4/mutations.txt`: six guards removed one at a time, all caught; R1 to R3 are the three rules that clear the stop's mark.
+
+**Merging main** (`b9fb1dee`, T-310): its feedback fixture now carries the `barge_in` setting the app sends (`contract/fixtures/v0/feedback-timings.json`, and the plugin's check of it).
+
+Totals at the round-4 head: `:call:test` 471 tests, 0 failures; `:app:testDebugUnitTest` 1301 tests, 0 failures; `plugin/test.sh` 682 passed, 1 skipped (Mac).
 
 ## What the device recipes measure
 
