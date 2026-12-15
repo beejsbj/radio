@@ -34,20 +34,13 @@ Which test fails varies from run to run, and a full run sometimes passes. `origi
 fatal-error test as the suppressed cause, which is a lead, not a proof. It is ticket T-270. The lane here runs the
 `calling` package on its own, and I left `CallServiceTest` alone: #37 and #42 are changing that area.
 
-## Accepted: half a word from before a pause on a very fast resume (T-281 item 3)
+## Speech carried over on a fast resume (T-281)
 
-Closing the microphone for a pause drops the recogniser's turn in flight once the old microphone has stopped feeding
-it. If the screen is back and the gate open before then, the drop is skipped, because the recogniser is already hearing
-the new turn and a drop would take that with it (T-281 made the check and the drop one step under the pipeline's write
-lock, so a drop that does run can no longer take the new turn's first audio). In that case a half-word spoken just
-before the pause can join the next recording.
+On pause, Radio can drop the recogniser's unfinished turn once the old microphone stops feeding it. If the gate
+reopens before the drop runs, Radio keeps the turn so it preserves the new recording. A fragment captured before
+the pause can then join the next voice message.
 
-Accepted, not fixed:
-- the window is the old microphone's stop: one read of 512 samples, about 32 ms, and never more than
-  `MIC_STOP_TIMEOUT_MS` (1 s);
-- what can join is Burooj's own speech, on his own phone, and it shows in the recorder's live words before anything is
-  sent;
-- a fix would make opening the gate wait for the old microphone to stop, a wait on every resume to remove a rare
-  fragment.
+T-281 accepts the possible fragment so resuming can start the microphone without waiting for the previous one
+to stop. Cleanup waits up to one second for the old microphone and skips the drop if it times out.
 
-Not checked on the phone: what `cancelCurrentTurn()` in the speech-core library drops (T-281 left it out of scope).
+The exact audio and text that speech-core's `cancelCurrentTurn()` discards still need a device check.

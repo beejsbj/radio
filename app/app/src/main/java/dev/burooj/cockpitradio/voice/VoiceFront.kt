@@ -715,13 +715,14 @@ class VoiceFront(
     }
 
     /**
-     * Throw away the turn the recogniser has half-heard, without freeing the models; not if the gate has opened again
-     * meanwhile, as a new microphone is feeding the recogniser by then (T-281). The check and the drop share the write
-     * lock: opening the gate checks the pipeline under the read lock, and every frame into the recogniser takes it, so a
-     * gate that reopens meanwhile feeds the new turn only once the drop is done; none of the new turn is dropped.
+     * Drop the recogniser's unfinished turn while the gate is shut and keep the models loaded (T-281).
+     * Hold the pipeline's write lock across the check and drop. Audio frames take the read lock, so a
+     * drop that has already started finishes before the recogniser can receive audio from a reopened gate.
      */
     private fun dropTurnIfShut() {
-        native.write { if (!gateOpen) pipeline?.let { runCatching { it.cancelCurrentTurn() } } }
+        native.write {
+            if (!gateOpen) pipeline?.let { runCatching { it.cancelCurrentTurn() } }
+        }
     }
 
     /**

@@ -7,15 +7,16 @@ import audio.soniqo.speech.SpeechPipeline
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,20 +43,7 @@ class VoiceFrontPauseTest {
     private val pipeline = RecordingPipeline()
     private val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true, input = SilentInput())
 
-    // Where the fronts below free the microphone and drop the turn, so a test can wait for that work to finish.
-    private val cleanupJob = SupervisorJob()
-    private val cleanup = CoroutineScope(cleanupJob + Dispatchers.IO)
-
-    @After fun tearDown() {
-        scope.cancel()
-        cleanup.cancel()
-    }
-
-    private fun front(input: AudioInput) =
-        VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true, input = input, cleanup = cleanup)
-
-    /** Every freeing and drop launched so far has finished. */
-    private fun cleanupDone() = runBlocking { cleanupJob.children.toList().joinAll() }
+    @After fun tearDown() = scope.cancel()
 
     @Test fun `closing the microphone for a pause drops the turn in flight and keeps the pipeline loaded`() {
         assertTrue(front.adopt(pipeline))
@@ -89,17 +77,20 @@ class VoiceFrontPauseTest {
 
     // T-281 (PR #47 review, Haiku M3): the microphone of a pause takes a moment to stop; if the screen comes back and the
     // gate opens in that moment, the new microphone is already feeding the recogniser, so the drop must not happen.
-    @Test fun `a gate that opens again before the old microphone has stopped keeps the new turn`() {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a gate that opens again before the old microphone has stopped keeps the new turn`() = runTest {
         val stopping = CompletableDeferred<Unit>()
         val input = SlowToStopInput(stopping)
-        val front = front(input)
+        val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true,
+            input = input, cleanup = this)
         assertTrue(front.adopt(pipeline))
         assertTrue(front.openGate())
 
         front.closeGate(dropTurn = true)
+        runCurrent()
         assertTrue("open again while the old microphone is still stopping", front.openGate())
         stopping.complete(Unit)
-        cleanupDone()
+        runCurrent()
 
         assertEquals("the recogniser is hearing the new turn: nothing is dropped", 0, pipeline.drops.get())
         assertTrue(front.isListening)
@@ -109,21 +100,27 @@ class VoiceFrontPauseTest {
     // so the drop can't take the first audio of the new turn with it.
     @Test fun `a gate that opens during the drop waits for it`() {
         val blocking = BlockingDropPipeline()
-        val front = front(SilentInput())
+        val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true,
+            input = SilentInput(), cleanup = scope)
         assertTrue(front.adopt(blocking))
         assertTrue(front.openGate())
         front.closeGate(dropTurn = true)
-        assertTrue("the drop started", blocking.dropping.await(5, TimeUnit.SECONDS))
 
         val opened = AtomicBoolean(false)
-        val reopen = Thread { opened.set(front.openGate()) }.apply { start() }
-        // Until it is either parked on the pipeline's lock or done: no fixed wait, so this can't time out under load.
-        while (reopen.state != Thread.State.TERMINATED && !parkedOnTheLock(reopen)) Thread.onSpinWait()
-        assertNotEquals("the gate waits for the drop", Thread.State.TERMINATED, reopen.state)
-        assertTrue("and isn't open yet", !opened.get() && !front.isListening)
-
-        blocking.finish.countDown()
-        reopen.join(5_000)
+        val reopen = Thread { opened.set(front.openGate()) }.apply { isDaemon = true }
+        try {
+            assertTrue("the drop started", blocking.dropping.await(5, TimeUnit.SECONDS))
+            reopen.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (reopen.isAlive && !parkedOnTheLock(reopen) && System.nanoTime() < deadline) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
+            }
+            assertTrue("the gate waits for the drop", parkedOnTheLock(reopen))
+            assertFalse("the gate is still shut", front.isListening)
+        } finally {
+            blocking.finish.countDown()
+            reopen.join(5_000)
+        }
         assertTrue("open once the drop is done", opened.get() && front.isListening)
         assertEquals(1, blocking.drops.get())
     }
@@ -131,7 +128,7 @@ class VoiceFrontPauseTest {
     private fun parkedOnTheLock(t: Thread): Boolean =
         LockSupport.getBlocker(t)?.javaClass?.name?.startsWith("java.util.concurrent.locks.ReentrantReadWriteLock") == true
 
-    /** An input whose last frame is delivered only when [stopped] completes. */
+    /** An input that reports its loop stopped only when [stopped] completes. */
     private class SlowToStopInput(private val stopped: CompletableDeferred<Unit>) : AudioInput {
         override fun start(scope: CoroutineScope, onFrame: (FloatArray, Int) -> Unit): String? = null
         override fun stop() {}
@@ -150,7 +147,11 @@ class VoiceFrontPauseTest {
         override fun stop() {}
         override fun pushAudio(samples: FloatArray) {}
         override fun resumeListening() {}
-        override fun cancelCurrentTurn() { drops.incrementAndGet(); dropping.countDown(); finish.await(5, TimeUnit.SECONDS) }
+        override fun cancelCurrentTurn() {
+            drops.incrementAndGet()
+            dropping.countDown()
+            finish.await()
+        }
         override fun close() {}
     }
 
