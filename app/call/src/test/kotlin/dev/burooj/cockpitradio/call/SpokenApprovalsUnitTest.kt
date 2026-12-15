@@ -1,0 +1,91 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** T-218: [SpokenApprovals] on its own, for what a timeline can't reach directly. */
+class SpokenApprovalsUnitTest {
+    private val otto = CallBot("otto", "Otto", voice = "af_heart")
+    private var said = 0
+
+    private val cards = SpokenApprovals("call-1", object : SpokenApprovals.Mouth {
+        override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) = listOf<CallAction>(CallAction.Speak("say-${++said}", text, bot.voice))
+        override fun cue(cue: Cue) = emptyList<CallAction>()
+    }).apply { startedLocked = false }
+
+    /** Read the card out and let its reading play out whole; returns the end time. */
+    private fun readOut(at: Long): Long {
+        val id = cards.quiet(at).filterIsInstance<CallAction.Speak>().single().utteranceId
+        cards.playback(at + 300, id, PlaybackState.Started)
+        cards.playback(at + 3_000, id, PlaybackState.Finished)
+        return at + 3_000
+    }
+
+    private fun approval(id: String) = RunEvent.ApprovalRequested("otto", id, "run touch /tmp/$id")
+
+    @Test
+    fun `a judge's answer counts only for the question it was asked`() {
+        cards.requested(1_000, otto, approval("a_1"))
+        val heard = readOut(1_000)
+        val ask = cards.heard(heard + 500, "yes", spokenFrom = heard + 100)!!.filterIsInstance<CallAction.AskJudge>().single()
+
+        // An answer to another question of the cards' (one asked about a card since replaced) answers nothing.
+        assertEquals(emptyList<CallAction>(), cards.judged(heard + 600, "call-1-card-99", JudgeAnswer.YesOrNo.Yes))
+        // One that isn't the cards' at all is the engine's.
+        assertEquals(null, cards.judged(heard + 600, "call-1-judge-1", JudgeAnswer.YesOrNo.Yes))
+        assertTrue(cards.judged(heard + 700, ask.questionId, JudgeAnswer.YesOrNo.Yes)!!
+            .contains(CallAction.AnswerApproval("otto", "a_1", approved = true)))
+    }
+
+    @Test
+    fun `a held bot's cards are neither read nor answered until released (the hook for T-298)`() {
+        cards.hold("otto")
+        cards.requested(1_000, otto, approval("a_1"))
+        assertEquals(emptyList<CallAction>(), cards.quiet(1_100))
+
+        cards.release(2_000, "otto")
+        val heard = readOut(2_000)
+        assertTrue(cards.heard(heard + 500, "yes", spokenFrom = heard + 100)!!.any { it is CallAction.AskJudge })
+
+        // Held again while it is asked: the next turn is the bot's, not the card's.
+        cards.hold("otto")
+        assertEquals(null, cards.heard(heard + 5_000, "yes", spokenFrom = heard + 4_000))
+    }
+
+    @Test
+    fun `a card the call could only announce still holds its bot's run until it closes`() {
+        cards.requested(1_000, otto, RunEvent.ApprovalRequested("otto", "a_1", ""))
+        cards.quiet(1_000)
+        assertTrue(cards.holds("otto", 8_000))
+        cards.closed(9_000, "otto", "a_1", answer = "once")
+        assertTrue(!cards.holds("otto", 9_000))
+    }
+
+    @Test
+    fun `speech begun while the reading played answers nothing, even if the reading then finished`() {
+        // Unreachable in a timeline today: Talk stops the reading, and hands-free drops speech over one. Lane A's
+        // barge-in (T-217) can let a reading finish under his speech; this guard is then the only one (Sonnet, #35).
+        cards.requested(1_000, otto, approval("a_1"))
+        val heard = readOut(1_000)
+        val answer = cards.heard(heard + 1_000, "yes", spokenFrom = heard - 500)!!
+        assertTrue(answer.none { it is CallAction.AskJudge })
+        // Read again; a yes after that reading played out whole is the answer.
+        val again = readOut(heard + 2_000)
+        assertTrue(cards.heard(again + 1_000, "yes", spokenFrom = again + 200)!!.any { it is CallAction.AskJudge })
+    }
+
+    // T-345 item 9: the last guard, unreachable in a timeline today (a call's lock state is set once, as it starts, and a
+    // card from a call started locked is never asked). It is the one that holds if a later change lets the state be
+    // told again mid-call, or asks a card before it is told.
+    @Test
+    fun `no answer is sent from a call started locked, even for a card asked before the call said so`() {
+        cards.requested(1_000, otto, approval("a_1"))
+        val heard = readOut(1_000)
+        val ask = cards.heard(heard + 500, "yes", spokenFrom = heard + 100)!!.filterIsInstance<CallAction.AskJudge>().single()
+
+        cards.startedLocked = true
+        val answered = cards.judged(heard + 700, ask.questionId, JudgeAnswer.YesOrNo.Yes)!!
+        assertTrue("$answered", answered.none { it is CallAction.AnswerApproval || it is CallAction.AnswerQuestion })
+    }
+}

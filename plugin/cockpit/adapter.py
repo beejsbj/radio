@@ -35,7 +35,7 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
-from . import contract, feedback, judge, voices
+from . import contract, feedback, judge, live, voices
 from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
 from .botchat import BotChats
 from .botchat_link import HermesBotChatLink
@@ -267,6 +267,11 @@ class CockpitAdapter(BasePlatformAdapter):
                 self.push, NtfyPublisher(self._ntfy_base_url, token),
                 is_active=self.keys.key_active)
             self.hub.add_listener(self.notifier.on_event)
+        # Live mode (T-225): off until its key is configured (live.py); the persona is one setting.
+        live_settings, live_problems = live.from_config(extra.get("live"))
+        for problem in live_problems:
+            logger.warning("cockpit: %s", problem)
+        self.live = live.Live(live_settings)
         self._web_runner: Optional[web.AppRunner] = None
         # Per bot: the messages of the current turn that may still be edited, by id -> text.
         self._mirror_failing: set[str] = set()
@@ -312,7 +317,7 @@ class CockpitAdapter(BasePlatformAdapter):
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
                          ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, attachments=self.attachments,
-                         judge=self.judge, feedback=self.feedback)
+                         judge=self.judge, feedback=self.feedback, live=self.live)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:
@@ -417,6 +422,13 @@ class CockpitAdapter(BasePlatformAdapter):
                 except OSError:
                     return None
         return None
+
+    async def bot_summary(self, bot_id: str) -> dict[str, Any]:
+        """What the bot's Hermes Agent memory holds, read-only and capped (T-225, ``live.read_summary``)."""
+        home = (await self._homes_by_bot()).get(bot_id)
+        if home is None:
+            raise UnknownBot(bot_id)
+        return await asyncio.to_thread(live.read_summary, home)
 
     async def _served(self) -> list[tuple[str, Path]]:
         offload = getattr(self.gateway_runner, "_run_in_executor_with_context", None)
