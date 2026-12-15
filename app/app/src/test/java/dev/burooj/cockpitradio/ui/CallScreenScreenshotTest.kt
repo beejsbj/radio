@@ -58,11 +58,11 @@ class CallScreenScreenshotTest {
         lines = lines, botNames = mapOf("otto" to "Otto"), held = held,
     )
 
-    private fun shoot(name: String, state: CallUiState, ticket: String = "T-289", check: () -> Unit = {}) {
+    private fun shoot(name: String, state: CallUiState, ticket: String = "T-289", bot: Bot = otto, check: () -> Unit = {}) {
         val darkState = mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            RadioTheme(darkTheme = darkState.value) { CallContent(state, otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) }
+            RadioTheme(darkTheme = darkState.value) { CallContent(state, bot, onTalk = {}, onEnd = {}, onAllowDownload = {}) }
         }
         for (dark in listOf(false, true)) {
             darkState.value = dark
@@ -144,7 +144,31 @@ class CallScreenScreenshotTest {
     @Test fun `live mode, the bot working on a hand-off`() =
         shoot("live-waiting", state(CallPhase.Waiting, handsFree = true, gateOpen = true, mode = CallMode.Live, lines = LIVE_LINES.take(2)), ticket = "T-294")
 
+    // T-294 follow-up: short portrait windows (split screen, a small phone at the largest text) and the left pane at
+    // the largest text with a long name.
+    @Config(sdk = [34], qualifiers = "w360dp-h500dp-port-xhdpi")
+    @Test fun `short window, hands-free, the bot speaking`() =
+        shoot("short-500-hands-free", state(CallPhase.Speaking, handsFree = true, gateOpen = true, lines = lines + SPOKEN), ticket = FOLLOWUP)
+
+    @Config(sdk = [34], qualifiers = "w360dp-h420dp-port-xhdpi")
+    @Test fun `shorter window, push-to-talk, Burooj talking`() =
+        shoot("short-420-push-to-talk", state(CallPhase.Listening, handsFree = false, gateOpen = true), ticket = FOLLOWUP)
+
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-port-xhdpi", fontScale = 2.0f)
+    @Test fun `largest text, hands-free, waiting for the bot`() =
+        shoot("large-text-640-waiting", state(CallPhase.Waiting, handsFree = true, gateOpen = true), ticket = FOLLOWUP)
+
+    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land-xhdpi", fontScale = 2.0f)
+    @Test fun `landscape at the largest text, a long name`() =
+        shoot(
+            "landscape-640-large-text-long-name",
+            state(CallPhase.Speaking, handsFree = true, gateOpen = true, lines = lines + SPOKEN).copy(botName = LONG.name, botNames = mapOf("otto" to LONG.name)),
+            ticket = FOLLOWUP, bot = LONG,
+        )
+
     private companion object {
+        const val FOLLOWUP = "T-294/followup"
+        val LONG = Bot("otto", "Bartholomew the Allotment Planner", null, "#1CC3B0", null, isDefault = true)
         val SPOKEN = TranscriptLine(18_000, Speaker.Bot("otto"), "I'll remind you at three thirty about the garage.")
         val LIVE_LINES = listOf(
             TranscriptLine(1_000, Speaker.Burooj, "Ask Otto whether the parcel came."),

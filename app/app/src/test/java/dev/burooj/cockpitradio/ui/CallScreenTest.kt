@@ -1,5 +1,10 @@
 package dev.burooj.cockpitradio.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -182,6 +187,33 @@ class CallScreenTest {
         call = call.copy(lines = call.lines + line(43))
         compose.waitForIdle()
         compose.onNodeWithText("line 043 of the call").assertIsDisplayed()
+    }
+
+    // T-294 follow-up: turning the phone keeps what Burooj is reading, both as a resize in one composition and when
+    // the activity is recreated (its saved state restored into the other layout).
+    @Test fun `turning the phone keeps the transcript where Burooj is reading`() {
+        val restore = StateRestorationTester(compose)
+        var wide by mutableStateOf(true)
+        restore.setContent {
+            Box(Modifier.size(if (wide) 800.dp else 360.dp, if (wide) 360.dp else 800.dp)) {
+                RadioTheme { CallContent(state(CallPhase.Listening, (1..30).map(::line)), otto, onTalk = {}, onEnd = {}, onAllowDownload = {}) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("transcript").performScrollToIndex(2)
+        compose.waitForIdle()
+        compose.onNodeWithText("line 003 of the call").assertIsDisplayed()
+
+        wide = false
+        compose.waitForIdle()
+        compose.onNodeWithText("line 003 of the call").assertIsDisplayed()
+        compose.onNodeWithText("line 030 of the call").assertIsNotDisplayed()
+
+        wide = true
+        restore.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithText("line 003 of the call").assertIsDisplayed()
+        compose.onNodeWithText("line 030 of the call").assertIsNotDisplayed()
     }
 
     // Criterion 4: PICK.md's driving-safety rules.
