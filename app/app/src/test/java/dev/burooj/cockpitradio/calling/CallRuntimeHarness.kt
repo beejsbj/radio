@@ -12,6 +12,7 @@ import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.cues.CuePlayer
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.CallVoice
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -122,8 +123,14 @@ class CallRuntimeHarness(
     private fun advance(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
 
     override fun close() {
-        if (::runtime.isInitialized) runtime.end()
-        if (::voice.isInitialized) voice.close()
+        try {
+            if (::runtime.isInitialized) runtime.end()
+            if (::voice.isInitialized) voice.close()
+        } finally {
+            // CallRuntime binds the process store to this test's Robolectric application.
+            // The next test needs the preferences of its own application.
+            RadioSettings.forgetForTest()
+        }
     }
 }
 
