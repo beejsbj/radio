@@ -1,4 +1,4 @@
-"""The live check for T-297 (``plugin/proof/spoken-reply-check.py``) tells a short plain reply from a written one.
+"""The live check for T-297 (``plugin/proof/spoken-reply-check.py``) tells a plain spoken reply, of any length (T-360), from a written one.
 Hermes-free: it reads a recorded event stream, and prints counts, never the reply."""
 
 from __future__ import annotations
@@ -38,12 +38,47 @@ def test_a_short_plain_reply_passes(tmp_path, text):
     "I can *plan* your day.",
     "I can _plan_ your day.",
     "See [the notes](https://example.com/n).",
-    "One. Two. Three. Four.",
-    "word " * 61,
 ])
 def test_a_written_reply_fails(tmp_path, text):
     code, out = _check(tmp_path, text)
     assert code == 1 and "FAIL" in out
+
+
+PLAIN_120 = " ".join(
+    ["I think the question of what a good life is has been with people for as long as they have been talking."] * 6)
+
+
+def test_a_120_word_plain_spoken_reply_passes(tmp_path):
+    assert len(PLAIN_120.split()) >= 120
+    code, out = _check(tmp_path, PLAIN_120)
+    assert code == 0 and "PASS" in out
+
+
+def test_a_long_plain_reply_in_several_paragraphs_passes(tmp_path):
+    paragraph = " ".join(["Here is one more thing to think about, said plainly and without any list."] * 8)
+    code, out = _check(tmp_path, "\n\n".join([paragraph] * 5))
+    assert code == 0 and "PASS" in out
+
+
+@pytest.mark.parametrize("marked", [
+    "- Plan your day\n- Write code",
+    "# Plan",
+    "I can **plan** your day.",
+    "See [the notes](https://example.com/n).",
+    "Use `ls` to list files.",
+])
+def test_a_long_reply_with_a_list_or_markdown_still_fails(tmp_path, marked):
+    code, out = _check(tmp_path, PLAIN_120 + "\n\n" + marked)
+    assert code == 1 and "FAIL" in out
+
+
+def test_the_check_takes_no_length_limit(tmp_path):
+    """A second argument was the word limit; there is none now, and an old call must not pass quietly with it ignored."""
+    stream = tmp_path / "stream.sse"
+    event = {"type": "message.completed", "data": {"role": "assistant", "text": PLAIN_120}}
+    stream.write_text(f"data: {json.dumps(event)}\n\n")
+    done = subprocess.run([sys.executable, str(CHECK), str(stream), "60"], capture_output=True, text=True)
+    assert done.returncode == 2 and "limit" in done.stdout.lower() and "PASS" not in done.stdout
 
 
 @pytest.mark.parametrize("text", [
@@ -87,3 +122,31 @@ def test_no_reply_is_inconclusive_not_a_pass(tmp_path):
     stream.write_text("event: status\ndata: {\"type\": \"status\", \"data\": {}}\n\n")
     done = subprocess.run([sys.executable, str(CHECK), str(stream)], capture_output=True, text=True)
     assert done.returncode == 2
+
+
+def _stream(tmp_path, *messages):
+    """A stream of completed assistant messages, each (message_id, text)."""
+    stream = tmp_path / "stream.sse"
+    lines = [f"data: {json.dumps({'type': 'message.completed', 'data': {'role': 'assistant', 'message_id': mid, 'text': text}})}\n\n"
+             for mid, text in messages]
+    stream.write_text("".join(lines))
+    done = subprocess.run([sys.executable, str(CHECK), str(stream)], capture_output=True, text=True)
+    return done.returncode, done.stdout
+
+
+def test_markdown_in_an_earlier_message_of_a_multi_message_reply_fails(tmp_path):
+    """The reply to one turn can be several messages (an intro, then the answer): each is checked, not only the last."""
+    code, out = _stream(tmp_path, ("m_1", "# Plan\nOne moment."), ("m_2", PLAIN_120))
+    assert code == 1 and "FAIL" in out and "heading" in out
+
+
+def test_several_plain_messages_pass_and_are_counted(tmp_path):
+    code, out = _stream(tmp_path, ("m_1", "One moment, let me think."), ("m_2", PLAIN_120))
+    assert code == 0 and "PASS" in out and "messages=2" in out
+
+
+def test_a_later_completion_of_the_same_message_replaces_the_earlier_copy(tmp_path):
+    code, out = _stream(tmp_path, ("m_1", "- a list"), ("m_1", "A plain, corrected message."))
+    assert code == 0 and "messages=1" in out
+    code, out = _stream(tmp_path, ("m_1", "A plain message."), ("m_1", "- now a list"))
+    assert code == 1
