@@ -797,13 +797,17 @@ class VoiceFront(
             var renderedAt = handedAt
             var chunks = 0
             var underruns: Int? = null
+            // When synthesis threw: the stall under way then counts as far as it went (T-351).
+            var threwAt: Long? = null
             val gapCounter = GapCounter()
-            replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
             // It played: synthesis ran to its end and audio reached the track, with nothing failing (T-218, #35).
             var played = false
             try {
                 beforeFocus(utteranceId)
+                // The counter a stop reads this reply's stalls from: only while this reply is the one playing, so
+                // a reply replaced before it got here never leaves its counter over the new one's (T-351).
+                synchronized(playbackLock) { if (playingId.get() == utteranceId) replyGaps = utteranceId to gapCounter }
                 // Null: a newer reply replaced this one before it got here; it touches nothing.
                 val asked = requestFocus(utteranceId, cutIfDucked) ?: return@launch
                 myFocus = asked.request
@@ -863,7 +867,13 @@ class VoiceFront(
                                 // the reply, so what it counted is never reported as heard.
                                 val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
                                 val first = firstAudioAt == null
-                                gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs)
+                                // Counted under the lock a stop reads the counter under, and only while this reply
+                                // still plays: a stop's stalls are the count as it stood when it stopped (T-351).
+                                // The write stays outside, so a stop can still report while it blocks.
+                                val counted = synchronized(playbackLock) {
+                                    (playingId.get() == utteranceId).also { if (it) gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs) }
+                                }
+                                if (!counted) return@synthesizeStreaming
                                 val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
@@ -899,6 +909,7 @@ class VoiceFront(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                threwAt = clock()
                 failed = e.message ?: e.javaClass.simpleName
             } finally {
                 stopPrimer(utteranceId)
@@ -922,8 +933,11 @@ class VoiceFront(
                 // made a sound is reported stopped, so nothing takes it as heard (a spoken approval, T-218).
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
+                    // A stall still open when synthesis threw counts as far as it went, as a stop's does (T-351);
+                    // a reply that rendered to its end has only its closed gaps.
                     listener.onPlayback(utteranceId, started = false, finished = played && failed == null,
-                        stalls = if (firstAudioAt != null) Stalls(gapCounter.gaps, gapCounter.gapMs) else null)
+                        stalls = if (firstAudioAt == null) null
+                        else threwAt?.let { gapCounter.heardBy(it) } ?: Stalls(gapCounter.gaps, gapCounter.gapMs))
                 }
             }
         }
