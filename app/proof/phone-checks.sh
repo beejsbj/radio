@@ -23,3 +23,19 @@ check_battery_saver() {
   echo "$why. Turn it off, or set BATTERY_SAVER_OK=yes to run anyway; stopping without touching anything"
   return 1
 }
+
+# Charging, with the battery over MIN_BATTERY percent (default 50): a run that needs the phone on its charger checks
+# it rather than trusting its README (T-347). Succeed only when a power source is on and the level is over the line;
+# a battery that can't be read fails.
+# shellcheck disable=SC2154  # adb is the caller's
+check_charging() {
+  local dump level powered min=${MIN_BATTERY:-50}
+  dump=$("${adb[@]}" shell dumpsys battery 2>/dev/null | tr -d '\r')
+  level=$(printf '%s\n' "$dump" | sed -n 's/^ *level: *\([0-9][0-9]*\) *$/\1/p' | head -1)
+  powered=$(printf '%s\n' "$dump" | grep -Ec '^ *(AC|USB|Wireless|Dock) powered: true *$')
+  echo "battery: level ${level:-unreadable}, power sources on: $powered"
+  if [ -z "$level" ]; then echo "could not read the battery; stopping without touching anything"; return 1; fi
+  if [ "$powered" -eq 0 ]; then echo "the phone is not charging; stopping without touching anything"; return 1; fi
+  if [ "$level" -le "$min" ]; then echo "the battery is at $level%, not over $min%; stopping without touching anything"; return 1; fi
+  return 0
+}

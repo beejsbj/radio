@@ -13,6 +13,7 @@
 #   3. the plan (ab-plan.sh) runs through app/proof/locked-speech-probe.sh;
 #   4. whatever the probe's exit code, and on INT, TERM and HUP, the original is copied back, the adapter's weights file is removed,
 #      and the live graph's hash is compared with the pin. A mismatch prints RESTORE FAILED and exits 9;
+#   0. (T-347) the phone is charging with its battery over 50% (MIN_BATTERY), else exit 10, touching nothing;
 #   5. the probe's log must hold two AB_SWAPPED_OK lines and two AB_RESTORED_OK lines (the restore between B1 and A2, and the plan's `finally`), whole lines (else exit 8: an arm did not run as planned, the run is not an A/B).
 # Only when the restore is verified are files/ab-orig and the staged files deleted.
 # --restore: with a saved copy, it checks the copy against the pin, copies it back and checks the live graph; with no saved
@@ -39,6 +40,9 @@ else
   serial=${ANDROID_SERIAL:-$("$here/../../../../tools/local-config.sh" radio.adbSerial)}
   adb=(adb -s "$serial")
 fi
+
+# shellcheck source=app/proof/phone-checks.sh
+source "$here/../../../../app/proof/phone-checks.sh"
 
 say() { printf 'ab-run: %s\n' "$*"; }
 die() { say "$1"; exit "${2:-1}"; }
@@ -91,6 +95,8 @@ mkdir -p "$out"
 (cd "$adapter_dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1) || die "the adapter files do not match SHA256SUMS" 2
 armsha=$(awk -v f="$arm.onnx" '$2 == f {print $1}' "$adapter_dir/SHA256SUMS")
 [[ -n $armsha ]] || die "$arm.onnx is not in SHA256SUMS" 2
+# The README's precondition, checked rather than trusted (T-347): on the charger, battery over 50%.
+check_charging || die "the phone must be charging with its battery over ${MIN_BATTERY:-50}%: plug it in and wait" 10
 ab_state=$(dev "test -e $orig && echo EXISTS || echo ABSENT" 2>/dev/null | tr -d '\r')
 case $ab_state in
   ABSENT) ;;
