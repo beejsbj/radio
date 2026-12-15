@@ -213,6 +213,38 @@ class AsidesTimelineTest {
         assertTrue(call.backend.toolCalls.isEmpty())
     }
 
+    @Test
+    fun `an aside still waiting for its verdict when Burooj ends the call is never sent`() {
+        val call = call()
+        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500)
+        call.at(4_000) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 10_000)
+
+        assertTrue(call.sent().isEmpty())
+        assertTrue(call.backend.toolCalls.isEmpty())
+        assertTrue(call.actions.any { it.value is CallAction.EndCall })
+    }
+
+    @Test
+    fun `the notice waits for the reply that is playing, and never cuts it`() {
+        val reply = "You have three old files in downloads."
+        val call = call(chain = unreachable, judgeMs = 200)
+        call.backend.answers("otto", reply, afterMs = 1_000)
+        call.burooj.says("Otto, list the old files in my downloads", fromMs = 1_000, toMs = 2_500)
+        // Said before the reply starts playing; its verdict fails while the reply plays.
+        call.burooj.says("delete the old ones", fromMs = 3_400, toMs = 3_900)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("Otto, list the old files in my downloads"), call.sent())
+        assertEquals(listOf(reply, HELD_NOTICE), call.speaker.spoken.map { it.text })
+        val replyEnds = call.actions.first { (it.value as? CallAction.Speak)?.text == reply }.at + 300 + reply.length * 60L
+        val noticeAt = call.actions.first { (it.value as? CallAction.Speak)?.text == HELD_NOTICE }.at
+        assertTrue("the notice ($noticeAt) waits for the reply to end ($replyEnds)", noticeAt >= replyEnds)
+        assertTrue(call.actions.none { it.value is CallAction.StopPlayback })
+    }
+
     // 3. A rejected aside leaves nothing behind ----------------------------------------------------------------------
 
     @Test
