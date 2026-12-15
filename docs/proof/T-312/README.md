@@ -61,6 +61,10 @@ survived, 5 were real gaps and got a test each: a name in the middle of a line, 
 the claim's own clock, and "Otto, yes". The sixth was caught by the app's `CallJudgeTest` once run there. The second
 batch caught all 6.
 
+Review round 1 (#48) added rules: a claim's forms (B1), each held line's own 10 s and the cap of three (B2), the
+unknown judge state (item 1), the queued bare name (item 2) and the take-back without a hold (item 3). One mutation
+each, 13 in all, in one Mac lock (`mutations-round1.txt`): all 13 caught.
+
 ## Changed on purpose
 
 - T-216's and T-298's timelines (`OwnVoiceGateTimelineTest`, `FlowingTurns*`) describe the unguarded call, so they run

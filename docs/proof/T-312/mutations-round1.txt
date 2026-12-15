@@ -1,0 +1,42 @@
+# T-312, #48 review round 1: one mutation per new rule, run on 9fe74f6e in one Mac lock
+# (`:call:test` per mutation; the source restored after each). BASE is the unmutated run.
+# Rules: B1 (a claim is a name alone or with "for", never a question), B2 (each held line's
+# own 10 s; at most three per claim), item 1 (before the judge state is known a failure acts
+# as Open), item 2 (a bare name queued behind a pending verdict claims it), item 3 (a sent
+# line is taken back, never held). 13 mutations, 13 caught. Up to four failing tests shown.
+== BASE (no mutation): 0 failed
+== Q1 a question may claim caught by 2
+    AsideGuardTest > a question, other words, or a name that answers something never claims
+    AsidesTimelineTest > B1 - "that's for Rose" claims a held line, and the same words asked as a question don't
+== Q2 a name with any other words claims caught by 11
+    AsideTimelineTest > an aside that mentions Rose doesn't move the call, and calling Rose leaves it behind
+    AsideTimelineTest > a late verdict for an older line grants nothing, and the named line after it still goes
+    AsideTimelineTest > a new request to Otto lets the held aside go, so a later "Otto" alone doesn't send it
+    AsideTimelineTest > the earlier topic and its work survive the aside, in order
+== T1 one clock for the whole run caught by 1
+    AsidesTimelineTest > B2 - each held line waits 10 s for a name by its own clock, so a later hold doesn't stretch an earlier one
+== T2 no cap on a claim caught by 1
+    AsidesTimelineTest > B2 - a claim sends at most the newest three held lines
+== U1 a failure holds before the judge is known on caught by 2
+    AsidesTimelineTest > item 1 - before the call knows whether the judge is on, a failed verdict lets the line go as today
+    AsidesTimelineTest > item 1 - a call that ends before the judge's first answer still sends its first line
+== U2 the call never learns the judge is on caught by 9
+    AsideTimelineTest > a late verdict for an older line grants nothing, and the named line after it still goes
+    AsideTimelineTest > the phone's rules, a slow chain or a chain that is down never grant authority
+    AsideTimelineTest > End before the chain's verdict sends nothing that had no authority
+    AsidesTimelineTest > a judge too slow to answer never admits a line that names no bot, but Otto's name still works
+== N1 a queued bare name is its own turn caught by 1
+    AsidesTimelineTest > item 2 - a bare name said while an unnamed line waits for its verdict settles that line for the named bot
+== N2 the withdrawn question still plays caught by 1
+    AsidesTimelineTest > item 2 - a bare name said while an unnamed line waits for its verdict settles that line for the named bot
+== S1 a sent line is held after its take-back caught by 1
+    AsidesTimelineTest > with Admission Fast and NameOnly, a line already sent is taken back once the judge is known to be off, and no claim sends it again
+== O1 no opener before a name caught by 1
+    AsideGuardTest > a name alone, or with an explicit "for", claims, give or take an opener or a closer
+== O2 no closer after a name caught by 1
+    AsideGuardTest > a name alone, or with an explicit "for", claims, give or take an opener or a closer
+== F1 no "for" form claims caught by 5
+    AsideTimelineTest > naming Otto after "who was that for" sends the held lines to him, once, in order
+    AsideGuardTest > a name alone, or with an explicit "for", claims, give or take an opener or a closer
+    AsidesTimelineTest > with Admission Fast and NameOnly, a line already sent is taken back once the judge is known to be off, and no claim sends it again
+    AsidesTimelineTest > B1 - "that's for Rose" claims a held line, and the same words asked as a question don't
