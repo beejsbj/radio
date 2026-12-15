@@ -31,3 +31,17 @@ a room line whose send failed after the backend ran it is stopped when its run s
 -- timing-held
 a taken-back line leaves no timing, but a failed turn the judge let through keeps its own FAILED
 8 tests completed, 1 failed
+
+# Round 1 (Opus on #53 at 548e520: B1, B2, N1, N2, N3)
+## Four new tests, red on 548e520: 12 tests, 4 failed
+a reply held while Talk is down does not stop a forgotten Talk from ending the call   (B2)
+a room line is stopped when its run started before the failure report, the usual order   (B1)
+a reply held for Talk plays when the call is switched to hands-free   (N2)
+saying bye over a held reply ends the call and the engine says nothing after the end   (N1)
+## With the fixes: :call:test 435 tests, 0 failed
+## Switch-off, each fix removed alone (the timing window of the N2 test was fixed after the first batch, so the
+## "switched to hands-free" test is red only in its own mutant)
+-- B1 keep the run id in noAnswer: "a room line is stopped when its run started before the failure report" red
+-- B2 idleEnd counts held replies: "a reply held while Talk is down ... forgotten Talk" red
+-- N2 no nextReply on the switch: "a reply held for Talk plays when the call is switched to hands-free" red (12 tests, 1 failed)
+-- N1 no readyReplies.clear() at the end: "saying bye over a held reply ..." red

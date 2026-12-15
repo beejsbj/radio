@@ -1,0 +1,19 @@
+> Task :call:test FAILED
+BargeInTimelineTest > "stop at once" cuts the reply as soon as Burooj speaks, and his words are his turn FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:183
+BargeInTimelineTest > a slow judge leaves the phone's rules to decide FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:158
+BargeInTimelineTest > "mm-hm" restores the volume, and the reply plays on FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:67
+BargeInTimelineTest > another speaker is ignored FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:109
+BargeInTimelineTest > the reply ducks within one frame of Burooj's speech FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:54
+BargeInTimelineTest > the reply's own words heard back restore it, unjudged and unsent FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:135
+BargeInTimelineTest > "stop" said with the next words keeps them as his turn FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:97
+BargeInTimelineTest > "stop" cuts the reply and listens FAILED
+    java.lang.AssertionError at BargeInTimelineTest.kt:81
+10 tests completed, 8 failed
+BUILD FAILED in 21s

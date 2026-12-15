@@ -1,0 +1,14 @@
+# PR #42 round 4: the new and changed tests against the engine before the fix
+
+Engine: the sources at fb5131f4 (round 3 with main b9fb1dee merged), with only the names the new tests call added: SpokenApprovals.stopped's 'stretchFrom' parameter (unused) and SpokenApprovals.STOP_HOLD_MS. Behaviour unchanged.
+Run: radio-mac-gradle <worktree> :call:test --tests '*BargeInTimelineTest*' --tests '*InterruptionRulesTest*' --tests '*BargeInCardsTimelineTest*' (Mac lane).
+
+BargeInCardsTimelineTest > "stop, yes" over a card with a second one waiting goes to no one, and the second waits for a gap FAILED
+BargeInCardsTimelineTest > the stop's mark goes when its bot restarts FAILED
+BargeInCardsTimelineTest > after a stop, the next card waits until his turns have left a gap FAILED
+BargeInCardsTimelineTest > after a bare "stop" over a card, a later yes or no is an ordinary turn for the bot FAILED
+BargeInCardsTimelineTest > the stop's mark goes when its card closes FAILED
+InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+48 tests completed, 6 failed
+
+6 failed on their own assertions. The one new test that passed pins behaviour that already held: the stop's own words ("stop, yes") are kept from the bot while its card is open.

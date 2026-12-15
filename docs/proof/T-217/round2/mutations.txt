@@ -1,0 +1,32 @@
+# PR #42 round 2: each new guard removed in turn, against :call:test --tests '*BargeInTimelineTest*' --tests '*InterruptionRulesTest*'
+# All on the Mac lane: M1-M4 in run 1, M5-M10 in run 2. (Daytona was tried for M5-M10 and could not build: its sandbox
+# could not fetch the Gradle kotlin-dsl plugin.)
+
+M1 bare stop counts as echo: caught
+    BargeInTimelineTest > a bare "wait" cuts a reply that says "wait" itself FAILED
+    InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is FAILED
+M2 loose echo off: caught
+    BargeInTimelineTest > the reply's own words misheard, starting with a stop phrase, never cut it and are never sent FAILED
+    InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is FAILED
+M3 no tails: caught
+    BargeInTimelineTest > a stop said with the usual tails cuts the reply and sends nothing FAILED
+    InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is FAILED
+    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+M4 filler rest sent: caught
+    InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+M5 no restore on gate close: caught
+    BargeInTimelineTest > another app taking the audio mid-stretch restores the reply, and a later line is sent once FAILED
+M6 no restore on settings: caught
+    BargeInTimelineTest > hands-free switched off mid-stretch restores the reply, and a later line is sent once FAILED
+M7 stop cuts any reply: caught
+    BargeInTimelineTest > a "stop" decided after its reply ended never cuts the next one FAILED
+M8 owns unbounded: NOT CAUGHT in run 2. Added `speech over a reply whose words never come is never a later line's`;
+    re-run alone: caught (1), and it passes on the unmutated code.
+    BargeInTimelineTest > speech over a reply whose words never come is never a later line's FAILED
+M9 stop-at-once skips echo guard: caught
+    BargeInTimelineTest > "stop at once" never cuts for a cue's own words heard over the reply FAILED
+    BargeInTimelineTest > "stop at once" never cuts for the reply's own words heard back FAILED
+M10 no bot-name lead-ins: caught
+    BargeInTimelineTest > "Otto, stop", "please stop" and "um, stop" cut the reply FAILED
+
+All 10 caught (M8 after the added timeline).
