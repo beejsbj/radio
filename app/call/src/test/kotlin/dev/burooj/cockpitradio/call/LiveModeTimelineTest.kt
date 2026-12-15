@@ -181,4 +181,84 @@ class LiveModeTimelineTest {
         assertTrue(call.backend.received.isEmpty())
         assertTrue(call.actions.none { it.value is CallAction.StartHandOff || it.value is CallAction.SendVoiceTurn })
     }
+
+    private fun CallTimeline.live(atMs: Long, event: LiveVoiceEvent) = at(atMs) { CallEvent.LiveVoice(it, event) }
+
+    @Test
+    fun `a fallback with turns pending loses none of them`() {
+        // PR #36 round 2 (Sonnet B2): three turns queue; the second's reply is cut by the provider before its words
+        // come. Every turn not answered in words goes to the bot.
+        val call = call()
+        repeat(3) { call.liveVoice.ignores() }
+        call.burooj.says("first", fromMs = 1_000, toMs = 1_500)
+        call.burooj.says("second", fromMs = 2_000, toMs = 2_500)
+        call.burooj.says("third", fromMs = 3_000, toMs = 3_500)
+        call.live(4_000, LiveVoiceEvent.Speaking(started = true))
+        call.live(4_001, LiveVoiceEvent.Said("One."))
+        call.live(5_000, LiveVoiceEvent.Speaking(started = false))
+        call.live(5_200, LiveVoiceEvent.Speaking(started = true))
+        call.live(5_500, LiveVoiceEvent.Refused(LiveRefusal.Credit))
+        call.live(6_000, LiveVoiceEvent.Speaking(started = false))
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("the first was answered; the cut-off second and the third go to the bot",
+            listOf("second", "third"), call.backend.received.map { it.text })
+        assertEquals("first", call.kept().single().lines.first().text)
+    }
+
+    @Test
+    fun `a reply that ends without its words releases its turn`() {
+        // PR #36 round 2 (Sonnet N2, Opus 4): a reply cut short leaves no turn behind to take the next reply's words.
+        val call = call()
+        repeat(2) { call.liveVoice.ignores() }
+        call.burooj.says("first", fromMs = 1_000, toMs = 1_500)
+        call.burooj.says("second", fromMs = 2_000, toMs = 2_500)
+        call.live(4_000, LiveVoiceEvent.Speaking(started = true))
+        call.live(4_500, LiveVoiceEvent.Speaking(started = false))
+        call.live(5_000, LiveVoiceEvent.Speaking(started = true))
+        call.live(5_001, LiveVoiceEvent.Said("Two."))
+        call.live(6_000, LiveVoiceEvent.Speaking(started = false))
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("Burooj's first line is kept alone, and the reply goes with the turn it answered",
+            listOf(listOf("first"), listOf("second", "Two.")), call.kept().map { k -> k.lines.map { it.text } })
+        assertEquals("nothing is left waiting", false, call.engine.status.asking)
+    }
+
+    @Test
+    fun `audio that comes after the switch to direct mode is not the call speaking`() {
+        // PR #36 round 2 (Sonnet N3): the player's start can trail the session's close.
+        val call = call()
+        call.liveVoice.ignores()
+        call.burooj.says("hello", fromMs = 1_000, toMs = 1_500)
+        call.live(2_500, LiveVoiceEvent.Refused(LiveRefusal.Network))
+        call.live(2_550, LiveVoiceEvent.Speaking(started = true))
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(CallMode.Direct, (call.modeSwitches().single().value as CallAction.SwitchMode).mode)
+        assertEquals(false, call.engine.status.speaking)
+    }
+
+    @Test
+    fun `the reply clock starts when the live voice is free, not while a turn waits behind a long reply`() {
+        // PR #36 round 2 (Sonnet N4): the second turn waits 12 s behind the first reply, then is answered in 0.9 s.
+        val call = call()
+        repeat(2) { call.liveVoice.ignores() }
+        call.burooj.says("tell me a long story", fromMs = 1_000, toMs = 1_500)
+        call.burooj.says("and then", fromMs = 2_000, toMs = 2_500)
+        call.live(2_600, LiveVoiceEvent.Speaking(started = true))
+        call.live(2_601, LiveVoiceEvent.Said("Once upon a time."))
+        call.live(14_600, LiveVoiceEvent.Speaking(started = false))
+        call.live(15_500, LiveVoiceEvent.Speaking(started = true))
+        call.live(15_501, LiveVoiceEvent.Said("The end."))
+        call.live(16_000, LiveVoiceEvent.Speaking(started = false))
+
+        call.run(untilMs = 30_000)
+
+        assertTrue("still live", call.modeSwitches().isEmpty())
+        assertTrue(call.backend.received.isEmpty())
+    }
 }

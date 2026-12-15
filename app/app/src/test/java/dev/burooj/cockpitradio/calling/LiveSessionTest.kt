@@ -87,6 +87,37 @@ class LiveSessionTest {
         assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
     }
 
+    @Test fun `the engine hears a reply in order, whichever frame comes first`() {
+        // PR #36 round 2 (Sonnet B2): the words came on the socket's thread and the audio on the player's, so the
+        // engine sometimes heard the words before the voice began. The provider sends the words first here.
+        session.open()
+        session.say("how's your day")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"pretty good"}""")
+        provider.send(audio(1, 2))
+        provider.send("""{"type":"response.output_audio.done"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+
+        assertEquals(listOf("speaking", "said: pretty good", "quiet"), List(3) { next() })
+    }
+
+    @Test fun `a player that fails ends live mode instead of the call`() {
+        // PR #36 round 2 (Sonnet N5): an exception on the player's thread took the process down.
+        player.failing = true
+        session.open()
+        session.say("hello")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        provider.received.poll(5, TimeUnit.SECONDS)
+
+        reply("hi", byteArrayOf(1, 2))
+
+        // Nothing played, so the voice never started: only the refusal, and the engine carries on in direct mode.
+        assertEquals("refused: network", next())
+        assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
+    }
+
     @Test fun `a turn said while the voice answers waits for that reply to end`() {
         session.open()
         session.say("first")
@@ -192,8 +223,12 @@ class LiveSessionTest {
     private class RecordingPlayer : LivePlayer {
         val played = CopyOnWriteArrayList<Byte>()
         @Volatile var stopped = false
+        @Volatile var failing = false
 
-        override fun write(pcm16: ByteArray) { played.addAll(pcm16.toList()) }
+        override fun write(pcm16: ByteArray) {
+            if (failing) throw IllegalStateException("no audio track")
+            played.addAll(pcm16.toList())
+        }
         override fun drain() = Unit
         override fun stop() { stopped = true }
         override fun close() = Unit
