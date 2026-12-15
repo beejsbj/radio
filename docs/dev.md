@@ -374,7 +374,7 @@ How an agent turns the records into tracker tickets: [feedback-grouping.md](feed
   - with a voice enrolled, any stretch the own-voice gate admits as Burooj's, even a line not for a bot (a "that felt off" mark, a line the judge keeps back).
 - **What holds the end off without restarting it:** speech the gate hasn't judged yet, and a turn waiting for the judge.
 - **What doesn't count at all:** talk in the room that the gate turns away.
-- **Push-to-talk with Talk left on:** the front reports nothing between the press and the release, so the engine can't tell talk from a forgotten Talk. Talk on holds the end off until 30 minutes after the press (`TALK_ON_CEILING_MS`), and then the call ends. Words still in the front at that moment are lost. The alternative, not built: have the front report speech starts in push-to-talk, which also touches the "that felt off" marker rules.
+- **Push-to-talk with Talk left on:** the front reports nothing between the press and the release, so the engine can't tell talk from a forgotten Talk. Talk on holds the end off for 30 minutes of live time after the press (`TALK_ON_CEILING_MS`), and then the call ends. A phone call's hold pauses that clock, as it pauses the quiet (#27 round 3). Words still in the front at that moment are lost. The alternative, not built: have the front report speech starts in push-to-talk, which also touches the "that felt off" marker rules.
 - **A phone call that holds the call:** after two hours (`HOLD_CEILING_MS`) the call ends, with no warning.
 - **Known, and left as they are:**
   - A hands-free call with no voice enrolled, in a room where people talk, never idles out: each stretch goes to the bot as a turn.

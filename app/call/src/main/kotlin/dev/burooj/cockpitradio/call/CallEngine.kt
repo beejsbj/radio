@@ -195,6 +195,10 @@ class CallEngine(private val callId: String) {
      *  end doesn't count that time (PR #8, round 3). */
     private var heldSince: Long? = null
 
+    // Talk-on's own clock for its ceiling: the press, moved later by any phone hold since. Not [windowOpenedAt], which
+    // also decides which speech belongs to the turn (#27 round 3).
+    private var talkOnFrom = 0L
+
     /** Whether the microphone is on: Burooj's gate is open. A hands-free call's gate stays open
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
@@ -421,6 +425,7 @@ class CallEngine(private val callId: String) {
         unanswered = null
         // The press is Burooj using the call; Talk left on then holds the end off, up to its ceiling (T-293).
         lastActiveAt = event.at
+        talkOnFrom = event.at
         gateOpen = true
         windowOpenedAt = event.at
         windowClosedAt = null
@@ -783,13 +788,13 @@ class CallEngine(private val callId: String) {
      * until they are decided, without restarting it; talk the gate turns away doesn't count at all.
      *
      * Push-to-talk with Talk on: the front reports nothing between the press and the release, so talk and a forgotten
-     * Talk look the same. Talk on holds the end off until [TALK_ON_CEILING_MS] after the press, then the call ends.
-     * A phone call's hold stops the clock, until [HOLD_CEILING_MS].
+     * Talk look the same. Talk on holds the end off for [TALK_ON_CEILING_MS] of live time after the press, then the
+     * call ends. A phone call's hold stops both clocks, until [HOLD_CEILING_MS].
      */
     private fun idleEnd(at: Long): List<CallAction> {
         heldSince?.let { since -> return if (at - since >= HOLD_CEILING_MS) end(at, EndReason.Idle) else emptyList() }
         val talkOn = !settings.handsFree && gateOpen
-        val talkOnFor = if (talkOn) at - (windowOpenedAt ?: at) else 0L
+        val talkOnFor = if (talkOn) at - talkOnFrom else 0L
         val turnUnderWay = when {
             settings.handsFree -> gate == null && handsFree.inProgress
             talkOn -> talkOnFor < TALK_ON_CEILING_MS
@@ -813,6 +818,8 @@ class CallEngine(private val callId: String) {
             // The quiet starts again where the hold found it: the live quiet before the hold, or none if something
             // (a reply finishing) happened during it. Counting it from lastActiveAt + the hold would count twice.
             lastActiveAt = event.at - (since - lastActiveAt).coerceAtLeast(0)
+            // Talk-on's ceiling counts live time only: the part of the hold since the press doesn't count.
+            talkOnFrom += (event.at - maxOf(since, talkOnFrom)).coerceAtLeast(0)
             heldSince = null
         }
         return emptyList()

@@ -284,6 +284,43 @@ class StartEndCallsTimelineTest {
         assertTrue("thirty minutes after the press (ended at ${ended.at})", ended.at in 1_801_000..1_802_000)
     }
 
+    // #27 round 3 (Opus): a phone call's hold doesn't count toward Talk-on's ceiling. Talk on at 1 s, six minutes of
+    // talk, a 25-minute phone call, more talk, released at 2000 s: about 8 minutes of live Talk-on. Before the fix the
+    // call ended 1 s after the phone call, and the turn was dropped.
+    @Test
+    fun `Talk left on across a phone call is not cut off when the phone call ends, and the whole turn is sent`() {
+        val call = call(handsFree = false)
+        call.backend.answers("otto", "Done.")
+        call.burooj.says("pick up milk", fromMs = 2_000, toMs = 300_000)
+        call.burooj.says("and eggs", fromMs = 1_900_000, toMs = 1_990_000)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(360_000) { CallEvent.PhoneHold(it, held = true) }
+        call.at(360_000 + 1_500_000) { CallEvent.PhoneHold(it, held = false) }
+        call.at(2_000_000) { CallEvent.TalkReleased(it) }
+        call.ticks(untilMs = 2_100_000)
+
+        call.run(untilMs = 2_100_000)
+
+        assertEquals(emptyList<Timed<CallAction>>(), call.endings())
+        assertEquals(listOf("pick up milk and eggs"), call.backend.received.map { it.text })
+    }
+
+    // The ceiling counts live Talk-on time: a forgotten Talk with a phone call in it ends 30 live minutes after the press.
+    @Test
+    fun `Talk left on and forgotten across a phone call ends after thirty minutes of live time`() {
+        val call = call(handsFree = false)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(360_000) { CallEvent.PhoneHold(it, held = true) }
+        call.at(360_000 + 1_500_000) { CallEvent.PhoneHold(it, held = false) }
+        call.ticks(untilMs = 3_500_000)
+
+        call.run(untilMs = 3_500_000)
+
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("thirty live minutes: 1 s + 30 min + the 25-minute hold (ended at ${ended.at})", ended.at in 3_301_000..3_302_000)
+    }
+
     // #27 round 2 (Opus 2): Burooj's own voice is him using the call, even when the line isn't for a bot: a mark, or a
     // line the judge keeps back. Only talk the own-voice gate turns away doesn't count.
     @Test
