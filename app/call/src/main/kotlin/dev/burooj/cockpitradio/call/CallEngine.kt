@@ -220,6 +220,8 @@ class CallEngine(private val callId: String) {
         val handOff: Boolean = false,
         /** Its reply is in, and waits for the judge's answer about the turn before it is spoken (T-298). */
         var parked: Boolean = false,
+        /** A hand-off whose run ended with no answer, its word held while Burooj talks, as a result is (T-226). */
+        var failed: Boolean = false,
     )
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
@@ -1380,12 +1382,15 @@ class CallEngine(private val callId: String) {
 
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
-        val reply = replies[client] ?: return emptyList()
+        val reply = replies[client]
+        if (reply == null && sentTurns[client]?.failed != true) return emptyList()
         if (playing != null || talking()) {
             sentTurns[client]?.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
             return emptyList()
         }
+        // A held hand-off that didn't finish: told now, in live mode or, if live mode was lost meanwhile, direct.
+        if (reply == null) return noAnswer(at, client)
         val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
@@ -1503,6 +1508,15 @@ class CallEngine(private val callId: String) {
         val quiet = sentTurns[client]?.quiet == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
+        // Held while he talks, as a hand-off's result is: the live voice says nothing over his push-to-talk turn
+        // (Opus's merge check). [nextReply] tells it once he is done.
+        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && talking() }
+        if (held != null) {
+            held.failed = true
+            held.parked = true
+            if (client !in readyReplies) readyReplies.addLast(client)
+            return emptyList()
+        }
         val to = forget(client) ?: return emptyList()
         // A hand-off that didn't finish: the live voice tells Burooj it isn't done (T-226).
         if (handOff && mode == CallMode.Live) return relay(at, to, reply = null) + nextHandOff(at, to)
@@ -1550,11 +1564,14 @@ class CallEngine(private val callId: String) {
         if (playing == null && !talking()) lostResults.removeFirstOrNull()?.let { (to, reply) ->
             return speakReply(at, to, reply, timing = null, worked = false, inTranscript = false)
         }
+        // A hand-off's result relayed to the live voice doesn't take the speaker: the next one goes too, and the live
+        // voice says them in order (Opus's merge check). A reply spoken in a bot's voice does, and the rest wait for it.
+        val actions = mutableListOf<CallAction>()
         while (playing == null && !talking()) {
             val client = readyReplies.removeFirstOrNull() ?: break
-            if (client in sentTurns) return speakReply(at, client)
+            if (client in sentTurns) actions += speakReply(at, client)
         }
-        return emptyList()
+        return actions
     }
 
     private fun end(at: Long, reason: EndReason): List<CallAction> {
