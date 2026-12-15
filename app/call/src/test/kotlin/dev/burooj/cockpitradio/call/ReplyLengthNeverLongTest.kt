@@ -5,30 +5,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * T-311, #44 rounds 6 to 8: Long is earned. Only a listed depth phrase after an asking verb gives it, and never in a
- * turn that turns something down or has a word of brevity, whatever else it says and in whatever order.
- *  - From the rules' own lists (round 6, with round 7's veto words): every depth phrase with every negation and every
- *    word or ask of brevity. This checks the order of the steps.
- *  - From an open vocabulary with no listed depth phrase (round 7): bare verbs, filler, and brevity and refusals in
- *    words the lists don't hold. This checks that nothing else can give Long.
- *  - Every brevity or refusal turn the round-6 re-checks quoted (`reply-length-adversarial.txt`).
- *  - Every listed depth phrase in a status question, in another sense, refused or set aside, or to be sent in text,
- *    with no asking verb before it (round 8). This checks that a depth phrase alone gives nothing.
- */
+/** T-311. Attack complete requests and fragments separately, and prove the positive controls work. */
 class ReplyLengthNeverLongTest {
     private fun phrases(list: List<List<String>>) = list.map { it.joinToString(" ") }
 
-    /** Every listed depth phrase, asked for: "explain it in detail", "give me the long version". */
-    private val depth = phrases(ReplyLengthRules.DEPTH).map { "explain it $it" } +
-        phrases(ReplyLengthRules.LONG_NAMES).map { "give me the $it" }
+    // Use actual requests for each of the 13 depth cues and nine named lengths.
+    private val depth = listOf(
+        "explain it in detail", "go into detail", "describe it in depth", "give me a detailed answer",
+        "go into more detail", "give me more details", "walk me through it step by step", "explain your reasoning",
+        "walk me through the reasoning", "go into more depth", "explain it fully", "explain it thoroughly",
+        "tell me everything about the backup",
+    ) + phrases(ReplyLengthRules.LONG_NAMES).map { "give me the $it" }
+
+    // Keep attacking with the former veto vocabulary even though Long no longer needs these lists.
+    private val VETO = setOf(
+        "fast", "hurry", "rush", "few", "gist", "nutshell", "minute", "minutes", "min", "mins", "sec", "secs", "second",
+        "seconds", "sentence", "sentences", "line", "lines", "liner", "word", "words", "snappy", "tight", "highlights",
+        "busy", "overview", "recap", "digest", "sum", "compact", "crisp", "abridged",
+    )
+
+    /** Word beginnings that veto Long: "shorter", "briefest", "quickie", "concise", "succinctly", "summary", "simply". */
+    private val VETO_STEMS = listOf("short", "brief", "quick", "concis", "succinct", "summar", "simpl", "terse", "condens")
 
     private val refusals = ReplyLengthRules.NEGATIONS.toList() +
         listOf("don't", "won't", "can't", "isn't", "shouldn't", "no need", "rather not")
 
     private val brevity = phrases(ReplyLengthRules.BRIEF) + phrases(ReplyLengthRules.LIMITS) +
         ReplyLengthRules.KEPT.flatMap { listOf("keep it $it", "make it $it", "be $it") } +
-        ReplyLengthRules.VETO + ReplyLengthRules.VETO_STEMS + "just the"
+        VETO + VETO_STEMS + "just the"
 
     /** Words and phrases with no listed depth phrase in them, nor any two of them side by side. */
     private val open = listOf(
@@ -141,5 +145,91 @@ class ReplyLengthNeverLongTest {
             .filter { it.isNotBlank() && !it.startsWith("#") }
         assertTrue(quoted.size >= 90)
         assertEquals(emptyList<String>(), quoted.filter { ReplyLengthRules.judge(it) == ReplyLength.Long })
+    }
+
+    // Round 9. Cross genuine requests with context on either side, including after pauses.
+    // Keep the counts executable so a smaller corpus cannot silently give the same result.
+    private fun neverLong(count: Int, vararg fields: List<String>) {
+        val corpus = fields.fold(listOf("")) { rows, field -> rows.flatMap { row -> field.map { row + it } } }
+        assertEquals(count, corpus.distinct().size)
+        assertEquals(emptyList<String>(), longOnes(corpus.asSequence()))
+    }
+
+    private val openers = listOf("", "please ", "can you ", "could you ", "would you ", "okay, can you please ")
+    private val pauses = listOf(" ", ", ", ". ", " — ")
+
+    @Test
+    fun `an intent or a report is not an instruction`() {
+        neverLong(1232, listOf(
+            "I'll", "I'd", "we'll", "she'll", "you'll", "let me", "I need to", "I'm going to", "Sam will",
+            "I always", "I could", "I plan to", "my boss said", "you did",
+        ), pauses, depth)
+    }
+
+    @Test
+    fun `a question about someone else or about the past is not an instruction`() {
+        neverLong(1188, listOf("did ", "does ", "will ", "can ", "would ", "should "),
+            listOf("Sam ", "the doctor ", "the article ", "the video ", "my boss ", "Rose ", "the manual ",
+                "your answer ", "the report "), depth)
+        neverLong(132, listOf("did you ", "did we ", "did I ", "did she ", "did they ", "did he "), depth)
+    }
+
+    @Test
+    fun `questions about state and requests to notify`() {
+        neverLong(2160, openers, listOf("tell me ", "give me a shout ", "let me know ", "explain "),
+            listOf("if ", "when ", "once ", "whether ", "until "),
+            listOf("the backup is ", "my phone is ", "the upload is "),
+            listOf("fully done", "fully charged", "fully finished", "fully synced", "detailed enough", "in depth"))
+    }
+
+    @Test
+    fun `actions and other senses of depth`() {
+        neverLong(432, openers, listOf("run ", "take ", "go ", "cover ", "give me ", "break "),
+            listOf("the migration step by step", "the detailed report", "the full version of the tests",
+                "the long version of the route", "the pipes fully", "fully vegan", "fully offline", "fully electric",
+                "the fully loaded one", "the full story to Sam", "the car in for a detailed service", "the cache fully"))
+    }
+
+    @Test
+    fun `a named recipient is not the listener even when speech to text adds a pause`() {
+        neverLong(2400, openers, listOf("tell ", "give ", "talk to ", "walk ", "explain it to "),
+            listOf("Sam", "her", "my boss", "the team"), pauses,
+            listOf("in detail", "the long version", "through it step by step", "everything about it", "about it in depth"))
+    }
+
+    @Test
+    fun `requests for writing before and after every kind of depth`() {
+        val written = listOf("in writing", "in the chat", "in a message", "over chat", "in the app", "on Telegram",
+            "by email", "in a text", "in a document", "via DM", "in my inbox", "as a comment")
+        neverLong(6336, openers, depth, pauses, written)
+        neverLong(1056, written, pauses, depth)
+    }
+
+    @Test
+    fun `brevity in other words and taking it back`() {
+        neverLong(1408, depth, pauses, listOf("bare bones", "I'm driving", "I gotta go", "headlines only",
+            "I only have a moment", "I'm at the door", "ELI5", "the cliff notes", "at a high level",
+            "essentials only", "abbreviated", "bullet points", "my battery is dying", "trim it down",
+            "I have a flight to catch", "I'm out of time"))
+        neverLong(704, depth, pauses, listOf("scratch that", "nevermind", "cancel", "kidding", "jk", "hold on",
+            "I take that back", "I changed my mind"))
+        neverLong(528, listOf("ditch", "scrap", "omit", "hold off on", "quit saying", "I'm good on"), pauses, depth)
+    }
+
+    @Test
+    fun `literal content conditionals and scheduled requests`() {
+        neverLong(110, depth.map { "\"$it\"" } + depth.map { "“$it”" } + depth.map { "'$it'" } +
+            depth.map { "«$it»" } + depth.map { "‘$it’" })
+        neverLong(704, listOf("translate", "spell", "a file called", "the subject line is",
+            "does this sound rude", "the password hint is", "read back", "add a calendar entry"), pauses, depth)
+        neverLong(528, listOf("if I say", "when I ask", "unless I say", "whether I say", "after I leave", "tomorrow"), pauses, depth)
+        neverLong(528, depth, pauses, listOf("tomorrow", "next week", "after dinner", "later", "if I ask", "once Sam arrives"))
+    }
+
+    @Test
+    fun `each direct request still works with polite openers`() {
+        val requests = openers.flatMap { prefix -> depth.map { "$prefix$it?" } }
+        assertEquals(132, requests.distinct().size)
+        assertEquals(requests, longOnes(requests.asSequence()))
     }
 }
