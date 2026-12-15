@@ -47,7 +47,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEZONE = "America/Toronto"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-TOOL_TIMEOUT = 4.0  # the app gives up at 5 s, and the reply waits on it
+# One deadline for a whole tool call, every source it reaches included (the weather's place, then its forecast):
+# the app gives up at 5 s, and the reply waits on it (PR #45 round 2).
+TOOL_TIMEOUT = 3.5
 MAX_DAYS = 7
 MAX_EVENTS = 15
 MAX_ITEMS = 20
@@ -246,7 +248,14 @@ class Tools:
             raise ToolUnknown(name)
         if not isinstance(arguments, Mapping):
             raise ToolBadArguments("arguments must be an object")
-        return await getattr(self, f"_{name}")(arguments)
+        # Only the arguments the tool declares, as the contract says (PR #45 round 2). The message never repeats them.
+        declared = next(d for d in self.definitions() if d["name"] == name)["parameters"]["properties"]
+        if any(key not in declared for key in arguments):
+            raise ToolBadArguments("an argument the tool doesn't take")
+        try:
+            return await asyncio.wait_for(getattr(self, f"_{name}")(arguments), TOOL_TIMEOUT)
+        except asyncio.TimeoutError:
+            raise ToolUnavailable("timed out") from None
 
     async def _current_time(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         now = self.now().astimezone(self.zone)

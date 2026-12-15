@@ -3,6 +3,7 @@ Google, no tududi, no billing. Every tool reads; none starts a run or writes; th
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -66,6 +67,8 @@ class Sources:
 
     async def run(self, args):
         self.ran.append(args)
+        if self.fail:
+            raise live_tools.ToolUnavailable("timed out")
         return json.dumps(EVENTS)
 
     def token(self, path):
@@ -145,6 +148,15 @@ def test_bad_arguments_are_refused_by_name_only():
             assert "Nowhereville" not in str(exc) and "tomorrow" not in str(exc)
             continue
         raise AssertionError(f"{name} {arguments} ran")
+    # An argument the tool doesn't declare is refused, as the contract says, without repeating it (PR #45 round 2).
+    for name, arguments in (("current_time", {"zone": "UTC"}), ("weather", {"city": "Hamilton"}),
+                            ("todays_plan", {"date": "2026-12-16", "list": "work"})):
+        try:
+            _call(tools, name, arguments)
+        except live_tools.ToolBadArguments as exc:
+            assert "city" not in str(exc) and "Hamilton" not in str(exc) and "work" not in str(exc)
+            continue
+        raise AssertionError(f"{name} {arguments} ran")
     # Weather with no place and no home asks for a place.
     try:
         _call(Sources().tools(live_tools.ToolSettings()), "weather")
@@ -152,6 +164,27 @@ def test_bad_arguments_are_refused_by_name_only():
         assert "place" in str(exc)
     else:
         raise AssertionError("weather ran without a place")
+
+
+def test_a_tool_call_has_one_deadline_for_every_source_it_reaches(monkeypatch):
+    # PR #45 round 2 (Opus 7, Sonnet 7): a named place's weather is two fetches in a row, each once allowed 4 s, against
+    # the app's 5 s. Each fetch here is within the deadline; the two together are not.
+    monkeypatch.setattr(live_tools, "TOOL_TIMEOUT", 0.2)
+    sources = Sources()
+    slow = sources.fetch
+
+    async def fetch(url, params, headers):
+        await asyncio.sleep(0.15)
+        return await slow(url, params, headers)
+
+    tools = live_tools.Tools(CONFIGURED, fetch=fetch, run=sources.run, token=sources.token, now=lambda: NOW)
+    try:
+        _call(tools, "weather", {"place": "Hamilton"})
+    except live_tools.ToolUnavailable as exc:
+        assert str(exc) == "timed out"
+    else:
+        raise AssertionError("ran past the deadline")
+    assert [url for url, _p, _h in sources.fetched] == [live_tools.GEOCODING_URL]
 
 
 def test_the_token_file_must_be_owner_only(tmp_path):
@@ -233,8 +266,8 @@ def test_a_tool_call_starts_no_run_and_writes_nothing(tmp_path, caplog):
 
     async def go(client, key):
         statuses = []
-        for name in ("current_time", "weather", "calendar", "todays_plan"):
-            r = await client.post(f"/cockpit/v0/live/tools/{name}", json={"arguments": {}}, headers=auth(key))
+        for name, arguments in CALLS_WITH_ARGUMENTS:
+            r = await client.post(f"/cockpit/v0/live/tools/{name}", json={"arguments": arguments}, headers=auth(key))
             statuses.append(r.status)
         return statuses
 
@@ -249,7 +282,33 @@ def test_a_tool_call_starts_no_run_and_writes_nothing(tmp_path, caplog):
     # The log has each tool's name and outcome, never what it returned or was asked.
     logged = "\n".join(r.getMessage() for r in caplog.records)
     assert logged.count("no run started") == 4
-    for secret in ("Dentist", "Buy cat food", "Main St", TOKEN, "Toronto"):
+    for secret in ("Dentist", "Buy cat food", "Main St", TOKEN, "Toronto", *ARGUMENT_WORDS):
+        assert secret not in logged
+
+
+# What each tool was asked, and the words of it that must never reach a log line (Sonnet P4b, P4c on #45).
+CALLS_WITH_ARGUMENTS = (("current_time", {}), ("weather", {"place": "Hamilton", "days": 2}),
+                        ("calendar", {"date": "2026-12-16", "days": 3}), ("todays_plan", {"date": "2026-12-17"}))
+ARGUMENT_WORDS = ("Hamilton", "2026-12-16", "2026-12-17")
+
+
+def test_a_tool_that_fails_logs_neither_what_it_was_asked_nor_why_in_its_words(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="cockpit")
+    sources = Sources()
+    sources.fail = True
+
+    async def go(client, key):
+        statuses = []
+        for name, arguments in CALLS_WITH_ARGUMENTS[1:]:
+            r = await client.post(f"/cockpit/v0/live/tools/{name}", json={"arguments": arguments}, headers=auth(key))
+            statuses.append(r.status)
+        return statuses
+
+    statuses, _app, _hub, _bridge = _over_http(tmp_path, go, sources)
+    assert statuses == [503, 503, 503]
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert logged.count("cockpit: live tool") >= 3
+    for secret in (*ARGUMENT_WORDS, TOKEN):
         assert secret not in logged
 
 
