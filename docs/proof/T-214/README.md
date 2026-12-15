@@ -96,7 +96,7 @@ EOF
 flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh /tmp/feel-marker feelproof_marker
 adb shell am start-foreground-service -n dev.burooj.cockpitradio/.calling.CallService \
   -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto \
-  --es proof_audio feelproof_marker --ez proof_feedback true
+  --es proof_audio feelproof_marker --ez proof_feedback true --ez proof_skip_own_voice true   # T-347: else, with Burooj enrolled, the gate drops the synthetic voice
 adb logcat -d -s RadioCall | grep -E 'marked: that felt off|feedback:'
 python3 plugin/feedback-report.py --since "$day" --show-transcripts   # read on bjslab only
 ```

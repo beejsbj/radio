@@ -35,8 +35,8 @@
 # Radio call is already running (it would hang that call up).
 # Media volume is read, set to 0 and checked before the call and at every poll; if it is ever not 0
 # the call is ended at once. The volume found is put back at the end. The microphone's record
-# (RECORD_AUDIO app-op access times, active recordings) is logged before and after, so whether
-# anything recorded is on record rather than asserted.
+# (RECORD_AUDIO app-op access times, Radio's own active recordings) is logged before and after, so whether
+# anything recorded is on record rather than asserted. Other apps' recordings are never read (T-347).
 set -uo pipefail
 
 apk=${1:?usage: locked-speech-probe.sh APK|- PLAN OUT_DIR}
@@ -47,11 +47,13 @@ package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 probe=$package/.calling.CallProbeService
 adb=(adb -s "$serial")
+# shellcheck source=app/proof/phone-checks.sh
+source "$(dirname "$0")/phone-checks.sh"
 settings_log=${PHONE_SETTINGS_LOG:-/home/admin/.cache/cockpit-radio/phone-settings.log}
 mkdir -p "$out"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -o 'volume is [0-9]*'; }
 pid() { "${adb[@]}" shell pidof "$package" | tr -d '\r'; }
 end_call() {
@@ -71,9 +73,32 @@ threads() {
   [[ -n $p ]] && "${adb[@]}" shell top -H -b -n 1 -p "$p" -o TID,PR,NI,PCY,CPU,%CPU,S,CMD 2>/dev/null | head -14
 }
 
+# Radio's own recording sessions only (T-347). Other apps' sessions must never be read: the filter runs on the phone,
+# so a line that names neither Radio's package nor its uid never leaves it. Without the uid, nothing is looked at.
+# "none" means the record was read and holds none of Radio's: a dump that failed, or one without the recording record
+# (a changed format), says so instead (PR #50 round 1), and only a marker word leaves the phone. A read adb lost
+# (nothing came back, not even the READ_OK the phone's shell prints first) says so too (round 4).
 mic_record() {
   "${adb[@]}" shell cmd appops get "$package" RECORD_AUDIO
-  "${adb[@]}" shell dumpsys audio | grep -iE -A4 'recording configuration|RecordActivityMonitor' | head -16
+  local uid sessions
+  uid=$("${adb[@]}" shell cmd package list packages -U "$package" | tr -d '\r' | grep -Eo "^package:$package uid:[0-9]+" | grep -Eo '[0-9]+$')
+  if [[ -z $uid ]]; then
+    echo "Radio's uid could not be read: its recording sessions were not looked at"
+    return
+  fi
+  sessions=$("${adb[@]}" shell "d=\$(dumpsys audio) || { echo AUDIO_DUMP_FAILED; exit 0; }; case \"\$d\" in *RecordActivityMonitor*) ;; *) echo NO_RECORDING_RECORD; exit 0 ;; esac; echo READ_OK; printf '%s\n' \"\$d\" | grep -E 'pack(age)?:$package([^.A-Za-z0-9_]|\$)|uid:$uid([^0-9]|\$)'" | tr -d '\r' | head -17)
+  case $sessions in
+    READ_OK) sessions="" ;;
+    READ_OK$'\n'*) sessions=${sessions#READ_OK$'\n'} ;;
+    AUDIO_DUMP_FAILED|NO_RECORDING_RECORD) ;;
+    *) sessions=LOST ;;
+  esac
+  case $sessions in
+    LOST) echo "the audio read failed over adb: Radio's recording sessions were not read" ;;
+    AUDIO_DUMP_FAILED) echo "the audio dump failed: Radio's recording sessions were not read" ;;
+    NO_RECORDING_RECORD) echo "the audio dump has no recording record (has its format changed?): Radio's recording sessions were not read" ;;
+    *) echo "Radio's recording sessions (uid $uid): ${sessions:-none}" ;;
+  esac
 }
 
 {
@@ -113,8 +138,9 @@ step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked)
 echo "$lock_state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
+check_battery_saver || exit 7
 # A call of Burooj's own is running: START_CALL would do nothing, and the end of this run would hang up
 # his call; installing would end it too. Stop before anything is touched. CallService's record is in the
 # dump for as long as a call is, and goes when it ends; the probe's own service is another name.
@@ -144,8 +170,8 @@ check_no_call_running
 if [[ $apk != - && ${INSTALL_OK:-} != yes ]]; then
   echo "installing replaces the build on the phone: set INSTALL_OK=yes once that is agreed; stopping"; exit 1
 fi
-"${adb[@]}" shell dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered)'
-"${adb[@]}" shell dumpsys thermalservice | grep -E 'Thermal Status|mThermalStatus' | head -2
+"${adb[@]}" shell "dumpsys battery | grep -E '^  (level|temperature|status|AC powered|USB powered):'" | tr -d '\r'
+"${adb[@]}" shell "dumpsys thermalservice | grep -E 'Thermal Status|mThermalStatus'" | tr -d '\r' | head -2
 "${adb[@]}" shell cat /proc/meminfo | grep -E 'MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree'
 
 step "media volume to 0"
@@ -168,7 +194,7 @@ step "the microphone's record (before)"
 mic_record
 
 step "Radio's standing with Android (before)"
-"${adb[@]}" shell dumpsys deviceidle whitelist | grep -i cockpitradio || echo "not on the deviceidle allowlist"
+"${adb[@]}" shell "dumpsys deviceidle whitelist | grep -i cockpitradio" || echo "not on the deviceidle allowlist"
 "${adb[@]}" shell am get-standby-bucket "$package"
 "${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
 
@@ -183,7 +209,7 @@ start_call() {
   sleep 5
   locked
   "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground|foregroundServiceType' | head -6
-  "${adb[@]}" shell dumpsys activity oom | grep -E 'cockpitradio' | head -3
+  "${adb[@]}" shell "dumpsys activity oom | grep -E cockpitradio" | head -3
   placement
 }
 "${adb[@]}" shell "run-as $package sh -c 'rm -rf files/probe'"
@@ -247,14 +273,14 @@ while read -r -u 3 kind rest; do
     [[ $status != "$last" ]] && { echo "$(date -u +%T) $status"; last=$status; }
     if (( polls % 3 == 1 )); then
       placement; threads
-      "${adb[@]}" shell dumpsys activity oom | grep -E 'cockpitradio' | head -2
+      "${adb[@]}" shell "dumpsys activity oom | grep -E cockpitradio" | head -2
     fi
     case $status in done*|failed*|refused*) break ;; esac
     (( polls > 180 )) && { echo "run took over 30 minutes; moving on"; break; }
   done
 done 3< "$plan"
 
-for u in "${undo[@]}"; do
+for u in ${undo[@]+"${undo[@]}"}; do  # (empty-safe under set -u on bash 3.2, as the Mac tests run it)
   step "undo: adb shell $u"
   # shellcheck disable=SC2086
   "${adb[@]}" shell $u
@@ -272,7 +298,7 @@ sleep 3
 "${adb[@]}" shell dumpsys activity services "$package" | grep -E 'ServiceRecord|isForeground' || echo "(no services: call ended)"
 
 step "Radio's standing with Android (after)"
-"${adb[@]}" shell dumpsys deviceidle whitelist | grep -i cockpitradio || echo "not on the deviceidle allowlist"
+"${adb[@]}" shell "dumpsys deviceidle whitelist | grep -i cockpitradio" || echo "not on the deviceidle allowlist"
 "${adb[@]}" shell am get-standby-bucket "$package"
 "${adb[@]}" shell cmd appops get "$package" RUN_ANY_IN_BACKGROUND
 
@@ -280,11 +306,10 @@ step "the microphone's record (after)"
 mic_record
 
 step "Radio's log"
-"${adb[@]}" logcat -d -v time -s RadioVoiceFront RadioProbe RadioCall RadioCallService AndroidRuntime \
-  | grep -v -i 'key' | tail -80
+radio_log "$package" RadioVoiceFront RadioProbe RadioCall RadioCallService | grep -v -i 'key' | tail -80
 
 step "phone left as it was"
 volume
 locked
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 } 2>&1 | tee "$out/probe.log"

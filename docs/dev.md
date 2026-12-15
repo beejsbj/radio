@@ -297,7 +297,7 @@ Calls are hands-free by default: the microphone stays on for the whole call and 
   ```
 
   The bundle is about 14 MB on the phone. With Smart Turn (11.1 MB), T-213 adds about 25 MB to the speech models.
-- **The latency proof** plays synthetic speech into a real call in place of the microphone (debug builds only, `--es proof_audio DIR`, never sending a turn to the bot) and logs the time from the end of the speech to the end of the turn. Make the audio with Kokoro voices on any machine, then run the proof on bjslab with the phone locked:
+- **The latency proof** plays synthetic speech into a real call in place of the microphone (debug builds only, `--es proof_audio DIR`, never sending a turn to the bot; `--ez proof_skip_own_voice true` runs it without the own-voice gate, which with Burooj enrolled hears the synthetic voice as someone else's: only on a `proof_audio` call, never on the microphone, and logged each time, T-347) and logs the time from the end of the speech to the end of the turn. Make the audio with Kokoro voices on any machine, then run the proof on bjslab with the phone locked:
 
   ```sh
   uv run --with kokoro-onnx --with scipy python -I app/proof/turn-latency/make_utterances.py kokoro-v1.0.onnx voices-v1.0.bin /tmp/utterances
@@ -389,7 +389,7 @@ How a call's feel reaches bjslab (contract: `POST /cockpit/v0/feedback`):
 - **"Radio, that felt off".** Said during a call, in either kind of call and even while a reply plays, it marks the moment with the call's settings and the last 30 s of transcript (`CallEngine`, `FeltOff`). The phrase never reaches the bot while its turn is unsent: it comes off the turn with any lead-in words ("Okay, Radio, …", "Hey Radio …"), even split by a short pause, and the rest of the turn still goes. "Radio" as a thing ("on the radio, that felt off") is Burooj's words (T-261; the rules are in `docs/contract/v0.md`). It counts from the transcript; the keyword spotter also hears it once the bundle is rebuilt with the third phrase (`app/models/kws/build-bundle.sh`, then push it as under T-213).
 - **Timings.** Every turn records when Burooj stopped speaking, when the turn ended, when it was sent and when the reply's first audio played; the call sends them all when it ends. Logcat shows the numbers only: `RadioTurnTiming: turn-timing endOfTurnMs=… firstAudioMs=… outcome=…`.
 
-Records are retried for about 40 s if bjslab can't be reached, then dropped (a `shortcut:` in `CallFeedback.kt`). A dry-run proof call sends nothing unless started with `--ez proof_feedback true` (debug builds).
+Records are retried for about 40 s if bjslab can't be reached, then dropped (a `shortcut:` in `CallFeedback.kt`). A dry-run proof call sends no feedback unless started with `--ez proof_feedback true` (debug builds). It does still ask the judge, which sends the heard text to the plugin, and on to the judge chain when that is on; it is off by default. The heard text is a proof file's transcript, or, in a `proof_reply` call on the microphone (T-217), what the microphone heard.
 
 **On bjslab** each record is one JSON file, mode 600, under `~/.hermes/plugin-data/cockpit/feedback/<UTC day>/`, deleted after 30 days (`feedback_retention_days` under `platforms.cockpit.extra` changes it). No audio is ever taken: the intake refuses audio bodies and audio fields with `415 audio_refused`. To look:
 

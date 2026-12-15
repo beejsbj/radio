@@ -58,7 +58,7 @@ flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private
 ```sh
 adb logcat -c
 # an hour, or at least 5 minutes, of normal use with no headset
-adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio  # 0: Radio is not capturing (a count only)
+adb shell "dumpsys audio | grep -A3 -i recording | grep -c dev.burooj.cockpitradio"  # 0: Radio is not capturing (a count only, counted on the phone: no other app's recording leaves it, T-347)
 adb logcat -d -s RadioWake                                    # Radio's own log: no "wake-listening" line
 ```
 Then connect a Bluetooth headset: the same count is above 0, Android's microphone indicator is on, and `adb logcat -d -s RadioWake` is quiet (counts only). Disconnect it: the recording entry goes and `wake-listening-stopped listenedS=… wakes=…` is logged. Repeat with the switch on Always on (records with no headset) and Off (never).

@@ -101,7 +101,7 @@ FP32 throughout: INT8 gained nothing on bjslab and its speech quality is unjudge
 **Where the call loads its graph:** `files/models/kokoro-e2e-realtime.onnx` (`SpeechModels` calls `ModelManager.ensureModels` with the app's settings, and that returns
 `files/models`; `SwappedGraphTest` asserts it). `files/models_tts` is the speech-only download path, which the call does not use. Everything below uses `files/models`.
 
-Before anything: the phone locked, **charging**, battery over 50%, no Radio call running (the probe stops by itself if one is), no mic grant. Run on **bjslab**
+Before anything: the phone locked, **charging**, battery over 50% (`ab-run.sh` checks these two itself since T-347, and stops with exit 10), no Radio call running (the probe stops by itself if one is), no mic grant. Run on **bjslab**
 (the Mac's bash 3.2 breaks the probe's trap), under the phone lock. The installed build must be a **debug** build (the probe needs `run-as`); if it is not,
 installing replaces the build on the phone and needs the agreed `INSTALL_OK=yes`. The phone's models must already be downloaded (`files/models` holds
 `kokoro-e2e-realtime.onnx`); run one probe first if not. **Leave the network and ADB as they are.** ADB reaches the phone over Wireless debugging, so Wi-Fi must stay

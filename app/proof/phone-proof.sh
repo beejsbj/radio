@@ -59,8 +59,8 @@ sleep 2
 sleep 2
 "${adb[@]}" shell wm dismiss-keyguard || true
 sleep 3
-if "${adb[@]}" shell dumpsys window | grep -q 'isKeyguardShowing=true' \
-   || ! "${adb[@]}" shell dumpsys activity activities | grep -m1 topResumedActivity | grep -q "$package"; then
+if [[ $("${adb[@]}" shell "dumpsys window | grep -c 'isKeyguardShowing=true'" | tr -d '\r') != 0 ]] \
+   || [[ $("${adb[@]}" shell "dumpsys activity activities | grep -m1 topResumedActivity | grep -c $package" | tr -d '\r') != 1 ]]; then
   echo "the lock screen is up or Radio is not in front; the device proofs need Burooj to unlock the phone" >&2
   exit 3
 fi
