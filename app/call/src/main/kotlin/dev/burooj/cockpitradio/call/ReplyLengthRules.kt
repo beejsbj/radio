@@ -18,7 +18,7 @@ package dev.burooj.cockpitradio.call
  *     "rather than", "forget the details", "instead of the long version").
  *  3. **Otherwise** a brevity ask ([BRIEF]) with no depth gives Short; depth gives Long unless a word of brevity
  *     ([VETO], [VETO_STEMS]: "in a hurry", "a few words", "real quick") vetoes it; everything else gives Usual.
- * Every veto and negation is broad on purpose: a false one only gives Usual, the short spoken style main always had.
+ * Every veto and negation is broad on purpose: a false one only gives Usual, the spoken style main always had.
  * A depth ask counts for nothing when he reports it from someone else ("Sam said explain it in detail"), when it is a
  * reminder's or a note's content ("remind me to explain the backup in detail"), a message for someone else ("tell
  * Sam to explain it in detail"), something to send in text ("go ahead and text me the long version"), or put off

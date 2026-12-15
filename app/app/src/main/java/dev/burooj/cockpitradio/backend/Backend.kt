@@ -52,7 +52,7 @@ interface Backend {
      * its reply is phrased to be heard. Replies arrive on [events] like any other.
      *
      * [replyLength] asks for a reply of that length for this turn only (T-311): `long` (the full explanation) or
-     * `short` (the short version); null is the usual short spoken style. It has no default and no shorter overload, so
+     * `short` (the short version); null is the usual spoken style. It has no default and no shorter overload, so
      * every backend takes it and every send site chooses one (#44 round 2). A backend without reply lengths ignores it.
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt

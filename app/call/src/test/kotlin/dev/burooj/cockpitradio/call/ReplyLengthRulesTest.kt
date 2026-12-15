@@ -7,7 +7,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 /**
- * T-311: the phone's rule for how long a turn's reply should be. Only an explicit ask changes the usual short style.
+ * T-311: the phone's rule for how long a turn's reply should be. Only an explicit ask changes the usual spoken style.
  *
  * One test per phrasing, named for it, so a red run says which phrasing broke (#44 round 3). The groups follow the
  * rules in [ReplyLengthRules]. The "pinned" rows are data, not choices: they show what the rules give today. Every list
@@ -148,7 +148,7 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             // ...and a bare "no" before the verb (round 6 changed these from Long).
             "no explain it again" to usual,
             "no no explain it again" to usual,
-            // A negation never gives Long: the turn is the usual style, which is already brief (round 5). A limit by
+            // A negation never gives Long: the turn is the usual style (round 5). A limit by
             // name still wins (round 6 changed "...just give me the gist" from Usual, and the Long ones to Usual).
             "I don't get it explain it again" to usual,
             "I'm not sure can you explain" to usual,

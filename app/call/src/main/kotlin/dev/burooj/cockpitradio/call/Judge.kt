@@ -43,7 +43,7 @@ sealed interface JudgeAnswer {
     enum class YesOrNo : JudgeAnswer { Yes, No, Unclear }
     /**
      * [Short]: he asked for the short version. [Long]: he asked for the full explanation. [Usual]: he asked for neither,
-     * so the reply has the usual short spoken style (T-297).
+     * so the reply has the usual spoken style (T-297).
      */
     enum class ReplyLength : JudgeAnswer { Short, Usual, Long }
 }

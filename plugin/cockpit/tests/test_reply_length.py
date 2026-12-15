@@ -102,8 +102,11 @@ def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter): 
 
     assert LONG_SCOPE in long_prompt
     scope = LONG_SCOPE.lower()
-    assert "a few short sentences" in scope  # the usual style's sentence count
-    assert "the rest offered in text" in scope  # the usual style's offer to post the rest
+    assert "any limit on length the usual style" in scope  # whatever limits the usual style sets
+    assert "count of sentences" in scope and "offering the rest in text" in scope  # the kinds, named
+    # It assumes no sentence count for the usual style, which T-360 drops (#44 round 8).
+    for count in ("a few short sentences", "one to three", "short style"):
+        assert count not in scope, count
     assert "own words come first" in scope and "follow them" in scope
     for overreach in ("ignore", "wherever it appears", "any instruction"):
         assert overreach not in long_prompt.lower(), overreach
@@ -113,7 +116,7 @@ def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter): 
 
 
 def test_a_long_turn_changes_only_itself(adapter):  # noqa: F811
-    """Nothing lasting: the next turn, with no preference, is back to the usual short note."""
+    """Nothing lasting: the next turn, with no preference, is back to the usual note."""
     from cockpit.spoken_style import SPOKEN_STYLE_NOTE
 
     _post(adapter, [_turn("explain it in detail", "v1", "long"), _turn("and is it on now", "v2")])

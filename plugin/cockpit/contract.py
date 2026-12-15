@@ -63,7 +63,7 @@ VOICE_MESSAGE = "voice_message"
 SPOKEN_KINDS = (VOICE_TURN, VOICE_MESSAGE)
 
 # T-311: how long a spoken turn's reply should be, for that turn only. A message without ``reply_length`` gets the
-# usual short spoken style; typed text takes none.
+# usual spoken style; typed text takes none.
 REPLY_LONG = "long"
 REPLY_SHORT = "short"
 REPLY_LENGTHS = (REPLY_SHORT, REPLY_LONG)

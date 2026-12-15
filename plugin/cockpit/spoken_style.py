@@ -26,14 +26,15 @@ SPOKEN_STYLE_NOTE = (
 # T-311: a spoken turn that asked for the full explanation, or for the short version. Each is that turn's note only;
 # the next turn without a preference is back to SPOKEN_STYLE_NOTE.
 #
-# The long note lifts only the usual short style of a call: it never tells the bot to set aside anything the listener
-# says, so brevity he asks for in his own words, in any phrasing, still holds (#44 round 7). A bot's profile may add
-# its own short-style note after his words, as Otto's does (docs/dev.md, "Otto"); the long note names the limits of
-# the usual style so the bot can tell that note is the style, not his words.
+# The long note lifts only the usual style's limits on length: it never tells the bot to set aside anything the
+# listener says, so brevity he asks for in his own words, in any phrasing, still holds (#44 round 7). A bot's profile
+# may add its own short-style note after his words, as Otto's does (docs/dev.md, "Otto"); the long note names the
+# kinds of limit so the bot can tell that note is the style, not his words. It assumes no sentence count for the usual
+# style, which T-360 drops (#44 round 8).
 LONG_SCOPE = (
-    "The listener asked for depth on this turn, so the usual short style of a call, a few short sentences with "
-    "the rest offered in text, doesn't apply to this answer: give the fuller answer asked for. The listener's own "
-    "words come first: if they ask for it short, follow them."
+    "The listener asked for depth on this turn, so any limit on length the usual style of a call sets, such as a "
+    "count of sentences or offering the rest in text, doesn't apply to this answer: give the fuller answer asked "
+    "for. The listener's own words come first: if they ask for it short, follow them."
 )
 LONG_SPOKEN_NOTE = (
     "This turn is spoken aloud, and the listener asked for the full explanation. Give all of it, in order, as "
