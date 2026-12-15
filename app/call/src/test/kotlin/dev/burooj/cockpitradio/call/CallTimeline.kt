@@ -96,7 +96,7 @@ class CallTimeline(val engine: CallEngine) {
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
             is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
-            is CallAction.TakeBackTurn -> backend.stop(now, action.clientTurnId)
+            is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
@@ -269,11 +269,14 @@ class ScriptedBackend {
 
     val received = mutableListOf<ReceivedTurn>()
 
-    /** Turns the call asked to stop, by client turn id, with when (T-298). */
+    /** Turns the call asked to stop, by client turn id, with when (T-298; by the backend's turn id since T-301). */
     val stopped = mutableListOf<Pair<Long, String>>()
 
-    internal fun stop(now: Long, clientTurnId: String) {
-        stopped += now to clientTurnId
+    /** Each backend turn id's client turn id. */
+    private val clientOf = mutableMapOf<String, String>()
+
+    internal fun stop(now: Long, turnId: String) {
+        stopped += now to (clientOf[turnId] ?: error("the call stopped $turnId, a turn the backend never ran"))
     }
 
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
@@ -303,6 +306,7 @@ class ScriptedBackend {
         if (answer == Answer.Refuses) return listOf(now to RunEvent.TurnCompleted(botId, null, clientTurnId, "failure"))
         received += ReceivedTurn(now, botId, text, kind)
         val turnId = "t_${++turns}"
+        clientOf[turnId] = clientTurnId
         val messageId = "m_$turns"
         val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
         return when (answer) {

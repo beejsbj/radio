@@ -36,11 +36,19 @@ Red first: `round2/red-before.txt`, the 6 timelines against 3f1632a with main me
 | The app's `TakeBackTurn` branch had no test | `CallRuntime.takenBack` and `takeBackLog`, tested in `TakeBackTurnTest`: only that line leaves the screen (the same words said at another time stay), and the log has ids, never the line |
 | "Heard you" played for a line later taken back | A line sent at once is acknowledged at its verdict instead, never if it is taken back. Tests: `"heard you" waits for the verdict, …`, `"heard you" for a line sent at once plays when the judge says it was for the bot`. Cost: with the chain on, "heard you" comes up to 2.5 s later than before for such a line; with it off, at once, as before |
 | The device recipe sent paid turns, and couldn't reach the take-back | Recipe 1 is now a free dry run and says the take-back is out of its reach; the real-turn version is Recipe 1b, marked as needing Burooj's yes |
-| T-301's stop route | #37 is still open, so not wired. The `shortcut:` in `CallRuntime` names #37 and what to call once it merges |
+| T-301's stop route | #37 was still open in this round; wired in the next (below) |
 | N5: a take-back left its own "no answer" chip | Cleared with it. Test: `a take-back clears the "no answer" chip its own line left` |
 | N6: doc drift | `idleEnd`'s comment and `docs/dev.md`'s "Costs" bullet corrected |
 
 Red first: `round3/red-before.txt`, the 5 new timelines against 40cff52: the 3 for new behaviour failed on their assertions; the 2 for code already there passed, and each fails once its line is taken out (checked by removing it).
+
+## T-301 wired (after #37 merged)
+
+| Item | Here |
+| --- | --- |
+| Stop the taken-back turn's run | The engine asks for `StopBotTurn(bot, turnId)` at the take-back when the turn has started, and at its `turn.started` when it hasn't (the route needs the id). It asks even when the reply already came: a completion may be a follow-up's (T-320), and "already finished" is the route's own answer. The runtime calls `stopTurn` once; a 404, 503 or 501 is logged by ids and never retried. The `shortcut:` is gone. Tests: `a line taken back before its run started is stopped when it starts`, `a line taken back after its reply came is still stopped by its id`; `TakeBackTurnTest`: `a taken-back turn's run is stopped by its id, once`, `a run already over, unknown, or not stoppable is logged and left` |
+| Merged main (#37, #38, #40) | Two timelines adjusted, marked in the tests: the takeover guard's run never starts, so it is taken back with no stop; T-283's `a gate the judge closed stays closed after a phone call's hold` now sees its room line reach Otto and be taken back (its point, the later unnamed line never leaving, holds) |
+| Live voice (#36) | Still open. Whichever lands second adds the guard: no fast send while the call's voice is Live, since the live voice can't take a turn back |
 
 ## Criteria
 
@@ -49,7 +57,7 @@ Red first: `round3/red-before.txt`, the 5 new timelines against 40cff52: the 3 f
 | A flowing turn isn't held | `FlowingTurnsTimelineTest`: `a flowing turn that names no bot is sent before the judge answers` (sent at 3,050 ms; the judge answers at 5,550 ms), `follow-ups in a flowing conversation are each sent at once`. Switch-off: with the old `mustAsk` restored, 8 of the 11 tests go red | passed |
 | Verdicts in order; lines said while the bot works wait; replies never cut each other (round 2) | `FlowingTurnsOrderTimelineTest`, 6 timelines | passed |
 | Switching still waits | `a turn that names another bot still waits for the judge` (sent at the judge's answer, 5,550 ms), `… goes by the phone's rules when the judge is too slow` (at the 4 s limit), `a turn that reopens a closed gate waits for the judge`; `SwitchingBotsTimelineTest` (T-215) unchanged and green | passed |
-| Turning away still closes the gate | `turning away to the room after the turn went takes it back and closes the gate` (the run is stopped at the judge's answer, no reply plays, the line leaves the transcript, the gate is closed); `… even when the judge answers before the bot`; `an unnamed line sent after turning away, before the judge said so, is taken back too` | passed (engine). The backend run is not stopped yet: see "Remaining cost" |
+| Turning away still closes the gate | `turning away to the room after the turn went takes it back and closes the gate` (the run is stopped at the judge's answer, no reply plays, the line leaves the transcript, the gate is closed); `… even when the judge answers before the bot`; `an unnamed line sent after turning away, before the judge said so, is taken back too` | passed. The run is stopped by its id (T-301, below) |
 | The own-voice check still applies | `the own-voice check still applies to flowing turns`; all of `OwnVoiceGateTimelineTest` | passed |
 | Measured: extra latency, chain on (2.5 s) vs off, under 50 ms | `measured - a flowing turn is sent no later with the judge's chain on than with it off` | passed: **0 ms** (3,050 ms both ways). On main: **2,500 ms** (5,550 against 3,050) |
 | On the phone: flowing turns aren't held | Recipe 1 | not run: device run after 2 am by the device runner |
@@ -65,9 +73,9 @@ Two older T-216 timelines changed on purpose, each marked `T-298` in the test:
 
 With the judge chain off (the default), nothing changes but the wait. The phone's rules never hear a turn away (their answer is always "for a bot"), so the old wait bought nothing there: one round trip to bjslab per turn, for an answer that was always yes. The costs below apply only once the chain is on.
 
-- **A line meant for the room reaches the bot before the judge can say so**, when the bot isn't working on one of the call's turns. Before, it went only to the judge. Now the bot receives it and may act on it: tools that need no approval run, memory is written, and the bot's conversation keeps the line and its reply. The bot's run isn't stopped: the plugin has no route that stops one turn, and Hermes Agent's `/stop` also ends the session's subagents and background processes (`shortcut:` in `CallRuntime`; T-301 builds the route). Approvals still guard anything that needs one.
+- **A line meant for the room reaches the bot before the judge can say so**, when the bot isn't working on one of the call's turns. Before, it went only to the judge. Now the bot receives it and may act on it: tools that need no approval run, memory is written, and the bot's conversation keeps the line and its reply. Since T-301 the run is stopped at the take-back, by its id, and only that turn (the bot's subagents and other work go on). It stops at the agent's next check, so what it did before then stands. Approvals still guard anything that needs one.
 - **Work Radio can't see.** If the bot is busy with something from elsewhere (Telegram, a scheduled job, a Bot Chat delivery), the line takes that work over, as any turn Radio sends would. The difference is that this line wasn't meant for him.
-- **A named line right after a take-back.** If Burooj names the bot while the room line's run is still going, his line takes that run over. Its answer comes back under the room line's turn, so it isn't spoken; the call plays "no signal" for his line, and the answer is in the conversation.
+- **A named line right after a take-back** gets its own turn: voice turns never join a running one (contract v0, T-301). Before T-301 such a line could take the room line's run over and go unanswered by voice. The guard stays: a reply that comes under a taken-back turn's ids is never spoken (T-320: a completion may arrive under an earlier turn's ids). Not yet seen on the phone.
 - **Lines said while the bot works wait for the judge**, up to 2.5 s with the chain on, as before T-298. The common case, a follow-up after the reply has ended, keeps the win.
 - **A reply can wait.** It waits for its line's verdict when the bot answers faster than the judge (up to 2.5 s with the chain on, at most 4 s), and for any reply already playing.
 - **Billing is unchanged.** The judge is still asked about every hands-free turn with a voice enrolled, as under T-216.
@@ -96,5 +104,5 @@ Needs the judge chain on, which bills each judged line, so it needs Burooj's yes
 
 1. Enrolled, chain on. Start a hands-free call with Otto, ask him something, and let him answer.
 2. Turn to someone in the room and say one sentence to them ("can you grab the door?").
-3. Expect: Otto's answer to it is never spoken; the line appears on the call screen for up to about 2.5 s, then leaves it; the screen says "Say a bot's name to talk again"; `adb logcat -d -s RadioCall | grep "taken back"` shows one line. Today Otto's conversation still holds the line and his answer (the shortcut above).
+3. Expect: Otto's answer to it is never spoken; the line appears on the call screen for up to about 2.5 s, then leaves it; the screen says "Say a bot's name to talk again"; `adb logcat -d -s RadioCall | grep "taken back"` shows one line, and a "taken back: run … stopping" (or "already finished") line follows it. Otto's conversation still holds the line, and whatever he answered before the stop.
 4. Say "Otto, are you there?": the gate opens and Otto answers.

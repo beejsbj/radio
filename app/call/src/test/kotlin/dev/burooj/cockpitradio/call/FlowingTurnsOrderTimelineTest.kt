@@ -109,8 +109,9 @@ class FlowingTurnsOrderTimelineTest {
     @Test
     fun `a run that took over a later turn after a take-back is never spoken under the taken-back turn's ids`() {
         val call = call(slowMs = 2_500, fastMs = 2_500)
-        // The room line's run is still going when Burooj's next line reaches Otto: the gateway hands it over, and the
-        // answer comes back under the room line's turn. The later turn never starts on its own.
+        // An answer comes back under the room line's turn after it was taken back, and the later turn never starts on its
+        // own: a run that took the later line over, as the gateway's interrupt mode did before T-301, or a completion
+        // that arrives under an earlier turn's ids (T-320). Neither may be spoken as the later line's answer.
         call.backend.ignores("otto")
         call.backend.ignores("otto")
         call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
@@ -120,7 +121,9 @@ class FlowingTurnsOrderTimelineTest {
 
         call.run(untilMs = 40_000)
 
-        assertEquals("the room line is taken back at its verdict", listOf(5_550L to "call-1-turn-1"), call.backend.stopped)
+        assertEquals("the room line is taken back at its verdict", listOf(5_550L),
+            call.actions.filter { it.value is CallAction.TakeBackTurn }.map { it.at })
+        assertTrue("its run never started, so there is no id to stop", call.backend.stopped.isEmpty())
         assertEquals("the named line waited for its own verdict, after the room line's", 7_550L, call.backend.received[1].at)
         assertEquals("nothing is spoken as an answer it may not be", emptyList<SpokenLine>(), call.speaker.spoken)
         assertTrue("the named line goes unanswered by voice", call.actions.any { (it.value as? CallAction.NoAnswer)?.clientTurnId == "call-1-turn-2" })
@@ -221,5 +224,34 @@ class FlowingTurnsOrderTimelineTest {
 
         assertTrue("no turn given up", call.actions.none { it.value is CallAction.NoAnswer })
         assertEquals(listOf(story, "Ten minutes, starting now."), call.speaker.spoken.map { it.text })
+    }
+
+    // T-301 (#37): the take-back stops the room line's run by its id, which only its TurnStarted gives.
+
+    @Test
+    fun `a line taken back before its run started is stopped when it starts`() {
+        val call = call()
+        // The backend starts the turn late: its TurnStarted comes at 9.05 s, after the take-back at 5.55 s.
+        call.backend.answers("otto", "Sure.", afterMs = 6_000, messageFirst = true)
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("stopped the moment it has an id", listOf(9_050L to "call-1-turn-1"), call.backend.stopped)
+        assertEquals(emptyList<SpokenLine>(), call.speaker.spoken)
+    }
+
+    @Test
+    fun `a line taken back after its reply came is still stopped by its id`() {
+        // Its completion may be a follow-up's (T-320): the route's "already finished" is the answer, not the stream's.
+        val call = call()
+        call.backend.answers("otto", "Sure.", afterMs = 1_200)
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 20_000)
+
+        val stops = call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.let { stop -> it.at to stop.turnId } }
+        assertEquals("one stop, at the verdict, by the backend's id", listOf(5_550L to "t_1"), stops)
+        assertEquals(emptyList<SpokenLine>(), call.speaker.spoken)
     }
 }

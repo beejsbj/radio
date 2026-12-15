@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.TurnStop
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -428,18 +430,13 @@ class CallRuntime(
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
             // T-298: the judge heard a turn already sent as meant for the room. Its line leaves the screen, and the
-            // engine never speaks its reply. Ids only in the log.
-            // shortcut: the bot's run is not stopped, nor the line taken out of its conversation: the plugin has no route
-            // to stop one turn (Hermes Agent's /stop also ends the session's subagents and processes). Until then, with the
-            // judge chain on, the bot acts on a line meant for the room (tools that need no approval, memory) and keeps it.
-            // The engine never sends such a line at once while the bot works on one of the call's turns, since the
-            // gateway's interrupt mode would hand that turn over to it; work the bot does for anyone else, Radio can't see.
-            // Upgrade with T-301's per-turn stop route (PR #37, still open): once it merges, call
-            // backend.stopTurn(botId, turnId) here, after TurnStarted; on 404, 503 or 501 log and don't retry (noted on T-298).
+            // engine never speaks its reply; its run is stopped (StopBotTurn, below). Ids only in the log.
             is CallAction.TakeBackTurn -> {
                 Log.i(TAG, takeBackLog(action))
                 _state.update { takenBack(it, action) }
             }
+            // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
+            is CallAction.StopBotTurn -> if (!dryRun) scope.launch { Log.i(TAG, stopTakenBack(backend, action)) }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
                 if (sendsFeedback) feedback.send(feel.marker(action.mark))
@@ -583,6 +580,23 @@ class CallRuntime(
          *  the same words at another time too. */
         fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
             state.copy(lines = state.lines - action.line)
+
+        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
+        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
+            val which = "taken back: run ${action.turnId} of ${action.bot.id}"
+            return try {
+                when (backend.stopTurn(action.bot.id, action.turnId)) {
+                    TurnStop.Stopping -> "$which stopping"
+                    TurnStop.AlreadyFinished -> "$which already finished"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendException.Http) {
+                "$which not stopped (${e.status})"
+            } catch (e: Exception) {
+                "$which not stopped (${e::class.simpleName})"
+            }
+        }
 
         /** What the log says of a take-back: ids only, never the line. */
         fun takeBackLog(action: CallAction.TakeBackTurn): String =

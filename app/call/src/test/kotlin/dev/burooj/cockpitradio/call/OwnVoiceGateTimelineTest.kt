@@ -589,7 +589,9 @@ class OwnVoiceGateTimelineTest {
         assertEquals("still closed", CallStatus(gateClosed = true), call.engine.status)
         call.run(untilMs = 130_000)
 
-        assertEquals("the unnamed line never leaves", listOf("Otto, what time is it"), call.sent())
+        // T-298: the line to the room went at once and was then taken back (it closed the gate all the same).
+        assertEquals("the unnamed line never leaves", listOf("Otto, what time is it", "can you grab the door"), call.sent())
+        assertEquals(listOf("call-1-turn-2"), call.actions.mapNotNull { (it.value as? CallAction.TakeBackTurn)?.clientTurnId })
     }
 
     // The same line covers the settings gap: hands-free switched on in a call that began without it.
