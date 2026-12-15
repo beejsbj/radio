@@ -33,7 +33,9 @@ case "\$*" in
   *"list packages -U dev.burooj.cockpitradio"*) [ -n "\${FAKE_NO_UID:-}" ] || echo "package:dev.burooj.cockpitradio uid:10345" ;;
   # The phone's shell runs the line it is given, on a phone where another app records, crashes and is allowlisted;
   # what comes back is in \$STAND_IN_EGRESS (T-347, PR #50 round 1).
-  *"dumpsys audio"*|*"dumpsys deviceidle"*|*"dumpsys activity oom"*|*"logcat -d"*) stand_in_phone "\$@" ;;
+  # FAKE_AUDIO_LOST: adb loses the phone during the audio read, so nothing comes back and adb exits 1.
+  *"dumpsys audio"*) [ -z "\${FAKE_AUDIO_LOST:-}" ] || exit 1; stand_in_phone "\$@" ;;
+  *"dumpsys deviceidle"*|*"dumpsys activity oom"*|*"logcat -d"*) stand_in_phone "\$@" ;;
   *"settings get global low_power"*) echo "\${FAKE_LOW_POWER-0}" ;;
   *"dumpsys window"*) STAND_IN_KEYGUARD=\${FAKE_KEYGUARD:-true} stand_in_phone "\$@" ;;
   *"dumpsys power"*|*"dumpsys battery"*|*"dumpsys thermalservice"*|*"dumpsys connectivity"*) stand_in_phone "\$@" ;;
@@ -126,13 +128,16 @@ check "a whole run: Radio's own crash came back" "yes" "$(grep -q "radio's own c
 
 # PR #50 round 1 (Sonnet 2): "none" is a record read with nothing of Radio's in it. A dump that fails, or that has no
 # recording record (a changed format), says so, rather than reading as "Radio wasn't recording".
-for audio in notradio nosection fail; do
+# Round 4 (Codex): adb losing the phone during the read gives no output at all, which must not read as "none".
+for audio in notradio nosection fail lost; do
   : > "$work/egress"; echo 7 > "$work/volume"
-  STAND_IN_AUDIO=$audio bash "$probe" - "$work/plan" "$work/out" > "$work/stdout" 2>&1
+  if [ "$audio" = lost ]; then FAKE_AUDIO_LOST=1 bash "$probe" - "$work/plan" "$work/out" > "$work/stdout" 2>&1
+  else STAND_IN_AUDIO=$audio bash "$probe" - "$work/plan" "$work/out" > "$work/stdout" 2>&1; fi
   case $audio in
     notradio) want="Radio's recording sessions (uid 10345): none" ;;
     nosection) want="the audio dump has no recording record (has its format changed?): Radio's recording sessions were not read" ;;
     fail) want="the audio dump failed: Radio's recording sessions were not read" ;;
+    lost) want="the audio read failed over adb: Radio's recording sessions were not read" ;;
   esac
   check "mic record, $audio: says what it found" "yes" "$(grep -qxF "$want" "$work/stdout" && echo yes || echo no)"
   check "mic record, $audio: every line that left the phone is allowed" "0" "$(stand_in_foreign "$work/egress" | wc -l | tr -d ' ')"

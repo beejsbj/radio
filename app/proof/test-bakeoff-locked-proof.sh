@@ -112,6 +112,9 @@ check "never finished: exit 6 at the cap" 6 "$status"
 check "never finished: says it gave up" yes "$(grep -q "gave up after" "$work/run2.log" && echo yes || echo no)"
 check "never finished: done within 15 s (no orphan holding the output)" yes "$( (( SECONDS - start < 15 )) && echo yes || echo no)"
 left_quiet "never finished"
+# Round 4 (Codex): a benchmark still running when the cap fires is stopped before its results are taken and marked
+# fetched; a copy taken first would miss what it writes after, and the next run would clear that as fetched.
+check "never finished: stopped before its results are taken" yes "$(awk '/am stopservice/ && !s {s = NR} /exec-out run-as/ && !p {p = NR} END {print (s && p && s < p) ? "yes" : "no"}' "$FAKE_DIR/calls")"
 brought_back "never finished" "$work/out2"
 
 # 2b. PR #50 round 2: the reader of the run's output goes away during the wait (an SSH session that drops, a closed
