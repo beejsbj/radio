@@ -8,6 +8,16 @@ class AsideGuardTest {
     private val line = JudgeQueue.Line("delete the old ones", endedAt = 0, speechEndedAt = 0)
 
     @Test
+    fun `a late stop retires only lines from before the stop`() {
+        val guard = AsideGuard()
+        val newer = JudgeQueue.Line("what is next", endedAt = 3_000, speechEndedAt = 2_500)
+        guard.held(line, at = 1_000)
+        guard.held(newer, at = 3_100)
+        guard.stopped(2_000)
+        assertEquals(listOf(newer), guard.claimed(4_000))
+    }
+
+    @Test
     fun `a name inside the claim time gets the held line`() {
         val guard = AsideGuard()
         guard.held(line, at = 1_000)

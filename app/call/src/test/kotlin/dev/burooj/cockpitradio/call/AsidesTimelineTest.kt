@@ -52,13 +52,14 @@ class AsidesTimelineTest {
         chain: Judge? = LineJudge(),
         judgeMs: Long = JUDGE_MS,
         settings: CallSettings = CallSettings(handsFree = true, gateQuietMs = 30_000),
+        startedLocked: Boolean = true,
     ) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(chain)
         judgeLatencyMs = judgeMs
         burooj.handsFree = true
         burooj.checksVoice = true
         backend.tools["delete"] = "delete_files"
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true, startedLocked = startedLocked) }
         ticks(untilMs = 60_000)
     }
 
@@ -763,8 +764,13 @@ class AsidesTimelineTest {
     // Item 8 (Opus C, Sonnet 2): a "yes" after the reading, with the gate closed and the judge too slow.
     @Test
     fun `round 3 - a stale yes to the room after the reading never reaches Otto, even when the judge is too slow`() {
+        staleYesAfterReading(startedLocked = true)
+        staleYesAfterReading(startedLocked = false)
+    }
+
+    private fun staleYesAfterReading(startedLocked: Boolean) {
         val judge = LineJudge(room = setOf("honey can you grab the door"))
-        val call = call(chain = judge)
+        val call = call(chain = judge, startedLocked = startedLocked)
         call.judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == "yes") 6_000L else null }
         call.backend.answers("otto", "Done.", afterMs = 30_000)
         call.burooj.says("Otto, clear out my downloads", fromMs = 1_000, toMs = 2_500)
@@ -775,6 +781,7 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
+        if (!startedLocked) assertTrue(call.speaker.spoken.any { it.text.endsWith("Yes or no?") })
         assertTrue("the slow judge was asked about the yes", "yes" in judge.asked)
         assertEquals(listOf("Otto, clear out my downloads"), call.sent())
         assertTrue(call.actions.none { it.value is CallAction.AnswerApproval })
