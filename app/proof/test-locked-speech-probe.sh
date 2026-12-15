@@ -28,6 +28,9 @@ cat > "$work/bin/adb" <<SH
 echo "\$*" >> "$work/log"
 case "\$*" in
   get-state) echo device ;;
+  *"list packages -U dev.burooj.cockpitradio"*) [ -n "\${FAKE_NO_UID:-}" ] || echo "package:dev.burooj.cockpitradio uid:10345" ;;
+  # The phone's shell runs the line it is given: here against a stand-in dump with another app's recording in it.
+  *"dumpsys audio"*) line="\$*"; line="\${line#shell }"; dumpsys() { cat "$work/audio-dump"; }; eval "\$line" ;;
   *"settings get global low_power"*) echo "\${FAKE_LOW_POWER-0}" ;;
   *"dumpsys window"*) echo "  isKeyguardShowing=\${FAKE_KEYGUARD:-true}" ;;
   *"media_session volume --stream 3 --get"*) echo "volume is \$(cat "$work/volume")" ;;
@@ -82,6 +85,14 @@ esac
 exit 0
 SH
 chmod +x "$work/bin/adb" "$work/bin/sleep"
+# T-347 item 7: a dump with Radio's recording, another app's (a call in a messenger), and a uid that only begins like
+# Radio's. Only Radio's lines may leave the phone.
+cat > "$work/audio-dump" <<'DUMP'
+  RecordActivityMonitor dump time: 12:00:00
+  rec: session:41 -- source:VOICE_COMMUNICATION -- uid:10111 -- pack:com.example.messenger -- silenced:false
+  rec: session:57 -- source:VOICE_RECOGNITION -- uid:10345 -- pack:dev.burooj.cockpitradio -- silenced:false
+  rec: session:58 -- source:MIC -- uid:103456 -- pack:dev.burooj.cockpitradio.other -- silenced:false
+DUMP
 export PATH="$work/bin:$PATH"
 export PHONE_SETTINGS_LOG="$work/settings.log"
 echo "run cut-short --ei replies 1" > "$work/plan"
@@ -94,6 +105,9 @@ restore_line=$(grep -n 'media_session volume --stream 3 --set 7' "$work/log" | h
 check "the script was cut short mid-run" "yes" "$(grep -q 'CallProbeService' "$work/log" && echo yes || echo no)"
 check "the volume was put back to what was found" "7" "$(cat "$work/volume")"
 check "the call was ended" "yes" "$([ -n "$end_line" ] && echo yes || echo no)"
+check "mic record: Radio's own session is logged" "yes" "$(grep -q 'session:57' "$work/stdout" && echo yes || echo no)"
+check "mic record: another app's session is never read" "0" "$(grep -c 'messenger\|10111' "$work/stdout")"
+check "mic record: a uid or package that only begins like Radio's is not Radio's" "0" "$(grep -c 'session:58' "$work/stdout")"
 check "the call was ended before the volume was put back" "yes" "$([ -n "$end_line" ] && [ -n "$restore_line" ] && [ "$end_line" -lt "$restore_line" ] && echo yes || echo no)"
 
 # T-237 PR #36 round 2 (Opus, Haiku): on every exit before a call has started, nothing is hung up. A queued

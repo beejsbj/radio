@@ -35,8 +35,8 @@
 # Radio call is already running (it would hang that call up).
 # Media volume is read, set to 0 and checked before the call and at every poll; if it is ever not 0
 # the call is ended at once. The volume found is put back at the end. The microphone's record
-# (RECORD_AUDIO app-op access times, active recordings) is logged before and after, so whether
-# anything recorded is on record rather than asserted.
+# (RECORD_AUDIO app-op access times, Radio's own active recordings) is logged before and after, so whether
+# anything recorded is on record rather than asserted. Other apps' recordings are never read (T-347).
 set -uo pipefail
 
 apk=${1:?usage: locked-speech-probe.sh APK|- PLAN OUT_DIR}
@@ -73,9 +73,18 @@ threads() {
   [[ -n $p ]] && "${adb[@]}" shell top -H -b -n 1 -p "$p" -o TID,PR,NI,PCY,CPU,%CPU,S,CMD 2>/dev/null | head -14
 }
 
+# Radio's own recording sessions only (T-347). Other apps' sessions must never be read: the filter runs on the phone,
+# so a line that names neither Radio's package nor its uid never leaves it. Without the uid, nothing is looked at.
 mic_record() {
   "${adb[@]}" shell cmd appops get "$package" RECORD_AUDIO
-  "${adb[@]}" shell dumpsys audio | grep -iE -A4 'recording configuration|RecordActivityMonitor' | head -16
+  local uid sessions
+  uid=$("${adb[@]}" shell cmd package list packages -U "$package" | tr -d '\r' | grep -Eo "^package:$package uid:[0-9]+" | grep -Eo '[0-9]+$')
+  if [[ -z $uid ]]; then
+    echo "Radio's uid could not be read: its recording sessions were not looked at"
+    return
+  fi
+  sessions=$("${adb[@]}" shell "dumpsys audio | grep -E 'pack(age)?:$package([^.A-Za-z0-9_]|\$)|uid:$uid([^0-9]|\$)'" | tr -d '\r' | head -16)
+  echo "Radio's recording sessions (uid $uid): ${sessions:-none}"
 }
 
 {
