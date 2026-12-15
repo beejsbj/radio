@@ -44,7 +44,7 @@ class LiveSessionTest {
         server.enqueue(MockResponse.Builder().webSocketUpgrade(provider).build())
         server.start()
         val credential = LiveCredential(
-            credential = "ek_test_short_lived_0001",
+            credential = "test-credential",
             expiresAt = "2027-01-15T08:10:00Z",
             url = server.url("/v1/realtime").toString(),
             model = "gpt-realtime-2.1",
@@ -75,7 +75,7 @@ class LiveSessionTest {
         session.say("how's your day")
 
         val request = server.takeRequest()
-        assertEquals("Bearer ek_test_short_lived_0001", request.headers["Authorization"])
+        assertEquals("Bearer test-credential", request.headers["Authorization"])
         assertTrue(provider.received.poll(5, TimeUnit.SECONDS)!!.contains(""""text":"how's your day""""))
         assertEquals("""{"type":"response.create"}""", provider.received.poll(5, TimeUnit.SECONDS))
 
@@ -163,7 +163,7 @@ class LiveSessionTest {
         repeat(3) { next() }
 
         assertTrue(logs.isNotEmpty())
-        assertFalse(logs.any { "secret" in it || "noted" in it || "ek_test" in it })
+        assertFalse(logs.any { "secret" in it || "noted" in it || "test-credential" in it })
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */

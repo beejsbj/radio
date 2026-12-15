@@ -1,0 +1,5 @@
+# Findings gitleaks may skip, one fingerprint a line (commit:file:rule:line). Each must be a fake value in a test,
+# changed at the head, kept only because CI scans every commit a pull request adds and history is never rewritten.
+#
+# PR #36 (T-225): a test's made-up live credential, since replaced by "test-credential".
+4c7a0389802eaad972d6a82c1dc5f9d14142bb31:app/app/src/test/java/dev/burooj/cockpitradio/calling/LiveSessionTest.kt:generic-api-key:47
