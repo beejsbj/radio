@@ -69,3 +69,19 @@ an id that arrives at the limit, before the watch's own tick, stops nothing and 
 -- no-close-on-done (the `ended && !engine.watching` line removed): 3 of 3 red
 -- no-sends-routing (events after the end on the call's own scope): 3 of 3 red
 -- no-sends-for-jobs (timer and questions on the call's own scope after the end): 2 of 3 red
+
+# Round 3 (Opus 6359932968 and Sonnet 6359977997 at 7746b15)
+# Synthetic calls only. Count fresh Gradle XML after each invocation with --no-build-cache.
+# On the resource runner use app/build.sh :call:test --tests '*TakeBackAfterEndTimelineTest'
+# and app/build.sh :app:testDebugUnitTest --tests '*CallRuntimeTakeBackAfterEndTest'.
+
+## Red on 7746b15 with the new cases and serial observation of runtime work
+Timeline 3 of 15 failed. With End at 5.6 s (Opus) or 5.2 s (Sonnet), turns 1 and 3 stopped.
+The controls (no End and End at 9.5 s) stopped only turn 1.
+In reverse order, only turn 2 stopped at End. The control stopped turns 2 and 3.
+Runtime 1 of 4 failed. A dry run left two jobs after End.
+
+## Intervening answer switched off at 2567e161
+Replacing watch.settled(answer) with Unit reproduced the same 3 failures in 15 timelines.
+Restoring it passed all 15, including the checks for one send per line and only two pending questions retried.
+See the Round 3 comment on #54 for the runtime switch-offs and full suite counts on the published head.
