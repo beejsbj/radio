@@ -6,7 +6,7 @@ Route chosen: the cockpit plugin sets the short spoken-style note as the event's
 
 | Criterion | Proof | Result |
 |---|---|---|
-| Every served bot speaks briefly | `plugin/test.sh cockpit/tests/test_spoken_style_hermes.py`: a fake profile tree (the default profile and eight profiles, none with a plugin), a `voice_turn` and a `voice_message` to each | **Passed.** Red first for the stated reason: `plugin-test-red.txt` (`accountant: no spoken style on a voice_turn`, with the adapter line removed), green: `plugin-tests-green.txt` (577 passed, 1 skipped; the skip is the test that needs Otto's own plugin on this machine) |
+| Every served bot speaks briefly | `plugin/test.sh cockpit/tests/test_spoken_style_hermes.py`: a fake profile tree (the default profile and eight profiles, none with a plugin), a `voice_turn` and a `voice_message` to each | **Passed.** Red first for the stated reason: `plugin-test-red.txt` (`accountant: no spoken style on a voice_turn`, with the adapter line removed), green: `plugin-tests-green.txt` (588 passed, 1 skipped; the skip is the test that needs Otto's own plugin on this machine) |
 | Typed messages are unchanged | `test_a_typed_message_to_every_served_bot_keeps_its_normal_style`: `channel_prompt` is None and the type is text for every served bot | **Passed** |
 | The note never enters the words | `test_the_note_rides_beside_the_words_never_in_them`: the event's text and Radio's history row hold only the transcript | **Passed** |
 | The live check itself works | `cockpit/tests/test_spoken_reply_check.py` (11 cases: short plain replies pass; lists, headings, code, links, bold, over 3 sentences, over 60 words fail; the reply is never printed) | **Passed** |
