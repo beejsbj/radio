@@ -3,7 +3,7 @@
 **Status: merged into lane B's branch (`feat/aside-guard`), under the orchestrator's design.** Lane A built the guard,
 the ask-back and the timelines below; lane B built the settings, the judge's provenance and the plugin's `judge_failed`.
 - **Judge on:** `Admission.Isolated`, the default, waits for the verdict; `Admission.Fast` is T-298's take-back.
-- **Judge failed or too slow:** under `Isolated`, an unnamed line is held, and Radio asks "Who was that for?".
+- **Judge failed or too slow.** Under `Isolated`, an unnamed line is held once the chain is known on. With `NameOnly` this protection starts at the first line.
 - **Judge off (the default):** `WithoutJudge.Open`, the default, is today's behaviour, with no hold. The ask-back is
   the behaviour of the stricter settings, which the app can't select yet (T-350): `NameOnly` always, `NameWhileBusy`
   while the bot works.
@@ -77,6 +77,20 @@ claims by the time it was said; claimed lines go as one turn in order; with the 
 `no_judge`; a line placed for a bot lets held lines go. Red first (`red-round3.txt`), one mutation each
 (`mutations-round3.txt`).
 
+## Integration with #56
+
+The strict free setting chosen for T-314 is Direct mode with an enrolled voice, the judge off, `Isolated` and
+`NameOnly`. The engine tests supply it explicitly. The device recipe requires T-350 or a build verified to use those
+settings. An app running the current `Open` default cannot prove the strict behavior.
+
+- `AsideTimelineTest` covers failure, timeout and End before a first verdict, stop before and after a hold, and a
+  spoken yes on either side of the verdict while a card waits. The fake tool must stay idle.
+- `AsidesTimelineTest` checks a late `no_judge`, both locked and unlocked starts for the stale yes, and the busy
+  judge-off policy at End. `QueuedRepliesTimelineTest` selects `Fast` for the watched cases and pins the send time.
+- `AsideBoundaryTest` withholds the verdict, cuts a reading with a stop that names Otto, reconnects and marks feedback.
+  Only the original request may reach the fake backend. Run `:call:test :app:testDebugUnitTest` on the Gradle lane
+  and `plugin/test.sh` on the test lane. The PR records results and switch-off checks against the published head.
+
 ## Changed on purpose
 
 - T-216's and T-298's timelines (`OwnVoiceGateTimelineTest`, `FlowingTurns*`) describe the unguarded call, so they run
@@ -98,7 +112,7 @@ claims by the time it was said; claimed lines go as one turn in order; with the 
 
 ## Recipe: an aside on the phone (device runner, free)
 
-**Not run.** The device runner runs it after 2 am. It is a dry run: the call plays synthetic WAV files in place of the microphone and never sends a turn to a bot (`proof_audio`, T-298's Recipe 1 route), so nothing is billed. In a dry run the runtime still logs `turn-end` in `RadioTurnTiming` for every turn the engine sends. That count is the proof.
+**Not run.** Requires the strict setting above. It is a dry run: the call plays synthetic WAV files in place of the microphone and never sends a turn to a bot (`proof_audio`, T-298's Recipe 1 route), so nothing is billed. In a dry run the runtime still logs `turn-end` in `RadioTurnTiming` for every turn the engine sends. That count is the proof.
 
 Same setup as T-298's Recipe 1, steps 1 and 2: keep Burooj's voice print, enrol one synthetic voice, and leave the judge chain off.
 
