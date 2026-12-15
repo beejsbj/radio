@@ -233,4 +233,61 @@ class TakeBackAfterEndTimelineTest {
         assertEquals("gave up once, wordlessly", listOf(66_000L to CallAction.GaveUpStopping(1)),
             call.actions.filter { it.value is CallAction.GaveUpStopping }.map { it.at to it.value })
     }
+
+    // Round 3 of #54 (Opus 6359932968 and Sonnet 6359977997 at 7746b15): an answered line between two pending lines.
+
+    /**
+     * Three lines go to Otto at once, his replies 0.3 s each; the quick line's verdict (0.3 s) is held behind the first's
+     * (3.9 s), and the third's takes 3.9 s. [endMs] null: the call does not end. Returns the stops' turn ids.
+     */
+    private fun threeLines(first: String, second: String, third: String, endMs: Long?, firstEnd: Long = 2_000): List<String> {
+        val call = call(verdictMs = 0).apply {
+            judgeLatencyFor = { q -> if ((q as? JudgeQuestion.Addressed)?.transcript == second) 300L else 3_900L }
+        }
+        repeat(3) { call.backend.answers("otto", "Right.", afterMs = 300) }
+        call.burooj.says(first, fromMs = firstEnd - 1_000, toMs = firstEnd)
+        call.burooj.says(second, fromMs = 2_800, toMs = 3_200)
+        call.burooj.says(third, fromMs = 4_300, toMs = 4_600)
+        if (endMs != null) call.end(endMs)
+        call.run(untilMs = 60_000)
+        assertEquals("each line sent once", listOf(first, second, third), call.backend.received.map { it.text })
+        val reAsked = call.actions.dropWhile { it.value !is CallAction.EndCall }.mapNotNull {
+            ((it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed)?.transcript
+        }
+        assertEquals("only the pending lines are asked again",
+            if (endMs == null || endMs >= 9_500) emptyList() else listOf(first, third), reAsked)
+        return call.backend.stopped.map { it.second }
+    }
+
+    private val named = "Otto, what's the weather"
+    private val unnamed = "and tomorrow"
+
+    @Test
+    fun `a named line answered between two pending lines still opens the gate for the third (Opus's case)`() {
+        // L1 is for the room (closes the gate), L2 names Otto (opens it), L3 is unnamed and goes through.
+        val without = threeLines(door, named, unnamed, endMs = null)
+        val withEnd = threeLines(door, named, unnamed, endMs = 5_600)
+
+        assertEquals("in the call only the room line's run is stopped", listOf("call-1-turn-1"), without)
+        assertEquals("the end changes nothing about it", without, withEnd)
+    }
+
+    @Test
+    fun `ending before the last id keeps the unnamed request too (Sonnet's case)`() {
+        fun stops(endMs: Long) = threeLines(door, "Otto, what's on today", "and the weather", endMs, firstEnd = 1_200)
+        val late = stops(9_500)
+        assertEquals(listOf("call-1-turn-1"), late)
+        assertEquals(late, stops(5_200))
+    }
+
+    @Test
+    fun `an answered room line between two pending lines closes the gate for the third, as it did in the call`() {
+        // The other order: L1 and L3 are for Otto, unnamed; L2, answered, is for the room. In the call L2 closes the gate, so
+        // L3 is taken back too. With the end the stops are the same, not fewer.
+        val without = threeLines("what's on today", door, unnamed, endMs = null)
+        val withEnd = threeLines("what's on today", door, unnamed, endMs = 5_600)
+
+        assertEquals(listOf("call-1-turn-2", "call-1-turn-3"), without)
+        assertEquals(without, withEnd)
+    }
 }
