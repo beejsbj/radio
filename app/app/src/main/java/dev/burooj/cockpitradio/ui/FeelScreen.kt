@@ -59,6 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import dev.burooj.cockpitradio.feel.FeelChoice
 import dev.burooj.cockpitradio.feel.FeelPage
@@ -197,9 +201,32 @@ private fun FeelSwitchRow(switch: FeelSwitch, settings: FeelSettings, onChange: 
         Text(switch.help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         when (switch) {
-            is FeelChoice<*> -> Choice(switch, settings, onChange)
+            is FeelChoice<*> -> {
+                Choice(switch, settings, onChange)
+                Costs(switch)
+            }
             is FeelSlider -> Pause(switch, settings, onChange)
         }
+    }
+}
+
+/** What each option costs, one line each under the buttons (T-299), so the choices can be weighed side by side. */
+@Composable
+private fun <T> Costs(choice: FeelChoice<T>) {
+    if (choice.costs.isEmpty()) return
+    Spacer(Modifier.height(8.dp))
+    for ((value, label) in choice.options) {
+        val cost = choice.costs[value] ?: continue
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)) { append(label) }
+                append(": ")
+                append(cost)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp).testTag("choice:${choice.key}:cost"),
+        )
     }
 }
 

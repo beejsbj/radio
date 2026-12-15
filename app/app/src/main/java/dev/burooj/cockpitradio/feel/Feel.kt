@@ -19,8 +19,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * Today: whether a call is [handsFree] or push-to-talk, how a hands-free turn ends ([endOfTurn],
  * with [pauseMs] for the pause slider), the [voiceEngine] replies are spoken with, and when Radio
  * listens for wake phrases ([wakeListening], T-220; it applies at once, not from the next call). Later
- * tickets add theirs (the gate, the mode, cues; barge-in is [bargeIn], T-217): a field here, its key in [FeelStore], its
- * contract name in [feelSettingsForFeedback], and a switch in [FeelPage].
+ * tickets add theirs (barge-in is [bargeIn], T-217; the gate's scope is [gate], T-299): a field here, its key in
+ * [FeelStore], its contract name in [feelSettingsForFeedback], and a switch in [FeelPage].
  */
 data class FeelSettings(
     val handsFree: Boolean = true,
@@ -36,7 +36,8 @@ data class FeelSettings(
     val gate: GateScope = GateScope.Conversation,
 ) {
     /** What the call engine runs with. */
-    fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn)
+    fun callSettings(): CallSettings =
+        CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn, gate = gate)
 }
 
 /**
@@ -61,6 +62,10 @@ fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String
         BargeInStyle.StopAtOnce -> "stop_at_once"
         BargeInStyle.Off -> "off"
     },
+    "gate" to when (call.gate) {
+        GateScope.Conversation -> "conversation"
+        GateScope.PerTurn -> "per_turn"
+    },
 )
 
 /**
@@ -83,6 +88,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putString(WAKE_LISTENING, next.wakeListening.name)
             .putString(BARGE_IN, next.bargeIn.name)
             .putString(MODE, next.mode.name)
+            .putString(GATE, next.gate.name)
             .apply()
         _settings.value = next
     }
@@ -97,6 +103,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
             bargeIn = BargeInStyle.entries.firstOrNull { it.name == prefs.getString(BARGE_IN, null) } ?: defaults.bargeIn,
             mode = ModeChoice.entries.firstOrNull { it.name == prefs.getString(MODE, null) } ?: defaults.mode,
+            gate = GateScope.entries.firstOrNull { it.name == prefs.getString(GATE, null) } ?: defaults.gate,
         )
     }
 
@@ -109,6 +116,7 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val WAKE_LISTENING = "wake_listening"
         private const val BARGE_IN = "barge_in"
         private const val MODE = "mode"
+        private const val GATE = "gate"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -206,6 +214,30 @@ object FeelPage {
                     read = { it.bargeIn },
                     write = { s, v -> s.copy(bargeIn = v) },
                     shown = { it.handsFree },
+                ),
+            ),
+        ),
+        // T-299. The section for what happens to a line that names no bot: T-350's switches (how Radio admits
+        // such a line with the judge on, and without it) join it here, each with a cost per choice.
+        FeelSection(
+            "Lines that name no bot",
+            listOf(
+                FeelChoice(
+                    key = "gate",
+                    title = "Gate stays open",
+                    help = "With your voice enrolled, the gate lets through only what you say to a bot. " +
+                        "Once you address one, it can stay open for the conversation, until the call goes quiet or you turn to " +
+                        "someone else, or for one turn, so each line must call a bot by name or follow a Talk press. " +
+                        "Without your voice enrolled there is no gate, and every line goes. Applies from the next call.",
+                    options = listOf(GateScope.Conversation to "For a conversation", GateScope.PerTurn to "For one turn"),
+                    read = { it.gate },
+                    write = { s, v -> s.copy(gate = v) },
+                    shown = { it.handsFree },
+                    costs = mapOf(
+                        GateScope.Conversation to "Follow-ups need no name, but a word to someone in the room may reach the bot " +
+                            "before the judge takes it back.",
+                        GateScope.PerTurn to "Nothing reaches a bot unless you name it or press Talk first, so every follow-up needs a name.",
+                    ),
                 ),
             ),
         ),

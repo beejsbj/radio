@@ -16,12 +16,16 @@ package dev.burooj.cockpitradio.call
  *     So does [quietMs] of quiet ([quiet]). While it is closed only a line that calls a bot by name
  *     goes, and that opens it again.
  *
+ * [perTurn] (T-299, [GateScope.PerTurn]): the gate opens for one turn only. Each line it lets through closes
+ * it again, so the next must call a bot by name, or follow a Talk press ([talkPressed]); the call's start
+ * opens it for the first. A call keeps the scope it started with.
+ *
  * The phone's own rules ([AddressingRules]) answer when the judge's chain is off or slow. They can
  * hear a name but not a turn to someone else (their answer is always "for a bot"), so with the chain
  * off the gate still closes after quiet and still needs a name to open, but it cannot hear Burooj
  * turn away mid-conversation.
  */
-internal class OwnVoiceGate(var quietMs: Long) {
+internal class OwnVoiceGate(var quietMs: Long, private val perTurn: Boolean = false) {
     /** Whether the conversation's gate is open. */
     var open = true
         private set
@@ -54,6 +58,13 @@ internal class OwnVoiceGate(var quietMs: Long) {
             !(latestStart != null && latestStart > span.last && at - latestStart >= HandsFreeTurns.MIN_PHRASE_MS)
     }
 
+    /** Burooj pressed Talk at [at]: per turn, that addresses a bot for the next line, as a name would. */
+    fun talkPressed(at: Long) {
+        if (!perTurn) return
+        open = true
+        heard(at)
+    }
+
     /** Burooj spoke, a turn is in flight, or a reply plays at [at]: the conversation is not quiet. */
     fun heard(at: Long) {
         if (at > lastHeardAt) lastHeardAt = at
@@ -61,7 +72,7 @@ internal class OwnVoiceGate(var quietMs: Long) {
 
     /**
      * Whether Burooj's finished turn, which the judge (or the phone's rules) placed as [answer], goes
-     * to a bot at [at]. Opens or closes the gate to match.
+     * to a bot at [at]. Opens or closes the gate to match; per turn, a turn that goes closes it behind it.
      */
     fun admitsTurn(answer: JudgeAnswer.Addressed, at: Long): Boolean {
         val goes = when {
@@ -69,7 +80,7 @@ internal class OwnVoiceGate(var quietMs: Long) {
             open -> true
             else -> answer.botId != null
         }
-        open = goes
+        open = goes && !perTurn
         if (goes) heard(at)
         return goes
     }

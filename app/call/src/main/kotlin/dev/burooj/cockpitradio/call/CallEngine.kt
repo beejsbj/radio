@@ -89,6 +89,8 @@ package dev.burooj.cockpitradio.call
  *    transcript, and the gate closes. A turn that names another bot, one said while the gate is closed or
  *    while the bot still works on a turn of the call (the gateway would hand that turn over to it), and a
  *    "bye" wait for the judge before they are sent. Verdicts apply in the order the lines were said.
+ *  - Per turn ([GateScope.PerTurn], T-299), every line that goes closes the gate behind it: the next must call a
+ *    bot by name or follow a Talk press, or it is dropped as a line for the room is.
  *  - A reply never cuts another: one that is in while another plays waits for it to end.
  *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
  *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
@@ -406,7 +408,8 @@ class CallEngine(private val callId: String) {
         settings = event.settings
         roster = event.roster
         handsFree.settings = settings
-        if (event.ownVoice) ownVoice = OwnVoiceGate(settings.gateQuietMs).also { it.heard(event.at) }
+        // The gate's scope is the call's own (T-299): a change on the Feel page applies from the next call.
+        if (event.ownVoice) ownVoice = OwnVoiceGate(settings.gateQuietMs, perTurn = settings.gate == GateScope.PerTurn).also { it.heard(event.at) }
         cards.startedLocked = event.startedLocked
         return if (settings.handsFree) openHandsFreeGate(event.at) else emptyList()
     }
@@ -571,6 +574,8 @@ class CallEngine(private val callId: String) {
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
         if (settings.handsFree) {
+            // Per turn, the press addresses a bot for the line it sends or the next one (T-299); first, so that line passes.
+            gate?.talkPressed(event.at)
             // After an interruption the control starts listening again; otherwise it sends now.
             return if (gateOpen) apply(event.at, handsFree.sendNowPressed(event.at)) else openHandsFreeGate(event.at)
         }
