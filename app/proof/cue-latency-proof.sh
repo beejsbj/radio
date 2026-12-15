@@ -16,7 +16,7 @@ set -uo pipefail
 apk=${1:?usage: cue-latency-proof.sh APK OUTDIR [RUNS]}
 out=${2:?usage: cue-latency-proof.sh APK OUTDIR [RUNS]}
 runs=${3:-10}
-serial=${ANDROID_SERIAL:-adb-<adb serial>-bsPtaA._adb-tls-connect._tcp}
+serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../tools/local-config.sh" radio.adbSerial)}
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 adb=(adb -s "$serial")
