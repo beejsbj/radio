@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,7 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.calling.CallPhase
 import dev.burooj.cockpitradio.calling.CallRuntime
+import dev.burooj.cockpitradio.calling.CallUiState
 import dev.burooj.cockpitradio.calling.CallService
 
 /**
@@ -88,6 +90,15 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
         if (state.handsFree && !hasMic) talk()
     }
 
+    CallContent(state, bot, onTalk = { talk() }, onEnd = { CallService.end(context) }, onAllowDownload = { runtime.allowDownload() })
+}
+
+/** The accent the call screen is drawn in, for tests: the bot's own (BotTheme). */
+internal val CallAccentKey = SemanticsPropertyKey<Color>("CallAccent")
+
+/** The call screen drawn from [state] alone, so tests and screenshots can show any moment of a call. */
+@Composable
+internal fun CallContent(state: CallUiState, bot: Bot, onTalk: () -> Unit, onEnd: () -> Unit, onAllowDownload: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
@@ -131,15 +142,15 @@ fun CallScreen(runtime: CallRuntime, bot: Bot) {
             if (consent != null) {
                 // The models aren't on the phone and the network is metered: nothing downloads
                 // until Burooj says so. End call below is the way to say no.
-                FilledTonalButton(onClick = { runtime.allowDownload() }, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+                FilledTonalButton(onClick = onAllowDownload, modifier = Modifier.fillMaxWidth().height(64.dp)) {
                     Text("Download about ${consent.megabytes} MB", style = MaterialTheme.typography.titleMedium)
                 }
             } else {
-                TalkButton(state.gateOpen, state.handsFree, enabled = canTalk(state.phase), onClick = { talk() })
+                TalkButton(state.gateOpen, state.handsFree, enabled = canTalk(state.phase), onClick = onTalk)
             }
             Spacer(Modifier.height(24.dp))
             Button(
-                onClick = { CallService.end(context) },
+                onClick = onEnd,
                 modifier = Modifier.fillMaxWidth().height(64.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
