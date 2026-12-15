@@ -25,10 +25,14 @@ package dev.burooj.cockpitradio.call
  * off the gate still closes after quiet and still needs a name to open, but it cannot hear Burooj
  * turn away mid-conversation.
  */
-internal class OwnVoiceGate(var quietMs: Long, private val perTurn: Boolean = false) {
-    /** Whether the conversation's gate is open. */
-    var open = true
-        private set
+internal class OwnVoiceGate(var quietMs: Long, val perTurn: Boolean = false) {
+    private var openFromConversation = true
+    private var talkFrom: Long? = null
+
+    /** What the call shows while waiting for speech. Pending Talk applies only to its own turn. */
+    val open: Boolean get() = openFromConversation || talkFrom != null
+
+    fun openFor(addressedByTalk: Boolean): Boolean = openFromConversation || addressedByTalk
 
     /** When the conversation last showed signs of life: Burooj's own words, a turn, a reply. */
     private var lastHeardAt = 0L
@@ -58,11 +62,19 @@ internal class OwnVoiceGate(var quietMs: Long, private val perTurn: Boolean = fa
             !(latestStart != null && latestStart > span.last && at - latestStart >= HandsFreeTurns.MIN_PHRASE_MS)
     }
 
-    /** Burooj pressed Talk at [at]: per turn, that addresses a bot for the next line, as a name would. */
-    fun talkPressed(at: Long) {
+    /** Talk addresses the line being said, or the next one. Earlier speech can still be waiting on a verdict. */
+    fun talkPressed(at: Long, turnFrom: Long?) {
         if (!perTurn) return
-        open = true
+        talkFrom = turnFrom ?: at
         heard(at)
+    }
+
+    /** Bind the press to a finished turn by its speech time, before it enters the judge queue. */
+    fun takeTalkAddress(speechEndedAt: Long?): Boolean {
+        val from = talkFrom ?: return false
+        if (speechEndedAt == null || speechEndedAt <= from) return false
+        talkFrom = null
+        return true
     }
 
     /** Burooj spoke, a turn is in flight, or a reply plays at [at]: the conversation is not quiet. */
@@ -74,13 +86,13 @@ internal class OwnVoiceGate(var quietMs: Long, private val perTurn: Boolean = fa
      * Whether Burooj's finished turn, which the judge (or the phone's rules) placed as [answer], goes
      * to a bot at [at]. Opens or closes the gate to match; per turn, a turn that goes closes it behind it.
      */
-    fun admitsTurn(answer: JudgeAnswer.Addressed, at: Long): Boolean {
+    fun admitsTurn(answer: JudgeAnswer.Addressed, at: Long, addressedByTalk: Boolean): Boolean {
         val goes = when {
             !answer.toABot -> false
-            open -> true
+            openFor(addressedByTalk) -> true
             else -> answer.botId != null
         }
-        open = goes && !perTurn
+        openFromConversation = goes && !perTurn
         if (goes) heard(at)
         return goes
     }
@@ -90,7 +102,8 @@ internal class OwnVoiceGate(var quietMs: Long, private val perTurn: Boolean = fa
     fun quiet(at: Long, busy: Boolean): Boolean {
         if (busy) heard(at)
         if (!open || at - lastHeardAt < quietMs) return false
-        open = false
+        openFromConversation = false
+        talkFrom = null
         return true
     }
 

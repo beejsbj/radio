@@ -117,6 +117,22 @@ class PerTurnGateTimelineTest {
     }
 
     @Test
+    fun `a stop verdict for older speech cannot spend a later Talk press`() {
+        val call = call()
+        call.backend.answers("otto", "There is a long stretch of sunny weather expected this week.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Interruption) 1_200 else null }
+        call.burooj.says("Otto, what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("stop, a different question", fromMs = 5_000, toMs = 5_750)
+        call.at(6_500) { CallEvent.TalkPressed(it) }
+        call.burooj.says("and tomorrow", fromMs = 10_000, toMs = 11_000)
+
+        call.run(untilMs = 25_000)
+
+        assertEquals(1, call.speaker.stoppedAt.size)
+        assertEquals(listOf("Otto, what's the weather", "and tomorrow"), call.sent())
+    }
+
+    @Test
     fun `a named stop routes only the follow-up to the bot it called`() {
         val call = call()
         call.backend.answers("otto", "There is a long stretch of sunny weather expected this week.")
