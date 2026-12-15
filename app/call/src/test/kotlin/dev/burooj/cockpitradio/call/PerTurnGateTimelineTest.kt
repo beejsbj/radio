@@ -66,6 +66,23 @@ class PerTurnGateTimelineTest {
     }
 
     @Test
+    fun `a fast reply with a pending verdict cannot lend the call start to a second line`() {
+        val call = call()
+        call.backend.answers("otto", "Sunny.", afterMs = 200)
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Addressed && q.transcript == "what's the weather") 3_600 else null }
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("and tomorrow", fromMs = 3_900, toMs = 4_700)
+
+        call.run(untilMs = 6_000)
+        assertEquals("the first line went at once and the second has no address", listOf("what's the weather"), call.sent())
+        assertTrue("the first reply still waits on the judge", call.speaker.spoken.isEmpty())
+        call.run(untilMs = 20_000)
+        assertEquals(listOf("what's the weather"), call.sent())
+        assertEquals(listOf("Sunny."), call.speaker.spoken.map { it.text })
+        assertTrue(call.transcript.none { it.text == "and tomorrow" })
+    }
+
+    @Test
     fun `per turn, a Talk press lets the next line through without a name`() {
         val call = call()
         call.backend.answers("otto", "Sunny, about twenty degrees.")
