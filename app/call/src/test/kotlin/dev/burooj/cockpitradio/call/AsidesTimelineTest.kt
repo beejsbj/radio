@@ -41,6 +41,13 @@ class AsidesTimelineTest {
     /** A chain that can't be reached. */
     private val unreachable = Judge { throw IllegalStateException("unreachable") }
 
+    /** A chain that answers [line] only, and can't be reached for any other. */
+    private fun upOnlyFor(line: String) = Judge { q ->
+        val asked = q as JudgeQuestion.Addressed
+        if (asked.transcript != line) throw IllegalStateException("unreachable")
+        AddressingRules.addressed(asked.transcript, asked.currentBotId, asked.bots)
+    }
+
     private fun call(
         chain: Judge? = LineJudge(),
         judgeMs: Long = JUDGE_MS,
@@ -157,14 +164,18 @@ class AsidesTimelineTest {
 
     @Test
     fun `a judge too slow to answer never admits a line that names no bot, but Otto's name still works`() {
-        val call = call(judgeMs = 6_000)
+        val call = call(judgeMs = 200)
+        call.judgeLatencyFor = { q -> if ((q as JudgeQuestion.Addressed).transcript == "delete the old ones") 6_000L else null }
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.backend.answers("otto", "Deleted.", afterMs = 1_000)
-        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500)
-        call.burooj.says("hey Otto, delete the old ones", fromMs = 14_000, toMs = 15_500)
+        // The judge answers a first line, so the call knows it is on (#48 round 1); then it is too slow.
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_500)
+        call.burooj.says("hey Otto, delete the old ones", fromMs = 20_000, toMs = 21_500)
 
-        call.run(untilMs = 30_000)
+        call.run(untilMs = 40_000)
 
-        assertEquals(listOf("hey Otto, delete the old ones"), call.sent())
+        assertEquals(listOf("what's on today", "hey Otto, delete the old ones"), call.sent())
         assertEquals(1, call.backend.toolCalls.size)
         assertEquals("said once", 1, call.whoFor())
         assertTrue(call.transcript.none { it.text == "delete the old ones" })
@@ -172,16 +183,19 @@ class AsidesTimelineTest {
 
     @Test
     fun `a judge that can't be reached never admits a line that names no bot, nor one that only mentions Otto`() {
-        val call = call(chain = unreachable, judgeMs = 200)
+        val call = call(chain = upOnlyFor("what's on today"), judgeMs = 200)
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
         call.backend.answers("otto", "Sure.", afterMs = 1_000)
-        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500)
-        // Each after the notice has played: speech over anything playing is ignored until barge-in (T-217).
-        call.burooj.says("tell Otto I said hi", fromMs = 10_000, toMs = 11_000)
-        call.burooj.says("Otto, what's next", fromMs = 16_000, toMs = 17_000)
+        // The judge answers a first line, so the call knows it is on (#48 round 1); then it can't be reached.
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_500)
+        // Each after "Who was that for?" has played: speech over anything playing is ignored until barge-in (T-217).
+        call.burooj.says("tell Otto I said hi", fromMs = 13_000, toMs = 14_000)
+        call.burooj.says("Otto, what's next", fromMs = 19_000, toMs = 20_000)
 
-        call.run(untilMs = 30_000)
+        call.run(untilMs = 40_000)
 
-        assertEquals(listOf("Otto, what's next"), call.sent())
+        assertEquals(listOf("what's on today", "Otto, what's next"), call.sent())
         assertTrue(call.backend.toolCalls.isEmpty())
         assertEquals("said once while the judge is down", 1, call.whoFor())
     }
@@ -195,14 +209,16 @@ class AsidesTimelineTest {
             AddressingRules.addressed(line.transcript, line.currentBotId, line.bots)
         }
         val call = call(chain = flaky, judgeMs = 200)
+        call.backend.answers("otto", "Sunny.", afterMs = 1_000)
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
-        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500) // held: the first outage
-        call.burooj.says("Otto, what's on today", fromMs = 8_000, toMs = 9_000) // a named line: the held one is let go
-        call.burooj.says("delete the rest", fromMs = 14_000, toMs = 15_000) // held: a second outage
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500) // answered: the judge is on (#48 round 1)
+        call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_500) // held: the first outage
+        call.burooj.says("Otto, what's on today", fromMs = 14_000, toMs = 15_000) // a named line: the held one is let go
+        call.burooj.says("delete the rest", fromMs = 20_000, toMs = 21_000) // held: a second outage
 
-        call.run(untilMs = 30_000)
+        call.run(untilMs = 40_000)
 
-        assertEquals(listOf("Otto, what's on today"), call.sent())
+        assertEquals(listOf("what's the weather", "Otto, what's on today"), call.sent())
         assertEquals(2, call.whoFor())
     }
 
@@ -241,12 +257,15 @@ class AsidesTimelineTest {
     @Test
     fun `an aside still waiting for its verdict when Burooj ends the call is never sent`() {
         val call = call()
-        call.burooj.says("delete the old ones", fromMs = 1_000, toMs = 2_500)
-        call.at(4_000) { CallEvent.EndRequested(it) }
+        call.backend.answers("otto", "Sunny.", afterMs = 1_000)
+        // The judge answers a first line, so the call knows it is on (#48 round 1).
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("delete the old ones", fromMs = 9_000, toMs = 10_500)
+        call.at(12_000) { CallEvent.EndRequested(it) }
 
-        call.run(untilMs = 10_000)
+        call.run(untilMs = 20_000)
 
-        assertTrue(call.sent().isEmpty())
+        assertEquals(listOf("what's the weather"), call.sent())
         assertTrue(call.backend.toolCalls.isEmpty())
         assertTrue(call.actions.any { it.value is CallAction.EndCall })
     }

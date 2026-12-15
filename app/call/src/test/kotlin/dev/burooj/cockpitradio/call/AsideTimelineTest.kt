@@ -31,6 +31,15 @@ class AsideTimelineTest {
         }
     }
 
+    /** A chain that answers [up] only: down for every other question. */
+    private class DownBut(private val up: String) : Judge {
+        override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
+            val q = question as JudgeQuestion.Addressed
+            if (q.transcript != up) throw IllegalStateException("unreachable")
+            return AddressingRules.addressed(q.transcript, q.currentBotId, q.bots)
+        }
+    }
+
     /** A chain that is down: every question fails, so the phone's rules answer. */
     private class Down : Judge {
         override suspend fun answer(question: JudgeQuestion): JudgeAnswer = throw IllegalStateException("unreachable")
@@ -155,14 +164,29 @@ class AsideTimelineTest {
 
     @Test
     fun `the phone's rules, a slow chain or a chain that is down never grant authority`() {
-        val cases = listOf("chain off" to call(), "chain slow" to call(Chain(), judgeMs = 6_000), "chain down" to call(Down(), judgeMs = 300))
-        for ((name, call) in cases) {
-            call.burooj.says(aside, fromMs = 1_000, toMs = 2_500)
+        val off = call()
+        off.burooj.says(aside, fromMs = 1_000, toMs = 2_500)
+        off.run(untilMs = 40_000)
+        assertEquals("chain off: never sent", emptyList<Pair<String, String>>(), off.sent())
+        assertEquals("chain off: Radio asks", listOf(Cue.WhoFor), off.cueNames())
+        assertEquals("chain off: no trace", emptyList<CallAction>(), off.kept(aside))
+
+        // A slow or down chain holds a line once the call knows the chain is on: it answered a first line (#48 round
+        // 1). Before that, a failure lets the line go as with the chain off (AsidesTimelineTest, item 1).
+        val warm = "what's the weather"
+        val slow = call(Chain(), judgeMs = 300).apply {
+            judgeLatencyFor = { q -> if ((q as JudgeQuestion.Addressed).transcript == aside) 6_000L else null }
+        }
+        val down = call(DownBut(warm), judgeMs = 300)
+        for ((name, call) in listOf("chain slow" to slow, "chain down" to down)) {
+            call.backend.answers("otto", "Sunny.", afterMs = 1_000)
+            call.burooj.says(warm, fromMs = 1_000, toMs = 2_500)
+            call.burooj.says(aside, fromMs = 7_000, toMs = 8_500)
 
             call.run(untilMs = 40_000)
 
-            assertEquals("$name: never sent", emptyList<Pair<String, String>>(), call.sent())
-            assertEquals("$name: Radio asks", listOf(Cue.WhoFor), call.cueNames())
+            assertEquals("$name: never sent", listOf("otto" to warm), call.sent())
+            assertEquals("$name: Radio asks", 1, call.cueNames().count { it == Cue.WhoFor })
             assertEquals("$name: no trace", emptyList<CallAction>(), call.kept(aside))
         }
     }
@@ -252,11 +276,14 @@ class AsideTimelineTest {
     fun `End before the chain's verdict sends nothing that had no authority`() {
         for (guard in listOf(true, false)) {
             val call = call(Chain(), guard = guard)
+            call.backend.answers("otto", "Sunny.", afterMs = 1_000)
             call.backend.answers("otto", "Sales are up.", afterMs = 8_000)
-            call.burooj.says("Otto, summarise those reports", fromMs = 1_000, toMs = 2_500)
+            // The chain answers a first line, so the call knows it is on (#48 round 1).
+            call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+            call.burooj.says("Otto, summarise those reports", fromMs = 9_000, toMs = 10_500)
             // Said while Otto works, so it waits for the chain (2.5 s); End comes first.
-            call.burooj.says(aside, fromMs = 4_000, toMs = 5_000)
-            call.at(6_000) { CallEvent.EndRequested(it) }
+            call.burooj.says(aside, fromMs = 12_000, toMs = 13_000)
+            call.at(14_000) { CallEvent.EndRequested(it) }
 
             call.run(untilMs = 30_000)
 
@@ -269,16 +296,20 @@ class AsideTimelineTest {
     @Test
     fun `a late verdict for an older line grants nothing, and the named line after it still goes`() {
         val call = call(Chain())
-        // The chain would call the aside "for a bot", but only at 9.05 s, after the 4 s limit (7.05 s).
+        // The chain answers a first line at 3.35 s, so the call knows it is on (#48 round 1). It would call the aside
+        // "for a bot", but only at 15.05 s, after the 4 s limit (13.05 s).
         call.judgeLatencyFor = { q -> if ((q as JudgeQuestion.Addressed).transcript == aside) 6_000 else 300 }
-        call.backend.answers("otto", "Sunny.", afterMs = 1_200)
-        call.burooj.says(aside, fromMs = 1_000, toMs = 2_500)
-        call.burooj.says("Otto, what's the weather", fromMs = 4_000, toMs = 5_000)
+        call.backend.answers("otto", "Sunny.", afterMs = 1_000)
+        call.backend.answers("otto", "Clear skies.", afterMs = 1_200)
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says(aside, fromMs = 7_000, toMs = 8_500)
+        call.burooj.says("Otto, and tomorrow", fromMs = 10_000, toMs = 11_000)
 
         call.run(untilMs = 40_000)
 
-        assertEquals("the named line waits behind the older one, then goes", listOf("otto" to "Otto, what's the weather"), call.sent())
-        assertEquals(7_350L, call.backend.received.single().at)
+        assertEquals("the named line waits behind the older one, then goes",
+            listOf("otto" to "what's the weather", "otto" to "Otto, and tomorrow"), call.sent())
+        assertEquals(13_350L, call.backend.received.last().at)
         assertEquals("the late verdict changes nothing", emptyList<CallAction>(), call.kept(aside))
     }
 

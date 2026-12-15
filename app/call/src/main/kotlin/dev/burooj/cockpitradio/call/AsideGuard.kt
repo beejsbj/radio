@@ -9,58 +9,76 @@ package dev.burooj.cockpitradio.call
  *  - **the judge chain's verdict** that it was for a bot.
  *
  * The phone's rules answering for a missing, failed or slow chain give a line with no name none: it is [held] here,
- * not sent, Radio asks who it was for, and the gate closes. Saying a bot's name and nothing more ([claims]) within
- * [CLAIM_MS] sends the held lines to that bot, in order. Otherwise they are let go ([expired]), never having left the
- * phone, the transcript or a mark.
+ * not sent, Radio asks who it was for, and the gate closes. Saying a bot's name and nothing more ([bareName]) sends the
+ * held lines to that bot, in order: each line only within [CLAIM_MS] of its own hold, and at most the newest
+ * [MOST_CLAIMED]. Otherwise they are let go ([expired]), never having left the phone, the transcript or a mark.
  */
 internal class AsideGuard {
-    private val waiting = mutableListOf<JudgeQueue.Line>()
-    private var heldAt = 0L
+    private class Held(val line: JudgeQueue.Line, val at: Long)
+
+    private val waiting = mutableListOf<Held>()
 
     /** Lines held back, waiting for a name. */
     val holding: Boolean get() = waiting.isNotEmpty()
 
-    /** Hold [line] at [at]; true when it is the first, so Radio asks once. */
+    /** Hold [line] at [at]; true when it is the first of a run, so Radio asks once. */
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
         val first = waiting.isEmpty()
-        waiting += line
-        heldAt = at
+        waiting += Held(line, at)
         return first
     }
 
-    /** The lines held, in order, if [at] is still inside their time; they are released either way. */
+    /** The held lines still inside their own time at [at], in order, the newest [MOST_CLAIMED] of them (#48 round 1).
+     *  All are released either way. */
     fun claimed(at: Long): List<JudgeQueue.Line> {
-        val lines = if (at - heldAt <= CLAIM_MS) waiting.toList() else emptyList()
+        val lines = waiting.filter { at - it.at <= CLAIM_MS }.map { it.line }.takeLast(MOST_CLAIMED)
         waiting.clear()
         return lines
     }
 
-    /** Let go of held lines whose time has passed by [at]. */
+    /** Let go of each held line whose own time has passed by [at]. */
     fun expired(at: Long) {
-        if (waiting.isNotEmpty() && at - heldAt > CLAIM_MS) waiting.clear()
+        waiting.removeAll { at - it.at > CLAIM_MS }
     }
 
     fun clear() = waiting.clear()
 
     companion object {
-        /** How long a held line waits for a bot's name. Chosen, not measured. */
+        /** How long a held line waits for a bot's name, counted from its own hold. Chosen, not measured. */
         const val CLAIM_MS = 10_000L
 
-        /** Words that may come with a bare name: "that was for Otto", "Otto, please", "sorry, I meant Otto". Never a
-         *  "yes" or an "okay": "Otto, yes" may answer a card, and must never send a held aside. */
-        private val FILLER = setOf(
-            "oh", "um", "uh", "hey", "that", "was", "is", "it", "its", "for", "to",
-            "you", "please", "sorry", "i", "meant", "talking", "the", "last", "one", "bit",
+        /**
+         * The most held lines one name sends (#48 round 1). A request split by pauses rarely runs past three lines;
+         * a longer unnamed run is more likely a conversation with the room, and the newest lines are the ones the name
+         * follows. The older ones are let go. Chosen, not measured.
+         */
+        const val MOST_CLAIMED = 3
+
+        /** Words that may come before a bare name or the claim: "oh, Otto", "um, that was for Otto". Never "yes" or
+         *  "okay": "Otto, yes" may answer a card, and must never send a held aside. */
+        private val OPENERS = setOf("oh", "um", "uh", "hey", "so", "sorry", "well")
+        /** Words that may come after it: "Otto, please". */
+        private val CLOSERS = setOf("please", "thanks", "sorry")
+        /** What may come between the openers and "for <name>": "that was for Otto", "that's for Rose", "for Otto". */
+        private val FOR_FORMS = listOf(
+            emptyList(), listOf("thats"), listOf("that", "was"), listOf("that", "is"), listOf("this", "is"),
+            listOf("it", "was"), listOf("its"), listOf("that", "one", "was"),
         )
 
-        /** The bot [transcript] names and says nothing else to, if it is one of [bots]: "Otto." or "That was for Otto". */
+        /**
+         * The bot [transcript] claims held lines for, if it is one of [bots]: its name alone ("Otto."), or with an
+         * explicit "for" ("for Otto", "that's for Rose", "that was for Otto"), give or take an opener or a "please".
+         * Never a question ("is it Rose?", "that was for Otto?"), and never a name with other words ("it's Rose",
+         * "was that Otto"): a claim is no looser than a line that calls a bot by name (#48 round 1, Opus B1).
+         */
         fun bareName(transcript: String, bots: List<CallBot>): CallBot? {
-            val words = transcript.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+            if ('?' in transcript) return null
+            var words = transcript.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+            words = words.dropWhile { it in OPENERS }.dropLastWhile { it in CLOSERS }
             for (bot in bots) {
-                val name = bot.name.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-                val at = (0..words.size - name.size).firstOrNull { i -> name.indices.all { words.getOrNull(i + it) == name[it] } } ?: continue
-                val rest = words.filterIndexed { i, _ -> i !in at until at + name.size }
-                if (rest.all { it in FILLER }) return bot
+                val name = bot.name.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+                if (words == name) return bot
+                if (FOR_FORMS.any { words == it + "for" + name }) return bot
             }
             return null
         }

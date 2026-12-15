@@ -148,6 +148,9 @@ class CallEngine(private val callId: String) {
     private val verdicts = JudgeQueue()
     /** The judge's chain is off for this call: a verdict came back [Fallback.NoJudge] (T-312). */
     private var judgeOff = false
+    /** The judge's chain has answered a line of this call itself, so it is on (#48 round 1). Until then, or until
+     *  [judgeOff], the call doesn't know: a failed or slow verdict then lets the line go as [WithoutJudge.Open] does. */
+    private var judgeHeard = false
     /** Turns taken back before the backend started them: stopped once their TurnStarted gives their id (T-301). */
     private val takenBack = mutableMapOf<String, CallBot>()
     /** Lines held back with no authority, waiting for a bot's name (T-312). */
@@ -786,10 +789,22 @@ class CallEngine(private val callId: String) {
      */
     private fun drain(at: Long): List<CallAction> {
         val actions = mutableListOf<CallAction>()
+        // "Who was that for?" asked in this pass: withdrawn if a name queued behind the held line answers it at once.
+        val askedNow = mutableListOf<CallAction>()
         while (!ended) {
             val head = verdicts.front ?: break
             val current = bot ?: break
             if (head.questionId == null) {
+                // A bare name that waited behind a line still waiting for its verdict claims that line, once it is
+                // held (#48 round 1, Sonnet 4); it is never a turn of its own.
+                if (guarded && asides.holding && !head.farewell) {
+                    claim(at, head.text, current)?.let { claimed ->
+                        verdicts.removeFront()
+                        actions.removeAll(askedNow)
+                        actions += claimed
+                        continue
+                    }
+                }
                 if (waitsForJudge(head, current)) break
                 verdicts.removeFront()
                 // A farewell is never a turn for a bot, even if the gate is gone by now (hands-free turned off).
@@ -804,7 +819,9 @@ class CallEngine(private val callId: String) {
             val answer = head.answer
                 ?: if (at - head.askedAt >= JUDGE_TIMEOUT_MS) byTheRules(head, current).copy(fallback = Fallback.Failed) else break
             verdicts.removeFront()
-            actions += if (head.sent != null) watchDecided(at, head, head.sent!!, answer) else decided(at, head, answer)
+            val done = if (head.sent != null) watchDecided(at, head, head.sent!!, answer) else decided(at, head, answer)
+            askedNow += done.filter { (it as? CallAction.PlayCue)?.cue == Cue.WhoFor }
+            actions += done
         }
         if (!ended) actions += askFirstHeld(at)
         return actions
@@ -879,8 +896,9 @@ class CallEngine(private val callId: String) {
         if (gate == null || answer.botId != null) return false
         return when (answer.fallback) {
             null -> false
-            // Admission.Fast is T-298's path whole: there the rules decide, and the line was sent anyway.
-            Fallback.Failed -> settings.admission == Admission.Isolated
+            // Admission.Fast is T-298's path whole: there the rules decide, and the line was sent anyway. Before the call
+            // knows the judge is on, a failure is taken as the judge being off, with today's behaviour (#48 round 1).
+            Fallback.Failed -> settings.admission == Admission.Isolated && judgeHeard
             Fallback.NoJudge -> when (settings.withoutJudge) {
                 WithoutJudge.Open -> false
                 WithoutJudge.NameOnly -> true
@@ -934,6 +952,7 @@ class CallEngine(private val callId: String) {
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
         // T-312: the call has no judge, so a line stops waiting on it.
         if (answer.fallback == Fallback.NoJudge) judgeOff = true
+        if (answer.fallback == null) judgeHeard = true
         return if (verdicts.answered(event.questionId, answer)) drain(event.at) else emptyList()
     }
 
@@ -944,7 +963,9 @@ class CallEngine(private val callId: String) {
      *  now ("heard you" waited for this, so it never plays for a line taken back), and has its reply spoken if that
      *  is already in. */
     private fun watchDecided(at: Long, line: JudgeQueue.Line, sent: JudgeQueue.Sent, answer: JudgeAnswer.Addressed): List<CallAction> {
-        if (heldBack(answer, sent.bot)) return takeBack(sent) + holdBack(at, line)
+        // A line that reached the bot is taken back, never held: its tool may have run, so no claim sends it again
+        // (#48 round 1, Opus N3).
+        if (heldBack(answer, sent.bot)) return takeBack(sent)
         if (gate?.admitsTurn(answer, at) == false) return takeBack(sent)
         val heard = if (line.quiet) emptyList() else cue(Cue.HeardYou)
         return heard + if (sentTurns[sent.clientTurnId]?.parked == true) speakReply(at, sent.clientTurnId) else emptyList()

@@ -78,11 +78,14 @@ class CuesTimelineTest {
     /** T-312: a voice enrolled and the judge's chain off, so a line that calls no bot by name has no authority. It is
      *  held on the phone, and Radio asks who it was for. */
     private fun whoFor() = CallTimeline(CallEngine("call-1")).apply {
-        // A judge chain that is down: by default (Admission.Isolated) a line it can't place is held, and Radio asks.
-        judge = FallbackJudge(Judge { throw IllegalStateException("down") })
+        // The judge off and WithoutJudge.NameOnly: a line that calls no bot by name is held, and Radio asks.
+        judge = FallbackJudge(null)
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true), roster = listOf(otto, rose), ownVoice = true) }
+        at(0) {
+            CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly),
+                roster = listOf(otto, rose), ownVoice = true)
+        }
         burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
         ticks(untilMs = 20_000)
         run(untilMs = 20_000)
