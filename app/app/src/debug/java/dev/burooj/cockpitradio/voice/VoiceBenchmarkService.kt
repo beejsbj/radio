@@ -85,12 +85,13 @@ class VoiceBenchmarkService : Service() {
                 File(benchDir(), "failed").writeText("${e.javaClass.simpleName}: ${e.message}\n")
             } finally {
                 lock.release()
-                running = false
                 // The worker writes nothing after this: the bake-off marks a copy fetched only once it is here
                 // (T-364). A stop cancels the scope, which ends the run at its next check, not mid-synthesis.
-                File(benchDir(), "ended").writeText("${System.currentTimeMillis()}\n")
+                runCatching { File(benchDir(), "ended").writeText("${System.currentTimeMillis()}\n") }
+                    .onFailure { Log.e(TAG, "could not write benchmark ended marker", it) }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                running = false
             }
         }
         return START_NOT_STICKY

@@ -59,13 +59,20 @@ case "$*" in
     else echo "${@: -1}" >"$FAKE_DIR/volume"; fi ;;
   *"logcat -d"*) stand_in_phone "$@" ;;
   *"files/bench/status.txt"*) printf '12345 %s\nsamples.json\n' "${FAKE_BENCH_STATUS:-running round 1}" ;;
+  *"test -e files/bench/ended"*)
+    if [ "${FAKE_DELAY_ENDED:-}" = 1 ] && [ -e "$FAKE_DIR/ended_checked" ]; then
+      : >"$FAKE_DIR/app/files/bench/ended"
+    fi
+    : >"$FAKE_DIR/ended_checked"
+    test -e "$FAKE_DIR/app/files/bench/ended" ;;
+  *"mv files/bench"*) (cd "$FAKE_DIR/app" && eval "${2#run-as $pkg }") 2>&1 ;; # older adb merges stderr
   "shell run-as $pkg cp /data/"*) : ;;
   "shell run-as $pkg "*) (cd "$FAKE_DIR/app" && eval "${2#run-as $pkg }") ;;
   "exec-out run-as $pkg "*) (cd "$FAKE_DIR/app" && "${@:4}") ;;
   *"am start-foreground-service"*)
     mkdir -p "$FAKE_DIR/app/files/bench" && echo '{"sample": 1}' >"$FAKE_DIR/app/files/bench/samples.jsonl"
     [ "${FAKE_BENCH_STATUS:-}" = done ] && echo '{"rounds": 1}' >"$FAKE_DIR/app/files/bench/results.json" &&
-      : >"$FAKE_DIR/app/files/bench/ended" ;;
+      { [ "${FAKE_DELAY_ENDED:-}" = 1 ] || : >"$FAKE_DIR/app/files/bench/ended"; } ;;
   # The stop ends the benchmark's worker, which then writes files/bench/ended; with FAKE_WORKER_LINGERS=1 it goes on
   # writing (blocking synthesis that a cancelled scope doesn't interrupt).
   *"am stopservice"*) [ -n "${FAKE_WORKER_LINGERS:-}" ] || { [ -d "$FAKE_DIR/app/files/bench" ] && : >"$FAKE_DIR/app/files/bench/ended"; } ;;
@@ -90,7 +97,8 @@ source "$here/stand-in-phone.sh"
 # A fresh phone for each run: media volume 7, no commands yet, nothing given back.
 fresh() {
   echo 7 >"$FAKE_DIR/volume"; : >"$FAKE_DIR/calls"; : >"$FAKE_DIR/signals"; : >"$STAND_IN_EGRESS"
-  rm -f "$FAKE_DIR/hanging" "$FAKE_DIR/flaked"; rm -rf "$FAKE_DIR/app/files"; mkdir -p "$FAKE_DIR/app/files"
+  rm -f "$FAKE_DIR/hanging" "$FAKE_DIR/flaked" "$FAKE_DIR/ended_checked"
+  rm -rf "$FAKE_DIR/app/files"; mkdir -p "$FAKE_DIR/app/files"
 }
 # The phone as the run left it: the volume it found, and the benchmark stopped.
 left_quiet() { # name
@@ -388,6 +396,10 @@ fi
 fresh
 hung_hup=1 hung_run 60 "$work/out20" "${caps[@]}" BAKEOFF_STOP_WAIT_S=2 FAKE_WORKER_LINGERS=1
 check "a worker that outlives the stop: exit 130" 130 "$hung_status"
+check "a worker that outlives the stop: honors the 2 s wait, within 30 s including setup and cleanup" yes \
+  "$( (( hung_took < 30 )) && echo yes || echo "no ($hung_took s)")"
+check "a worker that outlives the stop: one initial ended check and two retries" 3 \
+  "$(grep -c 'test -e files/bench/ended' "$FAKE_DIR/calls")"
 check "a worker that outlives the stop: the results so far came back" yes "$([ -s "$work/out20/samples.jsonl" ] && echo yes || echo no)"
 check "a worker that outlives the stop: not marked fetched" no "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
 check "a worker that outlives the stop: the log says so" yes "$(grep -q "not marked fetched" "$work/out20/bakeoff-proof.log" && echo yes || echo no)"
@@ -425,5 +437,13 @@ check "a keep that can't move: the benchmark never started" 0 "$(grep -c 'am sta
 check "a keep that can't move: the old folder is untouched" old "$(cat "$FAKE_DIR/app/files/bench/samples.jsonl")"
 left_quiet_volume() { check "$1: the media volume is back to what was found" 7 "$(cat "$FAKE_DIR/volume")"; }
 left_quiet_volume "a keep that can't move"
+
+# PR #62: done can be visible before the worker writes ended. Only a pull started after ended may mark WAVs fetched.
+fresh
+hung_run 60 "$work/out25" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_DELAY_ENDED=1
+check "done just before ended: exit 0" 0 "$hung_status"
+check "done just before ended: the worker ended before the pull" yes \
+  "$(awk '/test -e files\/bench\/ended/ {n++} /exec-out run-as/ && !p {p=1; ended=(n >= 2)} END {print ended ? "yes" : "no"}' "$FAKE_DIR/calls")"
+check "done just before ended: results marked fetched" yes "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
 
 if [ "$failed" -eq 0 ]; then echo "all passed"; else echo "$failed failed"; exit 1; fi
