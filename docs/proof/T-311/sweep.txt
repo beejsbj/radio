@@ -1,0 +1,164 @@
+ReplyLengthRules: 161 list entries; table: 227 rows; Kotlin 2.4.21
+unchanged rules: all rows pass
+SENTENCE_ENDS  "." deleted -> red: "Remind me about lunch. Explain the backup in detail" (wants long)
+SENTENCE_ENDS  "!" deleted -> red: "Remind me about lunch! Explain the backup in detail" (wants long)
+SENTENCE_ENDS  "?" deleted -> red: "Can you remind me about lunch? Explain the backup in detail" (wants long)
+LONG_CHOICES   "long version" deleted -> red: "give me the long version" (wants long) and 18 more
+LONG_CHOICES   "longer version" deleted -> red: "the longer version please" (wants long)
+LONG_CHOICES   "full version" deleted -> red: "the full version" (wants long)
+LONG_CHOICES   "full explanation" deleted -> red: "I want the full explanation" (wants long) and 1 more
+LONG_CHOICES   "whole explanation" deleted -> red: "I don't want to hear the whole explanation" (wants short) and 1 more
+LONG_CHOICES   "full story" deleted -> red: "tell me the full story" (wants long) and 2 more
+LONG_CHOICES   "long answer" deleted -> red: "give me the long answer" (wants long)
+LONG_CHOICES   "longer answer" deleted -> red: "a longer answer please" (wants long)
+LONG_CHOICES   "full answer" deleted -> red: "the full answer" (wants long)
+SHORT_CHOICES  "short version" deleted -> red: "give me the short version" (wants short) and 4 more
+SHORT_CHOICES  "shorter version" deleted -> red: "the shorter version" (wants short)
+SHORT_CHOICES  "short answer" deleted -> red: "a short answer please" (wants short)
+SHORT_CHOICES  "quick version" deleted -> red: "the quick version" (wants short)
+SHORT_CHOICES  "just the answer" deleted -> red: "just the answer" (wants short)
+SHORT_CHOICES  "the gist" deleted -> red: "what's the gist" (wants short) and 2 more
+SHORT_CHOICES  "bottom line" deleted -> red: "what's the bottom line" (wants short)
+SHORT_CHOICES  "tldr" deleted -> red: "tldr" (wants short)
+SHORT_CHOICES  "tl dr" deleted -> red: "tl dr" (wants short)
+LONG_VERBS     "explain" deleted -> red: "explain how the kettle works" (wants long) and 37 more
+LONG_VERBS     "walk me through" deleted -> red: "can you walk me through it" (wants long) and 5 more
+LONG_VERBS     "walk through" deleted -> red: "walk through it with me" (wants long)
+LONG_VERBS     "talk me through" deleted -> red: "talk me through the plan" (wants long)
+LONG_VERBS     "tell me more" deleted -> red: "tell me more about that" (wants long) and 1 more
+LONG_VERBS     "tell me everything" deleted -> red: "tell me everything" (wants long)
+LONG_VERBS     "say more" deleted -> red: "say more" (wants long)
+LONG_VERBS     "expand on" deleted -> red: "expand on that" (wants long)
+LONG_VERBS     "go deeper" deleted -> red: "go deeper on the second part" (wants long)
+LONG_VERBS     "elaborate" deleted -> red: "can you elaborate" (wants long)
+LONG_VERBS     "break it down" deleted -> red: "break it down for me" (wants long)
+LONG_WAYS      "in detail" deleted -> red: "in detail please" (wants long) and 5 more
+LONG_WAYS      "into detail" deleted -> red: "go into detail" (wants long)
+LONG_WAYS      "in depth" deleted -> red: "cover it in depth" (wants long) and 2 more
+LONG_WAYS      "detailed" deleted -> red: "give me a detailed answer" (wants long) and 5 more
+LONG_WAYS      "more detail" deleted -> red: "more detail" (wants long) and 1 more
+LONG_WAYS      "more details" deleted -> red: "give me more details" (wants long)
+LONG_WAYS      "step by step" deleted -> red: "go through it step by step" (wants long) and 1 more
+LONG_WAYS      "your reasoning" deleted -> red: "what was your reasoning" (wants long)
+LONG_WAYS      "the reasoning" deleted -> red: "what's the reasoning" (wants long)
+LONG_WAYS      "more depth" deleted -> red: "can you go over it in more depth" (wants long) and 1 more
+SHORT          "briefly" deleted -> red: "briefly, what happened" (wants short) and 7 more
+SHORT          "in brief" deleted -> red: "in brief, what happened" (wants short)
+SHORT          "in short" deleted -> red: "in short, explain why" (wants short)
+SHORT          "in one sentence" deleted -> red: "explain it properly, not in one sentence" (wants long) and 1 more
+SHORT          "in a sentence" deleted -> red: "sum it up in a sentence" (wants short)
+SHORT          "one sentence" deleted -> red: "just one sentence please" (wants short)
+SHORT          "keep it short" deleted -> red: "keep it short" (wants short) and 4 more
+SHORT          "keep it brief" deleted -> red: "keep it brief" (wants short)
+SHORT          "a sentence or two" deleted -> red: "give me a sentence or two on it" (wants short)
+SHORT          "two sentences" deleted -> red: "explain it in one or two sentences" (wants short) and 1 more
+SHORT          "quickly explain" deleted -> red: "quickly explain how the backup works" (wants short) and 1 more
+SHORT          "quickly walk me through" deleted -> red: "quickly walk me through it" (wants short)
+SHORT          "quick explanation" deleted -> red: "give me a quick explanation" (wants short)
+CORRECTIONS    "wait" deleted -> red: "the short version, no wait, explain it fully" (wants long)
+CORRECTIONS    "actually" deleted -> red: "briefly, actually, walk me through it" (wants long) and 1 more
+CORRECTIONS    "i mean" deleted -> red: "keep it short, I mean, explain it properly" (wants long)
+CORRECTIONS    "sorry" deleted -> red: "in one sentence, sorry, explain it in detail" (wants long)
+CORRECTIONS    "scratch that" deleted -> red: "the gist, scratch that, the long version" (wants long)
+CORRECTIONS    "on second thought" deleted -> red: "the short version, on second thought, the long version" (wants long)
+CORRECTIONS    "make that" deleted -> red: "keep it short, make that the long version" (wants long)
+CORRECTIONS    "rather" deleted -> red: "the gist, or rather the long version" (wants long)
+REACH_ENDS     "but" deleted -> red: "not the short version but the long version" (wants long)
+REACH_ENDS     "just" deleted -> red: "don't explain it in detail just give me the gist" (wants short)
+PART_BREAKS    "and" deleted -> red: "explain the plan in detail and briefly mention the risks" (wants long) and 1 more
+PART_BREAKS    "then" deleted -> red: "explain part one briefly then part two in depth" (wants long)
+REPORT_JOINING "me" deleted -> red: "Sam asked me to explain it" (wants usual) and 3 more
+REPORT_JOINING "you" deleted -> red: "she told you to explain it" (wants usual)
+REPORT_JOINING "him" deleted -> red: "Sam asked him to explain it" (wants usual)
+REPORT_JOINING "her" deleted -> red: "Sam asked her to explain it" (wants usual)
+REPORT_JOINING "us" deleted -> red: "Sam asked us to explain it" (wants usual)
+REPORT_JOINING "them" deleted -> red: "Sam asked them to explain it" (wants usual)
+REPORT_JOINING "to" deleted -> red: "Sam asked me to explain it" (wants usual) and 8 more
+REPORT_JOINING "that" deleted -> red: "Sam said that I should explain it" (wants usual)
+REPORT_JOINING "the" deleted -> red: "he wants the long version" (wants usual) and 1 more
+REPORT_JOINING "a" deleted -> red: "she wants a detailed answer" (wants usual)
+REPORT_JOINING "an" deleted -> red: "she wants an in depth answer" (wants usual)
+REPORT_JOINING "i" deleted -> red: "Sam said that I should explain it" (wants usual)
+REPORT_JOINING "we" deleted -> red: "Sam said we could explain it" (wants usual)
+REPORT_JOINING "he" deleted -> red: "Sam said he would explain it" (wants usual)
+REPORT_JOINING "she" deleted -> red: "Sam said she can explain it" (wants usual)
+REPORT_JOINING "they" deleted -> red: "Sam said they should explain it" (wants usual)
+REPORT_JOINING "should" deleted -> red: "Sam said that I should explain it" (wants usual) and 1 more
+REPORT_JOINING "could" deleted -> red: "Sam said we could explain it" (wants usual)
+REPORT_JOINING "would" deleted -> red: "Sam said he would explain it" (wants usual)
+REPORT_JOINING "can" deleted -> red: "Sam said she can explain it" (wants usual)
+REPORT_JOINING "please" deleted -> red: "she said please explain it" (wants usual)
+REPORT_JOINING "just" deleted -> red: "she said just explain it" (wants usual)
+REPORT_JOINING "it" deleted -> red: "she wants it in detail" (wants usual)
+RELAY          "tell" deleted -> red: "tell my brother to quickly explain it" (wants usual) and 1 more
+RELAY          "ask" deleted -> red: "ask Rose to explain it to Sam" (wants usual)
+RELAY          "text" deleted -> red: "text Sam to explain the bill" (wants usual)
+RELAY          "message" deleted -> red: "message Sam to explain it" (wants usual)
+RELAY          "email" deleted -> red: "email Sam to explain it" (wants usual)
+QUESTIONS      "how" deleted -> red: "remind me how the backup works, explain it" (wants long)
+QUESTIONS      "what" deleted -> red: "remind me what the plan is, explain it" (wants long)
+QUESTIONS      "why" deleted -> red: "remind me why it failed, explain it" (wants long)
+REPORTED       "said" deleted -> red: "my boss said explain the reasoning" (wants usual) and 8 more
+REPORTED       "says" deleted -> red: "she says explain it in detail" (wants usual) and 1 more
+REPORTED       "asked" deleted -> red: "Sam asked me to explain it" (wants usual) and 4 more
+REPORTED       "asks" deleted -> red: "Sam asks me to explain it" (wants usual)
+REPORTED       "told" deleted -> red: "Sam told me to explain it" (wants usual) and 1 more
+REPORTED       "tells" deleted -> red: "Sam tells me to explain it" (wants usual)
+REPORTED       "wants" deleted -> red: "he wants the long version" (wants usual) and 3 more
+REPORTED       "wanted" deleted -> red: "Sam wanted the long version" (wants usual)
+REPORTED       "wrote" deleted -> red: "Sam wrote explain the reasoning" (wants usual)
+REPORTED       "writes" deleted -> red: "Sam writes, explain the reasoning" (wants usual)
+REPORTED       "quote" deleted -> red: "he emailed me, quote, explain the reasoning, unquote" (wants usual)
+REFUSED        "don't" deleted -> red: "don't explain" (wants usual) and 31 more
+REFUSED        "dont" deleted -> red: "dont explain it in detail" (wants usual)
+REFUSED        "not" deleted -> red: "not in detail" (wants usual) and 7 more
+REFUSED        "no" deleted -> red: "no need to explain" (wants usual) and 3 more
+REFUSED        "without" deleted -> red: "without the full story" (wants short)
+REFUSED        "never" deleted -> red: "never give me the long version" (wants short)
+REFUSED        "skip" deleted -> red: "skip the long version" (wants short)
+REFUSED        "spare" deleted -> red: "spare me the long version" (wants short)
+REFUSED        "stop" deleted -> red: "stop with the long version" (wants short)
+JOINING        "need" deleted -> red: "no need to explain" (wants usual) and 10 more
+JOINING        "to" deleted -> red: "no need to explain" (wants usual) and 10 more
+JOINING        "for" deleted -> red: "no need for the full explanation" (wants short)
+JOINING        "the" deleted -> red: "not the short version but the long version" (wants long) and 21 more
+JOINING        "a" deleted -> red: "I don't want a detailed answer" (wants usual)
+JOINING        "an" deleted -> red: "I don't need an in depth answer" (wants usual)
+JOINING        "any" deleted -> red: "don't give me any more detail" (wants usual)
+JOINING        "bother" deleted -> red: "don't bother to explain" (wants usual)
+JOINING        "go" deleted -> red: "no need to go into detail" (wants usual) and 1 more
+JOINING        "going" deleted -> red: "I'm not going to need the full story" (wants short)
+JOINING        "into" deleted -> red: "don't go into more detail" (wants usual)
+JOINING        "so" deleted -> red: "don't be so detailed" (wants usual)
+JOINING        "too" deleted -> red: "not too detailed" (wants usual)
+JOINING        "you" deleted -> red: "I don't want you to explain it" (wants usual) and 1 more
+JOINING        "have" deleted -> red: "you don't have to explain" (wants usual)
+JOINING        "it" deleted -> red: "I don't need it in detail" (wants usual)
+JOINING        "me" deleted -> red: "don't give me any more detail" (wants usual) and 6 more
+JOINING        "us" deleted -> red: "don't give us the long version" (wants short)
+JOINING        "really" deleted -> red: "I don't really need the long version" (wants short)
+JOINING        "even" deleted -> red: "don't even explain it" (wants usual)
+JOINING        "want" deleted -> red: "I don't want you to explain it" (wants usual) and 7 more
+JOINING        "wanna" deleted -> red: "I don't wanna hear the long version" (wants short)
+JOINING        "like" deleted -> red: "I don't like the long version" (wants short)
+JOINING        "hear" deleted -> red: "I don't want to hear the whole explanation" (wants short) and 1 more
+JOINING        "listen" deleted -> red: "I don't want to listen to the long version" (wants short)
+JOINING        "just" deleted -> red: "I don't want just the gist" (wants long)
+JOINING        "give" deleted -> red: "don't give me any more detail" (wants usual) and 4 more
+JOINING        "tell" deleted -> red: "don't tell me the long version" (wants short)
+JOINING        "be" deleted -> red: "don't be so detailed" (wants usual)
+JOINING        "read" deleted -> red: "don't read me the whole explanation" (wants short)
+JOINING        "with" deleted -> red: "stop with the long version" (wants short)
+TASKS          "remind" deleted -> red: "remind me to explain the backup to Sam" (wants usual)
+TASKS          "reminder" deleted -> red: "set a reminder to explain the backup to Sam" (wants usual)
+TASKS          "note" deleted -> red: "add a note: explain the reasoning to Sam" (wants usual)
+TASKS          "todo" deleted -> red: "add a todo: explain the reasoning to Sam" (wants usual)
+LATER          "later" deleted -> red: "tell me more later" (wants usual) and 1 more
+LATER          "tomorrow" deleted -> red: "walk me through it tomorrow" (wants usual) and 1 more
+LATER          "tonight" deleted -> red: "explain it tonight" (wants usual)
+LATER          "sometime" deleted -> red: "walk me through it sometime" (wants usual)
+OWN            "i" deleted -> red: "I asked you to explain it" (wants long)
+OWN            "you" deleted -> red: "you said you would explain it" (wants long)
+inline at line 272 "me" deleted -> red: "tell me how to explain it" (wants long)
+inline at line 272 "us" deleted -> red: "tell us how to explain it" (wants long)
+caught 161 of 161 deletions; 0 survived

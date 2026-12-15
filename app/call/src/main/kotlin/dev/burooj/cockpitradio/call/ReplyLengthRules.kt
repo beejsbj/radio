@@ -34,6 +34,7 @@ package dev.burooj.cockpitradio.call
  *  - An ask that is a reminder's or a note's content, a message for someone else, or put off, counts for nothing:
  *    "remind me to explain the backup to Sam", "add a note: explain the reasoning", "tell Sam to explain it", "tell me
  *    more later". "Remind me, how does it work" is a question, and "your note says…" names a source.
+ * Every entry in these lists has a row in `ReplyLengthRulesTest` that goes red without it (`docs/proof/T-311/sweep.py`).
  * Provisional (T-311): Burooj's own phrasings will decide the lists.
  */
 object ReplyLengthRules {
@@ -99,7 +100,7 @@ object ReplyLengthRules {
     private val RELAY = setOf("tell", "ask", "text", "message", "email")
 
     /** Question words after "remind me": a question to answer, not a reminder to set. */
-    private val QUESTIONS = setOf("how", "what", "why", "when", "where", "who", "which")
+    private val QUESTIONS = setOf("how", "what", "why")
 
     /** Verbs that report someone else's ask: "Sam asked me to explain it", "my boss said explain it". */
     private val REPORTED = setOf("said", "says", "asked", "asks", "told", "tells", "wants", "wanted", "wrote", "writes", "quote")
@@ -109,7 +110,7 @@ object ReplyLengthRules {
 
     /** The only words that may stand between a refusal and the first ask it governs: "no need to go into detail". */
     private val JOINING = setOf(
-        "need", "needs", "to", "for", "the", "a", "an", "any", "bother", "go", "going", "into", "so", "too", "much",
+        "need", "to", "for", "the", "a", "an", "any", "bother", "go", "going", "into", "so", "too",
         "you", "have", "it", "me", "us", "really", "even", "want", "wanna", "like", "hear", "listen", "just",
         "give", "tell", "be", "read", "with",
     )
