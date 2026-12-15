@@ -105,6 +105,12 @@ sealed interface CallEvent {
      */
     data class CueSounding(override val at: Long, val sounding: Boolean, val phrase: String = "") : CallEvent
 
+    /**
+     * A phone call took the call's audio ([held]) or gave it back (T-273, T-220). While the call is held
+     * nobody can be speaking to a bot, so the idle end ([CallEngine.IDLE_END_MS]) doesn't count that time.
+     */
+    data class PhoneHold(override val at: Long, val held: Boolean) : CallEvent
+
     /** Burooj changed a Feel setting during the call (T-214). */
     data class SettingsChanged(override val at: Long, val settings: CallSettings) : CallEvent
 

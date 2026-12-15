@@ -107,4 +107,8 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
     Cue.NoSignal -> "No signal."
 }
 
-enum class EndReason { Burooj, Idle }
+/**
+ * Why a call ended: [Burooj] tapped End call, [Idle] nothing was said to a bot for
+ * [CallEngine.IDLE_END_MS], [Bye] he said goodbye (T-220).
+ */
+enum class EndReason { Burooj, Idle, Bye }

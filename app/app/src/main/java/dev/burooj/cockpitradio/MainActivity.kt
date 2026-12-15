@@ -7,8 +7,10 @@ import android.net.Uri
 import android.provider.Settings
 import android.net.Network
 import android.os.Bundle
+import android.content.pm.PackageManager
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -47,12 +49,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.burooj.cockpitradio.attachments.ShareIntents
 import dev.burooj.cockpitradio.attachments.SharedContent
 import dev.burooj.cockpitradio.backend.Bot
+import dev.burooj.cockpitradio.calling.AssistantRole
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.calling.Calls
 import dev.burooj.cockpitradio.calling.EndedCall
 import dev.burooj.cockpitradio.calling.FeedbackSender
 import dev.burooj.cockpitradio.calling.tapRecord
 import dev.burooj.cockpitradio.feel.FeelStore
+import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.wake.QuickStart
+import dev.burooj.cockpitradio.wake.WakeStarter
 import dev.burooj.cockpitradio.ui.CuesSwitch
 import dev.burooj.cockpitradio.ui.FeelScreen
 import dev.burooj.cockpitradio.ui.OwnVoiceSection
@@ -153,6 +159,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Radio is in front, the one moment Android lets a microphone service start (T-220): put the wake
+        // service in line with the Feel switch, and the quick-start notification back.
+        WakeStarter.sync(this, inFront = true)
         // A Bot Chat send queued before Radio was last killed goes out now, without opening its Bot Chat (T-268):
         // the worker drains it. (The Radio conversation's own runner drains its queue when its screen starts.)
         val graph = RadioGraph.get(this)
@@ -339,7 +348,35 @@ private fun Radio(
         )
     } else if (shown == "feel") {
         BackHandler { showFeel = false }
-        FeelScreen(settings = feel, onChange = feelStore::update, onBack = { showFeel = false }, voice = { OwnVoiceSection() }, cues = { CuesSwitch(radio) })
+        // Wake listening needs the microphone, which Radio only asked for at the first call.
+        val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            WakeStarter.sync(context, inFront = true)
+        }
+        // Radio as the default assistant (T-220) is Burooj's choice, made in Android's settings: read it back on return.
+        var assistantHeld by remember { mutableStateOf(AssistantRole.isHeld(context)) }
+        // Wake listening held back by a blocked notification: read again on return from Android's settings.
+        var wakeBlocked by remember { mutableStateOf<String?>(null) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            assistantHeld = AssistantRole.isHeld(context)
+            wakeBlocked = QuickStart.blockedReason(context)
+            // Stops the wake service when blocked, starts it when allowed again.
+            WakeStarter.sync(context, inFront = true)
+        }
+        FeelScreen(
+            settings = feel,
+            onChange = { change ->
+                feelStore.update(change)
+                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (feelStore.current.wakeListening != WakeListening.Off && !hasMic) askMic.launch(Manifest.permission.RECORD_AUDIO)
+                else WakeStarter.sync(context, inFront = true)
+            },
+            onBack = { showFeel = false },
+            assistantHeld = assistantHeld,
+            wakeBlocked = wakeBlocked.takeIf { feel.wakeListening != WakeListening.Off },
+            onChooseAssistant = { AssistantRole.openChooser(context) },
+            voice = { OwnVoiceSection() },
+            cues = { CuesSwitch(radio) },
+        )
     } else if (shown == "setup") {
         BackHandler { showSetup = false }
         val scope = rememberCoroutineScope()

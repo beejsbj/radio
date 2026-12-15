@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Radio</string>
+    <string name="tile_label">Radio call</string>
 </resources>

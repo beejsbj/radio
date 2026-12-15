@@ -60,6 +60,11 @@ fun FeelScreen(
     onChange: ((FeelSettings) -> FeelSettings) -> Unit,
     onBack: () -> Unit,
     sections: List<FeelSection> = FeelPage.sections,
+    /** Whether Radio is Android's default assistant; null leaves the assistant block off (T-220). */
+    assistantHeld: Boolean? = null,
+    onChooseAssistant: () -> Unit = {},
+    /** Why wake listening is held back (its notification is blocked), shown under the switch; null when nothing is (T-220). */
+    wakeBlocked: String? = null,
     /** The "Your voice" section (T-216), drawn first; tests leave it out. */
     voice: (@Composable () -> Unit)? = null,
     /** The "Cues" switch (T-219), drawn after the voice section; tests leave it out. */
@@ -105,9 +110,40 @@ fun FeelScreen(
                     FeelSwitchRow(switch, settings, onChange)
                     HorizontalDivider()
                 }
+                if (section.title == "Starting calls" && wakeBlocked != null) {
+                    Text(
+                        wakeBlocked,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+                if (section.title == "Starting calls" && assistantHeld != null) AssistantRow(assistantHeld, onChooseAssistant)
             }
         }
     }
+}
+
+/**
+ * The default assistant (T-220; spec user story 4): with Radio chosen, a long press of the side key, a headset's
+ * button or the car's voice button starts a call. Radio never asks for it on its own; this button opens Android's
+ * "Default digital assistant app" screen and Burooj picks.
+ */
+@Composable
+private fun AssistantRow(held: Boolean, onChoose: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        Text("Default assistant", style = MaterialTheme.typography.titleSmall)
+        Text(
+            if (held) "Radio is your default assistant: a long press of the side key, a headset button or the car's voice button starts a call."
+            else "Make Radio your default assistant so a long press of the side key, a headset button or the car's voice button starts a call. " +
+                "It's your choice: this opens Android's settings, where you pick Radio. Android's own assistant stops answering the key.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onChoose) { Text(if (held) "Change in Android settings" else "Make Radio the default assistant") }
+    }
+    HorizontalDivider()
 }
 
 @Composable

@@ -475,4 +475,68 @@ class OwnVoiceGateTimelineTest {
         assertEquals(listOf("what time is it"), call.sent())
         assertTrue(call.actions.none { it.value is CallAction.AskJudge })
     }
+
+    // PR #8 round 3 (Opus 3, Haiku): "bye" is one more line that must pass the gate. A farewell to someone
+    // leaving the room must not end the call.
+    private fun CallTimeline.endings() = actions.filter { it.value is CallAction.EndCall }.map { it.value }
+
+    @Test
+    fun `a farewell the gate turns away does not end the call`() {
+        val judge = LineJudge(mapOf("okay bye" to JudgeAnswer.Addressed(null, toABot = false)))
+        val call = call(judge)
+        call.backend.answers("otto", "It's half past four.")
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        // The quiet closes the gate by about 16 s; the farewell is for someone in the room.
+        call.burooj.says("okay bye", fromMs = 25_000, toMs = 26_000)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals("the call goes on", emptyList<CallAction>(), call.endings())
+        assertEquals(listOf("what time is it"), call.sent())
+    }
+
+    @Test
+    fun `a farewell the gate lets through ends the call, and is not sent to the bot`() {
+        val judge = LineJudge()
+        val call = call(judge)
+        call.backend.answers("otto", "It's half past four.")
+        call.burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, bye", fromMs = 12_000, toMs = 13_000)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+        assertEquals("the bot never got it", listOf("what time is it"), call.sent())
+        assertTrue("the judge was asked first", "Otto, bye" in judge.asked)
+    }
+
+    // PR #8 round 4 (Opus): a farewell held for the gate is never sent as a turn, even if hands-free is turned off
+    // (so the gate is gone) before the judge has answered the turn ahead of it.
+    @Test
+    fun `a farewell held behind a turn is not sent to the bot if the gate goes before it is asked`() {
+        val judge = LineJudge()
+        val call = call(judge)
+        call.judgeLatencyMs = 5_000
+        call.backend.answers("otto", "It's half past four.")
+        call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, bye", fromMs = 3_000, toMs = 3_600)
+        call.at(4_500) { CallEvent.SettingsChanged(it, quiet.copy(handsFree = false)) }
+
+        call.run(untilMs = 40_000)
+
+        assertFalse("the farewell was never a turn for the bot", call.sent().any { "bye" in it })
+        assertEquals("and it ended the call", listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+    }
+
+    @Test
+    fun `with no voice enrolled a farewell ends the call at once, as before`() {
+        val judge = LineJudge()
+        val call = call(judge, enrolled = false)
+        call.burooj.says("goodbye", fromMs = 1_000, toMs = 1_800)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+        assertEquals("the judge was not asked", emptyList<String>(), judge.asked)
+    }
 }

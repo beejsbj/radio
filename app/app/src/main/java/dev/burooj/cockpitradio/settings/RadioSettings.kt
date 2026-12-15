@@ -81,6 +81,9 @@ class RadioSettings internal constructor(private val prefs: SharedPreferences) {
         /** A store over [prefs]; [of] is the one the app uses. */
         internal fun create(prefs: SharedPreferences) = RadioSettings(prefs)
 
+        /** A test that made the process's store (a call's runtime does) lets it go, so the next test's context makes its own. */
+        internal fun forgetForTest() { instance = null }
+
         fun of(context: Context): RadioSettings = instance ?: synchronized(this) {
             instance ?: RadioSettings(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)).also { instance = it }
         }

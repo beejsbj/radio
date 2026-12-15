@@ -1,0 +1,15 @@
+{
+  "_about": "Radio's wake phrases (T-220). Each bot answers to \"hey <name>\" unless it lists its own phrases; Hermes also answers to Radio, Cockpit and CPR. build_bundle.py turns each phrase into the keyword spotter's tokens and writes them into the bundle's keywords.json with the bot's id, so the phone needs no list of its own. A bot added to the backend is heard once its entry is here and the bundle is rebuilt and pushed (docs/dev.md, \"Wake phrases\").",
+  "bots": [
+    {"id": "hermes", "name": "Hermes", "phrases": ["hey radio", "hey cockpit", "hey cpr", "hey hermes"]},
+    {"id": "otto", "name": "Otto"},
+    {"id": "rose", "name": "Rose"},
+    {"id": "klaw", "name": "Klaw"},
+    {"id": "cook", "name": "Cook"},
+    {"id": "coach", "name": "Coach"},
+    {"id": "accountant", "name": "Accountant"},
+    {"id": "librarian", "name": "Librarian"},
+    {"id": "scholar", "name": "Scholar"},
+    {"id": "burooj-inc", "name": "Burooj Inc"}
+  ]
+}

@@ -1,0 +1,338 @@
+[
+ {
+  "kind": "command",
+  "phrase": "send now",
+  "pieces": [
+   "\u2581S",
+   "END",
+   "\u2581NOW"
+  ],
+  "tokens": [
+   31,
+   302,
+   195
+  ]
+ },
+ {
+  "kind": "command",
+  "phrase": "hold on",
+  "pieces": [
+   "\u2581HO",
+   "L",
+   "D",
+   "\u2581ON"
+  ],
+  "tokens": [
+   183,
+   33,
+   11,
+   64
+  ]
+ },
+ {
+  "kind": "command",
+  "phrase": "radio that felt off",
+  "pieces": [
+   "\u2581RA",
+   "DI",
+   "O",
+   "\u2581THAT",
+   "\u2581F",
+   "EL",
+   "T",
+   "\u2581OF",
+   "F"
+  ],
+  "tokens": [
+   215,
+   293,
+   22,
+   21,
+   55,
+   131,
+   4,
+   14,
+   48
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey radio",
+  "bot": "hermes",
+  "name": "Hermes",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581RA",
+   "DI",
+   "O"
+  ],
+  "tokens": [
+   49,
+   17,
+   215,
+   293,
+   22
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey cockpit",
+  "bot": "hermes",
+  "name": "Hermes",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581CO",
+   "CK",
+   "P",
+   "IT"
+  ],
+  "tokens": [
+   49,
+   17,
+   162,
+   122,
+   26,
+   65
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey cpr",
+  "bot": "hermes",
+  "name": "Hermes",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581C",
+   "P",
+   "R"
+  ],
+  "tokens": [
+   49,
+   17,
+   40,
+   26,
+   24
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey hermes",
+  "bot": "hermes",
+  "name": "Hermes",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581HER",
+   "ME",
+   "S"
+  ],
+  "tokens": [
+   49,
+   17,
+   151,
+   145,
+   3
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey otto",
+  "bot": "otto",
+  "name": "Otto",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581O",
+   "T",
+   "T",
+   "O"
+  ],
+  "tokens": [
+   49,
+   17,
+   132,
+   4,
+   4,
+   22
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey rose",
+  "bot": "rose",
+  "name": "Rose",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581RO",
+   "SE"
+  ],
+  "tokens": [
+   49,
+   17,
+   208,
+   95
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey klaw",
+  "bot": "klaw",
+  "name": "Klaw",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581K",
+   "LA",
+   "W"
+  ],
+  "tokens": [
+   49,
+   17,
+   164,
+   118,
+   56
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey cook",
+  "bot": "cook",
+  "name": "Cook",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581CO",
+   "O",
+   "K"
+  ],
+  "tokens": [
+   49,
+   17,
+   162,
+   22,
+   54
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey coach",
+  "bot": "coach",
+  "name": "Coach",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581CO",
+   "A",
+   "CH"
+  ],
+  "tokens": [
+   49,
+   17,
+   162,
+   25,
+   59
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey accountant",
+  "bot": "accountant",
+  "name": "Accountant",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581A",
+   "C",
+   "CO",
+   "UN",
+   "T",
+   "ANT"
+  ],
+  "tokens": [
+   49,
+   17,
+   6,
+   23,
+   176,
+   139,
+   4,
+   301
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey librarian",
+  "bot": "librarian",
+  "name": "Librarian",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581LI",
+   "B",
+   "RA",
+   "RI",
+   "AN"
+  ],
+  "tokens": [
+   49,
+   17,
+   172,
+   34,
+   85,
+   58,
+   92
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey scholar",
+  "bot": "scholar",
+  "name": "Scholar",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581S",
+   "CH",
+   "OL",
+   "AR"
+  ],
+  "tokens": [
+   49,
+   17,
+   31,
+   59,
+   210,
+   45
+  ]
+ },
+ {
+  "kind": "wake",
+  "phrase": "hey burooj inc",
+  "bot": "burooj-inc",
+  "name": "Burooj Inc",
+  "pieces": [
+   "\u2581HE",
+   "Y",
+   "\u2581BU",
+   "RO",
+   "O",
+   "J",
+   "\u2581IN",
+   "C"
+  ],
+  "tokens": [
+   49,
+   17,
+   355,
+   89,
+   22,
+   299,
+   16,
+   23
+  ]
+ }
+]

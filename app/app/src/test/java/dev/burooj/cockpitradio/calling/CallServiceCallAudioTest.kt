@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import dev.burooj.cockpitradio.settings.RadioSettings
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
@@ -40,7 +41,7 @@ class CallServiceCallAudioTest {
     private val lookup = CompletableDeferred<String>()
     private var resumed = 0
 
-    private fun resetCalls() { Calls.starting(false); Calls.ended() }
+    private fun resetCalls() { Calls.startAbandoned(); Calls.ended() }
 
     @Before fun swapIn() {
         resetCalls()
@@ -64,6 +65,9 @@ class CallServiceCallAudioTest {
         CallService.voiceLookup = ::lookupVoice
         CallService.afterPhoneCall = { Calls.current.value?.resumeAfterHold() }
         resetCalls()
+        // A call that began here built the process's RadioSettings over this test's context; leaving it would hand
+        // RadioSettingsTest a store over a context that is gone (CI, PR #8 round 4).
+        RadioSettings.forgetForTest()
     }
 
     private fun starting(): ServiceController<CallService> =
@@ -107,7 +111,7 @@ class CallServiceCallAudioTest {
 
     @Test fun `the call's own end gives the audio back, and a phone call reported after it posts nothing`() {
         val service = starting().get()
-        Calls.starting(false)
+        Calls.startAbandoned()
 
         service.callEnded()
 
@@ -122,7 +126,7 @@ class CallServiceCallAudioTest {
 
     @Test fun `the runtime's end reaches the service on the main thread`() {
         val service = starting().get()
-        Calls.starting(false)
+        Calls.startAbandoned()
 
         Thread { service.whenEnded { null }() }.apply { start(); join() }
         shadowOf(Looper.getMainLooper()).idle()
@@ -147,6 +151,29 @@ class CallServiceCallAudioTest {
 
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertAudioGivenBack()
+    }
+
+    // PR #8 round 4 (Opus): the phone call's hold is reported before the call has begun (the voice lookup is still
+    // out), when Calls.current is empty. The call that begins afterwards must still be told.
+    @Test fun `a phone call that came while the call was still starting holds the call that begins`() {
+        val started = mutableListOf<CallRuntime>()
+        CallService.startRuntime = { started += it }
+        try {
+            starting()
+            audio.phone(MODE_RINGTONE)
+            lookup.complete("v")
+
+            val deadline = System.currentTimeMillis() + 5_000
+            while (Calls.current.value == null && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+
+            val runtime = checkNotNull(Calls.current.value) { "the call never began" }
+            assertTrue("the call that began is held", runtime.phoneHeld)
+        } finally {
+            CallService.startRuntime = { it.start() }
+        }
     }
 
     @Test fun `a phone call holds the call in its notification, and its end picks the call up again`() {

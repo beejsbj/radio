@@ -34,7 +34,7 @@ class CallNotificationTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private val face = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
 
-    private fun resetCalls() { Calls.starting(false); Calls.ended() }
+    private fun resetCalls() { Calls.startAbandoned(); Calls.ended() }
     @Before fun resetCallsBefore() = resetCalls()
     @After fun resetCallsAfter() = resetCalls()
 
