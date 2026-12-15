@@ -32,11 +32,16 @@ All 11 were caught:
 
 ## Every list entry
 
-`python3 docs/proof/T-311/sweep.py` deletes each of the 161 entries in turn: **all 161 caught** (`sweep.txt`). Before
-this round's rows: 85 of 167 survived. At round 3: 101 of 165.
+`python3 docs/proof/T-311/sweep.py` deletes each of the 162 entries in turn: **all 162 caught**, 228 rows (`sweep.txt`).
+Before this round's rows: 85 of 167 survived. At round 3: 101 of 165.
+
+## A late fix
+
+"don't bother explaining it in detail" gave Long: "explaining" stood between the refusal and its first ask. It is now a
+joining word, with a row; that row was red on the rules above and is green after the fix.
 
 ## Suites at the round-4 head
 
-- `:call:test`: 657 tests, 0 failed.
+- `:call:test`: 658 tests, 0 failed (657 before the late fix's row).
 - `:app:testDebugUnitTest`: 1300 tests, 0 failed.
 - `plugin/test.sh` (with Hermes Agent, on the Mac): 705 passed, 1 skipped.

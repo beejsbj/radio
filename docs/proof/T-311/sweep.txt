@@ -1,4 +1,4 @@
-ReplyLengthRules: 161 list entries; table: 227 rows; Kotlin 2.4.21
+ReplyLengthRules: 162 list entries; table: 228 rows; Kotlin 2.4.21
 unchanged rules: all rows pass
 SENTENCE_ENDS  "." deleted -> red: "Remind me about lunch. Explain the backup in detail" (wants long)
 SENTENCE_ENDS  "!" deleted -> red: "Remind me about lunch! Explain the backup in detail" (wants long)
@@ -109,7 +109,7 @@ REPORTED       "wanted" deleted -> red: "Sam wanted the long version" (wants usu
 REPORTED       "wrote" deleted -> red: "Sam wrote explain the reasoning" (wants usual)
 REPORTED       "writes" deleted -> red: "Sam writes, explain the reasoning" (wants usual)
 REPORTED       "quote" deleted -> red: "he emailed me, quote, explain the reasoning, unquote" (wants usual)
-REFUSED        "don't" deleted -> red: "don't explain" (wants usual) and 31 more
+REFUSED        "don't" deleted -> red: "don't explain" (wants usual) and 32 more
 REFUSED        "dont" deleted -> red: "dont explain it in detail" (wants usual)
 REFUSED        "not" deleted -> red: "not in detail" (wants usual) and 7 more
 REFUSED        "no" deleted -> red: "no need to explain" (wants usual) and 3 more
@@ -125,7 +125,7 @@ JOINING        "the" deleted -> red: "not the short version but the long version
 JOINING        "a" deleted -> red: "I don't want a detailed answer" (wants usual)
 JOINING        "an" deleted -> red: "I don't need an in depth answer" (wants usual)
 JOINING        "any" deleted -> red: "don't give me any more detail" (wants usual)
-JOINING        "bother" deleted -> red: "don't bother to explain" (wants usual)
+JOINING        "bother" deleted -> red: "don't bother to explain" (wants usual) and 1 more
 JOINING        "go" deleted -> red: "no need to go into detail" (wants usual) and 1 more
 JOINING        "going" deleted -> red: "I'm not going to need the full story" (wants short)
 JOINING        "into" deleted -> red: "don't go into more detail" (wants usual)
@@ -133,7 +133,7 @@ JOINING        "so" deleted -> red: "don't be so detailed" (wants usual)
 JOINING        "too" deleted -> red: "not too detailed" (wants usual)
 JOINING        "you" deleted -> red: "I don't want you to explain it" (wants usual) and 1 more
 JOINING        "have" deleted -> red: "you don't have to explain" (wants usual)
-JOINING        "it" deleted -> red: "I don't need it in detail" (wants usual)
+JOINING        "it" deleted -> red: "I don't need it in detail" (wants usual) and 1 more
 JOINING        "me" deleted -> red: "don't give me any more detail" (wants usual) and 6 more
 JOINING        "us" deleted -> red: "don't give us the long version" (wants short)
 JOINING        "really" deleted -> red: "I don't really need the long version" (wants short)
@@ -149,6 +149,7 @@ JOINING        "tell" deleted -> red: "don't tell me the long version" (wants sh
 JOINING        "be" deleted -> red: "don't be so detailed" (wants usual)
 JOINING        "read" deleted -> red: "don't read me the whole explanation" (wants short)
 JOINING        "with" deleted -> red: "stop with the long version" (wants short)
+JOINING        "explaining" deleted -> red: "don't bother explaining it in detail" (wants usual)
 TASKS          "remind" deleted -> red: "remind me to explain the backup to Sam" (wants usual)
 TASKS          "reminder" deleted -> red: "set a reminder to explain the backup to Sam" (wants usual)
 TASKS          "note" deleted -> red: "add a note: explain the reasoning to Sam" (wants usual)
@@ -161,4 +162,4 @@ OWN            "i" deleted -> red: "I asked you to explain it" (wants long)
 OWN            "you" deleted -> red: "you said you would explain it" (wants long)
 inline at line 272 "me" deleted -> red: "tell me how to explain it" (wants long)
 inline at line 272 "us" deleted -> red: "tell us how to explain it" (wants long)
-caught 161 of 161 deletions; 0 survived
+caught 162 of 162 deletions; 0 survived

@@ -112,7 +112,7 @@ object ReplyLengthRules {
     private val JOINING = setOf(
         "need", "to", "for", "the", "a", "an", "any", "bother", "go", "going", "into", "so", "too",
         "you", "have", "it", "me", "us", "really", "even", "want", "wanna", "like", "hear", "listen", "just",
-        "give", "tell", "be", "read", "with",
+        "give", "tell", "be", "read", "with", "explaining",
     )
 
     /** Words earlier in the sentence that make an ask a reminder's or a note's content: "remind me to explain…". */

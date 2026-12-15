@@ -170,6 +170,7 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "you don't have to explain" to usual,
             "I don't need it in detail" to usual,
             "don't even explain it" to usual,
+            "don't bother explaining it in detail" to usual,
             // Turning down one length is asking for the other (round 3, B2).
             "I don't want the long version" to short,
             "I don't want the short version" to long,
