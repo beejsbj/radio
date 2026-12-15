@@ -96,6 +96,18 @@ interface Backend {
     suspend fun answerQuestionChoices(botId: String, questionId: String, answers: List<String>)
 
     /**
+     * Stop [turnId], one running turn of [botId] (T-301), and nothing else: the bot's subagents, background
+     * processes and queued messages go on, and no message is added. [turnId] is the id from the turn's
+     * [ConversationEvent.TurnStarted]. Answers [TurnStop.Stopping] when the running turn was signalled (it
+     * ends at its next check, and the stream still ends it with a TurnCompleted) and [TurnStop.AlreadyFinished]
+     * when it had ended: a no-op. An id the backend never ran is [BackendException.Http] 404 and a turn it
+     * could not signal is 503 (nothing was stopped); both are for the caller to ignore or log, never to retry
+     * for ever. A backend that cannot stop a turn says 501.
+     */
+    suspend fun stopTurn(botId: String, turnId: String): TurnStop =
+        throw BackendException.Http(501, "This backend can't stop a turn.")
+
+    /**
      * Tell the backend where to push this device's new replies: [endpoint] is the UnifiedPush
      * address the ntfy app made for Radio, and [p256dh] and [auth] are the public key and auth secret
      * the UnifiedPush connector made for it (base64url): the backend encrypts every push to them
@@ -128,6 +140,19 @@ interface Backend {
     suspend fun sendFeedback(record: FeedbackRecord) {}
 
     /**
+     * Live mode (T-225): a short-lived credential for one live call with [botId]. Fails with [LiveUnavailable]
+     * when the backend has no live voice (off, the default) or its provider refused; the call is then direct.
+     */
+    suspend fun liveCredential(botId: String): LiveCredential = throw LiveUnavailable(LiveUnavailableReason.Off)
+
+    /**
+     * Live mode (T-225): an exchange with the live voice is kept in Radio's own conversation on the backend, never
+     * a bot's (the live voice is Radio, the app). [exchangeId] makes a retry the same append. A backend without
+     * live mode keeps nothing.
+     */
+    suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) {}
+
+    /**
      * One page of [botId]'s Bot Chat (T-268), read from its Hermes Agent session: the newest [limit] messages
      * older than position [before], oldest first. Fails with [BackendException.NoBotChat] when the bot has none.
      */
@@ -148,6 +173,9 @@ interface Backend {
     suspend fun sendBotChat(botId: String, text: String, clientMessageId: String): SendReceipt =
         throw BackendException.NoBotChat(botId)
 }
+
+/** What [Backend.stopTurn] did: signalled the running turn, or found it already over. */
+enum class TurnStop { Stopping, AlreadyFinished }
 
 /**
  * The judge's answer to "whom is Burooj speaking to?". [botId] is the bot he spoke to by name, or

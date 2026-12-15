@@ -127,6 +127,13 @@ class HermesBackend(
             exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
         }
 
+    override suspend fun stopTurn(botId: String, turnId: String): TurnStop =
+        withContext(Dispatchers.IO) {
+            exchange(request("bots", botId, "turns", turnId, "stop").post("".toRequestBody(null)).build(), botId) {
+                ContractCodec.decodeTurnStop(it)
+            }
+        }
+
     override suspend fun answerApproval(botId: String, approvalId: String, choice: String) =
         withContext(Dispatchers.IO) {
             val body = ContractCodec.encodeApprovalAnswer(choice).toRequestBody(JSON)
@@ -231,6 +238,62 @@ class HermesBackend(
     override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
         val body = FeedbackCodec.encode(record).toRequestBody(JSON)
         checked(http.newCall(request("feedback").post(body).build()), null).close()
+    }
+
+    override suspend fun liveCredential(botId: String): LiveCredential = withContext(Dispatchers.IO) {
+        val body = LiveCodec.encodeCredentialRequest(botId).toRequestBody(JSON)
+        val call = http.newCall(request("live", "credential").post(body).build())
+        coroutineScope {
+            val read = async { readCredential(call) }
+            try {
+                read.await()
+            } catch (e: CancellationException) {
+                // The call gave up (its 4 s, or End): the blocking read can't see that, so closing the request is
+                // what ends it (PR #36 round 2).
+                call.cancel()
+                throw e
+            }
+        }
+    }
+
+    private fun readCredential(call: Call): LiveCredential {
+        fun unreachable(e: IOException): Nothing {
+            if (call.isCanceled()) throw CancellationException("credential given up on").apply { initCause(e) }
+            throw LiveUnavailable(LiveUnavailableReason.Network)
+        }
+        val response = try {
+            call.execute()
+        } catch (e: IOException) {
+            unreachable(e)
+        }
+        return response.use {
+            val text = try {
+                it.body.string()
+            } catch (e: IOException) {
+                unreachable(e)
+            }
+            if (!it.isSuccessful) {
+                if (it.code == 401) throw BackendException.Unauthorized()
+                // A backend from before live mode has no such route: it is off, not unreachable. Too many credentials
+                // asked for at once is a limit, like the provider's.
+                val fallback = when (it.code) {
+                    404 -> LiveUnavailableReason.Off
+                    429 -> LiveUnavailableReason.Quota
+                    else -> LiveUnavailableReason.Network
+                }
+                throw LiveUnavailable(LiveCodec.refusal(text) ?: fallback)
+            }
+            try {
+                LiveCodec.decodeCredential(text)
+            } catch (e: Exception) {
+                throw BackendException.BadAnswer(e)
+            }
+        }
+    }
+
+    override suspend fun keepLiveExchange(exchangeId: String, lines: List<LiveLine>) = withContext(Dispatchers.IO) {
+        val body = LiveCodec.encodeTranscript(exchangeId, lines).toRequestBody(JSON)
+        checked(http.newCall(request("live", "transcript").post(body).build()), null).close()
     }
 
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {

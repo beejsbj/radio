@@ -35,7 +35,7 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
-from . import contract, feedback, judge, voices
+from . import contract, feedback, judge, live, voices
 from .attachments import AttachmentStore, RETENTION_DAYS, Stored, UnsupportedType
 from .botchat import BotChats
 from .botchat_link import HermesBotChatLink
@@ -47,7 +47,9 @@ from .push import PushRegistry
 from . import private
 from .replyform import ReplyForms
 from .spoken_style import channel_prompt_for
-from .server import BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, UnknownBot, UnknownCard, create_app
+from .server import (BadAnswer, BotNotRouted, CardClosed, NotAccepted, NotPermitted, StopUnavailable, UnknownBot,
+                     UnknownCard, UnknownTurn, create_app)
+from .turn_ledger import FINISHED, RUNNING, TurnLedger
 
 logger = logging.getLogger(__name__)
 
@@ -265,11 +267,18 @@ class CockpitAdapter(BasePlatformAdapter):
                 self.push, NtfyPublisher(self._ntfy_base_url, token),
                 is_active=self.keys.key_active)
             self.hub.add_listener(self.notifier.on_event)
+        # Live mode (T-225): off until its key is configured (live.py); the persona is one setting.
+        live_settings, live_problems = live.from_config(extra.get("live"))
+        for problem in live_problems:
+            logger.warning("cockpit: %s", problem)
+        self.live = live.Live(live_settings)
         self._web_runner: Optional[web.AppRunner] = None
         # Per bot: the messages of the current turn that may still be edited, by id -> text.
         self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
+        self._idle_held: set[str] = set()  # T-301: bots whose idle status a stop in progress holds back
+        self._turn_ledger = TurnLedger()  # T-301: which turn runs for each bot, and which are done
         # T-224: which turn answers a voice message, so its replies are marked as voice replies.
         self._reply_forms = ReplyForms()
         self._working: set[str] = set()
@@ -306,7 +315,7 @@ class CockpitAdapter(BasePlatformAdapter):
         self._loop = asyncio.get_running_loop()
         app = create_app(self, self.keys, self.hub, push=self.push if self._ntfy_base_url else None,
                          ntfy_base_url=self._ntfy_base_url, app_dir=self.app_dir, attachments=self.attachments,
-                         judge=self.judge, feedback=self.feedback)
+                         judge=self.judge, feedback=self.feedback, live=self.live)
         self._web_runner = web.AppRunner(app, access_log=None)
         await self._web_runner.setup()
         try:
@@ -411,6 +420,13 @@ class CockpitAdapter(BasePlatformAdapter):
                 except OSError:
                     return None
         return None
+
+    async def bot_summary(self, bot_id: str) -> dict[str, Any]:
+        """What the bot's Hermes Agent memory holds, read-only and capped (T-225, ``live.read_summary``)."""
+        home = (await self._homes_by_bot()).get(bot_id)
+        if home is None:
+            raise UnknownBot(bot_id)
+        return await asyncio.to_thread(live.read_summary, home)
 
     async def _served(self) -> list[tuple[str, Path]]:
         offload = getattr(self.gateway_runner, "_run_in_executor_with_context", None)
@@ -639,6 +655,8 @@ class CockpitAdapter(BasePlatformAdapter):
         self._set_idle(str(chat_id))
 
     def _set_idle(self, bot_id: str) -> None:
+        if bot_id in self._idle_held:
+            return  # a stop is signalling this bot: it says idle itself, only if the stop took effect
         if bot_id in self._working:
             self._working.discard(bot_id)
             self.hub.publish(bot_id, contract.STATUS, {"state": "idle", "turn_id": self._turn_id(bot_id)})
@@ -648,6 +666,7 @@ class CockpitAdapter(BasePlatformAdapter):
         bot_id = str(event.source.chat_id)
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
+        self._turn_ledger.start(bot_id, turn_id, self._turn_session_key(event))
         self._reply_forms.start(bot_id, event.message_id)
         self._open_messages[bot_id] = {}
         self.hub.publish(bot_id, contract.TURN_STARTED, {
@@ -668,7 +687,73 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome": getattr(outcome, "value", str(outcome)),
         })
         self._turn_ids.pop(bot_id, None)
+        self._turn_ledger.finish(bot_id)
         self._reply_forms.end(bot_id)
+
+    # Stopping one turn (T-301) -----------------------------------------------------------------
+
+    def _turn_session_key(self, event: MessageEvent) -> Optional[str]:
+        """The gateway session key this event's turn runs under, the one Hermes Agent's adapter calls take.
+        shortcut: ``_event_session_key`` is a protected method of the public base class, not on Hermes
+        Agent's published plugin list, because the list offers no way to build the key. A test pins that it
+        exists and names the session the gateway guards; when it moves, stopping answers 503
+        ``stop_unavailable`` (logged once) and nothing else changes. Move to the published way when
+        Hermes Agent adds one."""
+        try:
+            return self._event_session_key(event)
+        except Exception:
+            if not getattr(self, "_warned_session_key", False):
+                self._warned_session_key = True
+                logger.warning("cockpit: cannot work out a turn's session key; stopping a turn is unavailable",
+                               exc_info=True)
+            return None
+
+    def get_pending_message(self, session_key: str) -> Optional[MessageEvent]:
+        """Hermes Agent's runner takes a queued follow-up here when the turn before it ends, then runs it inside
+        the same processing task (``gateway/run_turn.py``): no new hook call is guaranteed (a follow-up with no
+        message id, such as a wake, gets none). Whatever takes the slot, the turn that was running is over, so a
+        stop for its id must never reach what runs next (T-301)."""
+        pending = super().get_pending_message(session_key)
+        if pending is not None:
+            self._turn_ledger.retire_session(session_key)
+        return pending
+
+    async def stop_turn(self, bot_id: str, turn_id: str) -> dict[str, Any]:
+        """Stop turn ``turn_id`` of ``bot_id`` and nothing else. The only thing done is Hermes Agent's own
+        per-session interrupt signal (``interrupt_session_activity``): the gateway's turn watches for it
+        and interrupts its agent, the way a barge-in on a voice call does. It is the soft interrupt, not
+        ``/stop``: the session's subagents, background processes, queued messages and other bots are not
+        touched, and nothing is cancelled."""
+        bots = {b["id"] for b in await self.list_bots()}
+        if bot_id not in bots:
+            raise UnknownBot(bot_id)
+        known = self._turn_ledger.lookup(bot_id, turn_id)
+        if known is None:
+            raise UnknownTurn(turn_id)
+        state, session_key = known
+        if state == FINISHED:
+            return {"turn_id": turn_id, "result": "already_finished"}
+        if not session_key:
+            raise StopUnavailable(turn_id)
+        # No await between the lookup above and the signal below sets the guard, so the turn named is the
+        # one signalled: a turn that ended in the meantime has no guard, and the next one is another id.
+        # The base call also stops the typing indicator, which would publish "idle" even when nothing was
+        # signalled: hold idle back while it runs, and say it only if the stop took effect.
+        # Assumes interrupt_session_activity never suspends (its chain to this plugin's stop_typing is
+        # synchronous today): then no completion can land while idle is held back. If a Hermes Agent update adds
+        # a real await there, a turn that ends in this window would lose its idle.
+        self._idle_held.add(bot_id)
+        try:
+            await self.interrupt_session_activity(session_key, bot_id)
+        finally:
+            self._idle_held.discard(bot_id)
+        if self._turn_ledger.lookup(bot_id, turn_id) != (RUNNING, session_key):
+            return {"turn_id": turn_id, "result": "already_finished"}  # it ended while the signal went out
+        if not self.has_pending_interrupt(session_key):
+            raise StopUnavailable(turn_id)  # the gateway held no guard for that session: nothing was signalled
+        self._set_idle(bot_id)
+        logger.info("cockpit: asked bot %s to stop turn %s", bot_id, turn_id)
+        return {"turn_id": turn_id, "result": "stopping"}
 
     # Tool lines (T-222) -----------------------------------------------------------------------
 

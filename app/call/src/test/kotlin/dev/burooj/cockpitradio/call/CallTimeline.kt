@@ -40,22 +40,37 @@ class CallTimeline(val engine: CallEngine) {
     val burooj = ScriptedBurooj()
     val backend = ScriptedBackend()
     val speaker = ScriptedSpeaker()
+    /** The live voice of a live-mode call (T-225). */
+    val liveVoice = ScriptedLiveVoice()
     /** The call's judge. A [ScriptedJudge] by default; T-215's tests give it the real
      *  [FallbackJudge] over a scripted chain. Its answer arrives [judgeLatencyMs] after the question
      *  (by default the [ScriptedJudge]'s own latency, if there is one, else 400 ms). */
     var judge: Judge = ScriptedJudge()
     var judgeLatencyMs: Long? = null
 
+    /** A latency for one question in particular (PR #34 round 2: verdicts that come back out of order); null
+     *  leaves it to [judgeLatencyMs]. */
+    var judgeLatencyFor: (JudgeQuestion) -> Long? = { null }
+
+    /** The call's transcript as the screen shows it: lines appended, less any taken back (T-298). */
     val transcript: List<TranscriptLine>
-        get() = actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }
+        get() {
+            val takenBack = actions.mapNotNull { (it.value as? CallAction.TakeBackTurn)?.line }
+            return actions.mapNotNull { (it.value as? CallAction.AppendTranscript)?.line }.filter { it !in takenBack }
+        }
 
     private var order = 0L
     private val queue = PriorityQueue<Pending>(compareBy<Pending>({ it.at }, { it.order }))
 
-    private data class Pending(val at: Long, val order: Long, val make: (Long) -> CallEvent)
+    private data class Pending(val at: Long, val order: Long, val make: (Long) -> CallEvent?)
 
     /** Schedule an event at [ms]; [make] receives the time. */
     fun at(ms: Long, make: (Long) -> CallEvent) {
+        queue += Pending(ms, order++, make)
+    }
+
+    /** Schedule an event at [ms] that may turn out not to happen: [make] returns null then. */
+    private fun maybeAt(ms: Long, make: (Long) -> CallEvent?) {
         queue += Pending(ms, order++, make)
     }
 
@@ -72,7 +87,7 @@ class CallTimeline(val engine: CallEngine) {
     fun run(untilMs: Long = 120_000): CallTimeline {
         while (queue.isNotEmpty() && queue.peek().at <= untilMs) {
             val next = queue.poll()
-            val event = next.make(next.at)
+            val event = next.make(next.at) ?: continue
             events += event
             for (action in engine.handle(event)) {
                 actions += Timed(next.at, action)
@@ -88,15 +103,20 @@ class CallTimeline(val engine: CallEngine) {
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
             is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
-            is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
+            is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
+            is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
             is CallAction.AskJudge -> {
                 val answer = answerNow(judge, action.question)
-                at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
+                at(now + (judgeLatencyFor(action.question) ?: latencyOf(judge))) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
+            // T-218: the answer goes to the card's route; the stream then says the card closed (or it was refused).
+            is CallAction.AnswerApproval, is CallAction.AnswerQuestion ->
+                backend.answerCard(now, action).forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
             is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
                 val phrase = action.cue.phrase(action.bot?.name)
@@ -128,6 +148,9 @@ class CallTimeline(val engine: CallEngine) {
 }
 
 private const val CUE_START_MS = 40L
+
+/** How long an answer to a card takes to come back closed on the stream. */
+const val CARD_ANSWER_MS = 150L
 
 data class Timed<T>(val at: Long, val value: T)
 
@@ -260,6 +283,40 @@ class ScriptedBackend {
 
     val received = mutableListOf<ReceivedTurn>()
 
+    /** Turns the call asked to stop, by client turn id, with when (T-298; by the backend's turn id since T-301). */
+    val stopped = mutableListOf<Pair<Long, String>>()
+
+    /** Each backend turn id's client turn id. */
+    private val clientOf = mutableMapOf<String, String>()
+
+    internal fun stop(now: Long, turnId: String) {
+        stopped += now to (clientOf[turnId] ?: error("the call stopped $turnId, a turn the backend never ran"))
+    }
+
+    /** Every answer the call sent to an approval or a question (T-218), in order. */
+    val cardAnswers = mutableListOf<CallAction>()
+
+    /** Hermes Agent refuses Radio's answers (a profile that narrows who may approve): the card stays open. */
+    var refusesAnswers = false
+
+    /** The app's runtime finds the phone locked (or its screen dark) as it answers, so it sends nothing (T-218). */
+    var phoneLockedAtAnswer = false
+
+    /** An answer reaches the card's route; [CARD_ANSWER_MS] later the stream says the card closed, unless refused. */
+    internal fun answerCard(now: Long, action: CallAction): List<Pair<Long, RunEvent>> {
+        cardAnswers += action
+        val (botId, requestId, answer) = when (action) {
+            is CallAction.AnswerApproval -> Triple(action.botId, action.requestId, if (action.approved) "once" else "deny")
+            is CallAction.AnswerQuestion -> Triple(action.botId, action.requestId, action.text)
+            else -> return emptyList()
+        }
+        return listOf(now + CARD_ANSWER_MS to when {
+            phoneLockedAtAnswer -> RunEvent.AnswerNotTaken(botId, requestId, locked = true)
+            refusesAnswers -> RunEvent.AnswerNotTaken(botId, requestId)
+            else -> RunEvent.CardClosed(botId, requestId, answer)
+        })
+    }
+
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
     fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {
         queue(botId) += Answer.Reply(text, afterMs, messageFirst)
@@ -287,6 +344,7 @@ class ScriptedBackend {
         if (answer == Answer.Refuses) return listOf(now to RunEvent.TurnCompleted(botId, null, clientTurnId, "failure"))
         received += ReceivedTurn(now, botId, text, kind)
         val turnId = "t_${++turns}"
+        clientOf[turnId] = clientTurnId
         val messageId = "m_$turns"
         val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
         return when (answer) {
@@ -310,30 +368,67 @@ class ScriptedBackend {
 /** A line Burooj heard, and when it started playing. */
 data class SpokenLine(val at: Long, val text: String, val voice: String)
 
-/** Playback: speech starts [firstAudioMs] after it is asked for and lasts [msPerChar] a character. */
+/**
+ * Playback: speech starts [firstAudioMs] after it is asked for and lasts [msPerChar] a character. Like the app's
+ * audio front, each utterance gets exactly one end report: Finished when it played out, or Stopped when it was
+ * stopped, replaced by the next one, or failed ([fails]).
+ */
 class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
     val spoken = mutableListOf<SpokenLine>()
     private var playing: String? = null
     private var playingUntil = 0L
 
-    internal fun speak(now: Long, action: CallAction.Speak): List<Pair<Long, (Long) -> CallEvent>> {
-        val start = now + firstAudioMs
-        spoken += SpokenLine(start, action.text, action.voice)
-        playing = action.utteranceId
-        playingUntil = start + action.text.length * msPerChar
+    /** How an utterance fails to play (T-218, #35 round 3). */
+    enum class Failure {
+        /** Nothing plays and the end is reported as Finished, with no Started: the audio front before #35 round 3
+         *  did this when another app had the audio, or synthesis failed. */
+        FinishedUnheard,
+        /** It starts, then the output goes (a Bluetooth drop, a phone call) a second in: reported as Stopped. */
+        CutOff,
+    }
+
+    private val failures = mutableListOf<Pair<(String) -> Boolean, Failure>>()
+
+    /** The next utterance whose text matches [saying] fails [how]. */
+    fun fails(how: Failure, saying: (String) -> Boolean) {
+        failures += saying to how
+    }
+
+    internal fun speak(now: Long, action: CallAction.Speak): List<Pair<Long, (Long) -> CallEvent?>> {
         val id = action.utteranceId
-        return listOf(
-            start to { t: Long -> CallEvent.Playback(t, id, PlaybackState.Started) },
-            playingUntil to { t: Long ->
-                if (playing == id) playing = null
-                CallEvent.Playback(t, id, PlaybackState.Finished)
-            },
+        // The one playing is replaced: its end report is a stop, now.
+        val replaced = playing?.takeIf { now < playingUntil }
+        val stopReplaced = replaced?.let { old -> listOf(now to { t: Long -> CallEvent.Playback(t, old, PlaybackState.Stopped) }) }.orEmpty()
+        val failure = failures.firstOrNull { (saying, _) -> saying(action.text) }?.also { failures.remove(it) }?.second
+        val start = now + firstAudioMs
+        if (failure == Failure.FinishedUnheard) {
+            playing = null
+            return stopReplaced + listOf(start to { t: Long -> CallEvent.Playback(t, id, PlaybackState.Finished) })
+        }
+        spoken += SpokenLine(start, action.text, action.voice)
+        playing = id
+        playingUntil = start + action.text.length * msPerChar
+        if (failure == Failure.CutOff) {
+            playingUntil = minOf(playingUntil, start + 1_000)
+            val cut = playingUntil
+            return stopReplaced + listOf(
+                start to { t: Long -> if (playing == id) CallEvent.Playback(t, id, PlaybackState.Started) else null },
+                cut to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Stopped) } else null },
+            )
+        }
+        return stopReplaced + listOf(
+            start to { t: Long -> if (playing == id) CallEvent.Playback(t, id, PlaybackState.Started) else null },
+            playingUntil to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Finished) } else null },
         )
     }
+
+    /** When playback was last stopped, cut short. */
+    val stoppedAt = mutableListOf<Long>()
 
     internal fun stop(now: Long): ((Long) -> CallEvent)? {
         val id = playing?.takeIf { now < playingUntil } ?: return null
         playing = null
+        stoppedAt += now
         return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped) }
     }
 }
