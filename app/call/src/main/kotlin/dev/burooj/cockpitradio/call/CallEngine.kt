@@ -153,6 +153,10 @@ class CallEngine(private val callId: String) {
     /** Turns whose reply is in and may be spoken, waiting for the reply playing now to end (PR #34 round 2, N1). */
     private val readyReplies = ArrayDeque<String>()
 
+    /** Hand-off results live mode lost before saying them, already in the transcript: said one at a time, in the
+     *  bot's voice, never one over another (PR #45 round 5, Codex and CodeRabbit). */
+    private val lostResults = ArrayDeque<Pair<CallBot, String>>()
+
     /** The current listening window: open from [windowOpenedAt] until [windowClosedAt]. While it
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
     private var gateOpen = false
@@ -566,8 +570,9 @@ class CallEngine(private val callId: String) {
                 val shown = append(said)
                 val turn = liveTurns.removeFirstOrNull()
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
+                // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.takeIf { turn != null && turn.id == it.replyTo }?.let { q ->
-                    if (AskOrChangeRules.asksToPass(live.text, q.line.bot.name)) q.asked = true else question = null
+                    if (AskOrChangeRules.asksToPass(live.text, q.line.bot.name)) q.asked = true
                 }
                 // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
@@ -602,8 +607,7 @@ class CallEngine(private val callId: String) {
             when {
                 // A hand-off's outcome the live voice never said: the bot says it (T-226). One that wasn't done is told
                 // as direct mode tells a turn with no answer, so Burooj never takes it for done (PR #45 round 2).
-                relay != null -> actions += relay.reply?.let { speakReply(at, turn.bot, it, timing = null, worked = false) }
-                    ?: notDone(turn)
+                relay != null -> if (relay.reply != null) lostResults.addLast(turn.bot to relay.reply) else actions += notDone(turn)
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> Unit
                 else -> {
@@ -613,7 +617,7 @@ class CallEngine(private val callId: String) {
                 }
             }
         }
-        return actions
+        return actions + nextReply(at)
     }
 
     /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
@@ -641,12 +645,12 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>(append(TranscriptLine(at, Speaker.Burooj, turn.text)))
         val names = (roster + to).map { it.name }
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
-        val asked = if (turn.quiet) null else
-            question?.also { question = null }?.takeIf { it.asked && at - it.line.sentAt <= CONFIRM_MS }?.line
+        val pending = if (turn.quiet) null else question?.also { question = null }?.takeIf { at - it.line.sentAt <= CONFIRM_MS }
         val note = when {
             turn.quiet -> notPassed(to)
-            asked != null -> answered(at, asked, live, names, actions)
-            else -> decided(at, live, live.text, names, actions)
+            pending == null -> decided(at, live, live.text, names, actions)
+            pending.asked -> answered(at, pending.line, live, names, actions)
+            else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
         }
         actions += CallAction.SendToLiveVoice(turn.text, note)
         return actions
@@ -684,6 +688,21 @@ class CallEngine(private val callId: String) {
     }
 
     /**
+     * [live] answers yes to a question the live voice never put ("Should I hand that to Otto?", or nothing yet): the
+     * app passes nothing, and the voice is told so, so it doesn't answer "Okay" as if it had (PR #45 round 5). Null when
+     * [live] isn't a yes: it is a line of its own.
+     */
+    private fun unasked(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String? {
+        val (reply, rest) = AskOrChangeRules.confirmation(live.text, asked.bot.name)
+        if (reply != AskOrChangeRules.Reply.Yes && reply != AskOrChangeRules.Reply.Changed) return null
+        live.handedOff = true
+        return "Burooj said yes, but not to the app's question (\"Want me to pass that to ${asked.bot.name}?\"), so the app " +
+            "has NOT passed his earlier line to ${asked.bot.name}. Tell him so in a few words, and that he can say it " +
+            "again, naming ${asked.bot.name}." +
+            (if (rest.isEmpty()) "" else " As for what he said after that: " + decided(at, live, rest, names, actions, also = true))
+    }
+
+    /**
      * What the rules make of [text], one of Burooj's lines (or the rest of one, [also]): an ask starts its run, an unsure
      * line is asked about, talk is left to the live voice. The note for the live voice.
      */
@@ -692,7 +711,7 @@ class CallEngine(private val callId: String) {
     ): String {
         val to = live.bot
         val which = if (also) "that" else "this line of Burooj's"
-        return when (AskOrChangeRules.decide(text, names)) {
+        return when (AskOrChangeRules.decide(text, names, to.name)) {
             AskVerdict.Ask -> {
                 val queued = busy(to)
                 actions += if (also) handOff(at, to, text) else startHandOff(at, live)
@@ -780,9 +799,9 @@ class CallEngine(private val callId: String) {
         // window and drop what that turn heard.
         if (gateOpen || windowOpenedAt != null) return emptyList()
         val actions = mutableListOf<CallAction>()
-        // Push-to-talk's barge-in: talking over a reply cuts it. T-217 replaces this with
-        // duck-then-judge for hands-free calls.
-        if (playing != null) {
+        // Push-to-talk's barge-in: talking over a reply cuts it, the live voice's too (Codex, PR #45 round 5).
+        // T-217 replaces this with duck-then-judge for hands-free calls.
+        if (playing != null || liveSpeaking) {
             playing = null
             actions += CallAction.StopPlayback
         }
@@ -1369,8 +1388,10 @@ class CallEngine(private val callId: String) {
         return speakReply(at, to, reply, timing, worked) + nextHandOff(at, to)
     }
 
-    /** Say [reply] in [to]'s voice, and put it in the transcript under its name. */
-    private fun speakReply(at: Long, to: CallBot, reply: String, timing: TurnTiming?, worked: Boolean): List<CallAction> {
+    /** Say [reply] in [to]'s voice, and put it in the transcript under its name unless it is there ([inTranscript]). */
+    private fun speakReply(
+        at: Long, to: CallBot, reply: String, timing: TurnTiming?, worked: Boolean, inTranscript: Boolean = true,
+    ): List<CallAction> {
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
         unanswered = null
@@ -1379,8 +1400,8 @@ class CallEngine(private val callId: String) {
         playingLine = line
         timing?.let { awaitingAudio[utteranceId] = it }
         // "Done" closes a "working": a quick answer has neither.
-        return (if (worked) cue(Cue.Done) else emptyList()) + listOf(
-            append(line),
+        return (if (worked) cue(Cue.Done) else emptyList()) + listOfNotNull(
+            if (inTranscript) append(line) else null,
             CallAction.Speak(utteranceId, reply, to.voice),
         )
     }
@@ -1504,6 +1525,9 @@ class CallEngine(private val callId: String) {
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
+        if (playing == null) lostResults.removeFirstOrNull()?.let { (to, reply) ->
+            return speakReply(at, to, reply, timing = null, worked = false, inTranscript = false)
+        }
         while (playing == null) {
             val client = readyReplies.removeFirstOrNull() ?: break
             if (client in sentTurns) return speakReply(at, client)

@@ -366,12 +366,36 @@ class LiveHandOffTimelineTest {
         assertTrue("the call says Otto didn't answer", call.actions.any { (it.value as? CallAction.NoAnswer)?.bot == otto })
     }
 
+    // Codex and CodeRabbit, round 5: two results live mode lost before saying them are said one after the other, each
+    // in the transcript once.
+    @Test
+    fun `two results live mode lost before saying them are each said whole, and each is in the transcript once`() {
+        val call = call()
+        call.liveVoice.answers("Passing that to Otto.")
+        call.liveVoice.answers("That one too.")
+        call.liveVoice.ignores() // neither result is ever said
+        call.liveVoice.ignores()
+        call.backend.answers("otto", "Added milk.", afterMs = 2_000)
+        call.backend.answers("otto", "Added eggs.", afterMs = 2_000)
+        call.burooj.says("Otto, add milk to the list", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, add eggs to the list", fromMs = 3_000, toMs = 4_000)
+
+        call.run(untilMs = 40_000)
+
+        assertTrue("live mode was lost", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        assertEquals(listOf("Added milk.", "Added eggs."), call.speaker.spoken.map { it.text })
+        assertTrue("neither cut the other", call.events.none { it is CallEvent.Playback && it.state == PlaybackState.Stopped })
+        for (result in listOf("Added milk.", "Added eggs.")) {
+            assertEquals(result, 1, call.actions.count { (it.value as? CallAction.AppendTranscript)?.line?.text == result })
+        }
+    }
+
     // PR #45 round 3, B1 (Opus): a natural yes to "Want me to pass that to Otto?" passes the line he was asked about,
     // never the answer itself; a yes that only points back at that line ("send it", "add it") adds nothing.
     @Test
     fun `a natural yes passes the line he was asked about, not the answer`() {
         for (answer in listOf("yes, send it", "yes please do", "please do", "yeah, pass it on", "yes, add it",
-            "yeah, put it on the list")) {
+            "yeah, put it on the list", "go ahead and add it", "okay then")) {
             val call = call()
             call.liveVoice.answers("Want me to pass that to Otto?")
             call.liveVoice.answers("Okay, Otto's on it.")
@@ -381,7 +405,9 @@ class LiveHandOffTimelineTest {
             call.run(untilMs = 30_000)
 
             assertEquals(answer, listOf("I need to buy cat food"), call.handOffs().map { it.value.text })
-            assertTrue(answer, call.noteFor(answer)!!.startsWith("Burooj said yes: the app has passed his earlier line to Otto"))
+            val note = call.noteFor(answer)!!
+            assertTrue(answer, note.startsWith("Burooj said yes: the app has passed his earlier line to Otto"))
+            assertTrue("$answer: nothing more is asked about", !note.contains("whether to pass it"))
         }
     }
 
@@ -542,10 +568,68 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    // Sonnet 6, raised to blocking: a yes counts only when the voice really asked to pass that line on.
+    // PR #45 round 5 (both re-checks): a yes followed by "and" or "then" and a retraction passes nothing.
+    @Test
+    fun `a yes followed by and or then and a retraction passes nothing, and the voice is told it was not passed`() {
+        for (answer in listOf(
+            "yes and no", "Yeah. And no, wait.", "yes, and then forget it", "yes and actually no", "yes, and never mind",
+            "okay then, never mind", "sure, and actually don't", "ok, then forget it", "yeah, and wait, no",
+            "okay, and hold on", "sure, then again maybe not", "sure, and scratch that", "yes, and don't",
+            "okay, and no, don't", "yes, then wait", "yes plus no", "go ahead and don't", "yes and stop",
+            "yes, and cancel that", "yes, no wait", "yes. Never mind.",
+        )) {
+            val call = call()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Okay, I haven't passed it on.")
+            call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+            call.burooj.says(answer, fromMs = 8_000, toMs = 9_000)
+
+            call.run(untilMs = 30_000)
+
+            assertTrue(answer, call.handOffs().isEmpty() && call.backend.received.isEmpty())
+            val note = call.noteFor(answer)!!
+            assertTrue("$answer: $note", note.contains("NOT passed") && !note.contains("is working on it"))
+        }
+    }
+
+    // Codex, round 5: in push-to-talk, pressing Talk over the live voice cuts it, as it cuts a direct reply.
+    @Test
+    fun `in push-to-talk, pressing Talk over the live voice cuts it`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(chain = null)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(), roster = listOf(otto, rose), startedLocked = true) }
+        }
+        call.liveVoice.answers("It's going well, thanks for asking. Here is a long answer that keeps on going for a while yet.")
+        call.burooj.says("how's it going", fromMs = 600, toMs = 1_400)
+        call.at(500) { CallEvent.TalkPressed(it) }
+        call.at(1_500) { CallEvent.TalkReleased(it) }
+        call.at(4_000) { CallEvent.TalkPressed(it) }
+        call.at(4_500) { CallEvent.TalkReleased(it) }
+
+        call.run(untilMs = 12_000)
+
+        assertTrue("the live voice was speaking", call.events.any { it is CallEvent.LiveVoice && it.at < 4_000 })
+        assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback })
+    }
+
+    // Codex, round 5: a line naming Rose that the addressing rules leave with Otto never starts Otto's run.
+    @Test
+    fun `an ask that names another bot than the one the turn is with starts no run`() {
+        val call = call()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.burooj.says("please Rose, add milk to my list", fromMs = 1_000, toMs = 2_000)
+
+        call.run(untilMs = 20_000)
+
+        assertTrue(call.handOffs().isEmpty() && call.backend.received.isEmpty())
+    }
+
+    // Sonnet 6, raised to blocking: a yes counts only when the voice really asked to pass that line on. Round 5: the
+    // voice is told the line was not passed, so it doesn't answer "Okay" as if it had.
     @Test
     fun `a yes to another question from the voice starts nothing`() {
-        for (reply in listOf("What list?", "Should I add it to the shopping list or the to-do list?", "Okay.")) {
+        for (reply in listOf("What list?", "Should I add it to the shopping list or the to-do list?", "Okay.",
+            "Should I hand that to Otto?", "What should I pass to Otto?")) {
             val call = call()
             call.liveVoice.answers(reply)
             call.liveVoice.answers("Okay.")
@@ -555,6 +639,8 @@ class LiveHandOffTimelineTest {
             call.run(untilMs = 30_000)
 
             assertTrue(reply, call.handOffs().isEmpty() && call.backend.received.isEmpty())
+            val note = call.noteFor("yeah")!!
+            assertTrue("$reply: $note", note.contains("NOT passed his earlier line"))
         }
     }
 
@@ -580,6 +666,10 @@ class LiveHandOffTimelineTest {
             "add milk to my list", "Put the kettle on, would you?", "Send him in", "Move your bag, I need to sit",
             "Check the oven", "Add some salt to it", "Turn off the stove", "Set the table", "Start the car",
             "Pay the bill", "Buy milk on the way home", "Don't forget to lock the door", "Cancel your plans, we're going out",
+            // Round 5 (Opus B2, Sonnet 2): a name in another sentence of the turn doesn't make the ask his.
+            "Otto, hang on. Cancel your plans, we're going out.", "Otto, one sec. Sam, set the table.",
+            "Okay Otto. Put the kettle on, would you?", "Otto, how are you? Send him in.", "Hey Otto. Turn off the stove.",
+            "Otto is coming over. Put the kettle on",
         )
         for (line in room) {
             val call = call()
@@ -592,7 +682,8 @@ class LiveHandOffTimelineTest {
             val note = call.noteFor(line)!!
             assertTrue("$line: $note", note.startsWith("The app has passed nothing") || note.startsWith("The app isn't sure"))
         }
-        for (line in listOf("Otto, add milk to my list", "hey Otto add milk", "ask Otto to add milk to my list")) {
+        for (line in listOf("Otto, add milk to my list", "hey Otto add milk", "ask Otto to add milk to my list",
+            "add milk to my list, Otto", "Ask Otto if the invoice came in")) {
             val call = call()
             call.liveVoice.answers("Passing that to Otto.")
             call.burooj.says(line, fromMs = 1_000, toMs = 2_000)

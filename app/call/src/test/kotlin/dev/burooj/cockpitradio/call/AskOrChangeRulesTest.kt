@@ -145,10 +145,12 @@ class AskOrChangeRulesTest {
 
     // PR #45 round 4, the orchestrator's design call: only a line that names a bot starts its run.
     @Test fun `asks and changes that name a bot start their run`() {
-        for (line in asksAndChanges.map { "Otto, $it" } + listOf("hey Otto add milk", "ask Rose to add milk",
+        // One row has two sentences: "Otto, it's late. add milk…" names him in the first only, so it is asked about (round 5).
+        for (line in asksAndChanges.filter { '.' !in it }.map { "Otto, $it" } + listOf("hey Otto add milk", "ask Rose to add milk",
             "get Otto to add milk", "have Otto add milk", "let Otto know I'm late", "it's late. Otto, add milk to the list")) {
             assertEquals(line, AskVerdict.Ask, decide(line))
         }
+        assertEquals(AskVerdict.Unsure, decide("Otto, it's late. add milk to the list"))
     }
 
     @Test fun `asks and changes that name no bot are asked about, like a line to someone in the room`() {
@@ -160,6 +162,32 @@ class AskOrChangeRulesTest {
             "Remind me to call your mum later", "tell Sam to add milk",
         )
         for (line in asksAndChanges + room) assertTrue(line, decide(line) != AskVerdict.Ask)
+    }
+
+    // PR #45 round 5 (Opus B2, Sonnet 2): the bot is named in the sentence that asks, not anywhere in the turn.
+    @Test fun `an ask names its bot in its own sentence, or is asked about`() {
+        for (line in listOf(
+            "Otto, hang on. Cancel your plans, we're going out.", "Otto, one sec. Sam, set the table.",
+            "Okay Otto. Put the kettle on, would you?", "Otto, how are you? Send him in.", "Hey Otto. Turn off the stove.",
+            "Otto is coming over. Put the kettle on", "Hey Otto, how are you? Honey, turn off the stove",
+        )) assertEquals(line, AskVerdict.Unsure, decide(line))
+        for (line in listOf("add cat food, Otto", "add cat food to my list, Otto, please", "Ask Otto if the invoice came in",
+            "can you ask Otto whether the parcel came")) {
+            assertEquals(line, AskVerdict.Ask, decide(line))
+        }
+        assertEquals("a person asked about is talk", AskVerdict.Talk, decide("ask Sam if he's free"))
+        // Codex, round 5: a lookup of what only the bot can read is never the live voice's.
+        for (line in listOf("check today's email", "find my email about the calendar")) assertEquals(line, AskVerdict.Unsure, decide(line))
+        assertEquals(AskVerdict.Ask, decide("Otto, check today's email"))
+    }
+
+    // Codex, round 5: the addressing rules may leave a turn with Otto that names Rose ("please Rose, …"). Only the name
+    // of the bot the turn is with makes an ask its run.
+    @Test fun `only the name of the bot the turn is with starts its run`() {
+        assertEquals(AskVerdict.Unsure, AskOrChangeRules.decide("please Rose, add milk to my list", names, to = "Otto"))
+        assertEquals(AskVerdict.Unsure, AskOrChangeRules.decide("add milk to my list, Rose", names, to = "Otto"))
+        assertEquals(AskVerdict.Ask, AskOrChangeRules.decide("please Rose, add milk to my list", names, to = "Rose"))
+        assertEquals(AskVerdict.Ask, AskOrChangeRules.decide("Otto, add milk to my list", names, to = "Otto"))
     }
 
     @Test fun `talk, and questions the live voice answers with its own tools`() {
@@ -187,6 +215,9 @@ class AskOrChangeRulesTest {
             "yeah, pass it on" to "", "yes, add it" to "", "yeah, put it on the list" to "", "go ahead" to "",
             "sure, Otto" to "", "yep, do it" to "", "okay, thanks" to "",
             "yes, and add eggs too" to "add eggs too", "yeah, also remind me to call mum" to "remind me to call mum",
+            // Round 5: "then" alone, politeness after "and", and the line again after "and" are the yes and nothing new.
+            "okay then" to "", "yes, and thanks" to "", "go ahead and add it" to "", "yes, and put it on the list" to "",
+            "yes, and Otto, add eggs" to "otto, add eggs",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Yes, rest), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
@@ -194,6 +225,9 @@ class AskOrChangeRulesTest {
         for ((answer, rest) in listOf(
             "no" to "", "nah" to "", "nope, never mind" to "", "never mind" to "", "don't" to "", "no thanks" to "",
             "no, but add eggs" to "add eggs",
+            // Codex P1, round 5: a negated verb is the no, not a new line.
+            "Don't delete my notes" to "", "No, do not cancel my appointment" to "", "no, don't add it, Otto" to "",
+            "not now, Otto" to "",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.No, rest), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
@@ -204,6 +238,19 @@ class AskOrChangeRulesTest {
             "yeah no", "yes, actually no", "sure, but wait", "ok wait no", "yes, but put it on Friday's list",
             "yes, send it to Rose", "yes, ask Rose to do it", "Okay so anyway, what were we saying",
             "why not just leave it", "do it later", "yes Rose", "yes, put it on Friday's list", "yes, but", "yes and",
+        )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Changed, ""), AskOrChangeRules.confirmation(answer, "Otto"))
+    }
+
+    // PR #45 round 5 (both re-checks): what follows "and" or "then" after a yes passes as a new line only when it is
+    // one. A retraction there takes the yes back, as it does with no joiner.
+    @Test fun `a yes followed by and or then and a retraction is changed, and passes nothing`() {
+        for (answer in listOf(
+            "yes and no", "Yeah. And no, wait.", "yes, and then forget it", "yes and actually no", "yes, and never mind",
+            "okay then, never mind", "sure, and actually don't", "ok, then forget it", "yeah, and wait, no",
+            "okay, and hold on", "sure, then again maybe not", "sure, and scratch that", "yes, and don't",
+            "okay, and no, don't", "yes and don't", "yes, then wait", "yes plus no", "go ahead and don't", "yes and stop",
+            "yes, and cancel that", "yes, no wait", "yes. Never mind.", "yes, and add it to Rose's list",
+            "yes, and how's the weather",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Changed, ""), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
@@ -218,7 +265,10 @@ class AskOrChangeRulesTest {
             assertTrue(said, AskOrChangeRules.asksToPass(said, "Otto"))
         }
         for (said in listOf("What list?", "Want me to pass that to Otto? Or not.", "Want me to pass that to Rose?",
-            "I'll pass that to Otto.", "Should I add it to the shopping list?")) {
+            "I'll pass that to Otto.", "Should I add it to the shopping list?",
+            // Round 5: not a yes-or-no question about this line.
+            "What should I pass to Otto?", "Want me to pass that to Otto, or just note it myself?",
+            "Should I pass that to Rose instead, or wait for Otto?", "Shall I pass anything else to Otto?")) {
             assertTrue(said, !AskOrChangeRules.asksToPass(said, "Otto"))
         }
     }
