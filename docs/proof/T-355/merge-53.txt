@@ -1,0 +1,54 @@
+# T-355: main merged in after #53 (T-342)
+
+Main at 15d48803 merged into PR #56 (merge, not rebase). #53 and this PR both rewrote speakReply and nextReply; the conflict was resolved to keep both holds:
+
+- speakReply: if (playing != null || talking() || held) parks the reply;
+- nextReply: while (playing == null && !talking()), picking the first reply not held by a stop.
+
+end() writes waiting replies to the transcript before #53's readyReplies.clear(), so a reply held for Talk at End is on the screen too.
+
+New timelines (BargeInTimelineTest), where both holds apply at once (a stop, then the call switched to push-to-talk with Talk held down):
+
+- Talk down longer than the stop's hold: the reply waits for Talk.
+- The stop's hold longer than Talk: the reply waits for the hold.
+- The hold renewed to its minute, Talk up before it: the reply plays at the minute.
+- The hold renewed to its minute, Talk still down at it: the reply waits for Talk, past the minute.
+- And one the mutations showed was missing: a reply to a turn sent before the stop that comes in during the hold, with nothing playing, waits too.
+
+All in Mac locks; targeted runs are :call:test for BargeInTimelineTest, InterruptionRulesTest, BargeInCardsTimelineTest, HandsFreeAdmitTest and QueuedRepliesTimelineTest.
+
+start 2026-12-15T18:35:23Z
+green: BUILD SUCCESSFUL in 24s, 0 failing
+mut-T1: BUILD FAILED in 17s, 7 failing
+    BargeInTimelineTest > with Talk still down at the minute, a reply held by both waits for Talk FAILED
+    BargeInTimelineTest > a reply held by a stop and by Talk waits for Talk, when Talk is down longer FAILED
+    QueuedRepliesTimelineTest > a reply held while Talk is down does not stop a forgotten Talk from ending the call FAILED
+    QueuedRepliesTimelineTest > a reply held for Talk plays when the call is switched to hands-free FAILED
+    QueuedRepliesTimelineTest > a reply that arrives while Burooj talks waits for him too FAILED
+    QueuedRepliesTimelineTest > a reply queued behind the playing one waits while Burooj talks, then plays FAILED
+  ^ T1 Talk ignored for a reply the stop no longer holds (speakReply and nextReply)
+mut-T2: BUILD SUCCESSFUL in 17s, 0 failing
+  ^ T2 the stop hold ignored when Talk lets a reply go (nextReply)
+call-full: BUILD SUCCESSFUL in 18s, 0 failing
+app-full: BUILD SUCCESSFUL in 113s, 0 failing
+start 2026-12-15T18:39:01Z
+mut-T2b: BUILD SUCCESSFUL in 14s, 0 failing
+  ^ T2b the stop hold ignored in speakReply, its real guard
+--- with the arrives-during-the-hold timeline added
+start 2026-12-15T18:45:45Z
+green: BUILD SUCCESSFUL in 16s, 0 failing
+mut-T2: BUILD SUCCESSFUL in 14s, 0 failing
+  ^ T2 the stop hold ignored in nextReply (a reply queued behind the cut one)
+mut-T2b: BUILD FAILED in 15s, 2 failing
+    BargeInTimelineTest > after a stop, a reply to a turn sent before it that comes in during the hold waits too FAILED
+  ^ T2b the stop hold ignored in speakReply (a reply that comes in during the hold)
+call-full: BUILD SUCCESSFUL in 15s, 0 failing
+app-full: BUILD SUCCESSFUL in 11s, 0 failing
+
+Reading:
+- T1 (Talk's hold removed) is caught by the new both-holds timelines and by #53's own.
+- T2 survives: speakReply checks the stop's hold again, so without nextReply's filter a held reply is picked, parked again and ticked; the filter only keeps a held reply from blocking a later one in the queue. A near-equivalent mutant; no timeline here has a held reply ahead of an unheld one in the queue.
+- T2b first survived because no timeline had a reply arrive during the hold with nothing playing (every held reply came through nextReply's filter). The timeline above was added, and T2b is caught.
+- The last :app run was served from Gradle's cache: nothing it builds changed after the full run at 18:35 (1306 tests, 0 failures).
+
+Full suites after the merge: :call:test 504 tests, 0 failures; :app:testDebugUnitTest 1306 tests, 0 failures.
