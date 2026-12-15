@@ -777,8 +777,9 @@ class CallEngine(private val callId: String) {
 
     /**
      * The call is ending: every line still waiting is settled now. A watched line whose verdict is in but not yet
-     * applied is taken back if the gate turns it away (N3); one with no verdict keeps its place. A held line goes
-     * where the phone's rules say it calls, or else to the call's bot.
+     * applied is taken back if the gate turns it away (N3); one with no verdict keeps its place. A held line goes by its
+     * verdict if that is in, though not yet applied (round 5, Opus N3), else where the phone's rules say it calls, or
+     * else to the call's bot.
      */
     private fun settleForTheEnd(at: Long): List<CallAction> {
         val current = bot ?: return emptyList()
@@ -790,7 +791,8 @@ class CallEngine(private val callId: String) {
                 if (gate?.admitsTurn(answer, at) == false) actions += takeBack(sent)
                 continue
             }
-            val answer = line.answer?.takeUnless { it.byRules } ?: AddressingRules.addressed(line.text, current.id, botsFor(current))
+            // The judge's word if it is in (a "for the room" waiting behind an earlier verdict: Opus N3), else the rules'.
+            val answer = line.answer ?: AddressingRules.addressed(line.text, current.id, botsFor(current))
             // The gate still decides whether it goes at all (T-216), and with no authority it doesn't (T-312).
             if (guarded && !line.farewell && unclaimed(answer)) continue
             if (gate?.admitsTurn(answer, at) == false) continue

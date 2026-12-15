@@ -11,6 +11,11 @@ import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TranscriptLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
@@ -77,5 +82,22 @@ class TakeBackTurnTest {
             assertEquals("taken back: run t_7 of otto $said", CallRuntime.stopTakenBack(backend, CallAction.StopBotTurn(otto, "t_7")))
             assertEquals("asked once, never again: $said", 1, asked())
         }
+    }
+
+    // Round 5 (Opus N1): "Otto, bye" within the room line's verdict takes it back and ends the call in one batch, and
+    // finish() cancels the call's scope right after. The stop must still leave the phone.
+    @Test fun `a stop sent in the batch that ends the call still leaves the phone`() = runTest {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val callScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val sends = CoroutineScope(SupervisorJob() + dispatcher)
+        val logged = mutableListOf<String>()
+
+        CallRuntime.stopOutlivingTheCall(sends, fake, CallAction.StopBotTurn(otto, "t_7"), logged::add)
+        callScope.cancel() // what finish() does next
+        advanceUntilIdle()
+
+        assertEquals(listOf("otto" to "t_7"), fake.turnStops)
+        assertEquals(listOf("taken back: run t_7 of otto stopping"), logged)
     }
 }

@@ -107,7 +107,7 @@ class FlowingTurnsOrderTimelineTest {
     }
 
     @Test
-    fun `a run that took over a later turn after a take-back is never spoken under the taken-back turn's ids`() {
+    fun `a completion that arrives under a taken-back turn's ids is never spoken as a later line's answer`() {
         val call = call(slowMs = 2_500, fastMs = 2_500)
         // An answer comes back under the room line's turn after it was taken back, and the later turn never starts on its
         // own: a run that took the later line over, as the gateway's interrupt mode did before T-301, or a completion
@@ -127,6 +127,42 @@ class FlowingTurnsOrderTimelineTest {
         assertEquals("the named line waited for its own verdict, after the room line's", 7_550L, call.backend.received[1].at)
         assertEquals("nothing is spoken as an answer it may not be", emptyList<SpokenLine>(), call.speaker.spoken)
         assertTrue("the named line goes unanswered by voice", call.actions.any { (it.value as? CallAction.NoAnswer)?.clientTurnId == "call-1-turn-2" })
+    }
+
+    // Round 5 (Opus N3, N1): the end of the call keeps the judge's word, and a stop goes out before the end.
+
+    @Test
+    fun `a line the judge already called for the room is not sent when End comes before the earlier verdict`() {
+        val call = call(slowMs = 300, fastMs = 2_500)
+        call.backend.answers("otto", "Two meetings and the dentist.", afterMs = 8_000)
+        // Sent at once at 3.05 s; its verdict ("for a bot") is due at 5.55 s.
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500)
+        // Said while Otto works, so held; the judge says "for the room" at 5.35 s, but that waits behind the first.
+        call.burooj.says(door, fromMs = 4_000, toMs = 4_500)
+        call.at(5_400) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("the room line never leaves the phone (T-309 story 21)", listOf("otto" to "what's on today"), call.sent())
+        assertTrue("nor reaches the transcript", call.transcript.none { it.text == door })
+    }
+
+    @Test
+    fun `a room line taken back as "Otto, bye" ends the call has its stop emitted before the end`() {
+        val call = call(slowMs = 2_500, fastMs = 300)
+        call.backend.answers("otto", "Sure, opening it.", afterMs = 4_000)
+        // Sent at once at 3.05 s; its run starts at 3.13 s; its verdict ("for the room") comes at 5.55 s.
+        call.burooj.says(door, fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("Otto, bye", fromMs = 3_200, toMs = 4_000)
+
+        call.run(untilMs = 30_000)
+
+        val batch = call.actions.filter { it.at == 5_550L }.map { it.value }
+        val stop = batch.indexOfFirst { it is CallAction.StopBotTurn }
+        val end = batch.indexOfFirst { it is CallAction.EndCall }
+        assertTrue("one event takes the line back, stops its run and ends the call ($batch)", stop >= 0 && end > stop)
+        assertEquals("the runtime sends that stop on a scope the end doesn't cancel (CallRuntime.stopOutlivingTheCall)",
+            listOf(5_550L to "call-1-turn-1"), call.backend.stopped)
     }
 
     @Test
