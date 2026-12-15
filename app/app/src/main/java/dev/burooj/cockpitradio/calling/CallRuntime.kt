@@ -490,7 +490,9 @@ class CallRuntime(
      */
     private fun answerCard(botId: String, requestId: String, send: suspend () -> Unit) {
         if (dryRun) {
+            // Nothing went out, so the call must not wait for a close that won't come: the card stays the phone's.
             Log.i(TAG, "dry run: not answering ${botId}'s card")
+            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
             return
         }
         sends.launch {

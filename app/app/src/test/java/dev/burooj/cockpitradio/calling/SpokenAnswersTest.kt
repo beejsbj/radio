@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import android.app.KeyguardManager
+import android.os.PowerManager
 import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.Fixtures
@@ -77,6 +78,19 @@ class SpokenAnswersTest {
 
         keyguard.setKeyguardLocked(false)
         keyguard.setIsDeviceLocked(true)
+        assertTrue(CallService.phoneLocked(context))
+    }
+
+    @Test fun `a dark screen counts as locked, even before the keyguard is up`() {
+        val context = RuntimeEnvironment.getApplication()
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        keyguard.setKeyguardLocked(false)
+        keyguard.setIsDeviceLocked(false)
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+        power.setIsInteractive(true)
+        assertFalse(CallService.phoneLocked(context))
+
+        power.setIsInteractive(false)
         assertTrue(CallService.phoneLocked(context))
     }
 }

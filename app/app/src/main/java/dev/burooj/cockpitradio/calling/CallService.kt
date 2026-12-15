@@ -395,12 +395,14 @@ class CallService : Service() {
     companion object {
         /**
          * Whether the phone is locked as a call starts (T-218, T-293 gap 7): the keyguard shows (a wake phrase in the
-         * pocket, the side key or the lock-screen button over it), or the device still needs its PIN. Such a call reads
-         * approvals and questions out but never answers one. Unknown counts as locked.
+         * pocket, the side key or the lock-screen button over it), the device still needs its PIN, or the screen is dark
+         * (a wake phrase in the pocket before the keyguard is up). Such a call reads approvals and questions out but
+         * never answers one. Unknown counts as locked.
          */
         fun phoneLocked(context: Context): Boolean = try {
             val keyguard = context.getSystemService(KeyguardManager::class.java)
-            keyguard == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked
+            val power = context.getSystemService(PowerManager::class.java)
+            keyguard == null || power == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked || !power.isInteractive
         } catch (e: RuntimeException) {
             true
         }
