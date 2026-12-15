@@ -31,7 +31,7 @@ The judge chain answers only who a line was for, so every interruption is decide
 | The bot's own reply with no one talking logs no duck | `the bot's own reply, with no one talking, never ducks`; `the reply's own words heard back restore it, unjudged and unsent`; `a cue's own words heard over the reply restore it, unjudged` | passed (engine). On the phone: Recipe C |
 | A slow judge | `a slow judge leaves the phone's rules to decide` (the rules cut at 4 s; the chain's late "mm-hm" is ignored) | passed |
 | The switch | `with barge-in off, speech over a reply is ignored as before`; `"stop at once" cuts the reply as soon as Burooj speaks`; `FeelScreenTest`: `the barge-in switch is kept, and a call runs with it` | passed |
-| The phone's rules | `InterruptionRulesTest` (6): stop words, what follows them, backchannels, everything else, the reply's own words, the fallback judge | passed |
+| The phone's rules | `InterruptionRulesTest` (11 at the round-3 head; 6 in round 1): stop words, what follows them, backchannels, everything else, the reply's own words, the fallback judge, and the round-2 and round-3 rules below | passed |
 | The front turns the reply down and back | `VoiceFrontDuckTest` (3): duck and unduck on the playing track; a reply ducked before its first audio starts down; the next reply starts at full volume. Each fails when its line is removed | passed |
 | Duck latency on the phone: speaker, Bluetooth | Recipes A and B | not run: device run after 2 am by the device runner |
 | A long reply on the speaker, no one talking, no duck | Recipe C | not run: device run after 2 am by the device runner |
@@ -67,11 +67,41 @@ Both reviews said not ready. What changed, each with a test that failed first (`
 - a stretch of one or two words is echo only as an exact run of the reply's words;
 - a stretch of three or more is echo when more than two thirds of its words are the reply's, in order.
 
-What this gives up: a reply that says a bare stop phrase, heard back word for word with nothing after it ("No, wait."), still cuts itself in a call with no voice enrolled. Words alone can't tell that from Burooj. With his voice enrolled, the gate turns it away as another voice. Recipe C counts how often the canceller leaks at all.
+Round 3 replaced this rule (below): as it stood, it swallowed his own stop-led correction that repeated the reply.
 
 **Mutations.** `round2/mutations.txt`: ten guards removed in turn; each makes a test fail (M8 only after a timeline was added for it).
 
 **Not this round** (noted on T-217 and T-313): the stop-words-only rule for enrolled calls; the window where his words after a stop are lost to a newer stretch (Opus 3); a bare "stop" whose voice check is inconclusive (Opus 5); replies parked behind a cut one still playing (Sonnet 9); the live voice's own player (#36).
+
+## Round 3 (PR #42)
+
+Opus said not ready, Sonnet ready. What changed, each with a test that failed first (`round3/red-before.txt`):
+
+| Finding | Now | Tests |
+| --- | --- | --- |
+| Opus 1 (blocker), Sonnet 1: round 2's echo rule swallowed his own stop-led correction that repeated the reply, enrolled or not ("wait, book the flight to Boston on Saturday" over "Should I book the flight to Boston on Friday…": not cut, nothing sent) | With a voice enrolled, a stretch the gate let through is never echo. With none, a stop-led stretch is echo only if the reply itself says that stop phrase, followed by the stretch's next word (or one a letter off) | the flight and email corrections, each enrolled and not; `his voice, verified, questioning the reply's own "wait" cuts it`; two `InterruptionRulesTest` rules |
+| Opus 2, Sonnet 2: a short misheard echo ("wait tuesdy", "never mind tuesdy", "no wait tuesdays") cut the reply and sent the slip | The same anchored rule, with a word a letter off counting as the reply's | `a short echo of the reply's own stop phrase, misheard, never cuts it and is never sent` |
+| Opus 3: "wait, that is wrong" sent "is wrong" | "it", "that", "there", "now", "right now" and "up" are a tail only with nothing of his after them | `a stop said with the usual tails leaves nothing to send` |
+| Sonnet 4: "right now", "a bit", "up" went to the bot | They are tails ("up" and "right now" only at the end). "Shut up" is still not a stop: "shut" is not on the stop list, and the list is unchanged | the same |
+| Opus 4, Sonnet 3: "stop" over a card's reading had it read again | A stop ends the reading and leaves the card on the phone, not read again. "stop, yes" over a card he could answer by voice answers nothing and goes to no one; over one he can't, "yes" goes to the bot as an ordinary turn (pinned) | `BargeInCardsTimelineTest` (4) |
+| Sonnet 5: a duck with no segment stayed at 0.2 volume until the reply ended | A 10 s watchdog gives the volume back (`BargeIn.DUCK_WATCHDOG_MS`, with its reason). The stretch stays claimed, so a stop among words that come later still cuts | `a duck whose words never come gives the volume back after the watchdog`; `a stretch longer than the watchdog still cuts the reply once its words are in` |
+| Sonnet 6: this README's test count | Fixed above | — |
+
+**The echo rule now** (`InterruptionRules.echoOf`):
+- with a voice enrolled, the own-voice gate has already said the stretch is his: never echo;
+- with none, a bare stop is never echo, even when the reply said those words;
+- a stretch that begins with a stop phrase is echo only if the reply says that phrase, followed by the stretch's next word or one a letter off it, and more than two thirds of the stretch's words are the reply's, in order;
+- any other stretch (it can't cut by the phone's rules; this is for "stop at once" and the judge chain): one or two words only as an exact run of the reply's, three or more with more than two thirds of them the reply's, in order.
+
+**What this gives up.** Said plainly:
+- **Round 2's blocker is gone.** His stop-led words are never taken for the reply's echo with a voice enrolled, and unenrolled only when the reply itself said the same stop phrase with the same next word.
+- **Unenrolled, a stop that copies the reply's own stop-led words is still lost.** "wait, Tuesday is dry?" over "No, wait, Tuesday is dry" plays on, and the question is never sent. Words alone can't tell it from the reply heard back. Enrolling his voice removes this.
+- **Unenrolled, a reply's own bare stop heard back word for word cuts it.** "No, wait." with nothing after it, leaked past the canceller, is taken for his stop.
+- **Unenrolled, a short echo with a slip of more than a letter still cuts.** "wait thursday" for "Wait, Tuesday" cuts the reply and sends "thursday". The short echo case is narrower than in round 2, not closed.
+
+Recipe C counts how often the canceller leaks at all, which is how often any of the unenrolled cases can arise.
+
+**Mutations.** `round3/mutations.txt`: one guard removed at a time, each half of the echo rule included; each makes a test fail.
 
 ## What the device recipes measure
 

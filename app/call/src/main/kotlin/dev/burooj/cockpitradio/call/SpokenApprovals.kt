@@ -147,6 +147,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * a turn for the bot. Kept from the bot (an empty list, or the card read again) when it began over the reading.
      */
     internal fun heard(at: Long, text: String, spokenFrom: Long?): List<CallAction>? {
+        val stopped = stoppedCard
+        stoppedCard = null
+        // Said with the stop, over the reading he stopped ("stop, yes"): not an answer to a card he didn't hear whole,
+        // so an answer to it goes to neither; anything else is for the bot (PR #42 round 3).
+        if (stopped != null && asking == null && spokenFrom != null && spokenFrom >= stopped.second) {
+            return if (readsAsAnswer(stopped.first, text)) emptyList() else null
+        }
         val a = asking ?: return null
         if (a.judging != null || a.card.bot.id in heldBots) return null
         val readAt = a.readAt ?: return null // not read out yet: he said it to the bot
@@ -297,6 +304,21 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             }
         }
     }
+
+    /**
+     * Burooj stopped [utteranceId] by speaking over it (T-217, PR #42 round 3). If it was the card's reading, the card
+     * is left on the phone: not read again, and nothing he says next answers it. Its run still waits on it there.
+     */
+    internal fun stopped(at: Long, utteranceId: String): List<CallAction> {
+        val a = asking?.takeIf { it.readId == utteranceId } ?: return emptyList()
+        asking = null
+        lines.removeAll { it.reading === a }
+        stoppedCard = a.card to (a.readAt ?: at)
+        return next(at)
+    }
+
+    /** The card whose reading he stopped, and when that reading began: what he said with the stop is checked against it. */
+    private var stoppedCard: Pair<Card, Long>? = null
 
     /** [requestId] stopped waiting, answered with [answer] or not at all. */
     internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {

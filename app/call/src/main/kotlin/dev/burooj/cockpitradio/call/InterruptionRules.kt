@@ -24,8 +24,15 @@ object InterruptionRules {
     /** Said before the stop: "okay, stop", "um, wait", "please stop", "Otto, stop". Bot names come from the call. */
     private val LEAD_INS = listOf("okay", "ok", "no", "oh", "um", "uh", "er", "hey", "please", "sorry", "actually", "radio")
 
-    /** Said after it, and part of it: "hold on a second", "stop talking", "stop it", "wait wait wait". */
-    private const val TAIL = """(?:(?:(?:just\s+)?(?:a|one)|for\s+a)\s+(?:sec|second|moment|minute)|talking|please|it|that|there|now)$END"""
+    /** Said after it, and part of it, wherever they come: "hold on a second", "stop talking", "wait a bit". */
+    private const val TAIL = """(?:(?:(?:just\s+)?(?:a|one)|for\s+a)\s+(?:sec|second|moment|minute)|a\s+bit|talking|please)$END"""
+
+    /**
+     * Said after it, and part of it, only when nothing of his follows (PR #42 round 3): "stop it", "never mind that",
+     * "wait up", "stop right now". The same words start his own sentence too ("wait, that is wrong", "hold on, it is
+     * Tuesday I meant"), and there they stay.
+     */
+    private const val END_TAIL = """(?:right\s+now|it|that|there|now|up)$END"""
 
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
     private val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
@@ -34,13 +41,22 @@ object InterruptionRules {
      *  a shorter one only when it is a run of the reply's words exactly. */
     private const val MIN_LOOSE_ECHO_WORDS = 3
 
+    private fun leads(names: List<String>): String =
+        (LEAD_INS + names.map { it.lowercase() }).distinct().joinToString("|") { Regex.escape(it) }
+
     private fun stop(names: List<String>): Regex {
-        val leads = (LEAD_INS + names.map { it.lowercase() }).distinct().joinToString("|") { Regex.escape(it) }
+        val filler = FILLER.joinToString("|")
+        // An end-only tail counts when what follows it is only more stops, tails and filler, to the end.
+        val onlyTails = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL|$END_TAIL|(?:$filler)$END))*$SEP*$)"""
         return Regex(
-            """^$SEP*(?:(?:$leads)$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL))*$SEP*""",
+            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL|$END_TAIL$onlyTails))*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }
+
+    /** The stop phrase a stretch begins with, after any lead-ins: its first group. */
+    private fun leadingStop(names: List<String>): Regex =
+        Regex("""^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}($STOP_PHRASE)""", RegexOption.IGNORE_CASE)
 
     /** "Stop" if [transcript] begins with a stop phrase (after any of the lead-ins, or a bot's name in [names]). */
     fun interruption(transcript: String, names: List<String> = emptyList()): JudgeAnswer.Interruption =
@@ -58,18 +74,33 @@ object InterruptionRules {
 
     /**
      * Whether [heard] is [reply]'s own voice heard back past the echo canceller, never a sentence of his
-     * (PR #42 round 2). The rule:
+     * (PR #42 rounds 2 and 3). The rule:
+     * - [verified]: the own-voice gate has said the stretch is Burooj's, so it is never echo. The reply's voice can't
+     *   pass that gate, and a correction of his repeats most of the reply's words ("wait, book the flight to Boston
+     *   on Saturday" over "Should I book the flight to Boston on Friday?");
      * - a bare stop (a stop phrase and nothing to send) is never echo, though the reply said the same words:
      *   Burooj's own "wait" must cut a reply that says "wait" somewhere;
-     * - a stretch of fewer than three words is echo only as a run of the reply's words, exactly;
-     * - a longer one is echo when more than two thirds of its words are the reply's, in order, so a word or two
-     *   misheard ("no wait tuesday is try" for "No, wait, Tuesday is dry") still counts.
+     * - a stretch that begins with a stop phrase is echo only if the reply says that phrase itself, followed by the
+     *   stretch's next word or one a letter off it, and more than two thirds of the stretch's words are the reply's,
+     *   in order, a word a letter off counting ("no wait tuesday is try", "wait tuesdy" for "No, wait, Tuesday is
+     *   dry"). A reply that never says "wait" has no "wait" to echo;
+     * - any other stretch of fewer than three words is echo only as a run of the reply's words, exactly; a longer
+     *   one when more than two thirds of its words are the reply's, in order. Such a stretch cuts nothing by the
+     *   phone's rules; this is for "stop at once" and the judge chain.
      */
-    fun echoOf(heard: String, reply: String, names: List<String> = emptyList()): Boolean {
+    fun echoOf(heard: String, reply: String, names: List<String> = emptyList(), verified: Boolean = false): Boolean {
+        if (verified) return false
         val h = words(heard)
         val r = words(reply)
         if (h.isEmpty() || r.isEmpty()) return false
-        if (interruption(heard, names) == JudgeAnswer.Interruption.Stop && withoutStop(heard, names).isEmpty()) return false
+        val stop = leadingStop(names).find(heard)
+        if (stop != null) {
+            if (withoutStop(heard, names).isEmpty()) return false
+            val phrase = words(stop.groupValues[1])
+            val next = words(heard.substring(stop.range.last + 1)).firstOrNull() ?: return false
+            val said = (0 until r.size - phrase.size).any { i -> phrase.indices.all { r[i + it] == phrase[it] } && near(r[i + phrase.size], next) }
+            return said && inOrder(h, r, ::near) * 3 > h.size * 2
+        }
         if (h.size < MIN_LOOSE_ECHO_WORDS) {
             if (h.size > r.size) return false
             return (0..r.size - h.size).any { from -> h.indices.all { r[from + it] == h[it] } }
@@ -77,17 +108,41 @@ object InterruptionRules {
         return inOrder(h, r) * 3 > h.size * 2
     }
 
-    /** How many of [a]'s words are [b]'s, in order: the longest common subsequence. */
-    private fun inOrder(a: List<String>, b: List<String>): Int {
+    /** The same word, or one misheard by a letter: one letter off in five or more, two in eight or more. */
+    private fun near(a: String, b: String): Boolean {
+        if (a == b) return true
+        val shorter = minOf(a.length, b.length)
+        val allowed = when {
+            shorter >= 8 -> 2
+            shorter >= 5 -> 1
+            else -> 0
+        }
+        return allowed > 0 && kotlin.math.abs(a.length - b.length) <= allowed && distance(a, b) <= allowed
+    }
+
+    /** Letters added, dropped or changed to turn [a] into [b]. */
+    private fun distance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val row = IntArray(b.length + 1)
+            row[0] = i + 1
+            for (j in b.indices) row[j + 1] = minOf(prev[j + 1] + 1, row[j] + 1, prev[j] + if (a[i] == b[j]) 0 else 1)
+            prev = row
+        }
+        return prev[b.length]
+    }
+
+    /** How many of [a]'s words are [b]'s, in order: the longest common subsequence, words matching by [same]. */
+    private fun inOrder(a: List<String>, b: List<String>, same: (String, String) -> Boolean = { x, y -> x == y }): Int {
         var prev = IntArray(b.size + 1)
         for (x in a) {
             val row = IntArray(b.size + 1)
-            for (j in b.indices) row[j + 1] = if (x == b[j]) prev[j] + 1 else maxOf(prev[j + 1], row[j])
+            for (j in b.indices) row[j + 1] = if (same(x, b[j])) prev[j] + 1 else maxOf(prev[j + 1], row[j])
             prev = row
         }
         return prev[b.size]
     }
 
     private fun words(text: String): List<String> =
-        text.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+        text.lowercase().split(Regex("[\\s-]+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
 }

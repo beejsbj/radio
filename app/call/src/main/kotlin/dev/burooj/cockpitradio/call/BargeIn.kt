@@ -14,6 +14,9 @@ package dev.burooj.cockpitradio.call
  * after it, and only the stretch that began with the duck is claimed, never a later line of his.
  *
  * One stretch at a time: speech that begins while one is being decided is ignored, as speech over a reply was before.
+ *
+ * A duck has a watchdog (PR #42 round 3): if the stretch's words haven't come [DUCK_WATCHDOG_MS] after it began, the
+ * volume comes back ([watchdog]) and the stretch stays claimed, so words that come later are still decided.
  */
 internal class BargeIn {
     /** When the reply ducked, for the stretch that began then. */
@@ -30,21 +33,36 @@ internal class BargeIn {
     var replyText: String = ""
         private set
 
-    /** A stretch spoken over [utterance], decided. */
-    class Decided(val stretch: CallEvent.SpeechSegment, val utterance: String?)
+    /** Whether the reply is turned down now: from the duck until the watchdog gives its volume back. */
+    var ducked = false
+        private set
+
+    /** A stretch spoken over [utterance], decided; [ducked]: the reply was still turned down. */
+    class Decided(val stretch: CallEvent.SpeechSegment, val utterance: String?, val ducked: Boolean = true)
 
     /** Whether a stretch spoken over the reply is being decided: ducked, its transcript not in or not judged yet. */
     val active: Boolean get() = since != null
 
     /** Speech began over [utterance] at [at]: true if that ducks it. False while a stretch over the same reply is
-     *  being decided, or one is with the judge; one left over from an earlier reply, never judged, gives way. */
+     *  being decided, or one is with the judge; one left over from an earlier reply, never judged, gives way, and so
+     *  does one whose volume the watchdog gave back. */
     fun started(at: Long, utterance: String, replyText: String): Boolean {
-        if (since != null && (this.utterance == utterance || questionId != null)) return false
+        if (since != null && (questionId != null || ducked && this.utterance == utterance)) return false
         clear()
         since = at
         this.utterance = utterance
         this.replyText = replyText
+        ducked = true
         return true
+    }
+
+    /** The reply ducked at [since] whose stretch has no words in by [at], past [DUCK_WATCHDOG_MS]: its volume comes
+     *  back. Returns the reply, once. */
+    fun watchdog(at: Long): String? {
+        val from = since ?: return null
+        if (!ducked || questionId != null || at - from < DUCK_WATCHDOG_MS) return null
+        ducked = false
+        return utterance
     }
 
     /** Whether [event] is the stretch that ducked the reply: it began within [CallEngine.SEGMENT_HEAD_MS] of the duck
@@ -63,11 +81,11 @@ internal class BargeIn {
 
     /** The judge answered [questionId]: the stretch it was about, if it is this one's. */
     fun answered(questionId: String): Decided? =
-        stretch?.takeIf { questionId == this.questionId }?.let { Decided(it, utterance) }?.also { clear() }
+        stretch?.takeIf { questionId == this.questionId }?.let { Decided(it, utterance, ducked) }?.also { clear() }
 
     /** The judge has taken too long by [at]: the stretch, for the phone's rules to decide. */
     fun timedOut(at: Long): Decided? =
-        stretch?.takeIf { questionId != null && at - askedAt >= CallEngine.JUDGE_TIMEOUT_MS }?.let { Decided(it, utterance) }?.also { clear() }
+        stretch?.takeIf { questionId != null && at - askedAt >= CallEngine.JUDGE_TIMEOUT_MS }?.let { Decided(it, utterance, ducked) }?.also { clear() }
 
     fun clear() {
         since = null
@@ -75,5 +93,16 @@ internal class BargeIn {
         stretch = null
         utterance = null
         replyText = ""
+        ducked = false
+    }
+
+    companion object {
+        /**
+         * How long a duck waits for its stretch's words: 10 s. The front closes every stretch with a segment, so this
+         * is for one that never comes (the recogniser failed, the pipeline restarted). A stop with a sentence after it
+         * is a few seconds, and its words come about a second after he stops; 10 s leaves room for a long one, and a
+         * reply left turned down for no reason is quiet for 10 s at most. A stretch that outlasts it is still decided.
+         */
+        const val DUCK_WATCHDOG_MS = 10_000L
     }
 }

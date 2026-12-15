@@ -43,11 +43,17 @@ class InterruptionRulesTest {
 
     @Test fun `a stop said with the usual tails leaves nothing to send`() {
         for (said in listOf("hold on a second", "stop talking", "wait wait wait", "stop it", "Hold on, hold on", "hold on a sec",
-            "wait a moment", "stop, please", "hang on one sec", "never mind that", "stop it now")) {
+            "wait a moment", "stop, please", "hang on one sec", "never mind that", "stop it now",
+            "stop right now", "wait a bit", "wait up", "hold on a bit", "stop that, um")) {
             assertEquals(said, JudgeAnswer.Interruption.Stop, rules(said))
             assertEquals(said, "", InterruptionRules.withoutStop(said))
         }
         assertEquals("a tail word that starts his own words stays", "that's wrong", InterruptionRules.withoutStop("wait, that's wrong"))
+        // Round 3: "it", "that", "there", "now", "up" and "right now" are a tail only with nothing of his after them.
+        assertEquals("that is wrong", InterruptionRules.withoutStop("wait, that is wrong"))
+        assertEquals("it is Tuesday I meant", InterruptionRules.withoutStop("hold on, it is Tuesday I meant"))
+        assertEquals("there is a problem", InterruptionRules.withoutStop("wait, there is a problem"))
+        assertEquals("what about Friday", InterruptionRules.withoutStop("hold on a sec, what about Friday"))
         assertEquals("only filler after the stop is nothing", "", InterruptionRules.withoutStop("stop, um"))
     }
 
@@ -71,6 +77,30 @@ class InterruptionRulesTest {
         assertFalse(InterruptionRules.echoOf("hold on a second", "Hold on a second, let me check."))
         assertFalse("his own request, with a word or two of the reply's",
             InterruptionRules.echoOf("stop, what about tuesday's rain", backwards))
+    }
+
+    // Round 3 (PR #42).
+
+    @Test fun `his voice, verified, is never the reply's echo`() {
+        val backwards = "Sorry, I had that backwards. No, wait, Tuesday is dry, and the rain comes on Wednesday afternoon instead of Tuesday."
+        assertTrue(InterruptionRules.echoOf("no wait tuesday is try", backwards))
+        assertFalse(InterruptionRules.echoOf("no wait tuesday is try", backwards, verified = true))
+        assertFalse(InterruptionRules.echoOf("light rain in the afternoon", "Tuesday brings light rain in the afternoon.", verified = true))
+    }
+
+    @Test fun `unenrolled, a stretch that starts with a stop phrase is echo only if the reply says that phrase`() {
+        val flight = "Should I book the flight to Boston on Friday morning for you?"
+        assertFalse("the reply never says \"wait\"", InterruptionRules.echoOf("wait, book the flight to Boston on Saturday", flight))
+        assertFalse(InterruptionRules.echoOf("stop, send the email to Sam about the budget", "I'll send the email to Sarah about the budget meeting now."))
+        assertTrue("the reply says \"wait\", then the word after it", InterruptionRules.echoOf("wait book the flight to boston",
+            "Wait, book the flight to Boston first, then the hotel."))
+        val backwards = "Sorry, I had that backwards. No, wait, Tuesday is dry, and the rain comes on Wednesday afternoon instead of Tuesday."
+        assertFalse("his question about it: the reply's \"wait\" is followed by another word",
+            InterruptionRules.echoOf("wait, is Tuesday dry?", backwards))
+        assertTrue("two words, one a letter off", InterruptionRules.echoOf("wait tuesdy", backwards))
+        assertTrue(InterruptionRules.echoOf("never mind tuesdy", "Okay. Never mind, Tuesday is dry."))
+        assertTrue(InterruptionRules.echoOf("no wait tuesdays", backwards))
+        assertFalse("a word more than a letter off", InterruptionRules.echoOf("wait thursday", backwards))
     }
 
     /** These judges never suspend: their answer is there at once. */
