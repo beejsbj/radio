@@ -164,11 +164,18 @@ internal class WaitClock {
     private fun recorded(event: CallEvent, timing: TurnTiming): CallAction? {
         val turn = waiting.remove(timing.clientTurnId)
         val utterance = (event as? CallEvent.Playback)?.utteranceId
+        // A reply that ended before its first audio still ended, and the phone saw how and when (T-351). Nothing
+        // played, so it has no stalls to count.
+        val endedUnheard = (event as? CallEvent.Playback)?.takeIf { it.state != PlaybackState.Started && timing.firstAudioAt == null }
         val full = timing.copy(
             botStartedAt = timing.botStartedAt ?: turn?.botStartedAt,
             botDoneAt = timing.botDoneAt ?: turn?.botDoneAt,
             speakAt = timing.speakAt ?: utterance?.let { speakAt[it] },
             cues = timing.cues.ifEmpty { turn?.cues?.map { HeardCue(it.cue, it.askedAt, it.soundedAt) }.orEmpty() },
+            playbackEndedAt = timing.playbackEndedAt ?: endedUnheard?.at,
+            playbackEnd = timing.playbackEnd ?: endedUnheard?.let {
+                if (it.state == PlaybackState.Finished) PlaybackEnd.Finished else PlaybackEnd.Stopped
+            },
         )
         val span = span(full.clientTurnId)
         span?.firstAudioAt = full.firstAudioAt
