@@ -30,12 +30,12 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    private fun call(judge: Judge, cues: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
+    private fun call(judge: Judge, cues: Boolean = true, locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
         this.judge = FallbackJudge(judge)
         burooj.handsFree = true
         at(0) {
             CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = cues, gateQuietMs = 30_000),
-                roster = listOf(otto, rose))
+                roster = listOf(otto, rose), startedLocked = locked)
         }
         ticks(untilMs = 90_000)
     }
@@ -177,5 +177,36 @@ class LiveHandOffTimelineTest {
         val handOff = call.handOffs().single()
         assertTrue("after the judge's time limit (${handOff.at} ms)", handOff.at >= 2_000 + CallEngine.JUDGE_TIMEOUT_MS - 1_000)
         assertEquals(listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
+    }
+
+    @Test
+    fun `a hand-off that needs an approval asks it aloud once the live voice is quiet, and the yes goes to the card`() {
+        // The ticket's "with the approval spoken if one is needed", on #35's spoken cards (T-218).
+        val call = call(AskJudge(setOf("add buy cat food to my list")), locked = false)
+        call.liveVoice.answers("Sure, I'm passing that to Otto.")
+        call.liveVoice.answers("Done: cat food is on your list.")
+        call.backend.ignores("otto") // the run's events are scripted below
+        call.burooj.says("add buy cat food to my list", fromMs = 1_000, toMs = 2_500)
+        val run = "call-1-handoff-1"
+        call.at(4_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", run)) }
+        call.at(4_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+        call.burooj.says("yes", fromMs = 12_000, toMs = 12_400)
+        call.at(16_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added buy cat food.", complete = true)) }
+        call.at(16_020) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+
+        call.run(untilMs = 30_000)
+
+        val quietAt = call.events.filterIsInstance<CallEvent.LiveVoice>()
+            .first { (it.event as? LiveVoiceEvent.Speaking)?.started == false }.at
+        val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue("the card waited for the live voice: read at ${card.at}, quiet at $quietAt", card.at >= quietAt)
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        assertEquals("the yes went to the card, not to the live voice or a bot",
+            listOf("add buy cat food to my list"), call.liveVoice.received.map { it.second })
+        assertEquals(1, call.backend.received.size)
+        // The result reaches the live voice to say only after the run finished.
+        val relay = call.actions.single { (it.value as? CallAction.PassContextToLiveVoice)?.spoken == true }
+        assertTrue(relay.at >= 16_020)
+        assertEquals("Otto has finished, and says: Added buy cat food.", (relay.value as CallAction.PassContextToLiveVoice).text)
     }
 }
