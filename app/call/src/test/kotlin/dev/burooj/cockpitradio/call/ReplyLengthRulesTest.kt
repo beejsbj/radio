@@ -544,6 +544,22 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "let's go through it step by step" to long,
             "could you go through it in detail" to long,
             "explain it in detail and text it to me" to long,
+            // A depth phrase alone in its clause, give or take "please", "and", "then", "the" or "a", takes the asking verb of
+            // the clause just before it in its sentence, and that clause's frames: speech to text writes the comma.
+            "walk me through how it works, step by step" to long,
+            "explain it, in detail" to long,
+            "explain it, in detail please" to long,
+            "explain it, and in depth" to long,
+            "explain the plan, then step by step" to long,
+            "give me, the long version" to long,
+            "give me, a longer answer" to long,
+            "tell Sam to explain it, in detail" to usual,
+            "remind me to explain it, in detail" to usual,
+            "explain it tomorrow, in detail" to usual,
+            "Sam asked me to explain it, in detail" to usual,
+            "explain it. In detail" to usual,
+            "explain it, in detail and the rest" to usual,
+            "go ahead and text me, the long version" to usual,
             // An asking verb after the depth phrase asks for nothing.
             "detailed reports take ages" to usual,
             "the full story is hard to explain" to usual,

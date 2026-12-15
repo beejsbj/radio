@@ -9,7 +9,8 @@ package dev.burooj.cockpitradio.call
  * detail", "step by step", "the long version") after an asking verb in its clause ([ASKING], "explain it in detail",
  * "give me the long version") gives it, and never beside a word that sounds like brevity or a refusal, listed or not
  * as an ask. A bare "explain" asks for nothing, and neither does a depth phrase with no asking verb before it: "is my
- * phone fully charged", "the long version can wait", "what's the detailed forecast".
+ * phone fully charged", "the long version can wait", "what's the detailed forecast". A depth phrase alone in its
+ * clause takes the asking verb of the clause before it: "walk me through how it works, step by step".
  *  1. **A whole-turn limit anywhere gives Short** ([LIMITS], or "keep", "make" or "be" with "short", "brief",
  *     "quick" or "concise" a few words after it: "keep your answer short", "be brief"), whatever else the turn says.
  *     Not a limit a negation turns down: one in the four words before a limit by name ("don't give me the short
@@ -67,6 +68,9 @@ object ReplyLengthRules {
      * detail" is an ask.
      */
     private val SUBJECTS = setOf("i", "he", "she", "they", "it")
+
+    /** Words a depth phrase may have beside it and still make its clause alone: "…, in detail please". */
+    private val ALONGSIDE = setOf("please", "and", "then", "the", "a")
 
     /** Verbs that ask for a length name in text, not spoken: "go ahead and text me the long version". */
     private val TEXTING = setOf("text", "send", "post", "write", "email")
@@ -146,8 +150,10 @@ object ReplyLengthRules {
         if (limits.any { (at, reach) -> !negated(turn, at, reach) }) return JudgeAnswer.ReplyLength.Short
         if (turn.words.any(::negation)) return JudgeAnswer.ReplyLength.Usual
         val brief = turn.find(BRIEF).isNotEmpty()
-        val depth = turn.find(DEPTH).any { asked(turn, it) && !framed(turn, it) } ||
-            turn.find(LONG_NAMES).any { asked(turn, it) && !framed(turn, it) && !texted(turn, it) }
+        val depth = turn.find(DEPTH).any { at -> asked(turn, at, DEPTH)?.let { !framed(turn, at) && !framed(turn, it) } == true } ||
+            turn.find(LONG_NAMES).any { at ->
+                asked(turn, at, LONG_NAMES)?.let { !framed(turn, at) && !framed(turn, it) && !texted(turn, at) && !texted(turn, it) } == true
+            }
         return when {
             brief && !depth -> JudgeAnswer.ReplyLength.Short
             depth && !vetoed(turn) -> JudgeAnswer.ReplyLength.Long
@@ -168,12 +174,23 @@ object ReplyLengthRules {
     /** A negation stands in the [reach] words before word [i], in its clause: "not in one sentence". */
     private fun negated(turn: Turn, i: Int, reach: Int) = (i - reach until i).any { turn.joined(it, i) && negation(turn.words[it]) }
 
-    /** An asking verb stands before the depth phrase at [at], in its clause, not straight after a subject other than
-     *  "you": "explain it in detail", "can you give me the long version". */
-    private fun asked(turn: Turn, at: Int) =
-        (0 until at).any { v ->
-            turn.joined(v, at) && turn.words[v] in ASKING && !(turn.joined(v - 1, v) && turn.words[v - 1] in SUBJECTS)
+    /**
+     * Whether a word of [ASKING] stands before the depth phrase (one of [phrases]) at [at] in its clause, not straight
+     * after one of [SUBJECTS]: "explain it in detail", "can you give me the long version". If so, where to check the
+     * frames: [at] itself; or, for a depth phrase that makes its clause alone (give or take [ALONGSIDE]), the last
+     * asking verb of the clause just before it in its sentence, which then must ask: speech to text writes "walk me
+     * through how it works, step by step". Null if nothing asks.
+     */
+    private fun asked(turn: Turn, at: Int, phrases: List<List<String>>): Int? {
+        val end = at + phrases.filter { turn.starts(at, it) }.maxOf { it.size }
+        val alone = turn.words.indices.all { i -> !turn.joined(i, at) || i in at until end || turn.words[i] in ALONGSIDE }
+        val before = (0 until at).lastOrNull { !turn.joined(it, at) }
+        val asker = if (alone && before != null && turn.sentence[before] == turn.sentence[at]) before else at
+        val verb = (0 until at).lastOrNull { v ->
+            turn.joined(v, asker) && turn.words[v] in ASKING && !(turn.joined(v - 1, v) && turn.words[v - 1] in SUBJECTS)
         }
+        return if (verb == null) null else if (asker == at) at else verb
+    }
 
     /** A word of [TEXTING] stands in the clause of the length name at [at]: "give me the long version in a text". */
     private fun texted(turn: Turn, at: Int) = turn.words.indices.any { turn.joined(it, at) && turn.words[it] in TEXTING }
