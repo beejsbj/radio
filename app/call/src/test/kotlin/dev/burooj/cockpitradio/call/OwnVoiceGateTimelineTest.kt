@@ -144,6 +144,8 @@ class OwnVoiceGateTimelineTest {
         ))
         val call = call(judge)
         call.backend.answers("otto", "It's half past four.")
+        // T-298: Otto gets the line to the room too, before the judge's answer stops it; his reply is never heard.
+        call.backend.answers("otto", "Sure.")
         call.backend.answers("otto", "Alarm set for seven.")
         call.burooj.says("Otto, what time is it", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("honey, can you grab the door", fromMs = 8_000, toMs = 9_500)
@@ -154,8 +156,10 @@ class OwnVoiceGateTimelineTest {
         assertEquals("he turned away: the gate closed", CallStatus(gateClosed = true), call.engine.status)
         call.run(untilMs = 30_000)
 
-        assertEquals("the line to the room never reaches Otto, nor the unnamed line after it",
-            listOf("Otto, what time is it", "Otto, set an alarm for seven"), call.sent())
+        // T-298: with the gate open, the line to the room went at once, and the judge's answer took it back.
+        assertEquals("the unnamed line after it never reaches Otto",
+            listOf("Otto, what time is it", "honey, can you grab the door", "Otto, set an alarm for seven"), call.sent())
+        assertEquals("the line to the room was stopped", listOf("call-1-turn-2"), call.backend.stopped.map { it.second })
         assertTrue("the line to the room isn't kept in the transcript",
             call.transcript.none { it.text == "honey, can you grab the door" })
         assertEquals(listOf("It's half past four.", "Alarm set for seven."), call.speaker.spoken.map { it.text })
@@ -311,8 +315,9 @@ class OwnVoiceGateTimelineTest {
         call.run(untilMs = 20_000)
 
         assertEquals(listOf("add to my list milk"), call.sent())
-        assertEquals("sent as his transcript comes in (6.35 s) and the judge answers, not after a wait",
-            6_750L, call.actions.first { it.value is CallAction.SendVoiceTurn }.at)
+        // T-298: a flowing turn no longer waits for the judge's 400 ms either.
+        assertEquals("sent as his transcript comes in (6.35 s), not after a wait",
+            6_350L, call.actions.first { it.value is CallAction.SendVoiceTurn }.at)
     }
 
     // PR #45 round 3 (Sonnet 1, Hydrogen 3): a second stretch starts before the first one's segment
@@ -584,7 +589,9 @@ class OwnVoiceGateTimelineTest {
         assertEquals("still closed", CallStatus(gateClosed = true), call.engine.status)
         call.run(untilMs = 130_000)
 
-        assertEquals("the unnamed line never leaves", listOf("Otto, what time is it"), call.sent())
+        // T-298: the line to the room went at once and was then taken back (it closed the gate all the same).
+        assertEquals("the unnamed line after the hold never leaves", listOf("Otto, what time is it", "can you grab the door"), call.sent())
+        assertEquals(listOf("call-1-turn-2"), call.actions.mapNotNull { (it.value as? CallAction.TakeBackTurn)?.clientTurnId })
     }
 
     // The same line covers the settings gap: hands-free switched on in a call that began without it.
