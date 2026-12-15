@@ -41,3 +41,28 @@ app/build.sh :app:testDebugUnitTest --tests '*FeelAdmissionTest' \
   The gate must close with no delivery and release one turn on a verified name. The approval stays on the phone.
 * The headless render writes `app/app/build/screenshots/T-292/strict-1x-light.png`.
   This is PR evidence only. No pixel comparison, real calls, voice samples or phone captures.
+
+## Results on b2c28dd5
+
+Daytona ran the eight new cases against the pre-change app from #48.
+All eight failed. The controls were absent, a saved name requirement reopened as Open,
+and the locked runtime sent the unnamed line to the fake backend.
+With the change, all 46 focused tests passed, including the 1× and 1.3× layout checks.
+
+Each switch-off below ran the eight new cases with a single change in the disposable sandbox.
+The source was restored between runs.
+
+| Change | Tests that failed | Example |
+| --- | ---: | --- |
+| Force Open in call settings | 6 | The locked runtime sent before a name. |
+| Force NameWhileBusy | 5 | Reopening Open recorded the busy setting instead. |
+| Force Isolated | 2 | Choosing Fast recorded Isolated. |
+| Force Fast | 7 | The first unnamed line went before a verdict. |
+| Enable incompatible buttons | 3 | Fast remained available alongside Always ask. |
+| Skip the judge-off preference write | 3 | Always ask reopened as Open. |
+| Disable release by name | 2 | The backend received the name instead of the held request. |
+
+After restoration, `app/build.sh --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest`
+is the equivalent project command. The Daytona run used Gradle with a temporary mirror of the
+pinned Kotlin DSL plugin and a larger build heap. All 1,344 app, 592 call and 32 speech tests passed
+with no skips. [The synthetic Feel screen](strict.png) shows the strict selection.
