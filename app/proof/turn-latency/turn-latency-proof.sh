@@ -119,8 +119,10 @@ run_set() {
   step "call with proof audio files/$dir (hands-free, dry run: nothing is sent to a bot)"
   "${adb[@]}" logcat -c
   call_started=true
+  # proof_skip_own_voice (T-347): with Burooj enrolled, the own-voice gate hears the synthetic voice as someone else's
+  # and no turn ends. Skipping it leaves the gate's own work per segment out of the timings.
   "${adb[@]}" shell am start-foreground-service -n "$service" \
-    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio "$dir"
+    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio "$dir" --ez proof_skip_own_voice true
   local waited=0
   while (( waited < limit )); do
     sleep 10

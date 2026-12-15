@@ -295,7 +295,7 @@ Calls are hands-free by default: the microphone stays on for the whole call and 
   ```
 
   The bundle is about 14 MB on the phone. With Smart Turn (11.1 MB), T-213 adds about 25 MB to the speech models.
-- **The latency proof** plays synthetic speech into a real call in place of the microphone (debug builds only, `--es proof_audio DIR`, never sending a turn to the bot) and logs the time from the end of the speech to the end of the turn. Make the audio with Kokoro voices on any machine, then run the proof on bjslab with the phone locked:
+- **The latency proof** plays synthetic speech into a real call in place of the microphone (debug builds only, `--es proof_audio DIR`, never sending a turn to the bot; `--ez proof_skip_own_voice true` runs it without the own-voice gate, which with Burooj enrolled hears the synthetic voice as someone else's: only on a `proof_audio` call, never on the microphone, and logged each time, T-347) and logs the time from the end of the speech to the end of the turn. Make the audio with Kokoro voices on any machine, then run the proof on bjslab with the phone locked:
 
   ```sh
   uv run --with kokoro-onnx --with scipy python -I app/proof/turn-latency/make_utterances.py kokoro-v1.0.onnx voices-v1.0.bin /tmp/utterances
