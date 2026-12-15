@@ -215,7 +215,9 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
     // counting characters split "Push-to-talk" mid-word at large text); otherwise the same group stacked, each full width.
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelLarge
-    val padding = ToggleButtonDefaults.ContentPadding.let { it.calculateLeftPadding(LayoutDirection.Ltr) + it.calculateRightPadding(LayoutDirection.Ltr) }
+    // The buttons are at least 48 dp tall; their padding is the one measured here, so the rule and the drawing agree.
+    val contentPadding = ToggleButtonDefaults.contentPaddingFor(48.dp)
+    val padding = contentPadding.calculateLeftPadding(LayoutDirection.Ltr) + contentPadding.calculateRightPadding(LayoutDirection.Ltr)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val each = (maxWidth - ButtonGroupDefaults.ConnectedSpaceBetween * (options.size - 1)) / options.size - padding
         val eachPx = with(LocalDensity.current) { each.toPx() }
@@ -243,6 +245,7 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
                 // A radio: choosing the chosen one again changes nothing.
                 onCheckedChange = { if (it) onChange { s -> choice.write(s, value) } },
                 shapes = shapes,
+            contentPadding = contentPadding,
                 colors = feelChoiceColors(),
                 modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }.testTag(tag),
             ) { Text(label) }
