@@ -336,6 +336,10 @@ class CallEngine(private val callId: String) {
     private fun openHandsFreeGate(at: Long): List<CallAction> {
         if (gateOpen) return emptyList()
         gateOpen = true
+        // The gate's quiet clock runs only while the microphone is on, so the time it was off (a phone call's
+        // hold, hands-free switched on mid-call) is not quiet: the conversation carries on from here (T-283).
+        // This restarts the clock only; a gate the judge or the quiet closed stays closed until a name opens it.
+        gate?.heard(at)
         windowOpenedAt = at
         windowClosedAt = null
         heard.clear()
