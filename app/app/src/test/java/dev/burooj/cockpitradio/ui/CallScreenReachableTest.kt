@@ -99,4 +99,14 @@ class CallScreenReachableTest {
 
     @Config(sdk = [34], qualifiers = "w360dp-h640dp-port-xhdpi", fontScale = 2.0f)
     @Test fun `at 360 by 640 dp with the largest text, End call and the talk control are on the screen and full size`() = assertReachable()
+
+    // T-296: the sizes Sonnet probed in its review of #30, at 1.3× text, where compact mode also takes ordinary phones.
+    @Config(sdk = [34], qualifiers = "w320dp-h480dp-port-xhdpi", fontScale = 1.3f)
+    @Test fun `at 320 by 480 dp with larger text, End call and the talk control are on the screen and full size`() = assertReachable()
+
+    @Config(sdk = [34], qualifiers = "w360dp-h360dp-port-xhdpi", fontScale = 1.3f)
+    @Test fun `at 360 by 360 dp with larger text, End call and the talk control are on the screen and full size`() = assertReachable()
+
+    @Config(sdk = [34], qualifiers = "w360dp-h300dp-land-xhdpi", fontScale = 1.3f)
+    @Test fun `at 360 by 300 dp with larger text, End call and the talk control are on the screen and full size`() = assertReachable()
 }

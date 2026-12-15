@@ -232,11 +232,7 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
             // A radio: choosing the chosen one again changes nothing.
             onCheckedChange = { if (it) onChange { s -> choice.write(s, value) } },
             shapes = shapes,
-            // An unchosen button is a raised chip on the card, not the card's own colour: that is what makes the group read as buttons.
-            colors = ToggleButtonDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
+            colors = feelChoiceColors(),
             modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton }.testTag(tag),
         ) { Text(label) }
     }
@@ -253,6 +249,14 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
         }
     }
 }
+
+/** An unchosen button is a raised chip on the card, not the card's own colour: that is what makes the group read as buttons. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun feelChoiceColors() = ToggleButtonDefaults.colors(
+    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

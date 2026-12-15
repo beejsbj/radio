@@ -7,6 +7,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
@@ -120,6 +125,31 @@ class FeelScreenTest {
         assertEquals(EndOfTurnMethod.Pause, store.current.endOfTurn)
         compose.onNodeWithText("How long a silence ends the turn.").assertExists()
         compose.onNodeWithText("1.2 s").assertExists()
+    }
+
+    // T-296 (Opus's review of #26): the slider rewired in T-292 had no test of its own.
+    @Test
+    fun `dragging the pause slider keeps one change, on its 100 ms steps, when the drag ends`() {
+        val store = store()
+        store.update { it.copy(handsFree = true, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 1_200) }
+        var changes = 0
+        compose.setContent {
+            val settings by store.settings.collectAsState()
+            FeelScreen(settings = settings, onChange = { changes++; store.update(it) }, onBack = {})
+        }
+        val slider = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).performScrollTo()
+
+        slider.performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals("one drag is one change", 1, changes)
+        assertEquals(3_000L, store.current.pauseMs)
+        compose.onNodeWithText("3.0 s").assertExists()
+
+        // TalkBack's adjust (and any value between steps) keeps the nearest step.
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(1_840f) }
+        compose.waitForIdle()
+        assertEquals(1_800L, store.current.pauseMs)
+        compose.onNodeWithText("1.8 s").assertExists()
     }
 
     @Test
