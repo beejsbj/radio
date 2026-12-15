@@ -17,8 +17,8 @@ package dev.burooj.cockpitradio.call
  * the end has already moved by settling the lines behind it: a verdict the end applied first would close the gate on
  * an earlier line's re-ask and stop a run that, in the call, would have gone through.
  *
- * Known gap: a later line that the end settled with no judge's word, against that same gate, may have gone the other
- * way than here. The replay then stops less, never more: the milder failure, and what main did.
+ * An answer already settled at End changes only the copy, after all earlier verdicts. Its turn is never acted on again.
+ * This can miss a stop on that turn if an earlier verdict would have closed the gate before it.
  *
  * shortcut: one kind of entry, a take-back's. #45's held hand-off needs a second kind (waiting for another turn to
  * complete) and its own limit; make [Entry] a sealed type then.
@@ -46,7 +46,10 @@ internal class TakeBackWatch(
         var answer: JudgeAnswer.Addressed? = null,
         /** The judge said it was for the room: stop it as soon as its id is known. */
         var takenBack: Boolean,
-    )
+    ) {
+        /** Answers End already acted on, in speech order between this question and the next. */
+        val settledAfter = mutableListOf<JudgeAnswer.Addressed>()
+    }
 
     private val entries = mutableListOf<Entry>()
     private val deadline = at + limitMs
@@ -66,6 +69,18 @@ internal class TakeBackWatch(
         entries += Entry(clientTurnId, bot, turnId, questionId, takenBack = false)
     }
 
+    /** A gate change only. It needs no follow, stop, question or place in the give-up count. */
+    fun settled(answer: JudgeAnswer.Addressed) {
+        val previous = entries.lastOrNull()
+        // An earlier send forgotten without an id may have left no question to wait for.
+        if (previous?.questionId == null) advanceGate(answer) else previous.settledAfter += answer
+    }
+
+    private fun advanceGate(answer: JudgeAnswer.Addressed): Boolean {
+        val open = gateOpen ?: return true
+        return OwnVoiceGate.goes(open, answer).also { gateOpen = it }
+    }
+
     fun handle(event: CallEvent): List<CallAction> {
         if (event !is CallEvent.Run && event !is CallEvent.JudgeAnswered && event !is CallEvent.Tick) return emptyList()
         // Past its limit it stops nothing, whichever event notices first: an id or a verdict that arrives at the limit or
@@ -73,7 +88,7 @@ internal class TakeBackWatch(
         if (event.at >= deadline) return if (open) giveUp() else emptyList()
         return when (event) {
             is CallEvent.Run -> (event.event as? RunEvent.TurnStarted)?.let { started(it) }.orEmpty()
-            is CallEvent.JudgeAnswered -> (event.answer as? JudgeAnswer.Addressed)?.let { answered(event.at, event.questionId, it) }.orEmpty()
+            is CallEvent.JudgeAnswered -> (event.answer as? JudgeAnswer.Addressed)?.let { answered(event.questionId, it) }.orEmpty()
             else -> emptyList()
         }
     }
@@ -87,21 +102,21 @@ internal class TakeBackWatch(
         return if (entry.takenBack) stop(entry) else emptyList()
     }
 
-    private fun answered(at: Long, questionId: String, answer: JudgeAnswer.Addressed): List<CallAction> {
+    private fun answered(questionId: String, answer: JudgeAnswer.Addressed): List<CallAction> {
         val entry = entries.firstOrNull { it.questionId == questionId } ?: return emptyList()
         entry.answer = answer
-        return applyInOrder(at)
+        return applyInOrder()
     }
 
     /** Apply the verdicts that are in, from the first line said; a verdict waits for those before it. */
-    private fun applyInOrder(at: Long): List<CallAction> {
+    private fun applyInOrder(): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         for (entry in entries.toList()) {
             if (entry.questionId == null) continue
             val answer = entry.answer ?: break
             entry.questionId = null
-            val goes = gateOpen?.let { OwnVoiceGate.goes(it, answer) } ?: true
-            gateOpen = gateOpen?.let { goes }
+            val goes = advanceGate(answer)
+            entry.settledAfter.forEach { advanceGate(it) }
             if (goes) {
                 // It was meant for the bot: nothing to take back.
                 entries.remove(entry)

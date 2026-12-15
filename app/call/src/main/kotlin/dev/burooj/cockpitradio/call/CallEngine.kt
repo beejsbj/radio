@@ -1360,10 +1360,14 @@ class CallEngine(private val callId: String) {
         val asks = mutableListOf<CallAction>()
         val watch = TakeBackWatch(at, gateOpen = gateBeforeFirstUnsettled)
         for ((client, bot) in takenBack) if (client !in forgottenWithoutId) watch.deferred(client, bot, null)
-        for (line in verdicts.all) {
+        // The snapshot already includes answers before the first pending line. Every later answer still moves the copy.
+        for (line in verdicts.all.dropWhile { it.answer != null }) {
             val sent = line.sent ?: continue
-            // A verdict that is in was applied by the end ([settleForTheEnd]).
-            if (line.answer != null) continue
+            val answer = line.answer
+            if (answer != null) {
+                watch.settled(answer)
+                continue
+            }
             val turnId = runIdOf(sent.clientTurnId)
             // Forgotten with no id: nothing to stop, and nothing to ask about.
             if (turnId == null && sent.clientTurnId !in sentTurns) continue
