@@ -1,0 +1,13 @@
+ReducedMotionTest at main (before this PR), with Android's animator scale at 0:
+
+with animations on, the work-log shimmer moves while animations are on   passed   (control: the test can see motion)
+with animations on, the activity row moves while animations are on      passed   (control)
+with animations on, the voice halo breathes while animations are on     passed   (control)
+the activity row stops when animations are removed                      passed
+the voice halo stops when animations are removed                        passed
+the work-log shimmer stops when animations are removed                  FAILED
+    java.lang.AssertionError: expected:<1> but was:<6>
+
+Cause: the running step's mark in the work log is Material 3 Expressive's LoadingIndicator, which keeps its own frame
+loop and ignores the animator scale. Fix: LoadingMark (ui/Motion.kt) draws a still partial ring when animations are removed;
+the shell's loading screen uses it too.

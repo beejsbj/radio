@@ -4,7 +4,6 @@
 // MIT License, Copyright (c) 2026 Threebot contributors. See THIRD_PARTY_NOTICES.
 package dev.burooj.cockpitradio.ui
 
-import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
@@ -34,7 +33,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -65,11 +63,8 @@ fun BotFace(
     bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier,
     shape: String? = null, decorative: Boolean = false,
 ) {
-    val context = LocalContext.current
-    val still = remember {
-        // Reduced motion: Android's "remove animations" sets the animator scale to 0.
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
+    // Reduced motion: Android's "remove animations" sets the animator scale to 0.
+    val still = animationsRemoved()
     // What to show is the caller's: a conversation holds its presence once (rememberHeldPresence) for the face and
     // its words alike; the list's presences change too rarely to need it.
     val shown = presence
