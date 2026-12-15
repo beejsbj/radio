@@ -50,7 +50,7 @@ object ReplyLengthRules {
     ).map(::words) + LONG_CHOICES
     private val SHORT = listOf(
         "briefly", "in brief", "in short", "in one sentence", "in a sentence",
-        "one sentence", "keep it short", "keep it brief", "one or two sentences", "a sentence or two", "two sentences",
+        "one sentence", "keep it short", "keep it brief", "a sentence or two", "two sentences",
         "quickly explain", "quickly walk me through", "quick explanation",
     ).map(::words) + SHORT_CHOICES
 
