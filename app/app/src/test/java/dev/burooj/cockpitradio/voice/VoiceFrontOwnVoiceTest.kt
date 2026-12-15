@@ -313,6 +313,17 @@ class VoiceFrontOwnVoiceTest {
         assertTrue("told: $problem", problem != null && problem.contains("too long"))
     }
 
+    // T-283 item 2 (Sonnet 4): "too long" is for Burooj's long stretch. A TV running for thirty seconds is dropped
+    // like any other voice, and must not put a message on his screen.
+    @Test fun `another voice's stretch that is too long is dropped without the too-long message`() {
+        front(TaggedPrinter.profile, TaggedPrinter())
+
+        stretch("and now the news", TaggedPrinter.someoneElses(31.0))
+
+        assertTrue("dropped, not passed as his", next()!!.second != OwnVoice.Burooj)
+        assertEquals("no message on his screen", null, problems.poll(300, TimeUnit.MILLISECONDS))
+    }
+
     /** Frames pushed by the test, as the microphone would deliver them. */
     private class PushedInput : AudioInput {
         private var onFrame: ((FloatArray, Int) -> Unit)? = null

@@ -470,7 +470,8 @@ class VoiceFront(
         val end = maxOf(start, own?.endedAt ?: now)
         scope.launch(turnModelThread) {
             val voice = if (text.isEmpty() || own == null) OwnVoice.Unjudged else voiceOf(listOf(own) + pairing.waiting)
-            if (own?.tooLong == true && text.isNotEmpty()) tooLong(own)
+            // Told it was too long only when the part that was kept is his; another voice's long stretch is just dropped.
+            if (own?.tooLong == true && text.isNotEmpty() && own.voice == OwnVoice.Burooj) tooLong(own)
             own?.audio?.fill(0f)
             if (gateOpen && !closing) listener.onSegment(start, end, text, voice)
             pause?.let { (at, turn) -> judge(at, turn) }
@@ -484,7 +485,9 @@ class VoiceFront(
      */
     private fun voiceOf(stretches: List<StretchAudio.Stretch>): OwnVoice {
         val voices = stretches.map { s ->
-            s.voice ?: (s.audio?.let { checkVoice(it) } ?: OwnVoice.Unjudged).also { s.voice = it }
+            val voice = s.voice ?: (s.audio?.let { checkVoice(it) } ?: OwnVoice.Unjudged).also { s.voice = it }
+            // A stretch too long to check has only its first part's voice: whatever came after was never checked.
+            if (s.tooLong && voice == OwnVoice.Burooj) OwnVoice.Unjudged else voice
         }
         return when {
             OwnVoice.SomeoneElse in voices -> OwnVoice.SomeoneElse

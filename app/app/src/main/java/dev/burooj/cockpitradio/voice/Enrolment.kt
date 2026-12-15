@@ -141,13 +141,16 @@ object Enrolment {
  * never someone else's sent. A stretch that has waited [STALE_MS] for its transcript is let go, which
  * ends any such slip within seconds: transcripts come within about 2 s of their pause.
  *
- * A stretch whose audio isn't all here has none, and can't pass: one longer than [maxSamples]
- * (PR #45, Sonnet F2: the recogniser's pipeline sets no cap on a stretch's length); one that began
- * while the gate was shut; any from before the gate shut ([shut]). Each still waits in its place.
+ * A stretch whose audio isn't all here can't pass. One that began while the gate was shut, and any from
+ * before the gate shut ([shut]), have none. One longer than [maxSamples] (PR #45, Sonnet F2: the recogniser's
+ * pipeline sets no cap on a stretch's length) keeps its first [maxSamples] and is marked [Stretch.tooLong]:
+ * the check can say whether that part is Burooj's, which decides whether he is told it was too long (T-283),
+ * but the stretch never passes. Each still waits in its place.
  * At most [MAX_WAITING] waiting stretches keep their audio; older ones keep their place without it.
  */
 internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
-    /** One finished stretch: its call-clock span, and its audio, null when it can't be judged. */
+    /** One finished stretch: its call-clock span, and its audio, null when it can't be judged. A [tooLong]
+     *  stretch's audio is only its first part. */
     class Stretch(val startedAt: Long, val endedAt: Long, audio: FloatArray?, val tooLong: Boolean = false) {
         @Volatile var audio: FloatArray? = audio
             internal set
@@ -176,10 +179,8 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
             val take = minOf(n, maxSamples - count)
             if (take > 0) System.arraycopy(frame, 0, capture, count, take)
             count += maxOf(take, 0)
-            if (take < n) {
-                whole = false
-                tooLong = true
-            }
+            // What was kept is still held, but the stretch is marked: the rest was never checked (T-283 item 2).
+            if (take < n) tooLong = true
         }
         for (i in 0 until n) lead[((leadTotal + i) % LEAD_SAMPLES).toInt()] = frame[i]
         leadTotal += n
@@ -206,7 +207,8 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
     fun end(at: Long, silenceSamples: Int) {
         seen(at)
         val from = startedAt ?: return
-        val audio = if (whole) capture.copyOf(maxOf(0, count - silenceSamples)) else null
+        // A stretch that ran past the buffer ends where the buffer does, so none of its kept part is the silence.
+        val audio = if (whole) capture.copyOf(if (tooLong) count else maxOf(0, count - silenceSamples)) else null
         finish(Stretch(from, maxOf(from, at), audio, tooLong))
     }
 

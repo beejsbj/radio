@@ -60,13 +60,16 @@ class StretchAudioTest {
     }
 
     // PR #45 round 2 (Sonnet F2).
-    @Test fun `a stretch longer than the audio kept for it has no audio`() {
+    // T-283 item 2: its first part is kept, to say whether that part is Burooj's; the stretch is marked, so it never passes.
+    @Test fun `a stretch longer than the audio kept for it keeps its first part and is marked too long`() {
         val audio = StretchAudio(maxSamples = 10_000)
         audio.begin(0, heard = true)
         frames(audio, 0, 25_000)
-        audio.end(1_000, 0)
+        audio.end(1_000, 4_800)
         val taken = audio.take().own!!
-        assertNull("not judged on its start alone", taken.audio)
+        assertTrue(taken.tooLong)
+        assertEquals("only what fits, none of it trimmed as the pause", 10_000, taken.audio!!.size)
+        assertEquals("the start of it", 9_999f, taken.audio!!.last())
         assertEquals(1_000L, taken.endedAt)
     }
 
