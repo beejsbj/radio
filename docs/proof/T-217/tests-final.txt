@@ -1,3 +1,4 @@
-:call:test: 339 tests, 0 failures
-:app:testDebugUnitTest: 1202 tests, 1 failure in the full run (FaceShapesTest: "tracing urchin took 36 ms", a timing check under load; passes when run alone, unrelated)
+:call:test: 344 tests, 0 failures
+:app:testDebugUnitTest: 1218 tests, 0 failures (full run, #34 at bc8ec89 merged in)
+Earlier full run: one timing flake (FaceShapesTest, "tracing urchin took 36 ms"), passes alone, unrelated
 Mutations: VoiceFront per-reply reset removed -> 1 failed; creation-time duck removed -> 1 failed

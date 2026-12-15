@@ -43,7 +43,7 @@ The judge chain answers only who a line was for, so every interruption is decide
 - `CuesTimelineTest` R3: its leak, heard over a reply, is now put to the judge. The test's judge is now the phone's rules, as in a call with the chain off. The turns it sends are unchanged.
 - `UnhandledActionLogTest` no longer uses `DuckPlayback` as its example of an action with no adapter.
 
-Totals at the T-217 head: `:call:test` 339 tests, 0 failures; `:app:testDebugUnitTest` 1202 tests, 0 failures.
+Totals at the T-217 head, with #34's newest head merged in: `:call:test` 344 tests, 0 failures; `:app:testDebugUnitTest` 1218 tests, 0 failures.
 
 ## What the device recipes measure
 
