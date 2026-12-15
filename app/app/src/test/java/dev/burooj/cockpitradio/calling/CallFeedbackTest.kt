@@ -201,6 +201,29 @@ class CallFeedbackTest {
         assertTrue(logged.any { "without its T-310 fields" in it })
     }
 
+    // T-351 (Codex on #43): the record sent again in the T-214 shape was dropped at its first failure, even one
+    // the sender tries again for any other record.
+    @Test
+    fun `a record sent again in the T-214 shape is tried again while bjslab can't be reached`() = runTest {
+        val fake = FakeBackend(Fixtures.read("bots.json"), null)
+        var t214Tries = 0
+        val oldIntake = object : Backend by fake {
+            override suspend fun sendFeedback(record: FeedbackRecord) {
+                if (FeedbackCodec.encode(record).contains("\"missing\"")) throw BackendException.Http(400, "a turn has fields the contract doesn't name")
+                if (++t214Tries == 1) throw BackendException.Unreachable(java.io.IOException("no route to bjslab"))
+                fake.sendFeedback(record)
+            }
+        }
+        val feel = feedback().apply { timing(TurnTiming("c_test-turn-1", "otto", 2_000, 2_550, 2_550, 4_070, TimingOutcome.Spoken)) }
+
+        FeedbackSender(oldIntake, this, retryAfterMs = listOf(1_000, 1_000)).send(feel.timings("otto", CallSettings(), 9_000)!!)
+        advanceUntilIdle()
+
+        assertEquals("the T-214 shape was tried again after the failure", 2, t214Tries)
+        val kept = fake.feedback.single() as FeedbackRecord.Timings
+        assertEquals(null, kept.turns.single().waits)
+    }
+
     @Test
     fun `a T-214 shaped refusal is not tried again in that shape`() = runTest {
         val fake = FakeBackend(Fixtures.read("bots.json"), null)

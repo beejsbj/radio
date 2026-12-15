@@ -101,7 +101,7 @@ def publish(directory: Path, apk: Path, *, version_code: int, version_name: str,
         raise PublishError(f"{apk} is not a file")
     if version_code < 1:
         raise PublishError("the version code must be a positive number")
-    if not _SHA_RE.match(sha):
+    if not _SHA_RE.fullmatch(sha):
         raise PublishError("the SHA must be a full 40-character git commit id, in lower case")
     if sha[:7] not in version_name:
         raise PublishError(f"the version name {version_name!r} does not carry the commit's short SHA ({sha[:7]}); "

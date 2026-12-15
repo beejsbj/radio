@@ -248,7 +248,7 @@ object FeelPage {
                     key = "wake_listening",
                     title = "Wake phrases",
                     help = "\"Hey Otto\", \"Hey Radio\" and the other names start a call. Heard on the phone only: no audio leaves it or is kept. " +
-                        "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone. Nor does any call while the phone is locked or its screen has gone dark: unlock it to answer by voice. " +
+                        "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone. Nor does any call while the phone is locked or its screen has gone dark, except that a spoken no still turns an approval down: unlock it to approve or answer by voice. " +
                         "Without a headset, under the default setting, it does not touch the microphone. " +
                         "Always on does the same all day, with Android's microphone indicator on and a cost in battery. Applies at once.",
                     options = listOf(
