@@ -68,7 +68,10 @@ class LiveSession(
     private val lock = Any()
     private var socket: WebSocket? = null
     private var open = false
-    private var replying = false
+    // One response.create at a time on this ordered socket. Only response.done ends that response,
+    // even after a local cancel. A tool continuation is another response for the same spoken turn.
+    private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Cancelling }
+    private var reply = Reply.Idle
     private var finished = false
     /** What waits to be said, each as the frames that send it. */
     private val waiting = ArrayDeque<Pending>()
@@ -80,12 +83,6 @@ class LiveSession(
 
     /** The reply's tool calls, by call id, with their output once it is back (T-226). */
     private val toolCalls = linkedMapOf<String, String?>()
-
-    /** The reply ended on its tool calls: it carries on once they all have output. */
-    private var awaitingTools = false
-
-    /** The reply's tool outputs went back, and it hasn't ended since: what it has said so far is not yet its answer. */
-    private var continuing = false
 
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -192,12 +189,11 @@ class LiveSession(
         // after (it cancels the reply that does), never between, where its cancel would cancel nothing (Codex on #45).
         // A send only queues the frame.
         synchronized(lock) {
-            if (finished || !awaitingTools || toolCalls.values.any { it == null }) return
+            if (finished || reply != Reply.WaitingForTools || toolCalls.values.any { it == null }) return
             val outputs = toolCalls.map { (id, output) -> id to output.orEmpty() }
             toolCalls.clear()
-            awaitingTools = false
             val ws = socket ?: return
-            continuing = true
+            reply = Reply.Continuing
             log("live: tool outputs sent count=${outputs.size}")
             outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
             ws.send(LiveProtocol.reply())
@@ -206,22 +202,23 @@ class LiveSession(
 
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop() {
-        val freed = synchronized(lock) {
-            // A reply waiting on its tools doesn't carry on after a stop. The provider has already ended that reply, so
-            // there is nothing to cancel, and no end will come to free the session: it is free now (PR #45 round 2).
-            val waitedOnTools = awaitingTools
+        synchronized(lock) {
             toolCalls.clear()
-            awaitingTools = false
-            continuing = false
-            if (waitedOnTools) replying = false
-            // Under the lock, in order with a continuation's frames (see [continueAfterTools]).
-            if (replying) socket?.send(LiveProtocol.cancel())
-            waitedOnTools
+            when (reply) {
+                Reply.Receiving, Reply.Continuing -> {
+                    reply = Reply.Cancelling
+                    socket?.send(LiveProtocol.cancel())
+                }
+                // response.done already arrived. No further end will come to free the session.
+                Reply.WaitingForTools -> reply = Reply.Idle
+                Reply.Cancelling, Reply.Idle -> Unit
+            }
+            // Invalidate queued playback before a racing response.done can start the next turn.
+            val gen = generation.incrementAndGet()
+            player.stop()
+            queue.trySend(Op.Stopped(gen))
         }
-        val gen = generation.incrementAndGet()
-        player.stop()
-        queue.trySend(Op.Stopped(gen))
-        if (freed) next()
+        next()
     }
 
     /** End the session: the call ended, or moved to direct mode. */
@@ -239,14 +236,15 @@ class LiveSession(
     }
 
     private fun next() {
-        val (ws, pending) = synchronized(lock) {
-            if (finished || !open || replying || waiting.isEmpty()) return
-            replying = true
-            socket to waiting.removeFirst()
+        synchronized(lock) {
+            if (finished || !open || reply != Reply.Idle || waiting.isEmpty()) return
+            val ws = socket ?: return
+            val pending = waiting.removeFirst()
+            reply = Reply.Receiving
+            // Queue response.create before a racing stop can send its cancel.
+            pending.frames.forEach { ws.send(it) }
+            log("live: turn sent chars=${pending.chars}")
         }
-        ws ?: return
-        log("live: turn sent chars=${pending.chars}")
-        pending.frames.forEach { ws.send(it) }
     }
 
     /** [words] false: the reply was cut short, so what it said so far is not its answer, and its turn goes to the bot. */
@@ -254,7 +252,7 @@ class LiveSession(
         // A reply still waiting on its tools has said only its preamble ("Let me check."): not its answer, so its turn
         // goes to the bot at the fallback (PR #45 round 3, N4).
         // So has one whose tool outputs went back, cut before it carried on to its end (Codex on #45).
-        val midTools = synchronized(lock) { awaitingTools || toolCalls.isNotEmpty() || continuing }
+        val midTools = synchronized(lock) { toolCalls.isNotEmpty() || reply == Reply.Continuing }
         if (!stopTaking(reason)) return
         // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
         // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
@@ -309,6 +307,7 @@ class LiveSession(
         when (op) {
             is Op.Play -> {
                 player.write(op.pcm16)
+                if (op.generation != generation.get()) return
                 if (!speaking) {
                     speaking = true
                     listener.onSpeaking(true)
@@ -318,6 +317,7 @@ class LiveSession(
             is Op.Said -> said = said?.let { "$it ${op.text}" } ?: op.text
             is Op.End -> {
                 if (speaking) player.drain()
+                if (op.generation != generation.get()) return
                 if (op.words) said?.let { listener.onSaid(it) }
                 said = null
                 if (speaking) {
@@ -337,6 +337,13 @@ class LiveSession(
         }
     }
 
+    /** Check and enqueue under the same lock as stop. Late frames must never take the new playback generation. */
+    private inline fun receiveOutput(deliver: () -> Unit) {
+        synchronized(lock) {
+            if (!finished && (reply == Reply.Receiving || reply == Reply.Continuing)) deliver()
+        }
+    }
+
     private inner class Events : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             val context = synchronized(lock) {
@@ -351,19 +358,18 @@ class LiveSession(
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (synchronized(lock) { finished }) return
             when (val event = LiveProtocol.read(text)) {
-                is LiveServerEvent.Audio -> queue.trySend(Op.Play(generation.get(), event.pcm16))
+                is LiveServerEvent.Audio -> receiveOutput { queue.trySend(Op.Play(generation.get(), event.pcm16)) }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
-                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
-                is LiveServerEvent.ToolCall -> {
-                    synchronized(lock) {
-                        if (finished) return
-                        toolCalls[event.callId] = null
-                    }
-                    log("live: tool call name=${event.name}")
+                is LiveServerEvent.Said -> receiveOutput {
+                    if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
+                }
+                is LiveServerEvent.ToolCall -> receiveOutput {
+                    toolCalls[event.callId] = null
                     // At once, not behind the preamble's audio in the player's queue: the tool runs while it plays
                     // (PR #45 round 3, N5).
                     listener.onToolCall(event.callId, event.name, event.arguments)
+                    log("live: tool call name=${event.name}")
                 }
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
@@ -375,15 +381,22 @@ class LiveSession(
                         // and words go on, and it ends (for the engine) only when the whole answer has. Otherwise it
                         // ends now, and the next turn goes.
                         val tools = synchronized(lock) {
-                            if (toolCalls.isEmpty()) replying = false else awaitingTools = true
-                            continuing = false
-                            awaitingTools
+                            if (finished || reply == Reply.Idle || reply == Reply.WaitingForTools) return
+                            if (reply == Reply.Cancelling) {
+                                // Stop already ended playback. Even a completed response can cross a cancel.
+                                reply = Reply.Idle
+                            } else if (toolCalls.isEmpty()) {
+                                queue.trySend(Op.End(generation.get()))
+                                reply = Reply.Idle
+                            } else {
+                                reply = Reply.WaitingForTools
+                            }
+                            reply == Reply.WaitingForTools
                         }
                         if (tools) {
                             log("live: the reply waits on its tools")
                             continueAfterTools()
                         } else {
-                            queue.trySend(Op.End(generation.get()))
                             next()
                         }
                     }
