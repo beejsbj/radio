@@ -1,0 +1,101 @@
+package dev.burooj.cockpitradio.backend
+
+import kotlinx.coroutines.test.runTest
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+/** Live mode's routes (T-225) against the plugin's recorded answers. */
+class HermesBackendLiveTest {
+    private val server = MockWebServer()
+    private lateinit var backend: HermesBackend
+
+    @Before fun setUp() {
+        server.start()
+        backend = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "cpr_test" })
+    }
+
+    @After fun tearDown() = server.close()
+
+    private fun respond(code: Int, body: String) =
+        server.enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build())
+
+    private suspend fun refusal(): LiveUnavailableReason {
+        try {
+            backend.liveCredential("otto")
+        } catch (e: LiveUnavailable) {
+            return e.reason
+        }
+        fail("expected LiveUnavailable")
+        error("unreachable")
+    }
+
+    @Test fun `asks for a short-lived credential for one bot and reads it`() = runTest {
+        respond(200, Fixtures.read("live-credential.json"))
+
+        val credential = backend.liveCredential("otto")
+
+        assertEquals("ek_…", credential.credential)
+        assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1", credential.url)
+        assertEquals("gpt-realtime-2.1", credential.model)
+        assertEquals("Hermes", credential.personaName)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/cockpit/v0/live/credential", request.url.encodedPath)
+        assertEquals("Bearer cpr_test", request.headers["Authorization"])
+        assertEquals("""{"bot":"otto"}""", request.body!!.utf8())
+    }
+
+    @Test fun `a backend without live mode means direct mode`() = runTest {
+        respond(503, Fixtures.read("live-off.json"))
+        assertEquals(LiveUnavailableReason.Off, refusal())
+    }
+
+    @Test fun `the provider's refusal carries its reason`() = runTest {
+        respond(503, Fixtures.read("live-refused.json"))
+        assertEquals(LiveUnavailableReason.Credit, refusal())
+    }
+
+    @Test fun `an answer it can't read is a network refusal, not a crash`() = runTest {
+        respond(502, "<html>bad gateway</html>")
+        assertEquals(LiveUnavailableReason.Network, refusal())
+    }
+
+    @Test fun `a backend that predates live mode is off`() = runTest {
+        // A pre-T-225 plugin has no such route; the call carries on in direct mode.
+        respond(404, """{"error":{"code":"not_found","message":"no"}}""")
+        assertEquals(LiveUnavailableReason.Off, refusal())
+    }
+
+    @Test fun `keeps a live exchange in the bot's conversation`() = runTest {
+        respond(202, Fixtures.read("transcript-appended.json"))
+
+        backend.appendTranscript(
+            "otto", "call1-live-1",
+            listOf(LiveLine(LiveSpeaker.Burooj, "how's it going"), LiveLine(LiveSpeaker.LiveVoice, "all good here")),
+        )
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/cockpit/v0/bots/otto/transcript", request.url.encodedPath)
+        assertEquals(
+            """{"client_message_id":"call1-live-1","lines":[{"speaker":"burooj","text":"how's it going"},""" +
+                """{"speaker":"live_voice","text":"all good here"}]}""",
+            request.body!!.utf8(),
+        )
+    }
+
+    @Test fun `the default backend has no live voice`() = runTest {
+        val plain: Backend = FakeBackend(Fixtures.read("bots.json"), recordedStream = null)
+        try {
+            plain.liveCredential("otto")
+            fail("expected LiveUnavailable")
+        } catch (e: LiveUnavailable) {
+            assertEquals(LiveUnavailableReason.Off, e.reason)
+        }
+    }
+}

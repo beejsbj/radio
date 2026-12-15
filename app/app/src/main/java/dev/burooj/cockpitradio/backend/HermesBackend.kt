@@ -233,6 +233,38 @@ class HermesBackend(
         checked(http.newCall(request("feedback").post(body).build()), null).close()
     }
 
+    override suspend fun liveCredential(botId: String): LiveCredential = withContext(Dispatchers.IO) {
+        val body = LiveCodec.encodeCredentialRequest(botId).toRequestBody(JSON)
+        val response = try {
+            http.newCall(request("live", "credential").post(body).build()).execute()
+        } catch (e: IOException) {
+            throw LiveUnavailable(LiveUnavailableReason.Network)
+        }
+        response.use {
+            val text = try {
+                it.body.string()
+            } catch (e: IOException) {
+                throw LiveUnavailable(LiveUnavailableReason.Network)
+            }
+            if (!it.isSuccessful) {
+                if (it.code == 401) throw BackendException.Unauthorized()
+                // A backend from before live mode has no such route: it is off, not unreachable.
+                val fallback = if (it.code == 404) LiveUnavailableReason.Off else LiveUnavailableReason.Network
+                throw LiveUnavailable(LiveCodec.refusal(text) ?: fallback)
+            }
+            try {
+                LiveCodec.decodeCredential(text)
+            } catch (e: Exception) {
+                throw BackendException.BadAnswer(e)
+            }
+        }
+    }
+
+    override suspend fun appendTranscript(botId: String, exchangeId: String, lines: List<LiveLine>) = withContext(Dispatchers.IO) {
+        val body = LiveCodec.encodeTranscript(exchangeId, lines).toRequestBody(JSON)
+        checked(http.newCall(request("bots", botId, "transcript").post(body).build()), botId).close()
+    }
+
     override suspend fun face(botId: String): ByteArray? = withContext(Dispatchers.IO) {
         val response = try {
             checked(http.newCall(request("bots", botId, "face").get().build()), botId)
