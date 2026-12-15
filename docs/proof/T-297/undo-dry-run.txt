@@ -13,7 +13,7 @@ $ git status --short
 [exit 0]
 
 $ git switch --detach origin/main
-HEAD is now at 13ce1ca T-319 WIP: undo runbook split into way out and re-apply; install exit status captured
+HEAD is now at 021e7b3 T-319: undo step 5 prints the install's exit status first, so the installer's line is the last line printed
 [exit 0]
 
 $ sed -i -e '/^from \.spoken_style import channel_prompt_for$/d' -e '/^ *channel_prompt=channel_prompt_for(kind),$/d' plugin/cockpit/adapter.py
@@ -37,15 +37,15 @@ $ git commit -q -am "undo spoken style (local, not pushed)"
 $ git status --short
 [exit 0]
 
-$ out="$($lock plugin/install.sh 2>&1)"; status=$?; printf "%s\n" "$out" | tail -5; echo "install exit $status"
-tighten-data: <scratch>/home/plugin-data/cockpit does not exist yet; nothing to tighten
-installed cockpit plugin from 7d92b5f1f73c5e0efaca39d8dd4621647d523c5d into <scratch>/home/plugins/cockpit (listen 127.0.0.1:8643); restart the gateway to load it
+$ out="$($lock plugin/install.sh 2>&1)"; status=$?; echo "install exit $status"; printf "%s\n" "$out" | tail -5
 install exit 0
+tighten-data: <scratch>/home/plugin-data/cockpit does not exist yet; nothing to tighten
+installed cockpit plugin from 497a6a0d91f8d59d66457d22a7724bda549ecb0e into <scratch>/home/plugins/cockpit (listen 127.0.0.1:8643); restart the gateway to load it
 [exit 0]
 
 $ git rev-parse HEAD; cat $HERMES_HOME/plugins/cockpit/INSTALLED_FROM
-7d92b5f1f73c5e0efaca39d8dd4621647d523c5d
-7d92b5f1f73c5e0efaca39d8dd4621647d523c5d
+497a6a0d91f8d59d66457d22a7724bda549ecb0e
+497a6a0d91f8d59d66457d22a7724bda549ecb0e
 [exit 0]
 
 $ $lock plugin/restart-gateway.sh T-297 "undo spoken style"; echo "restart exit $?"
@@ -55,7 +55,7 @@ restart exit 1
 [exit 0]
 
 $ tail -1 ../gateway-restarts.log
-2026-12-15T05:59:04Z	T-297	undo spoken style	not restarted (exit 1): refused: runs active
+2026-12-15T06:16:35Z	T-297	undo spoken style	not restarted (exit 1): refused: runs active
 [exit 0]
 
 $ $lock plugin/restart-gateway.sh T-297 "undo spoken style"; echo "restart exit $?"
@@ -65,7 +65,7 @@ restart exit 0
 [exit 0]
 
 $ tail -1 ../gateway-restarts.log
-2026-12-15T05:59:04Z	T-297	undo spoken style	restarted
+2026-12-15T06:16:35Z	T-297	undo spoken style	restarted
 [exit 0]
 # step 7 then 8: way out and re-apply
 
@@ -76,12 +76,12 @@ $ git switch main
 Warning: you are leaving 1 commit behind, not connected to
 any of your branches:
 
-  7d92b5f undo spoken style (local, not pushed)
+  497a6a0 undo spoken style (local, not pushed)
 
 If you want to keep it by creating a new branch, this may be a good time
 to do so with:
 
- git branch <new-branch-name> 7d92b5f
+ git branch <new-branch-name> 497a6a0
 
 Switched to branch 'main'
 Your branch is up to date with 'origin/main'.
@@ -92,17 +92,17 @@ Already up to date.
 [exit 0]
 
 $ git rev-parse HEAD origin/main
-13ce1ca8c219b6df7b13a7c19249fbdad333d309
-13ce1ca8c219b6df7b13a7c19249fbdad333d309
+021e7b328d3e38366e1a1405e054c07b424cf87b
+021e7b328d3e38366e1a1405e054c07b424cf87b
 [exit 0]
 
 $ git status --short
 [exit 0]
 
-$ out="$($lock plugin/install.sh 2>&1)"; status=$?; printf "%s\n" "$out" | tail -5; echo "install exit $status"
-tighten-data: <scratch>/home/plugin-data/cockpit does not exist yet; nothing to tighten
-installed cockpit plugin from 13ce1ca8c219b6df7b13a7c19249fbdad333d309 into <scratch>/home/plugins/cockpit (listen 127.0.0.1:8643); restart the gateway to load it
+$ out="$($lock plugin/install.sh 2>&1)"; status=$?; echo "install exit $status"; printf "%s\n" "$out" | tail -5
 install exit 0
+tighten-data: <scratch>/home/plugin-data/cockpit does not exist yet; nothing to tighten
+installed cockpit plugin from 021e7b328d3e38366e1a1405e054c07b424cf87b into <scratch>/home/plugins/cockpit (listen 127.0.0.1:8643); restart the gateway to load it
 [exit 0]
 
 $ $lock plugin/restart-gateway.sh T-297 "undo spoken style"; echo "restart exit $?"
@@ -112,12 +112,12 @@ restart exit 0
 [exit 0]
 
 $ tail -1 ../gateway-restarts.log
-2026-12-15T05:59:05Z	T-297	undo spoken style	restarted
+2026-12-15T06:16:36Z	T-297	undo spoken style	restarted
 [exit 0]
 
 $ cat $HERMES_HOME/plugins/cockpit/INSTALLED_FROM; git rev-parse origin/main
-13ce1ca8c219b6df7b13a7c19249fbdad333d309
-13ce1ca8c219b6df7b13a7c19249fbdad333d309
+021e7b328d3e38366e1a1405e054c07b424cf87b
+021e7b328d3e38366e1a1405e054c07b424cf87b
 [exit 0]
 
 $ grep -c channel_prompt_for plugin/cockpit/adapter.py
