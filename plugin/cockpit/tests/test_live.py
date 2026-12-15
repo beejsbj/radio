@@ -272,6 +272,9 @@ def test_no_key_means_live_mode_is_off(tmp_path):
 def test_a_refusal_says_why_so_the_phone_falls_back(tmp_path):
     cases = [(429, {"type": "insufficient_quota", "code": "insufficient_quota"}, "credit"),
              (429, {"type": "requests", "code": "project_spend_limit_exceeded"}, "credit"),
+             # T-343 item 3: the code OpenAI sends once the prepaid balance is gone, and its broader type.
+             (429, {"type": "insufficient_quota", "code": "credit_balance_exhausted"}, "credit"),
+             (400, {"type": "invalid_request_error", "code": "credit_balance_exhausted"}, "credit"),
              (429, {"type": "requests", "code": "rate_limit_exceeded"}, "quota"),
              (401, {"type": "invalid_request_error", "code": "invalid_api_key"}, "key"),
              (500, {"type": "server_error"}, "network")]

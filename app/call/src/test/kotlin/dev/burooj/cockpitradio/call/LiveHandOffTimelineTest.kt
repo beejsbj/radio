@@ -49,7 +49,7 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 20_000)
 
         val handOff = call.handOffs().single()
-        assertEquals(HandOffTarget.Bot(otto), handOff.value.target)
+        assertEquals(otto, handOff.value.bot)
         assertEquals("add buy cat food to my list", handOff.value.text)
         assertEquals("one run, and it is the hand-off the engine started",
             listOf(ReceivedTurn(handOff.at, "otto", "add buy cat food to my list", TurnKind.HandOff)), call.backend.received)
