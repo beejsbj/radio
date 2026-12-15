@@ -558,6 +558,20 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    // The same, when no words of the voice's came at all: a yes said before it asked anything answers nothing.
+    @Test
+    fun `a yes said before the voice has asked anything starts no hand-off`() {
+        val call = call()
+        call.liveVoice.ignores()
+        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("yes", fromMs = 4_000, toMs = 4_400)
+
+        call.run(untilMs = 40_000)
+
+        assertTrue(call.handOffs().isEmpty())
+        assertTrue("nothing went as a hand-off", call.backend.received.none { it.kind == TurnKind.HandOff })
+    }
+
     // The orchestrator's design call: no word rule tells a line to someone in the room from an ask, so in live mode a
     // line that names no bot is asked about first; one that names a bot starts its run.
     @Test
