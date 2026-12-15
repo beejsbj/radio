@@ -74,6 +74,11 @@ internal class OwnVoiceGate(var quietMs: Long) {
         return goes
     }
 
+    /** A line with no authority was held back (T-312): only a name opens the gate again. */
+    fun close() {
+        open = false
+    }
+
     /** Time has reached [at]; [busy] while a turn is held, sent or answered, or a reply plays.
      *  True when the gate closes now. */
     fun quiet(at: Long, busy: Boolean): Boolean {

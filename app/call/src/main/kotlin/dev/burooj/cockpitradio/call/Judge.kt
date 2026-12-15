@@ -34,9 +34,11 @@ sealed interface JudgeAnswer {
     /**
      * [botId] is the bot Burooj spoke to by name, or null when he named none: the call stays with
      * the bot it is with. [toABot] says whether the line was meant for the call at all, rather than
-     * for someone in the room; the gate (T-216) will use it.
+     * for someone in the room; the gate (T-216) will use it. [byRules]: the phone's own rules answered, not the judge
+     * chain (it is off, failed or too slow): a name they heard is a clear address, but their "for a bot" for a line
+     * with no name is only a default, which gives no authority to act on it (T-312).
      */
-    data class Addressed(val botId: String?, val toABot: Boolean = true) : JudgeAnswer
+    data class Addressed(val botId: String?, val toABot: Boolean = true, val byRules: Boolean = false) : JudgeAnswer
     data class AskOrChange(val isAskOrChange: Boolean) : JudgeAnswer
     enum class Interruption : JudgeAnswer { Stop, Backchannel, OtherSpeaker }
     enum class YesOrNo : JudgeAnswer { Yes, No, Unclear }

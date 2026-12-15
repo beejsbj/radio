@@ -39,7 +39,7 @@ object AddressingRules {
     fun addressed(transcript: String, currentBotId: String, bots: List<CallBot>): JudgeAnswer.Addressed {
         val names = names(bots)
         // The last sentence that calls to a bot decides: "Thanks Rose. Cook, what can I make?" is for Cook.
-        return JudgeAnswer.Addressed(sentences(unquoted(transcript)).mapNotNull { vocative(it, names) }.lastOrNull())
+        return JudgeAnswer.Addressed(sentences(unquoted(transcript)).mapNotNull { vocative(it, names) }.lastOrNull(), byRules = true)
     }
 
     /** [transcript] without what it quotes: a quote left open runs to the end of the line. */

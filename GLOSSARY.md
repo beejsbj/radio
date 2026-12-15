@@ -72,6 +72,10 @@ _Avoid_: voice message (that is Burooj's side)
 The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
 _Avoid_: filter, wake check
 
+**Aside**:
+Something Burooj says to someone in the room during a call. The gate keeps it on the phone: it never reaches a bot, the transcript, the bot's memory or a feedback excerpt, and it closes the gate.
+_Avoid_: side remark, interjection
+
 **Own-voice check**:
 The gate's first test: whether a stretch of speech in a hands-free call is Burooj's, by comparing it with his voice print. Speech that fails it, or that it cannot judge, never leaves the phone.
 _Avoid_: voice filter, speaker verification

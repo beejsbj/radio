@@ -189,6 +189,10 @@ sealed interface LiveVoiceEvent
  * - [gateQuietMs]: with an enrolled voice (T-216), how long a hands-free conversation may go quiet
  *   (no word from Burooj, no reply awaited or playing) before the gate closes and the next line
  *   must call a bot by name.
+ * - [asideGuard] (T-312): with an enrolled voice, a line that calls no bot by name waits for the judge chain's verdict
+ *   before it reaches the bot, and the phone's rules alone (the chain off, failing or slow) give it no authority: it is
+ *   held and Radio asks who it was for. Off, flowing lines go at once while the judge watches (T-298), so an aside
+ *   can reach the bot before it is taken back.
  */
 data class CallSettings(
     val cues: Boolean = true,
@@ -198,6 +202,7 @@ data class CallSettings(
     val turnModelMaxPauseMs: Long = 3_000,
     val holdOnMaxMs: Long = 30_000,
     val gateQuietMs: Long = 60_000,
+    val asideGuard: Boolean = true,
 )
 
 enum class EndOfTurnMethod { TurnModel, Pause }
