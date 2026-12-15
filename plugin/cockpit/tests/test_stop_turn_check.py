@@ -22,7 +22,19 @@ N = check.LINES
 
 
 def _numbered(n):
-    return "\n".join(f"{i}. number {i}, a short sentence." for i in range(1, n + 1))
+    return "\n".join(f"{i}. number {i}, one short sentence about it that runs to a plausible length." for i in range(1, n + 1))
+
+
+def _split(text, size=4096):
+    """The reply split into messages of about ``size`` bytes at line ends, as Hermes Agent splits a long reply."""
+    parts, current = [], ""
+    for line in text.split("\n"):
+        if current and len((current + "\n" + line).encode()) > size:
+            parts.append(current)
+            current = line
+        else:
+            current = current + "\n" + line if current else line
+    return parts + [current]
 
 
 def _stream(*events):
@@ -35,10 +47,11 @@ def test_the_prompt_asks_for_as_many_lines_as_the_rule_counts():
     assert f"1 to {N}" in check.PROMPT
 
 
-def test_numbered_lines_are_counted_never_returned():
-    assert check.numbered_lines(_numbered(7)) == 7
-    assert check.numbered_lines("I stopped here.\nGlad to help.") == 0
-    assert check.numbered_lines("") == 0
+def test_the_highest_number_reached_is_returned_never_the_text():
+    assert check.highest_number(_numbered(7)) == 7
+    assert check.highest_number("12. twelve\n3. three") == 12
+    assert check.highest_number("I stopped here.\nGlad to help.") == 0
+    assert check.highest_number("") == 0
 
 
 def test_a_working_stop_that_still_completes_its_partial_reply_passes():
@@ -76,6 +89,34 @@ def test_only_this_turns_own_assistant_text_is_measured():
              (105.0, {"type": "message.delta", "data": {"turn_id": "t_a", "role": "user", "text": _numbered(90)}}),
              (105.0, {"type": "turn.completed", "data": {"turn_id": "t_a"}})]
     assert check.measure(other, "t_a", answered_at=100.0) == (0.0, 0)
+
+
+def test_a_full_unstopped_reply_split_into_4kb_messages_fails_though_no_message_is_long():
+    """Opus on 2c3d17d1: a full 400-line reply arrived as 6 messages with at most 81 lines each."""
+    parts = _split(_numbered(N))
+    assert len(parts) >= 5 and max(len(p.split("\n")) for p in parts) < N // 2
+    events = _stream(*[(0.1 * i, "message.completed", p) for i, p in enumerate(parts)])
+    late, highest = check.measure(events, "t_a", answered_at=100.0)
+    assert highest == N
+    assert check.verdict(200, STOPPING, 1.0, 200, FINISHED, late, highest) == "FAIL"
+
+
+def test_a_good_stop_at_about_60_lines_passes_split_or_not():
+    for size in (4096, 700):
+        parts = _split(_numbered(60), size)
+        events = _stream(*[(-0.5, "message.delta", p) for p in parts], *[(0.4, "message.completed", p) for p in parts])
+        late, highest = check.measure(events, "t_a", answered_at=100.0)
+        assert highest == 60 and late == 0.0, size
+        assert check.verdict(200, STOPPING, 1.0, 200, FINISHED, late, highest) == "PASS", size
+
+
+def test_bold_and_marked_up_numbers_are_counted():
+    text = "\n".join(f"**{i}.** number {i}" for i in range(1, 121)) + "\n_121_ one\n# 122 two\n> 123 three\n- 124 four"
+    assert check.highest_number(text) == 124
+    events = _stream((0.2, "message.completed", "\n".join(f"**{i}.** x" for i in range(1, N + 1))))
+    late, highest = check.measure(events, "t_a", answered_at=100.0)
+    assert highest == N
+    assert check.verdict(200, STOPPING, 1.0, 200, FINISHED, late, highest) == "FAIL"
 
 
 def test_a_turn_that_had_already_finished_proves_nothing_whatever_it_said():

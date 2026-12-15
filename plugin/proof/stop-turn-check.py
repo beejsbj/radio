@@ -7,7 +7,7 @@ starts a REAL bot turn (a long, harmless, synthetic request), so it bills: run i
 It opens the bot's event stream, sends one long synthetic request (numbered lines, 1 to 400), waits for
 ``turn.started``, asks the plugin to stop that turn, and prints counts and timings only, never the reply: the
 stop's answer, the seconds from the stop to ``turn.completed``, the seconds from the stop answer to the last new
-text of that turn, the numbered lines in the longest text it produced, and event counts. It stops only the turn of
+text of that turn, the highest line number reached across all of the turn's text, and event counts. It stops only the turn of
 the message it sent (matched on ``client_message_id``).
 
 The question is whether the bot stopped generating, not whether a message was delivered: on a working stop the
@@ -15,10 +15,10 @@ plugin completes the turn's open message (the partial reply) when the turn ends,
 stop is normal.
 
 - Exit 0, PASS: the stop answered ``stopping``, the turn completed within 60 s, no new text of that turn arrived
-  more than 5 s after the stop answer, the longest text has fewer than 200 numbered lines (half of 400), and a
+  more than 5 s after the stop answer, the highest line number reached across the turn's text is under 200 (half of 400), and a
   second stop answered ``already_finished``.
 - Exit 1, FAIL: the stop answered with an error, or text kept arriving more than 5 s after the stop, or the text
-  reached 200 numbered lines, or one of the other parts above is not so.
+  reached line 200, or one of the other parts above is not so.
 - Exit 3, INCONCLUSIVE: the first stop answered ``already_finished``. The reply had gone out before the stop, as
   the contract allows, so nothing was tested; rerun with a longer prompt.
 - Exit 2 is the usage error. The key is read from the file and never printed.
@@ -41,39 +41,42 @@ PROMPT = (f"Count out loud from 1 to {LINES}, one number per line, and after eac
 EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 3}  # 2 is the usage error
 
 
-def numbered_lines(text):
-    """How many lines of ``text`` start with a number: a count, so the reply itself is never printed."""
-    return len(re.findall(r"^\s*\d{1,3}\b", text or "", re.M))
+def highest_number(text):
+    """The highest line number ``text`` reaches: the number a line starts with, after any leading markdown (``**1.**``,
+    ``_2_``, ``# 3``, ``> 4``, ``- 5``). A number, so the reply itself is never printed."""
+    return max((int(n) for n in re.findall(r"^[\s*_#>\-]*(\d{1,4})\b", text or "", re.M)), default=0)
 
 
 def measure(events, turn_id, answered_at):
     """From the recorded ``(time, event)`` pairs: (seconds from the stop answer to the last new text of that turn,
-    0.0 if none came after it; the numbered lines in the longest text of that turn). New text is a bot
-    ``message.delta`` of the turn; a ``message.completed`` only holds text the deltas already had."""
-    late, numbered = 0.0, 0
+    0.0 if none came after it; the highest line number reached across all of that turn's text). Hermes Agent splits a
+    long reply into messages of about 4 KB, so the numbers are taken over every message and delta of the turn, not
+    one message. New text is a bot ``message.delta`` of the turn; a ``message.completed`` only holds text the deltas
+    already had."""
+    late, highest = 0.0, 0
     for at, e in events:
         d = e.get("data") or {}
         if e.get("type") not in ("message.delta", "message.completed") or d.get("turn_id") != turn_id \
                 or d.get("role") != "assistant":
             continue
-        numbered = max(numbered, numbered_lines(d.get("text")))
+        highest = max(highest, highest_number(d.get("text")))
         if e["type"] == "message.delta":
             late = max(late, at - answered_at)
-    return late, numbered
+    return late, highest
 
 
-def verdict(code, body, seconds, again_code, again, late, numbered):
-    """PASS, FAIL or INCONCLUSIVE; ``late`` and ``numbered`` are from ``measure``.
+def verdict(code, body, seconds, again_code, again, late, highest):
+    """PASS, FAIL or INCONCLUSIVE; ``late`` and ``highest`` are from ``measure``.
 
     - ``already_finished`` first: the reply had gone out before the stop, as the contract allows, so the stop was
       never tested: INCONCLUSIVE.
     - ``stopping``: PASS only if the turn completed within 60 s, no new text came more than 5 s after the stop
-      answer, the longest text is under half the lines asked for, and a second stop answered ``already_finished``.
+      answer, the highest line number reached is under half the lines asked for, and a second stop answered ``already_finished``.
     - Anything else (an error, 404, 503): FAIL."""
     if code == 200 and body.get("result") == "already_finished":
         return "INCONCLUSIVE"
     ok = code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
-        and late <= LATE and numbered < LINES / 2 and again_code == 200 and again.get("result") == "already_finished"
+        and late <= LATE and highest < LINES / 2 and again_code == 200 and again.get("result") == "already_finished"
     return "PASS" if ok else "FAIL"
 
 
@@ -144,11 +147,12 @@ def main():
     print(f"stop -> {code} result={body.get('result')}")
     done_at, _ = wait("turn.completed", since=stopped_at, seconds=60, mine=lambda e: e["data"].get("turn_id") == turn_id)
     seconds = None if done_at is None else round(done_at - stopped_at, 1)
-    if done_at is not None:
-        time.sleep(LATE + 1)  # a turn that went on generating shows up here, after its turn.completed
+    # No wait after turn.completed: the plugin drops the turn's id when the turn completes, so any text after it
+    # carries no turn_id and cannot be attributed. The check sees the turn's text up to turn.completed (the wait
+    # above lasts up to 60 s, so text that keeps arriving is caught before it).
     with lock:
         recorded = list(events)
-    late, numbered = measure(recorded, turn_id, answered_at)
+    late, highest = measure(recorded, turn_id, answered_at)
     mine = [(at, e) for at, e in recorded if (e.get("data") or {}).get("turn_id") == turn_id
             and e.get("type") in ("message.delta", "message.completed")]
     deltas = sum(1 for _, e in mine if e["type"] == "message.delta")
@@ -156,11 +160,11 @@ def main():
     completed_after = sum(1 for at, e in mine if e["type"] == "message.completed" and at > answered_at)
     again_code, again = post(f"/bots/{bot}/turns/{turn_id}/stop")
     print(f"seconds from stop to turn.completed={seconds}  seconds from the stop answer to the last new text={round(late, 1)}"
-          f"  numbered lines in the longest text={numbered} of {LINES}")
+          f"  highest line number reached={highest} of {LINES}")
     print(f"events of this turn: deltas={deltas} deltas after the stop answer={deltas_after} "
           f"completed after the stop answer={completed_after} (a completed partial reply is normal)")
     print(f"stop again -> {again_code} result={again.get('result')}")
-    result = verdict(code, body, seconds, again_code, again, late, numbered)
+    result = verdict(code, body, seconds, again_code, again, late, highest)
     print(result)
     if result == "INCONCLUSIVE":
         print("the turn had already finished when it was stopped, so nothing was tested: rerun with a longer prompt")
