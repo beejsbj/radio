@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import dev.burooj.cockpitradio.call.WakeCapture
@@ -58,6 +59,9 @@ class WakeServiceTest {
     /** Every time the service tried to open the microphone. */
     private var attempts = 0
 
+    /** Runs the moment the microphone is refused, so a test can put another refresh in the looper right behind it. */
+    private var afterRefusal: (() -> Unit)? = null
+
     private object FakeSpotter : LoadedSpotter {
         override fun push(samples: FloatArray, count: Int) = emptyList<WakeTarget>()
         override fun reset() = Unit
@@ -70,7 +74,7 @@ class WakeServiceTest {
         WakeService.loadSpotter = { _, _ -> FakeSpotter }
         WakeService.openMic = { _, onHit, onStopped ->
             attempts++
-            if (refusals.removeFirstOrNull() == true) null else FakeCapture(onHit, onStopped).also { captures += it }
+            if (refusals.removeFirstOrNull() == true) { afterRefusal?.invoke(); null } else FakeCapture(onHit, onStopped).also { captures += it }
         }
         Calls.startAbandoned(); Calls.ended()
         ShadowLog.clear()
@@ -291,6 +295,26 @@ class WakeServiceTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
 
         assertEquals("tried again", 1, openCaptures)
+        assertEquals("Listening for wake phrases", shownText)
+    }
+
+    // T-340: the service answers a refusal by posting its back-off to the looper. Any refresh already queued ahead of it (a
+    // settings or call emission, the Feel page starting the service again) used to run first, see nothing paused, and open the
+    // microphone again at once: the 2 s wait skipped, and the back-off that followed then shut that capture. Under load the
+    // flows arrive in that order now and then, which showed up as the test above failing about 1 run in 40.
+    @Test
+    fun `a refresh queued right behind a refusal does not open the microphone again before the wait`() {
+        refusals += true
+        afterRefusal = { Handler(Looper.getMainLooper()).post { controller?.startCommand(0, 2) } }
+        start()
+        assertEquals("the refusal was the only attempt so far", 1, attempts)
+        assertEquals(0, captures.size)
+        assertEquals("Paused: microphone unavailable", shownText)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+
+        assertEquals("tried again after the wait", 2, attempts)
+        assertEquals(1, openCaptures)
         assertEquals("Listening for wake phrases", shownText)
     }
 
