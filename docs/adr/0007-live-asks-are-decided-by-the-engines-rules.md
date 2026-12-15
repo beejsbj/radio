@@ -4,7 +4,7 @@
 
 ADR 0002 says the judge decides whether a turn is an ask or a change. With the judge chain off, which is the default, there is no judge to ask. So the call engine decides with its own rules, `AskOrChangeRules`: plain string rules on the phone (T-226, PR #45). The rest of 0002 holds. The decision is made in the call engine, before the turn reaches the live voice. Nothing the live voice says or calls starts a run.
 
-In live mode, a line that names no bot never starts a run directly. A line like that which sounds like an ask is asked about first ("Want me to pass that to Otto?"), and only Burooj's plain yes starts its run. A line that names a bot ("Otto, add eggs", "ask Otto to…") starts its run at once.
+In live mode, a line that names no bot never starts a run directly. A line like that which sounds like an ask is asked about first ("Want me to pass that to Otto?"), and only Burooj's plain yes starts its run. An ask said to the bot by name, in the same sentence, starts its run at once: "Otto, add eggs", "add eggs, Otto", "ask Otto to…", "ask Otto if…". The name must be that of the bot the turn is with. A name in another sentence of the turn is not enough: "Otto, hang on. Cancel your plans" is asked about (PR #45 round 5). (When live mode is lost, an unanswered turn goes to the bot as an ordinary direct turn, as direct mode sends every line; this record is about live mode.)
 
 Reasons:
 
@@ -20,7 +20,8 @@ Rejected:
 Consequences:
 
 - An ask that names no bot takes one more exchange.
-- The voice's question counts only once the voice has asked it. A yes that is taken back or changed passes nothing.
+- The voice's question counts only once the voice has asked it, as a yes-or-no question about that line. A yes to anything else passes nothing, and the voice is told so.
+- A yes that is taken back or changed passes nothing, with or without a joiner ("yes, and never mind", "okay then, no"). What follows "and" or "then" passes only when the rules read it as a line of work.
 - With a model judge for "an ask?" (a follow-up), the unnamed lines could go to it instead of to Burooj. That would amend this record again.
 
 To reverse: let `AskOrChangeRules.decide` return an ask for an unnamed line again. The engine and the voice's notes don't change.
