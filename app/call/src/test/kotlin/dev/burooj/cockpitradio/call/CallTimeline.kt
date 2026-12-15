@@ -97,6 +97,9 @@ class CallTimeline(val engine: CallEngine) {
                 at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
+            // T-218: the answer goes to the card's route; the stream then says the card closed (or it was refused).
+            is CallAction.AnswerApproval, is CallAction.AnswerQuestion ->
+                backend.answerCard(now, action).forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
             is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
                 val phrase = action.cue.phrase(action.bot?.name)
@@ -128,6 +131,9 @@ class CallTimeline(val engine: CallEngine) {
 }
 
 private const val CUE_START_MS = 40L
+
+/** How long an answer to a card takes to come back closed on the stream. */
+const val CARD_ANSWER_MS = 150L
 
 data class Timed<T>(val at: Long, val value: T)
 
@@ -259,6 +265,24 @@ class ScriptedBackend {
     private var turns = 0
 
     val received = mutableListOf<ReceivedTurn>()
+
+    /** Every answer the call sent to an approval or a question (T-218), in order. */
+    val cardAnswers = mutableListOf<CallAction>()
+
+    /** Hermes Agent refuses Radio's answers (a profile that narrows who may approve): the card stays open. */
+    var refusesAnswers = false
+
+    /** An answer reaches the card's route; [CARD_ANSWER_MS] later the stream says the card closed, unless refused. */
+    internal fun answerCard(now: Long, action: CallAction): List<Pair<Long, RunEvent>> {
+        cardAnswers += action
+        val (botId, requestId, answer) = when (action) {
+            is CallAction.AnswerApproval -> Triple(action.botId, action.requestId, if (action.approved) "once" else "deny")
+            is CallAction.AnswerQuestion -> Triple(action.botId, action.requestId, action.text)
+            else -> return emptyList()
+        }
+        return listOf(now + CARD_ANSWER_MS to
+            if (refusesAnswers) RunEvent.AnswerNotTaken(botId, requestId) else RunEvent.CardClosed(botId, requestId, answer))
+    }
 
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
     fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {
