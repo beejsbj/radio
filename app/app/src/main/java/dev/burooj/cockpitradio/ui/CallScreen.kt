@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -425,14 +426,20 @@ private fun TalkControl(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean,
         else -> "Talk"
     }
     val scheme = MaterialTheme.colorScheme
+    // With animations removed (T-292), the control changes at once.
+    val still = animationsRemoved()
     val container by animateColorAsState(
         if (gateOpen) LocalRadioColors.current.gateOpen else scheme.primaryContainer,
-        MaterialTheme.motionScheme.defaultEffectsSpec(),
+        if (still) snap() else MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "talk colour",
     )
     // On the gate's green, the page's own colour reads in both themes (near-white on dark green, near-black on mint).
     val content = if (gateOpen) scheme.surface else scheme.onPrimaryContainer
-    val open by animateFloatAsState(if (gateOpen) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "talk shape")
+    val open by animateFloatAsState(
+        if (gateOpen) 1f else 0f,
+        if (still) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "talk shape",
+    )
     val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
     val path = remember { Path() }
     val side = if (compact) TALK_COMPACT else TALK
