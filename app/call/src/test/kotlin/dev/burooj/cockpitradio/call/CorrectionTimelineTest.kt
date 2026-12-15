@@ -112,7 +112,7 @@ class CorrectionTimelineTest {
     }
 
     @Test
-    fun `with no voice enrolled, only a stop phrase cuts: a correction without one is lost as before`() {
+    fun `with no voice enrolled, only a stop phrase cuts, and a correction without one is lost as before`() {
         // Provisional, from T-217: unenrolled, a TV or a passenger can't be told from him, so only a stop phrase cuts.
         val call = call(enrolled = false)
         call.burooj.says("don't do that, use the other one", fromMs = 6_000, toMs = 7_500)
