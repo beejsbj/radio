@@ -17,7 +17,7 @@ class UnhandledActionLogTest {
     @Test fun `an action's text is never logged`() {
         val actions = listOf(
             CallAction.StartHandOff(otto, said, "c1"),
-            CallAction.SendToLiveVoice(said),
+            CallAction.SendToLiveVoice(said, "call-1-live-1"),
             CallAction.PassContextToLiveVoice(said, spoken = true),
             CallAction.AnswerQuestion("otto", "q1", said),
         )

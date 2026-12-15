@@ -392,6 +392,9 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
     var stallAfterMs: Long? = null
     var stallMs: Long = 0
     var countsStalls = true
+    /** A reply's end reaches the engine this long after it happened, stamped when it happened: the app's runtime
+     *  stamps playback before its serial queue, so an end can wait behind a bot's event that came after it (T-351). */
+    var endReportLagMs = 0L
     private var playing: String? = null
     private var playingFrom = 0L
     private var playingUntil = 0L
@@ -441,7 +444,9 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
         val stallsAtEnd = stallsAt(playingUntil)
         return stopReplaced + listOf(
             start to { t: Long -> if (playing == id) CallEvent.Playback(t, id, PlaybackState.Started) else null },
-            playingUntil to { t: Long -> if (playing == id) { playing = null; CallEvent.Playback(t, id, PlaybackState.Finished, stallsAtEnd) } else null },
+            playingUntil + endReportLagMs to { t: Long ->
+                if (playing == id) { playing = null; CallEvent.Playback(t - endReportLagMs, id, PlaybackState.Finished, stallsAtEnd) } else null
+            },
         )
     }
 

@@ -42,8 +42,9 @@ sealed interface CallAction {
     data class StartHandOff(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
 
     /** Live mode: give the live voice Burooj's turn (T-225), with [note], the call's silent word on it: whether the app
-     *  passed it to a bot (T-226). The note goes in just before the turn, for the voice alone. */
-    data class SendToLiveVoice(val text: String, val note: String? = null) : CallAction
+     *  passed it to a bot (T-226). The note goes in just before the turn, for the voice alone. [clientTurnId] is the
+     *  live turn's own id, as its timing names it (T-351). */
+    data class SendToLiveVoice(val text: String, val clientTurnId: String, val note: String? = null) : CallAction
 
     /**
      * Live mode (T-225): an exchange with the live voice, [lines] (Burooj's turn, then what the live voice said),

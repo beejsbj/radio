@@ -34,6 +34,14 @@ class WaitTimelineTest {
 
     private val reply = "It's eighteen degrees and sunny in Lisbon until the evening."
 
+    /** A live call asks the judge about each turn: here the phone's own rules answer, as with the chain off. */
+    private val rulesJudge = object : Judge {
+        override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
+            val q = question as JudgeQuestion.Addressed
+            return AddressingRules.addressed(q.transcript, q.currentBotId, q.bots)
+        }
+    }
+
     // Criterion 1: a pause, a cue, spoken progress, a delayed answer and a playback stall.
     @Test
     fun `the wait runs from the last spoken word to the answer's own first audio, with cues, progress and a stall beside it`() {
@@ -101,6 +109,82 @@ class WaitTimelineTest {
         assertEquals("only the ask reached Otto", listOf("what's the weather in Lisbon"), call.backend.received.map { it.text })
     }
 
+    // T-351 (Codex and CodeRabbit on #43): a live turn goes to the live voice, not a bot, and is still a turn a mark
+    // can be about: waiting for the live voice's reply, hearing it, or after it.
+    @Test
+    fun `a mark in a live call says whether Burooj was waiting for the live voice or hearing it`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = rulesJudge
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
+        }
+        call.liveVoice.ignores()
+        call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
+        call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        // Marks more than 5 s apart: closer ones are the same mark heard twice (FeltOff.SAME_MARK_MS).
+        call.at(6_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = true)) }
+        call.burooj.says("Radio, that felt off", fromMs = 9_100, toMs = 9_900)
+        call.at(9_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.at(12_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Not bad at all. Busy route today?")) }
+        call.at(13_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = false)) }
+        call.burooj.says("Radio, that felt off", fromMs = 16_000, toMs = 16_800)
+        call.at(16_400) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run(untilMs = 25_000)
+
+        assertEquals(listOf(3_900L, 9_500L, 16_400L), call.marks.map { it.at })
+        assertEquals(listOf(MarkMoment.Waiting, MarkMoment.Playing, MarkMoment.Listening), call.marks.map { it.during })
+        assertEquals(List(3) { "call-1-live-1" }, call.marks.map { it.turnId })
+        assertEquals(List(3) { CallMode.Live }, call.marks.map { it.mode })
+        assertEquals("only the turn reached the live voice", listOf("how's it going"), call.liveVoice.received.map { it.second })
+    }
+
+    // Merge of main into #45 (Opus on #57): a live turn the call hands off, or asks about handing off (T-226), is still
+    // the live turn a mark is about, as a plain one is.
+    @Test
+    fun `a mark while waiting on a live turn that starts or asks about a hand-off names that live turn`() {
+        for (said in listOf("Otto, add milk to the list", "add milk to the list")) {
+            val call = CallTimeline(CallEngine("call-1")).apply {
+                judge = rulesJudge
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
+            }
+            call.liveVoice.ignores()
+            call.burooj.says(said, fromMs = 1_000, toMs = 2_000)
+            call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
+            call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+            call.run(untilMs = 8_000)
+
+            assertEquals(said, listOf(said), call.liveVoice.received.map { it.second })
+            assertEquals(said, listOf("call-1-live-1"), call.marks.map { it.turnId })
+            assertEquals(said, listOf(MarkMoment.Waiting), call.marks.map { it.during })
+        }
+    }
+
+    // T-351 (CodeRabbit on #43): the mode is the one the call was in when the marker was said, not when its
+    // transcript arrived. Here the live voice is refused between the two, and the call goes direct.
+    @Test
+    fun `a mark said in live mode keeps live mode, though the call went direct before its transcript came`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = rulesJudge
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
+        }
+        call.burooj.says("Radio, that felt off", fromMs = 3_000, toMs = 3_800)
+        call.at(3_900) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Credit)) }
+        call.burooj.says("Radio, that felt off", fromMs = 8_000, toMs = 8_800)
+
+        call.run(untilMs = 15_000)
+
+        assertTrue("the transcript came after the switch", call.marks.first().at > 3_900)
+        assertEquals(listOf(CallMode.Live, CallMode.Direct), call.marks.map { it.mode })
+    }
+
     @Test
     fun `a mark before any turn names no turn`() {
         val call = handsFreeCall()
@@ -133,6 +217,23 @@ class WaitTimelineTest {
         assertEquals(MissingCause.NoAnswer, timing.missing[Measure.BotStart])
         assertEquals(MissingCause.NoAnswer, timing.missing[Measure.Stalls])
         assertNull(timing.stalls)
+    }
+
+    // T-351: the runtime posts a failed send as a completed turn with no backend turn id; the bot never ran it.
+    @Test
+    fun `a turn the phone couldn't send has no bot done time, since the bot never had it`() {
+        val call = pushToTalkCall()
+        call.backend.refuses("otto")
+        call.burooj.says("what's the weather", fromMs = 1_300, toMs = 2_400)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(2_600) { CallEvent.TalkReleased(it) }
+
+        call.run(untilMs = 10_000)
+
+        val timing = call.timings.single()
+        assertNull("the send failed on the phone: that is not the bot finishing", timing.botDoneAt)
+        assertNull(timing.botStartedAt)
+        assertEquals(MissingCause.NoAnswer, timing.missing[Measure.BotDone])
     }
 
     @Test
@@ -175,6 +276,27 @@ class WaitTimelineTest {
         assertEquals(3_870L, timing.speakAt)
         assertNull(timing.firstAudioAt)
         assertEquals(MissingCause.Unspoken, timing.missing[Measure.Answer])
+    }
+
+    // T-351 (CodeRabbit on #43): the stop the phone saw is kept, when and how, though no audio had played.
+    @Test
+    fun `a reply stopped before its first audio says it was stopped, and when`() {
+        val call = pushToTalkCall()
+        call.backend.answers("otto", reply, afterMs = 1_000)
+        call.burooj.says("what's the weather", fromMs = 1_300, toMs = 2_400)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(2_600) { CallEvent.TalkReleased(it) }
+        call.at(4_000) { CallEvent.TalkPressed(it) }
+
+        call.run(untilMs = 5_000)
+
+        val timing = call.timings.single()
+        assertEquals(TimingOutcome.Unspoken, timing.outcome)
+        assertEquals(PlaybackEnd.Stopped, timing.playbackEnd)
+        assertEquals(4_000L, timing.playbackEndedAt)
+        assertNull("nothing played, so nothing was counted", timing.stalls)
+        assertEquals(MissingCause.Unspoken, timing.missing[Measure.Stalls])
+        assertNull(timing.missing[Measure.PlaybackEnd])
     }
 
     @Test
@@ -298,6 +420,26 @@ class WaitTimelineTest {
         assertEquals(MarkMoment.Playing, mark.during)
     }
 
+    // T-351 (#43's shortcut): whether the spotter heard a marker is said by the mark, not guessed from its time. A
+    // spotter hit that lands on the very millisecond its transcript arrives was taken for a transcript-only marker.
+    @Test
+    fun `a spotter's hit at the same moment as its transcript keeps its own time`() {
+        val call = handsFreeCall()
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        // First audio at 8.87 s. The stretch began in the wait; its transcript arrives at 11.05 s, and so does the
+        // spotter's hit (550 ms after the stretch ended, within its lag).
+        call.burooj.says("hmm, I asked that ages ago and it is still so slow. Radio, that felt off", fromMs = 5_000, toMs = 10_500)
+        call.at(11_050) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+
+        call.run()
+
+        val mark = call.marks.single()
+        assertEquals(11_050L, mark.at)
+        assertTrue("the spotter heard it", mark.spotted)
+        assertEquals("placed by the spotter's time, after the answer began", MarkMoment.Playing, mark.during)
+    }
+
     // PR #43 round 4 (T-298, #34): a turn the judge takes back was never a turn for the bot. A mark said after it is
     // not about it, though it never got an answer.
     @Test
@@ -406,5 +548,30 @@ class WaitTimelineTest {
         assertEquals(1_450L, timing.firstAudioMs)
         assertEquals(WaitFrom.TurnEnd, timing.waitFrom)
         assertEquals(mapOf(Measure.SpeechEnd to MissingCause.NotReported), timing.missing)
+    }
+
+    // T-351 item 9 (CodeRabbit on #43): the runtime stamps a reply's end before its serial queue, so the end can reach
+    // the engine after a bot's event that came later. A reply parked behind that end is spoken as the end is handled,
+    // which is after the bot finished, whatever the end's own stamp says.
+    @Test
+    fun `a reply parked behind another is asked to play no earlier than its bot finished`() {
+        val call = handsFreeCall()
+        call.speaker.endReportLagMs = 1_000
+        call.burooj.says("what's the weather in Lisbon", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("and in Porto", fromMs = 3_000, toMs = 4_000)
+        // The first answer plays from about 5.85 s for 3.6 s; the second comes in while that end is on its way.
+        call.backend.answers("otto", reply, afterMs = 3_000)
+        call.backend.answers("otto", "Porto is cloudy, fourteen degrees.", afterMs = 5_500)
+
+        call.run(untilMs = 30_000)
+
+        val first = call.timings.first { it.speakAt != null && it.firstAudioAt != null }
+        val second = call.timings.last { it.speakAt != null }
+        assertTrue("the two answers are two turns", first.clientTurnId != second.clientTurnId)
+        val botDone = second.botDoneAt!!
+        val firstEnded = first.playbackEndedAt!!
+        assertTrue("the second answer was in before the first's end was handled ($botDone vs $firstEnded)",
+            botDone > firstEnded && botDone < firstEnded + 1_000)
+        assertTrue("asked to play at ${second.speakAt}, before its bot finished at $botDone", second.speakAt!! >= botDone)
     }
 }
