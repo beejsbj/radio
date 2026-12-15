@@ -1,6 +1,6 @@
 # In live mode the call engine's own rules decide what is an ask, and a line that names no bot is asked about first
 
-**Proposed — awaiting Burooj.** An amendment to `docs/adr/0002`. Until he accepts it, 0002's text stands as written.
+**Accepted — 2026-12-15, by Burooj.** An amendment to `docs/adr/0002`. Known gaps in the rules that carry it out are tracked in T-363.
 
 ADR 0002 says the judge decides whether a turn is an ask or a change. With the judge chain off, which is the default, there is no judge to ask. So the call engine decides with its own rules, `AskOrChangeRules`: plain string rules on the phone (T-226, PR #45). The rest of 0002 holds. The decision is made in the call engine, before the turn reaches the live voice. Nothing the live voice says or calls starts a run.
 
