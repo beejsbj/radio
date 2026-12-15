@@ -2,6 +2,7 @@ package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.call.RunEvent
+import dev.burooj.cockpitradio.call.SpokenApprovals
 import dev.burooj.cockpitradio.conversation.Transcript
 
 /** A bot's stream event as the call engine needs it, or null when the call has no use for it. */
@@ -12,16 +13,19 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.TurnCompleted -> RunEvent.TurnCompleted(botId, turnId, clientTurnId = null, outcome = outcome)
     // A restarted backend lost the turn it was running; a fresh stream is no news.
     is ConversationEvent.StreamOpened -> if (restarted) RunEvent.BackendRestarted(botId) else null
+    // A call reads approvals and questions out, and answers them by voice (T-218). Hermes Agent's own prompt text
+    // is never spoken: an approval is read from its command, as the bot that asked.
+    is ConversationEvent.ApprovalRequested ->
+        RunEvent.ApprovalRequested(botId, approvalId, SpokenApprovals.approvalWords(command, description), choices.map { it.choice })
+    is ConversationEvent.QuestionAsked -> RunEvent.QuestionAsked(botId, questionId, text.trim(), choices, multiSelect)
+    is ConversationEvent.ApprovalResolved -> RunEvent.CardClosed(botId, approvalId, choice?.takeIf { outcome == "answered" })
+    is ConversationEvent.QuestionAnswered -> RunEvent.CardClosed(botId, questionId, answer?.takeIf { outcome == "answered" })
     is ConversationEvent.UserMessage,
     is ConversationEvent.MessageDeleted,
     is ConversationEvent.Working,
     is ConversationEvent.Unknown,
-    // Tool lines and cards belong to the conversation screen (T-222); a call speaks its approvals.
+    // Tool lines belong to the conversation screen (T-222).
     is ConversationEvent.ToolStarted,
     is ConversationEvent.ToolCompleted,
-    is ConversationEvent.ApprovalRequested,
-    is ConversationEvent.ApprovalResolved,
-    is ConversationEvent.QuestionAsked,
-    is ConversationEvent.QuestionAnswered,
     -> null
 }

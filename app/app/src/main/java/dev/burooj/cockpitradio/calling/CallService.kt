@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
@@ -110,6 +111,7 @@ class CallService : Service() {
                 handsFree = intent.getBooleanExtra(EXTRA_HANDS_FREE, feel.handsFree),
                 proofAudio = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_AUDIO) else null,
                 proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
+                startedLocked = phoneLocked(this),
             )
             ACTION_TALK -> {
                 goForeground(call?.state?.value?.botName ?: startingName ?: "your bot")
@@ -200,7 +202,7 @@ class CallService : Service() {
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
-                      proofFeedback: Boolean = false) {
+                      proofFeedback: Boolean = false, startedLocked: Boolean = true) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
@@ -224,7 +226,7 @@ class CallService : Service() {
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
             File(filesDir, dir).listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
         }
-        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback)
+        val proof = Proof(handsFree = handsFree || proofFiles != null, files = proofFiles, feedback = proofFeedback, startedLocked = startedLocked)
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
         startJob = scope.launch {
             try {
@@ -243,8 +245,8 @@ class CallService : Service() {
         }
     }
 
-    /** How a call starts: hands-free or not, and, for T-213's debug proof, the audio to play. */
-    private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false)
+    /** How a call starts: hands-free or not, whether the phone was locked (T-218), and, for T-213's debug proof, the audio to play. */
+    private class Proof(val handsFree: Boolean, val files: List<File>?, val feedback: Boolean = false, val startedLocked: Boolean = true)
 
     private fun begin(backend: HermesBackend, botId: String, botName: String, voice: String, engine: VoiceEngine, proof: Proof,
                       ownVoice: OwnVoiceProfile?) {
@@ -269,6 +271,7 @@ class CallService : Service() {
             dryRun = proofFiles != null,
             feedbackInDryRun = proof.feedback,
             ownVoice = ownVoice,
+            startedLocked = proof.startedLocked,
         )
         Calls.started(runtime)
         // A switch moves the call to another bot (the call screen follows); the notification does too.
@@ -390,6 +393,20 @@ class CallService : Service() {
     }
 
     companion object {
+        /**
+         * Whether the phone is locked as a call starts (T-218, T-293 gap 7): the keyguard shows (a wake phrase in the
+         * pocket, the side key or the lock-screen button over it), the device still needs its PIN, or the screen is dark
+         * (a wake phrase in the pocket before the keyguard is up). Such a call reads approvals and questions out but
+         * never answers one. Unknown counts as locked.
+         */
+        fun phoneLocked(context: Context): Boolean = try {
+            val keyguard = context.getSystemService(KeyguardManager::class.java)
+            val power = context.getSystemService(PowerManager::class.java)
+            keyguard == null || power == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked || !power.isInteractive
+        } catch (e: RuntimeException) {
+            true
+        }
+
         const val ACTION_START = "dev.burooj.cockpitradio.action.START_CALL"
         const val ACTION_TALK = "dev.burooj.cockpitradio.action.TALK"
         const val ACTION_END = "dev.burooj.cockpitradio.action.END_CALL"

@@ -19,6 +19,7 @@ import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
+import dev.burooj.cockpitradio.call.SpokenApprovals
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.call.phrase
 import dev.burooj.cockpitradio.cues.CueCatalog
@@ -126,6 +127,10 @@ class CallRuntime(
     feedbackInDryRun: Boolean = false,
     /** Burooj's voice print, when he has enrolled (T-216): a hands-free call then runs the own-voice gate. */
     private val ownVoice: OwnVoiceProfile? = null,
+    /** The phone was locked when the call started (T-218): it answers no approval or question by voice. Unknown is locked. */
+    val startedLocked: Boolean = true,
+    /** Whether the phone is locked, or its screen dark, now: a spoken answer is sent only when it isn't (T-218). */
+    private val lockedNow: () -> Boolean = { CallService.phoneLocked(context) },
 ) {
     private val radio = RadioSettings.of(context)
 
@@ -225,7 +230,7 @@ class CallRuntime(
         ownVoice = ownVoice.takeIf { checksVoice })
 
     fun start() {
-        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, callSettings, ownVoice = checksVoice) }
+        post { CallEvent.CallStarted(now(), bot, CallMode.Direct, callSettings, ownVoice = checksVoice, startedLocked = startedLocked) }
         scope.launch { voice.prepare() }
         scope.launch { learnRoster() }
         // Cues are prepared at the start, again when the voice or the backend's bot list changes, and
@@ -448,6 +453,18 @@ class CallRuntime(
                 feel.timing(it)
             }
             is CallAction.EndCall -> finish()
+            is CallAction.AnswerApproval -> {
+                val choice = approvalChoice(action.approved, startedLocked)
+                if (choice == null) {
+                    // The engine never asks this of such a call; if it ever did, nothing is approved (T-293 gap 7).
+                    Log.w(TAG, "an approval from a call started on a locked phone: refused")
+                    post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(action.botId, action.requestId)) }
+                } else {
+                    answerCard(action.botId, action.requestId) { backend.answerApproval(action.botId, action.requestId, choice) }
+                }
+            }
+            is CallAction.AnswerQuestion ->
+                answerCard(action.botId, action.requestId) { backend.answerQuestion(action.botId, action.requestId, action.text) }
             // Not emitted by any rule yet (see CallAction).
             else -> Log.w(TAG, unhandled(action))
         }
@@ -476,6 +493,37 @@ class CallRuntime(
                 _state.update { it.copy(problem = "Not sent: ${e.message}") }
                 // The turn ends here as a failure, so the engine says no answer and moves on.
                 post { CallEvent.Run(now(), RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure")) }
+            }
+        }
+    }
+
+    /**
+     * Send a spoken answer to [botId]'s card [requestId] (T-218). If the backend doesn't take it (Hermes Agent refuses
+     * Radio, the card closed, no signal), the engine hears so and says it. Never in a dry run; never logs the answer.
+     */
+    private fun answerCard(botId: String, requestId: String, send: suspend () -> Unit) {
+        if (!mayAnswerByVoice(startedLocked, lockedNow())) {
+            // Locked or dark at the moment of the answer, though the call began unlocked: whoever spoke may not be
+            // Burooj (T-309 story 28). Nothing is sent; the call says the card needs the phone, and it stays open.
+            Log.i(TAG, "the phone is locked: not answering ${botId}'s card by voice")
+            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId, locked = true)) }
+            return
+        }
+        if (dryRun) {
+            // Nothing went out, so the call must not wait for a close that won't come: the card stays the phone's.
+            Log.i(TAG, "dry run: not answering ${botId}'s card")
+            post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
+            return
+        }
+        sends.launch {
+            try {
+                send()
+                Log.i(TAG, "answered ${botId}'s card by voice")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "${botId}'s card didn't take the answer (${e::class.simpleName})")
+                post { CallEvent.Run(now(), RunEvent.AnswerNotTaken(botId, requestId)) }
             }
         }
     }
@@ -572,6 +620,22 @@ class CallRuntime(
          */
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
+
+        /**
+         * The choice a spoken answer gives an approval (T-218): once or deny, never session or always, which would
+         * change what the bot may do from then on. None at all from a call that started on a locked phone.
+         */
+        /**
+         * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the
+         * phone is locked or its screen dark ([lockedNow]), whenever the call started.
+         */
+        fun mayAnswerByVoice(startedLocked: Boolean, lockedNow: Boolean): Boolean = !startedLocked && !lockedNow
+
+        fun approvalChoice(approved: Boolean, startedLocked: Boolean): String? = when {
+            startedLocked -> null
+            approved -> SpokenApprovals.ONCE
+            else -> SpokenApprovals.DENY
+        }
 
         /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
          *  question carries what Burooj said). */

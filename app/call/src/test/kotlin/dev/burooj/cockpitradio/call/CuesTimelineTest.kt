@@ -246,7 +246,8 @@ class CuesTimelineTest {
         }
 
         assertEquals(emptyList<Cue>(), call.cueNames())
-        assertEquals(listOf("Added it."), call.speaker.spoken.map { it.text })
+        // The approval is still read out (T-218): that is Otto asking, not a cue.
+        assertEquals(listOf("Otto wants to add an item. Approve it on the phone.", "Added it."), call.speaker.spoken.map { it.text })
     }
 
     @Test
