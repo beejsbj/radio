@@ -409,4 +409,22 @@ class CorrectionWorkTimelineTest {
         assertFalse(stopped in call.spoken())
         assertEquals(8_250L, call.backend.received.last().at)
     }
+
+    @Test fun `a late start cannot expose the old approval after the stop timed out`() {
+        val call = call()
+        // The stream lags. Its run id does not reach the call until 27.25 s.
+        call.backend.answers("otto", "The run ended.", afterMs = 25_000, messageFirst = true)
+        call.says("email Sam the report", pressAt = 1_000)
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(8_600) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "early", "send to Sam", turnId = "t_1")) }
+        call.says("yes", pressAt = 20_000)
+        call.at(29_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "late", "send to Sam", turnId = "t_1")) }
+        call.says("yes", pressAt = 39_000)
+        call.run(untilMs = 45_000)
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.spoken().none { "send to Sam" in it })
+        assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+        assertTrue(unknown in call.spoken())
+    }
 }
