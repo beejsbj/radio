@@ -19,7 +19,8 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected 
 # FAKE_BENCH_STATUS. Radio's own folder is $FAKE_DIR/app: `run-as` commands really run there, and the benchmark, once
 # started, has written files/bench/results.json. FAKE_HANG (a regex on the command) makes that adb call never answer,
 # as a stalled link does: it waits on a child of its own. FAKE_HANG_AFTER_STOP=1 hangs it only after the stop was sent;
-# FAKE_STUBBORN=1 makes the hung call, and its child, ignore TERM.
+# FAKE_STUBBORN=1 makes the hung call, and its child, ignore TERM; otherwise a TERM it gets lands in $FAKE_DIR/signals
+# (a shell can't trap a signal it started with ignored).
 # Every command lands in $FAKE_DIR/calls; what the phone's shell gives back, in $STAND_IN_EGRESS.
 mkdir -p "$work/bin" "$work/phone/app/files"
 cat >"$work/bin/adb" <<'SH'
@@ -30,7 +31,9 @@ source "$STAND_IN_PHONE"
 echo "$*" >>"$FAKE_DIR/calls"
 if [ -n "${FAKE_HANG:-}" ] && [[ "$*" =~ $FAKE_HANG ]]; then
   if [ "${FAKE_HANG_AFTER_STOP:-}" != 1 ] || grep -q 'am stopservice' "$FAKE_DIR/calls"; then
-    [ -n "${FAKE_STUBBORN:-}" ] && trap '' TERM # an adb that doesn't stop on TERM: only KILL ends it
+    if [ -n "${FAKE_STUBBORN:-}" ]; then trap '' TERM # an adb that doesn't stop on TERM: only KILL ends it
+    else trap 'echo "TERM: $*" >>"$FAKE_DIR/signals"; exit 143' TERM # a TERM it can act on, as adb's own cleanup
+    fi
     sleep "$FAKE_SLEEP" & wait $!
   fi
 fi
@@ -64,7 +67,7 @@ touch "$work/app.apk" "$work/spec.json"
 source "$here/stand-in-phone.sh"
 
 # A fresh phone for each run: media volume 7, no commands yet, nothing given back.
-fresh() { echo 7 >"$FAKE_DIR/volume"; : >"$FAKE_DIR/calls"; : >"$STAND_IN_EGRESS"; rm -rf "$FAKE_DIR/app/files"; mkdir -p "$FAKE_DIR/app/files"; }
+fresh() { echo 7 >"$FAKE_DIR/volume"; : >"$FAKE_DIR/calls"; : >"$FAKE_DIR/signals"; : >"$STAND_IN_EGRESS"; rm -rf "$FAKE_DIR/app/files"; mkdir -p "$FAKE_DIR/app/files"; }
 # The phone as the run left it: the volume it found, and the benchmark stopped.
 left_quiet() { # name
   check "$1: the media volume is back to what was found" 7 "$(cat "$FAKE_DIR/volume")"
@@ -131,17 +134,23 @@ check "Battery Saver on, BATTERY_SAVER_OK=yes: the log marks it" yes "$(grep -q 
 set -m # each run in its own process group, as a run under flock from a terminal is
 
 # 3. Ctrl-C: SIGINT to the whole group.
-fresh
-bash "$script" "$work/app.apk" "$work/spec.json" "$work/out3" >"$work/run3.log" 2>&1 &
-pid=$!
-wait_for_loop "$work/run3.log"
-check "Ctrl-C: the run reached the wait loop" yes "$(grep -q "waiting for it to finish" "$work/run3.log" && echo yes || echo no)"
-kill -INT -- "-$pid"
-wait "$pid"
-check "Ctrl-C: exit 130" 130 $?
-sleep 1
-check "Ctrl-C: nothing left running" 0 "$(left_in "$pid")"
-left_quiet "Ctrl-C"
+# A shell started with & where job control is off begins with SIGINT ignored, and can't trap it: then the script can't
+# either, and Ctrl-C does nothing. That is the runner, not the script, so the case is skipped, and says so.
+if [ "$(bash -c 'trap "echo trapped" INT; kill -INT $$; sleep 1')" != trapped ]; then
+  echo "SKIP Ctrl-C: SIGINT is ignored in this shell (started with & and no job control); run the test in the foreground"
+else
+  fresh
+  bash "$script" "$work/app.apk" "$work/spec.json" "$work/out3" >"$work/run3.log" 2>&1 &
+  pid=$!
+  wait_for_loop "$work/run3.log"
+  check "Ctrl-C: the run reached the wait loop" yes "$(grep -q "waiting for it to finish" "$work/run3.log" && echo yes || echo no)"
+  kill -INT -- "-$pid"
+  wait "$pid"
+  check "Ctrl-C: exit 130" 130 $?
+  sleep 1
+  check "Ctrl-C: nothing left running" 0 "$(left_in "$pid")"
+  left_quiet "Ctrl-C"
+fi
 
 # 4. TERM to the script alone (a killed flock, a supervisor): its tee and sleep must not outlive it.
 fresh
@@ -209,16 +218,17 @@ caps=(BAKEOFF_ADB_CAP_S=2 BAKEOFF_PULL_CAP_S=3)
 
 # 9. The stop never answers (a finished benchmark): the cap fires, the rest of the cleanup still runs, exit 0.
 fresh
-hung_run 40 "$work/out9" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_HANG='am stopservice'
+hung_run 40 "$work/out9" "${caps[@]}" FAKE_BENCH_STATUS="done" FAKE_HANG='am stopservice'
 check "stop hangs: exit 0, the run's own" 0 "$hung_status"
 check "stop hangs: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
 check "stop hangs: says the stop didn't go through" yes "$(grep -q "could not stop the benchmark service" "$work/out9/bakeoff-proof.log" && echo yes || echo no)"
 check "stop hangs: the volume is still put back" 7 "$(cat "$FAKE_DIR/volume")"
+check "stop hangs: the hung adb was asked to stop (TERM) before anything was killed" 1 "$(grep -c 'TERM: shell am stopservice' "$FAKE_DIR/signals")"
 nothing_left "stop hangs"
 
 # 10. The check that the benchmark left the phone's list never answers.
 fresh
-hung_run 40 "$work/out10" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_HANG='dumpsys activity services' FAKE_HANG_AFTER_STOP=1
+hung_run 40 "$work/out10" "${caps[@]}" FAKE_BENCH_STATUS="done" FAKE_HANG='dumpsys activity services' FAKE_HANG_AFTER_STOP=1
 check "dump hangs: exit 0" 0 "$hung_status"
 check "dump hangs: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
 check "dump hangs: says it couldn't tell" yes "$(grep -q "could not tell whether the benchmark service is gone" "$work/out10/bakeoff-proof.log" && echo yes || echo no)"
@@ -226,7 +236,7 @@ nothing_left "dump hangs"
 
 # 11. Putting the volume back never answers, and the adb doesn't stop on TERM.
 fresh
-hung_run 40 "$work/out11" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_HANG='volume --stream 3 --set [1-9]' FAKE_STUBBORN=1
+hung_run 40 "$work/out11" "${caps[@]}" FAKE_BENCH_STATUS="done" FAKE_HANG='volume --stream 3 --set [1-9]' FAKE_STUBBORN=1
 check "volume hangs: exit 0" 0 "$hung_status"
 check "volume hangs: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
 check "volume hangs: says the volume is not back" yes "$(grep -q "media volume is NOT back to 7" "$work/out11/bakeoff-proof.log" && echo yes || echo no)"
@@ -246,13 +256,13 @@ nothing_left "pull hangs after a HUP"
 # 13. A finished benchmark whose results never come back: exit 8, not 0. The next run keeps them on the phone, in a
 # folder of their own, and says so; its own results, once back, are marked fetched, so the run after clears them.
 fresh
-hung_run 40 "$work/out13" "${caps[@]}" FAKE_BENCH_STATUS=done FAKE_HANG='exec-out run-as'
+hung_run 40 "$work/out13" "${caps[@]}" FAKE_BENCH_STATUS="done" FAKE_HANG='exec-out run-as'
 check "pull hangs at the end: exit 8, results not back" 8 "$hung_status"
 check "pull hangs at the end: the cleanup ends within its caps" yes "$( (( hung_took < 20 )) && echo yes || echo "no ($hung_took s)")"
 check "pull hangs at the end: it doesn't try the pull twice" 1 "$(grep -c 'exec-out run-as' "$FAKE_DIR/calls")"
 nothing_left "pull hangs at the end"
 echo 7 >"$FAKE_DIR/volume"; : >"$FAKE_DIR/calls"
-FAKE_BENCH_STATUS=done bash "$script" "$work/app.apk" "$work/spec.json" "$work/out13b" >"$work/run13b.log" 2>&1
+FAKE_BENCH_STATUS="done" bash "$script" "$work/app.apk" "$work/spec.json" "$work/out13b" >"$work/run13b.log" 2>&1
 check "the next run: exit 0" 0 $?
 kept=$(cd "$FAKE_DIR/app/files" && ls -d bench-kept-* 2>/dev/null)
 check "the next run: the results that never came back are kept on the phone" yes "$([ -s "$FAKE_DIR/app/files/$kept/results.json" ] && echo yes || echo no)"
