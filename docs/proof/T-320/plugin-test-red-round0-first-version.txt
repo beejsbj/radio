@@ -1,0 +1,12 @@
+E       AssertionError: assert [('turn.start..., None, 'a1')] == [('turn.start...e4800', 'a2')]
+E         
+E         At index 1 diff: ('turn.started', 't_21e2ce57c50e4800', 'a2') != ('turn.completed', 't_61b21555100e4325', 'a1')
+E         Use -v to get more diff
+E       AssertionError: [('turn.started', 't_bbcd429267ba407a'), ('turn.started', 't_2ce8cfda9dca46e6'), ('turn.completed', 't_2ce8cfda9dca46e6'), ('turn.completed', None)]
+E       assert [('turn.start...fda9dca46e6')] == [('turn.start...29267ba407a')]
+E         
+E         At index 1 diff: ('turn.started', 't_2ce8cfda9dca46e6') != ('message.completed', 't_bbcd429267ba407a')
+E         Use -v to get more diff
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_a_hooked_follow_up_does_not_take_turn_a_completion_or_its_id
+FAILED cockpit/tests/test_turn_completed_hermes.py::test_what_turn_a_had_open_is_completed_under_a_before_the_follow_up_starts
+2 failed, 2 passed in 1.88s
