@@ -20,6 +20,7 @@ import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.feel.FeelChoice
 import dev.burooj.cockpitradio.feel.FeelPage
 import dev.burooj.cockpitradio.feel.FeelSettings
+import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.feel.FeelSlider
 import dev.burooj.cockpitradio.feel.FeelStore
 import dev.burooj.cockpitradio.feel.feelSettingsForFeedback
@@ -64,6 +65,17 @@ class FeelScreenTest {
 
         assertEquals(FeelSettings(false, EndOfTurnMethod.Pause, 1_800, VoiceEngine.Supertonic), reopened)
         assertEquals(CallSettings(handsFree = false, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 1_800), reopened.callSettings())
+    }
+
+    @Test
+    fun `live mode is off until chosen, and the choice is kept`() {
+        // T-225: direct by default, so no call is live (and paid) until Burooj picks it.
+        assertEquals(ModeChoice.Direct, store().current.mode)
+        assertEquals("mode", FeelPage.sections.single { it.title == "Voice" }.switches.first().key)
+
+        store().update { it.copy(mode = ModeChoice.Auto) }
+
+        assertEquals(ModeChoice.Auto, store().current.mode)
     }
 
     @Test

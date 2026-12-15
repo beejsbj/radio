@@ -29,10 +29,18 @@ data class FeelSettings(
     val wakeListening: WakeListening = WakeListening.WithHeadset,
     /** What speaking over a reply does, hands-free (T-217). */
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
+    /** Live or direct (T-225). Direct until a live credential works and live mode has been tried on the phone. */
+    val mode: ModeChoice = ModeChoice.Direct,
 ) {
     /** What the call engine runs with. */
     fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn)
 }
+
+/**
+ * The mode switch (T-225; spec story 33). [Auto]: live while the backend can mint a live credential, direct
+ * otherwise. [Live]: live, and a cue says so when it can't be. [Direct]: never live, so never paid.
+ */
+enum class ModeChoice { Auto, Live, Direct }
 
 /** A call's Feel settings by their contract names, as feedback records carry them (docs/contract/v0.md). */
 fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String, Any?> = linkedMapOf(
@@ -71,6 +79,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putString(VOICE_ENGINE, next.voiceEngine.id)
             .putString(WAKE_LISTENING, next.wakeListening.name)
             .putString(BARGE_IN, next.bargeIn.name)
+            .putString(MODE, next.mode.name)
             .apply()
         _settings.value = next
     }
@@ -84,6 +93,7 @@ class FeelStore(private val prefs: SharedPreferences) {
             voiceEngine = VoiceEngine.fromId(prefs.getString(VOICE_ENGINE, null)) ?: defaults.voiceEngine,
             wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
             bargeIn = BargeInStyle.entries.firstOrNull { it.name == prefs.getString(BARGE_IN, null) } ?: defaults.bargeIn,
+            mode = ModeChoice.entries.firstOrNull { it.name == prefs.getString(MODE, null) } ?: defaults.mode,
         )
     }
 
@@ -95,6 +105,7 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val VOICE_ENGINE = "voice_engine"
         private const val WAKE_LISTENING = "wake_listening"
         private const val BARGE_IN = "barge_in"
+        private const val MODE = "mode"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -216,6 +227,18 @@ object FeelPage {
         FeelSection(
             "Voice",
             listOf(
+                FeelChoice(
+                    key = "mode",
+                    title = "Mode",
+                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
+                        "It can't pass anything on to the bot yet: for that, use Direct. " +
+                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
+                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
+                        "between turns, with a cue. Applies from the next call.",
+                    options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
+                    read = { it.mode },
+                    write = { s, v -> s.copy(mode = v) },
+                ),
                 FeelChoice(
                     key = "voice_engine",
                     title = "Voice engine",

@@ -44,6 +44,13 @@ sealed interface CallAction {
     /** Live mode: give the live voice Burooj's turn, or context it may speak or must keep silent
      *  (T-225, T-226). */
     data class SendToLiveVoice(val text: String) : CallAction
+
+    /**
+     * Live mode (T-225): an exchange with the live voice, [lines] (Burooj's turn, then what the live voice said),
+     * is kept in Radio's own conversation, never a bot's: the live voice is Radio, the app. [exchangeId] makes a
+     * retry the same append.
+     */
+    data class KeepLiveExchange(val exchangeId: String, val lines: List<TranscriptLine>) : CallAction
     data class PassContextToLiveVoice(val text: String, val spoken: Boolean) : CallAction
 
     /** Say [text] aloud in [voice]. Playback reports back with [utteranceId]. */
