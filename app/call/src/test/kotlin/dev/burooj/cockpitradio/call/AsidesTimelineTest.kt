@@ -483,7 +483,8 @@ class AsidesTimelineTest {
 
         assertEquals("only the line that calls Otto by name", listOf("Otto, what's on today"), call.sent())
         assertEquals("no tool ran", emptyList<Triple<Long, String, String>>(), call.backend.toolCalls)
-        assertEquals("each aside was its own run, so Radio asked each time", 3, call.whoFor())
+        // The first hold closed the gate, so the later asides never left the phone either, and Radio asked only once.
+        assertEquals(1, call.whoFor())
     }
 
     @Test
@@ -492,13 +493,16 @@ class AsidesTimelineTest {
             if ("weather" in (q as JudgeQuestion.Addressed).transcript) throw JudgeChainFailed()
             throw IllegalStateException("unreachable")
         }, judgeMs = 200)
-        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
-        call.burooj.says("delete the old ones", fromMs = 20_000, toMs = 21_500)
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500) // judge_failed: held, and the judge is on
+        call.burooj.says("Otto, what's on today", fromMs = 8_000, toMs = 9_500) // opens the gate, lets the held line go
+        call.burooj.says("delete the old ones", fromMs = 20_000, toMs = 21_500) // unreachable: held, as the judge is on
 
         call.run(untilMs = 40_000)
 
-        assertEquals(emptyList<String>(), call.sent())
-        assertEquals(2, call.whoFor())
+        assertEquals(listOf("Otto, what's on today"), call.sent())
+        assertEquals("no tool ran", emptyList<Triple<Long, String, String>>(), call.backend.toolCalls)
+        assertEquals("asked for each run", 2, call.whoFor())
     }
 
     @Test
