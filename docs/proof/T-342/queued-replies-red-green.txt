@@ -1,0 +1,33 @@
+# T-342: queued replies, restarts, and what a take-back leaves behind
+# Command: radio-mac-gradle <worktree> :call:test --tests dev.burooj.cockpitradio.call.QueuedRepliesTimelineTest (8 tests)
+
+## Against main 07259d40 (tests only, no fix): 8 tests, 7 failed
+a taken-back line leaves no timing, but a failed turn the judge let through keeps its own FAILED
+a backend restart while a reply waits for the judge does not turn it into no answer FAILED
+a room line whose send failed after the backend ran it is stopped when its run has started before the verdict FAILED
+a reply that arrives while Burooj talks waits for him too FAILED
+a backend restart while a reply waits behind the playing one does not turn it into no answer FAILED
+a reply queued behind the playing one waits while Burooj talks, then plays FAILED
+a room line whose send failed after the backend ran it is stopped when its run starts after the verdict FAILED
+8 tests completed, 7 failed
+
+## With the fixes: :call:test 431 tests, 0 failed; :app:testDebugUnitTest 1296 tests, 0 failed
+
+## Switch-off: each fix removed alone, its tests go red (one run each)
+-- N5-restart
+a backend restart while a reply waits for the judge does not turn it into no answer FAILED
+a backend restart while a reply waits behind the playing one does not turn it into no answer FAILED
+8 tests completed, 2 failed
+-- N4-talking
+a reply that arrives while Burooj talks waits for him too FAILED
+a reply queued behind the playing one waits while Burooj talks, then plays FAILED
+8 tests completed, 2 failed
+-- id-after-start
+a room line whose send failed after the backend ran it is stopped when its run has started before the verdict FAILED
+8 tests completed, 1 failed
+-- id-before-start
+a room line whose send failed after the backend ran it is stopped when its run starts after the verdict FAILED
+8 tests completed, 1 failed
+-- timing-held
+a taken-back line leaves no timing, but a failed turn the judge let through keeps its own FAILED
+8 tests completed, 1 failed
