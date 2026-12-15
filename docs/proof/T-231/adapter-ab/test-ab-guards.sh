@@ -37,6 +37,15 @@ cat > "$work/fake-adb" <<'ADB'
 #!/usr/bin/env bash
 root=$FAKE_ROOT; tmpd=$root/tmp
 # FAKE_ADB_FAIL_NTH=n: the nth `shell` call fails with no output (a dropped adb call)
+# The battery: FAKE_BATTERY_LEVEL (default 80), FAKE_POWERED (default AC; none for on battery), FAKE_BATTERY=gone (no
+# answer); FAKE_LOW_POWER (default 0). Neither is counted among the shell calls FAKE_ADB_FAIL_NTH numbers.
+if [[ "$*" == "shell settings get global low_power" ]]; then printf '%s\r\n' "${FAKE_LOW_POWER-0}"; exit 0; fi
+if [[ "$*" == "shell dumpsys battery"* ]]; then
+  [[ ${FAKE_BATTERY:-} == gone ]] && exit 1
+  printf 'Current Battery Service state:\r\n  AC powered: %s\r\n  USB powered: false\r\n  status: 2\r\n  level: %s\r\n' \
+    "$([[ ${FAKE_POWERED:-AC} == AC ]] && echo true || echo false)" "${FAKE_BATTERY_LEVEL:-80}"
+  exit 0
+fi
 if [[ $1 == shell && -n ${FAKE_ADB_FAIL_NTH:-} ]]; then
   n=$(( $(cat "$root/adb-calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$root/adb-calls"
   [[ $n == "$FAKE_ADB_FAIL_NTH" ]] && exit 1
@@ -185,6 +194,32 @@ check "--restore after a dropped call says to re-run it, and that a run may have
 new_world; cp "$adir/adapter_ref.onnx" "$root/$live_file"; FAKE_ADB_FAIL_NTH=2 run_ab --restore       # the second call (the live hash) is dropped
 check "--restore with an unreadable live hash does not say it hashes to 'nothing'" \
   bash -c "[[ $rc -eq 9 ]] && ! grep -q \"'nothing'\" $root/out.txt && grep -q 'could not read' $root/out.txt && grep -qi 're-run' $root/out.txt"
+
+# 13. (T-347) the README's charging precondition is checked: off the charger, at 50% or under, or unreadable, the run
+# stops with exit 10 and touches nothing.
+untouched() { bash -c "[[ \$(cat $root/$live_file) == THE-PHONES-OWN-GRAPH ]] && [[ ! -e $root/app/files/ab-orig ]] && [[ ! -e $root/live-at-run.txt ]] && [[ ! -e $root/tmp/t231-ab ]]"; }
+new_world; FAKE_POWERED=none run_ab "$root/out"
+check "not charging: refused (exit 10)" test $rc -eq 10
+check "not charging: the phone untouched, the probe never ran" untouched
+check "not charging: says so" said "not charging"
+new_world; FAKE_BATTERY_LEVEL=50 run_ab "$root/out"
+check "charging at 50%: refused (exit 10)" test $rc -eq 10
+check "charging at 50%: the phone untouched" untouched
+new_world; FAKE_BATTERY=gone run_ab "$root/out"
+check "a battery that can't be read: refused (exit 10)" test $rc -eq 10
+check "a battery that can't be read: the phone untouched" untouched
+new_world; FAKE_BATTERY_LEVEL=51 run_ab "$root/out"
+check "charging at 51%: runs (exit 0)" test $rc -eq 0
+new_world; MIN_BATTERY=abc run_ab "$root/out"
+check "a MIN_BATTERY that isn't a number: refused (exit 10), not waved through" test $rc -eq 10
+check "a MIN_BATTERY that isn't a number: the phone untouched" untouched
+
+# PR #50 round 1 (Sonnet 3): Battery Saver is checked here too, so the run says exit 7 and touches nothing, rather than
+# saving the original and calling the run "not an A/B" (exit 8) when the probe stops inside it.
+new_world; FAKE_LOW_POWER=1 run_ab "$root/out"
+check "Battery Saver on: refused (exit 7)" test $rc -eq 7
+check "Battery Saver on: the phone untouched, the probe never ran" untouched
+check "Battery Saver on: says so" said "Battery Saver"
 
 # 12. the plan reads one PID when the app has several
 check "the maps check takes the first PID (pidof -s)" bash -c "ARM_SHA256=x $ab/ab-plan.sh | grep -c '/proc/.(pidof -s' | grep -qx 2"

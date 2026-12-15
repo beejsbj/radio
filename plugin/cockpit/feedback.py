@@ -216,7 +216,8 @@ def _one_of(value: Any, allowed: tuple[str, ...], field: str) -> Optional[str]:
 
 
 def _name(value: Any, field: str) -> Optional[str]:
-    if value is not None and (not isinstance(value, str) or not _NAME.match(value)):
+    # fullmatch: `$` also matches before a final newline, so match would take "speaker\n" (T-351).
+    if value is not None and (not isinstance(value, str) or not _NAME.fullmatch(value)):
         raise _bad(f"{field} must be a snake_case name of at most 32 characters, or null.")
     return value
 
