@@ -484,11 +484,11 @@ In live mode a fast speech-to-speech model, the live voice, chats with Burooj. T
 
 **Before going live: an organization that holds only the $10 (Burooj).** OpenAI's prepaid credit belongs to the organization: every project in it draws on the same balance, and a separate key or variable doesn't separate the money. Before buying the credit:
 
-1. **Recommended: a separate OpenAI organization** for live mode, with nothing else in it. Put only the approved $10 of prepaid credit on it, and make the live key there. **OpenAI's purchase dialog turns auto-reload on by default, with $10 as the amount: switch it off in that dialog before confirming the purchase**, then check that it is off on the billing page. This is the setup where the $10 comes closest to a fixed ceiling. It is not exact: the balance can go a little below zero before the provider stops answering, and that overrun is taken from the next purchase.
+1. **Recommended: a separate OpenAI organization** for live mode, with nothing else in it. Put only the approved $10 of prepaid credit on it, and make the live key there. **OpenAI's purchase dialog suggests $10 and has Use auto-reload (OpenAI's auto recharge) on by default: switch it off in that dialog before confirming**, then check that it is off on the billing page. This is the setup where the $10 comes closest to a fixed ceiling. It is not exact: the balance can go a little below zero before the provider stops answering, and that overrun is taken from the next purchase.
 2. *Second best:* a project for live mode in an existing organization, with a **$10 hard spend limit** turned on. Project limits are monthly: they reset each month, so the project can spend $10 again every month, and it shares the organization's balance with every other project.
 3. Either way, store the live key in Bitwarden as the secret `key_secret_id` names.
 
-With the separate organization, live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend about that $10 (plus the small overrun above), and no more while auto-reload stays off.
+With the separate organization, live mode can't spend other tools' credit, they can't spend its $10, and a stolen device key can spend about that $10 (plus the small overrun above), and no more while auto recharge stays off.
 
 ```yaml
 platforms:
@@ -506,6 +506,7 @@ platforms:
 Restart the gateway after changing it (plugin lock, restart log, as above). A bad value keeps its default and is logged as a problem with `live`.
 
 - **Spending.** Minting a credential costs nothing; a session's replies bill the key's project. The only approved spend is the $10 of prepaid OpenAI credit for live mode, with no top-up. With the credit gone, the provider refuses, and calls go direct.
+- **Talking over the live voice.** Speech that starts while the live voice is talking is dropped, as it is during a direct reply, with or without a voice print: it can't be told from the live voice coming back through the speaker. With a voice print enrolled, such speech used to become a turn. Cutting the live voice off by talking over it is barge-in (T-217).
 - **Known gaps (follow-ups).** After the call moves to another bot, the live voice still knows only the first bot's summary (T-226 passes the new one). The live voice takes no audio focus: it can talk into a phone call or over navigation prompts, and over a card read out in a bot's voice (T-339). Radio's conversation can miss an exchange after a network failure; it is best-effort.
 - **Provider (provisional).** The OpenAI Realtime API (`gpt-realtime-2.1`), because it mints short-lived client credentials (`/v1/realtime/client_secrets`) and GPT-Live, as documented on 2026-12-15, does not: its phone path is a server-side WebRTC exchange. To change it, add a provider beside `OpenAIRealtime` in `plugin/cockpit/live.py` and a matching session in the app (`calling/LiveSession.kt`, `LiveProtocol.kt`).
 - **Logs.** The plugin logs a mint's outcome and time, the app the turn's length in characters and the refusal's reason: never what was said, a summary, or the credential.
