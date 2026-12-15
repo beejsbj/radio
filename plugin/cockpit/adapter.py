@@ -727,6 +727,9 @@ class CockpitAdapter(BasePlatformAdapter):
         # one signalled: a turn that ended in the meantime has no guard, and the next one is another id.
         # The base call also stops the typing indicator, which would publish "idle" even when nothing was
         # signalled: hold idle back while it runs, and say it only if the stop took effect.
+        # Assumes interrupt_session_activity never suspends (its chain to this plugin's stop_typing is
+        # synchronous today): then no completion can land while idle is held back. If a Hermes Agent update adds
+        # a real await there, a turn that ends in this window would lose its idle.
         self._idle_held.add(bot_id)
         try:
             await self.interrupt_session_activity(session_key, bot_id)

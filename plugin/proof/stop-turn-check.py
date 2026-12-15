@@ -6,11 +6,11 @@
 
 It opens the bot's event stream, sends one long synthetic request, waits for ``turn.started``, asks the plugin to
 stop that turn, and prints counts and timings only (never the reply): the stop's answer, the seconds from the stop to
-``turn.completed``, how many bot messages completed after the stop (informational: text the bot had already said, or a
-reply that was already done, can still go out), and what the same stop says a second time. It stops only the turn of
+``turn.completed``, how many replies of that turn completed after the stop (must be 0), and what the same stop says a
+second time. It stops only the turn of
 the message it sent (matched on ``client_message_id``).
-Exit 0 when the stop answered ``stopping``, the turn completed within 60 s of it, and a second stop answered
-``already_finished``. The key is read from the file and never printed.
+Exit 0 when the stop answered ``stopping``, the turn completed within 60 s of it, no reply of that turn completed after
+the stop, and a second stop answered ``already_finished``. The key is read from the file and never printed.
 """
 import http.client
 import json
@@ -22,6 +22,14 @@ import uuid
 
 PROMPT = ("Count out loud from 1 to 400, one number per line, and after each number add one short sentence "
           "about the number. Do not use any tools.")
+
+
+def verdict(code, body, seconds, again_code, again, after):
+    """True when the stop answered ``stopping``, the turn completed within 60 s, and a second stop answered
+    ``already_finished``, and no reply of that turn completed after the stop (``after``): a stop that is
+    acknowledged while the turn's reply still goes out has not stopped the turn."""
+    return code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
+        and after == 0 and again_code == 200 and again.get("result") == "already_finished"
 
 
 def main():
@@ -92,12 +100,11 @@ def main():
     seconds = None if done_at is None else round(done_at - stopped_at, 1)
     with lock:
         after = sum(1 for at, e in events if at >= stopped_at and e.get("type") == "message.completed"
-                    and e["data"].get("role") == "assistant")
+                    and e["data"].get("role") == "assistant" and e["data"].get("turn_id") == turn_id)
     again_code, again = post(f"/bots/{bot}/turns/{turn_id}/stop")
-    print(f"seconds from stop to turn.completed={seconds}  bot messages completed after the stop={after} (informational)")
+    print(f"seconds from stop to turn.completed={seconds}  replies of this turn completed after the stop={after} (must be 0)")
     print(f"stop again -> {again_code} result={again.get('result')}")
-    ok = code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
-        and again_code == 200 and again.get("result") == "already_finished"
+    ok = verdict(code, body, seconds, again_code, again, after)
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

@@ -67,9 +67,10 @@ def live(test_home, tmp_path):
         dequeues the session's pending message (``_dequeue_pending_event``), clears the guard so the next run
         is not interrupted, fires the follow-up's processing hooks (``_run_followup_processing_hook``: only
         for a message with an id) and runs it in the same call, then its completion hook."""
+        from gateway.run import _dequeue_pending_event  # the runner's own helper, not the method it calls
         key = await run_one(event)
         while adapter.drains:
-            pending = adapter.get_pending_message(key)
+            pending = _dequeue_pending_event(adapter, key)
             if pending is None:
                 break
             guard = adapter._active_sessions.get(key)

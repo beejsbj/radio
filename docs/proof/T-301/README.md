@@ -21,7 +21,7 @@
    ```sh
    plugin/proof/stop-turn-check.py KEY_FILE cook
    ```
-   It sends one long synthetic request ("count from 1 to 400 with a sentence each", no tools), waits for `turn.started`, stops that turn after 3 s, and prints counts and timings only. Expect `stop -> 200 result=stopping`, `turn.completed` within a few seconds, a bot-message count after the stop that is informational only (what the bot had already said, or a reply already done, can still go out; Hermes Agent discards an interrupted reply only when a follow-up is pending), `stop again -> 200 result=already_finished`, and `PASS`.
+   It sends one long synthetic request ("count from 1 to 400 with a sentence each", no tools), waits for `turn.started`, stops that turn after 3 s, and prints counts and timings only. Expect `stop -> 200 result=stopping`, `turn.completed` within a few seconds, a count of 0 for replies of that turn completed after the stop (a completed reply of the stopped turn makes the check FAIL; the verdict is tested offline in `test_stop_turn_check.py`), `stop again -> 200 result=already_finished`, and `PASS`.
 3. Beside it (still synthetic): with Rose and Cook each running a turn at once, stop only Cook's; Rose's must still finish with its reply. (Run the check for `cook` while a second long request to `rose` is sent by `plugin/proof/ask-bot.sh`.)
 4. Background work (the live half of "leaves background processes running"): ask a bot with a terminal to start a harmless background process (`sleep 600`), then stop a later turn of the same bot with the route and check `ps` still shows the sleep. Then end it. Not run.
 5. Core: `git -C ~/.hermes/hermes-agent status --short` prints nothing.
