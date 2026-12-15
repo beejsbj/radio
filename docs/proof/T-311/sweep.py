@@ -46,19 +46,17 @@ def entries(source):
     return out
 
 
-def main():
-    source = open(RULES).read()
-    found = entries(source)
-    work = tempfile.mkdtemp(prefix="t311-sweep-")
+def compare(copies):
+    """Run the same literal table against the original (first) and each mutant, without editing the checkout."""
+    with tempfile.TemporaryDirectory(prefix="t311-sweep-") as work:
+        return run_table(work, copies)
+
+
+def run_table(work, copies):
     files = [os.path.join(work, "Stub.kt")]
     open(files[0], "w").write(
         "package dev.burooj.cockpitradio.call\nsealed interface JudgeAnswer { enum class ReplyLength { Long, Short, Usual } }\n")
-    # Copy 0 is the unchanged rules; copy k (k >= 1) drops entry k - 1.
-    for k in range(len(found) + 1):
-        text = source
-        if k:
-            at, size, _, _ = found[k - 1]
-            text = text[:at] + '"%s"' % NOBODY + text[at + size:]
+    for k, text in enumerate(copies):
         text = text.replace("package dev.burooj.cockpitradio.call\n",
                             "package sweep.m%d\nimport dev.burooj.cockpitradio.call.JudgeAnswer\n" % k, 1)
         path = os.path.join(work, "M%d.kt" % k)
@@ -66,7 +64,7 @@ def main():
         files.append(path)
     rows = re.findall(r'^\s*"((?:[^"\\]|\\.)*)" to (long|short|usual),?\s*$', open(TABLE).read(), re.M)
     judges = ",\n".join("    { s: String -> sweep.m%d.ReplyLengthRules.judge(s).name.lowercase() }" % k
-                        for k in range(len(found) + 1))
+                        for k in range(len(copies)))
     table = ",\n".join('    "%s" to "%s"' % (said.replace("$", "\\$"), length) for said, length in rows)
     main_kt = os.path.join(work, "Main.kt")
     open(main_kt, "w").write(
@@ -96,7 +94,17 @@ def main():
     if built.returncode:
         sys.exit(built.stdout + built.stderr)
     ran = subprocess.run(["java", "-cp", out + ":" + stdlib, "MainKt"], capture_output=True, text=True, check=True)
-    red = [set(map(int, line.split())) for line in ran.stdout.split("\n")[:len(found) + 1]]
+    red = [set(map(int, line.split())) for line in ran.stdout.splitlines()]
+    if len(red) != len(copies):
+        sys.exit("Expected one result per copy")
+    return rows, red, version
+
+
+def main():
+    source = open(RULES).read()
+    found = entries(source)
+    copies = [source] + [source[:at] + '"%s"' % NOBODY + source[at + size:] for at, size, _, _ in found]
+    rows, red, version = compare(copies)
     print("ReplyLengthRules: %d list entries; table: %d rows; Kotlin %s" % (len(found), len(rows), version))
     print("unchanged rules: %s" % ("all rows pass" if not red[0] else
                                    "; ".join('red: "%s" (wants %s)' % rows[r] for r in sorted(red[0]))))
