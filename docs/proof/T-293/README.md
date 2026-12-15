@@ -30,19 +30,26 @@ Every test below was red for the stated reason before its fix, on the Mac lane (
 
 ## Device recipes (not run: device run after 2 am by the device runner)
 
-Hold `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock` for every phone step. **Never open, read or screenshot the notification shade or the lock screen:** they show Burooj's other notifications. Radio's own notification is read and swiped through a debug-only probe (`DebugWakeNotificationReceiver`), which sees this app's notifications only. Screenshots of Radio's own screens stay on bjslab (T-274): commit only the outcomes.
+Hold `flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock` for every phone step. **Never open, read or screenshot the notification shade or the lock screen:** they show Burooj's other notifications. Radio's own notification is read through a debug-only probe (`DebugWakeNotificationReceiver`), which sees this app's notifications only and logs booleans and ids. The probe cannot swipe: Android refuses an app's own cancel of a running foreground service's notification, so a real finger swipe is `proof: human` (#29 round 2). Screenshots of Radio's own screens stay on bjslab (T-274): commit only the outcomes.
 
 ```sh
-probe() { adb shell am broadcast -n dev.burooj.cockpitradio/.wake.DebugWakeNotificationReceiver -a dev.burooj.cockpitradio.action.WAKE_NOTIFICATION "$@" >/dev/null; sleep 1; adb logcat -d -s RadioWakeProbe | tail -1; }
-radio_notification() { probe; }               # wake-notification-shown=<bool> listening=<bool>
-radio_swipe()        { probe --es do swipe; } # what a swipe does: the notification goes and its delete intent is sent
+# Each call passes a fresh nonce and reads only the line that echoes it, never an older one.
+probe() { n="$RANDOM$RANDOM"; adb shell am broadcast -n dev.burooj.cockpitradio/.wake.DebugWakeNotificationReceiver --es nonce "$n" "$@" >/dev/null; sleep 2; adb logcat -d -s RadioWakeProbe | grep -w "nonce=$n" || echo "probe: no answer (is the debug build installed?)"; }
+radio_notification() { probe; }                 # wake-notification shown=<bool> listening=<bool> running=<bool> instance=<id|none>
+radio_dismiss()      { probe --es do dismiss; } # sends the delete intent a swipe sends; the notification itself stays
 radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio; } # a count only; >0: the mic is open
 quick_start_settings() { adb shell am start -a android.settings.CHANNEL_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE dev.burooj.cockpitradio --es android.provider.extra.CHANNEL_ID quick_start; } # Radio's own channel page
 ```
 
 **1. Blocked mid-session (the ticket's own recipe; the fix landed in #8).** Feel → Wake phrases → Always on. Open Radio once. `radio_recording` > 0. `quick_start_settings`, and turn the channel off there. Within 2 s: `radio_recording` is 0 and Android's microphone indicator is gone.
 
-**2. Off, then on again at once, then a swipe (item 1).** Allow "Quick start" again (`quick_start_settings`). Feel → Wake phrases → Off, then Always on within a second. `radio_recording` > 0. `radio_swipe`, then within 1 s `radio_notification` says `wake-notification-shown=true listening=true`. Also record whether the restart reached the same instance: compare `adb shell dumpsys activity services dev.burooj.cockpitradio/.wake.WakeService | grep -o "createTime=[^ ]*"` before Off and after Always on (Radio's own service record only). A new `createTime` means a new instance: item 1's case did not occur, and the result only shows a fresh start behaves.
+**2. Off, then on again at once, then the swipe's delete intent (item 1).** Allow "Quick start" again (`quick_start_settings`). Feel → Wake phrases → Always on; `radio_notification`, and note its `instance`. Feel → Wake phrases → Off, then Always on within a second. `radio_recording` > 0, and `radio_notification` again:
+- the same `instance`: the restart reached the same service before `onDestroy()`, item 1's case;
+- a different one: a new service, so item 1's case did not occur and this run shows only that a fresh start behaves.
+
+Either way, `radio_dismiss` must say `sent=true reposted=true shown=true listening=true`. `reposted=false` is a failure: the running service did not answer the delete intent.
+
+**2h. The real swipe.** `proof: human` (not run: needs Burooj). Burooj swipes Radio's notification away with his finger. Within 2 s the runner reads `radio_notification`: `shown=true listening=true`. The runner never opens the shade.
 
 **3. The tile's name (a').** `proof: human` (not run: needs Burooj): the tile sits in quick settings, under the shade, so the runner doesn't open it. Burooj checks that the tile reads "Radio call", lit and unlit. The label in both states is `StartEntryPointsTest`'s.
 
@@ -50,4 +57,4 @@ quick_start_settings() { adb shell am start -a android.settings.CHANNEL_NOTIFICA
 
 **5. A bundle push is heard (h').** Push the bundle as `docs/dev.md` says, with its restart line. `adb logcat -d -s RadioWake | grep -c "wake phrases off"` is 0 after the restart.
 
-**Snoozing (recipe 6, with #27).** Find the key with `probe --es do key` (`wake-notification-key=…`, Radio's own), then `adb shell cmd notification snooze --for 900000 <key>`, and read `radio_notification` and `radio_recording`. No shade.
+**Snoozing (recipe 6, with #27).** Find the key with `probe --es do key` (`wake-notification-key=… nonce=…`, Radio's own), then `adb shell cmd notification snooze --for 900000 <key>`, and read `radio_notification` and `radio_recording`. No shade.

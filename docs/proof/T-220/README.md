@@ -61,13 +61,13 @@ adb logcat -c
 adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio  # 0: Radio is not capturing (a count only)
 adb logcat -d -s RadioWake                                    # Radio's own log: no "wake-listening" line
 ```
-Then connect a Bluetooth headset: the same count is above 0, Android's microphone indicator is on, and `adb logcat -d | grep RadioWake` is quiet (counts only). Disconnect it: the recording entry goes and `wake-listening-stopped listenedS=… wakes=…` is logged. Repeat with the switch on Always on (records with no headset) and Off (never).
+Then connect a Bluetooth headset: the same count is above 0, Android's microphone indicator is on, and `adb logcat -d -s RadioWake` is quiet (counts only). Disconnect it: the recording entry goes and `wake-listening-stopped listenedS=… wakes=…` is logged. Repeat with the switch on Always on (records with no headset) and Off (never).
 
 **B. The assistant role.** On the Feel page tap "Make Radio the default assistant", pick Radio. Then:
 ```sh
 adb shell cmd role get-role-holders android.app.role.ASSISTANT   # lists dev.burooj.cockpitradio
 ```
-`proof: human`: a long press of the side key (and a headset's button) starts a call; `adb logcat -d | grep "call requested from"` says "the assistant key".
+`proof: human`: a long press of the side key (and a headset's button) starts a call; `adb logcat -d -s RadioCallService | grep "call requested from"` says "the assistant key".
 
 **C. The tile and the lock-screen button.** `proof: human` for the taps: the tile and the button sit under the shade and on the lock screen, which show Burooj's other notifications, so the runner never opens or screenshots them (corrected by T-293). Burooj adds the "Radio call" tile and taps it with Radio closed; then, locked, taps "Start call" on the Cockpit Radio notification and unlocks. The runner checks only Radio's log: `adb logcat -d -s RadioCallService | grep -c "call requested from the tile"` and `… "call requested from the notification button"`, each 1.
 

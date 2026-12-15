@@ -41,7 +41,7 @@
             android:name=".calling.CallProbeService"
             android:exported="true"
             android:permission="android.permission.DUMP" />
-        <!-- T-293's device recipes: Radio's own wake notification, read and swiped without the shade. Same DUMP guard. -->
+        <!-- T-293's device recipes: Radio's own wake notification read, and its delete intent sent, without the shade. Same DUMP guard. -->
         <receiver
             android:name=".wake.DebugWakeNotificationReceiver"
             android:exported="true"
