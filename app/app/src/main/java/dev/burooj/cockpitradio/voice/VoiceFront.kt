@@ -797,12 +797,13 @@ class VoiceFront(
             // When synthesis threw: the stall under way then counts as far as it went (T-351).
             var threwAt: Long? = null
             val gapCounter = GapCounter()
-            replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
             // It played: synthesis ran to its end and audio reached the track, with nothing failing (T-218, #35).
             var played = false
             try {
                 beforeFocus(utteranceId)
+                // The counter a stop reads this reply's stalls from.
+                replyGaps = utteranceId to gapCounter
                 // Null: a newer reply replaced this one before it got here; it touches nothing.
                 val asked = requestFocus(utteranceId, cutIfDucked) ?: return@launch
                 myFocus = asked.request
