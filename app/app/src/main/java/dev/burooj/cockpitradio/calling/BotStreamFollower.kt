@@ -34,7 +34,7 @@ internal class BotStreamFollower(
     /** Where to resume, for a follow that takes over from another (T-354: after the call's own has ended). */
     startAt: StreamCursor? = null,
 ) {
-    /** Where the next connection resumes; null until the stream has opened. */
+    /** Where the next connection resumes. A fresh stream has no cursor until its first data event or a restart. */
     @Volatile var cursor: StreamCursor? = startAt
         private set
 
