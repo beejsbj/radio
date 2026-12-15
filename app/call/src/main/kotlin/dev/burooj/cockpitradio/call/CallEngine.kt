@@ -113,7 +113,7 @@ class CallEngine(private val callId: String) {
 
     /** Approvals and questions, read out and answered by voice (T-218): [SpokenApprovals]. */
     private val cards = SpokenApprovals(callId, object : SpokenApprovals.Mouth {
-        override fun say(at: Long, bot: CallBot, text: String) = speak(at, bot, text)
+        override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) = speak(at, bot, text, cutIfDucked = reading)
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
     })
 
@@ -284,6 +284,10 @@ class CallEngine(private val callId: String) {
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
             is CallEvent.PhoneHold -> phoneHold(event)
+            is CallEvent.PhoneLocked -> {
+                cards.lockedNow = event.locked
+                emptyList()
+            }
             is CallEvent.Connectivity -> connectivity(event)
             is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted -> {
@@ -314,7 +318,7 @@ class CallEngine(private val callId: String) {
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
                 // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
-                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) }
+                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at) }
                     .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
@@ -860,7 +864,8 @@ class CallEngine(private val callId: String) {
         return when (settings.bargeIn) {
             BargeInStyle.Off -> emptyList()
             BargeInStyle.DuckThenJudge, BargeInStyle.StopAtOnce ->
-                if (bargeIn.started(at, reply, playingLine?.text.orEmpty())) listOf(CallAction.DuckPlayback) else emptyList()
+                if (bargeIn.started(at, reply, playingLine?.text.orEmpty()))
+                    listOf(CallAction.DuckPlayback, CallAction.ScheduleTick(at + BargeIn.DUCK_WATCHDOG_MS)) else emptyList()
         }
     }
 
@@ -870,11 +875,14 @@ class CallEngine(private val callId: String) {
      *  the reply at once (PR #42 round 2: the same guard as the judge's). */
     private fun bargedIn(at: Long, stretch: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
         val names = botNames()
-        if (stretch.transcript.isBlank() || cueWordsOnly || InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names)) return restore()
+        // With a voice enrolled, the gate has let only his voice this far: his words are never the reply's echo (round 3).
+        val verified = gate != null
+        if (stretch.transcript.isBlank() || cueWordsOnly ||
+            InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names, verified)) return restore()
         if (settings.bargeIn == BargeInStyle.StopAtOnce) {
-            val utterance = bargeIn.utterance
+            val decided = BargeIn.Decided(stretch, bargeIn.utterance, bargeIn.ducked)
             bargeIn.clear()
-            return interrupted(at, BargeIn.Decided(stretch, utterance), JudgeAnswer.Interruption.Stop)
+            return interrupted(at, decided, JudgeAnswer.Interruption.Stop)
         }
         val questionId = "$callId-judge-${++questionCount}"
         bargeIn.asked(questionId, at, stretch)
@@ -897,9 +905,15 @@ class CallEngine(private val callId: String) {
     /** The reply's volume comes back, if it is the one that ducked; the stretch over it was nothing to act on. */
     private fun restore(): List<CallAction> {
         if (!bargeIn.active) return emptyList()
-        val ducked = bargeIn.utterance
+        val ducked = bargeIn.utterance.takeIf { bargeIn.ducked }
         bargeIn.clear()
         return if (playing != null && playing == ducked) listOf(CallAction.ResumePlayback) else emptyList()
+    }
+
+    /** A duck whose stretch's words never came: the reply's volume comes back ([BargeIn.DUCK_WATCHDOG_MS]). */
+    private fun duckWatchdog(at: Long): List<CallAction> {
+        val reply = bargeIn.watchdog(at) ?: return emptyList()
+        return if (playing != null && playing == reply) listOf(CallAction.ResumePlayback) else emptyList()
     }
 
     /**
@@ -909,12 +923,14 @@ class CallEngine(private val callId: String) {
      */
     private fun interrupted(at: Long, decided: BargeIn.Decided, answer: JudgeAnswer.Interruption): List<CallAction> {
         if (answer != JudgeAnswer.Interruption.Stop) {
-            return if (playing != null && playing == decided.utterance) listOf(CallAction.ResumePlayback) else emptyList()
+            return if (decided.ducked && playing != null && playing == decided.utterance) listOf(CallAction.ResumePlayback) else emptyList()
         }
         val actions = mutableListOf<CallAction>()
         if (playing != null && playing == decided.utterance) {
             playing = null
             actions += CallAction.StopPlayback
+            // A card's reading he stopped is left on the phone, not read again (round 3).
+            actions += decided.utterance?.let { cards.stopped(at, it) }.orEmpty()
         }
         val stretch = decided.stretch
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
@@ -1092,13 +1108,13 @@ class CallEngine(private val callId: String) {
     }
 
     /** Say [text] in [to]'s voice, as that bot (T-218: a card read out). */
-    private fun speak(at: Long, to: CallBot, text: String): List<CallAction> {
+    private fun speak(at: Long, to: CallBot, text: String, cutIfDucked: Boolean = false): List<CallAction> {
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
         lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), text)
         playingLine = line
-        return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice))
+        return listOf(append(line), CallAction.Speak(utteranceId, text, to.voice, cutIfDucked))
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {

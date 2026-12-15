@@ -5,6 +5,12 @@ import android.os.PowerManager
 import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.Fixtures
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.RunEvent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -71,6 +77,22 @@ class SpokenAnswersTest {
         assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = false, lockedNow = true)) // locked since the call began
         assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = false))
         assertFalse(CallRuntime.mayAnswerByVoice(startedLocked = true, lockedNow = true))
+    }
+
+    /** What a call says when Otto asks for an approval, started as the runtime starts one, [startedLocked] or not. */
+    private fun readingOfACallStarted(startedLocked: Boolean): List<String> {
+        val otto = CallBot("otto", "Otto", voice = "af_heart")
+        val engine = CallEngine("c1")
+        val started = CallRuntime.callStarted(0, otto, CallMode.Direct, CallSettings(), ownVoice = false, startedLocked = startedLocked)
+        return (engine.handle(started) + engine.handle(CallEvent.Run(5_000, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi"))))
+            .filterIsInstance<CallAction.Speak>().map { it.text }
+    }
+
+    // T-345 item 9: the runtime's start passes the lock state on. Without it the event's own default (locked) holds,
+    // and no call ever asks a card by voice.
+    @Test fun `a call the runtime starts on an unlocked phone asks the approval, and one started locked does not`() {
+        assertEquals(listOf("Otto wants to add 'buy cat food' to tududi. Yes or no?"), readingOfACallStarted(startedLocked = false))
+        assertEquals(listOf("Otto wants to add 'buy cat food' to tududi. Approve it on the phone."), readingOfACallStarted(startedLocked = true))
     }
 
     @Test fun `the phone counts as locked when the keyguard shows or the device needs its PIN`() {

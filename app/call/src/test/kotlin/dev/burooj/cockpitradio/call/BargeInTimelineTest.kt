@@ -349,6 +349,102 @@ class BargeInTimelineTest {
         assertEquals("the second reply plays to its end", emptyList<Long>(), call.speaker.stoppedAt)
     }
 
+    // Round 3 (PR #42): a correction of his that repeats the reply's words is his stop, never its echo.
+
+    private val flight = "Should I book the flight to Boston on Friday morning for you? I can hold a seat on the later one too."
+    private val email = "I'll send the email to Sarah about the budget meeting now, and copy in the finance team as well."
+
+    @Test
+    fun `"wait" with a correction that repeats the reply cuts it and sends the correction, enrolled or not`() {
+        // Opus's round-3 blocker: 6 of its 8 words are the reply's, in order.
+        for (enrolled in listOf(true, false)) {
+            val call = call(enrolled = enrolled, reply = flight)
+            call.backend.answers("otto", "Saturday it is.")
+            call.burooj.says("wait, book the flight to Boston on Saturday", fromMs = 6_000, toMs = 7_500)
+
+            call.run(untilMs = 20_000)
+
+            assertEquals("enrolled=$enrolled", listOf(8_450L), call.speaker.stoppedAt)
+            assertEquals("enrolled=$enrolled", listOf("what's the weather this week", "book the flight to Boston on Saturday"), call.sent())
+        }
+    }
+
+    @Test
+    fun `"stop" with a correction that repeats the reply cuts it and sends the correction, enrolled or not`() {
+        for (enrolled in listOf(true, false)) {
+            val call = call(enrolled = enrolled, reply = email)
+            call.backend.answers("otto", "Sam it is.")
+            call.burooj.says("stop, send the email to Sam about the budget", fromMs = 6_000, toMs = 7_500)
+
+            call.run(untilMs = 20_000)
+
+            assertEquals("enrolled=$enrolled", listOf(8_450L), call.speaker.stoppedAt)
+            assertEquals("enrolled=$enrolled", listOf("what's the weather this week", "send the email to Sam about the budget"), call.sent())
+        }
+    }
+
+    @Test
+    fun `his voice, verified, questioning the reply's own "wait" cuts it`() {
+        // Sonnet's item 1: "wait, is Tuesday dry?" over "...No, wait, Tuesday is dry...". The gate has said it is his.
+        val call = call(reply = "Sorry, I had that backwards. No, wait, Tuesday is dry, and the rain comes on Wednesday afternoon instead of Tuesday.")
+        call.backend.answers("otto", "Yes, dry all day.")
+        call.burooj.says("no wait tuesday is dry", fromMs = 6_800, toMs = 7_800)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals("his own words, though the reply's too", listOf(8_750L), call.speaker.stoppedAt)
+        assertEquals(listOf("what's the weather this week", "tuesday is dry"), call.sent())
+    }
+
+    @Test
+    fun `a short echo of the reply's own stop phrase, misheard, never cuts it and is never sent`() {
+        // Opus's item 2, unenrolled: two or three words, one a letter off.
+        for ((reply, heard) in listOf(
+            "Let me check. Wait, Tuesday is dry, and the rain comes on Wednesday instead." to "wait tuesdy",
+            "Okay. Never mind, Tuesday is dry, and the rain comes on Wednesday instead." to "never mind tuesdy",
+            "Let me check. No, wait, Tuesday is dry, and the rain comes on Wednesday instead." to "no wait tuesdays",
+        )) {
+            val call = call(enrolled = false, reply = reply)
+            call.burooj.someoneElseSays(heard, fromMs = 6_800, toMs = 7_300)
+
+            call.run(untilMs = 20_000)
+
+            assertEquals(heard, emptyList<Long>(), call.speaker.stoppedAt)
+            assertEquals(heard, listOf(6_800L to true, 7_850L to false), call.speaker.volume)
+            assertEquals(heard, listOf("what's the weather this week"), call.sent())
+        }
+    }
+
+    @Test
+    fun `a duck whose words never come gives the volume back after the watchdog`() {
+        // Sonnet's item 5: speech began over the reply, and no transcript ever followed.
+        val call = call(reply = longer)
+        call.at(6_000) { CallEvent.SpeechStarted(it) }
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf(6_000L to true, 6_000L + BargeIn.DUCK_WATCHDOG_MS to false), call.speaker.volume)
+        assertEquals("never cut", emptyList<Long>(), call.speaker.stoppedAt)
+    }
+
+    @Test
+    fun `a stretch longer than the watchdog still cuts the reply once its words are in`() {
+        val call = call(reply = longer)
+        call.backend.answers("otto", "Thursday on the coast is windy.")
+        call.burooj.says("stop, I need the forecast for the coast on Thursday morning, and whether the ferry will run",
+            fromMs = 6_000, toMs = 16_200)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals("turned down, then back up while he still spoke", listOf(6_000L to true, 16_000L to false), call.speaker.volume)
+        assertEquals("cut once his words were in", listOf(17_150L), call.speaker.stoppedAt)
+        assertEquals("I need the forecast for the coast on Thursday morning, and whether the ferry will run", call.sent().last())
+    }
+
+    /** A reply that plays from 4.57 s to about 18.8 s. */
+    private val longer = "Monday is sunny and warm, Tuesday brings light rain in the afternoon, Wednesday clears by noon, " +
+        "Thursday turns windy with gusts along the coast, Friday is cool and bright, and the weekend stays mild and dry with a light breeze."
+
     companion object {
         /** One audio frame: 512 samples at 16 kHz. */
         const val FRAME_MS = 32L
