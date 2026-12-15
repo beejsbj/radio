@@ -803,7 +803,6 @@ class CallRuntime(
         fun takenBack(state: CallUiState, action: CallAction.TakeBackTurn): CallUiState =
             state.copy(lines = state.lines - action.line)
 
-        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
         /**
          * Send [action]'s stop on [sends], the scope that outlives the call: the take-back and the end can come in one
          * batch ("Otto, bye" said within the room line's verdict), and the call's own scope is cancelled at the end
@@ -812,6 +811,7 @@ class CallRuntime(
         fun stopOutlivingTheCall(sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit): Job =
             sends.launch { log(stopTakenBack(backend, action)) }
 
+        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
         suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
             val which = "taken back: run ${action.turnId} of ${action.bot.id}"
             return try {
