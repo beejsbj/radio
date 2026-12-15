@@ -54,6 +54,8 @@ check "radio_log: every line that left the phone is Radio's (allowlist)" 0 "$(st
 check "radio_log: Radio's crash in a pid another app later reused comes back" 1 "$(grep -c "radio's second crash" <<<"$out")"
 check "radio_log: the reused pid's later crash stays on the phone" 0 "$(grep -c 'messenger crash in a reused pid' "$STAND_IN_EGRESS")"
 check "radio_log: a crash whose text names Radio's Process line stays on the phone" 0 "$(grep -c 'sibling reported' "$STAND_IN_EGRESS")"
+check "radio_log: another app's crash with a later line exactly like Radio's Process line stays on the phone" 0 \
+  "$(grep -c 'com.example.notes' "$STAND_IN_EGRESS")"
 
 # Every proof script: whatever a script reads off the phone should be filtered there. This is a tripwire for the common
 # shapes, not a proof. A line (continuation lines joined) that runs dumpsys, logcat, bugreport or ps through adb passes

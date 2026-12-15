@@ -175,8 +175,9 @@ pkill -g "$pid" 2>/dev/null
 # (BAKEOFF_ADB_CAP_S, 10 s; BAKEOFF_PULL_CAP_S, 120 s for the results), and when it fires the call and everything it
 # started is gone, so nothing is left holding the phone lock (fd 9 here, as flock's). Before round 3 the cleanup
 # ignored TERM and so did every adb it started: the caps never fired, and the run hung with the lock held.
-# A run in its own group with fd 9 on the lock, given up at $1 s (its group killed then: a failure). With hung_hup
-# set, the group gets a HUP once the run is in its wait.
+# A run in its own group with fd 9 on the lock, given up at $1 s (its group killed then: a failure). What is still
+# running, and what holds the lock, is read before that kill. With hung_hup set, the group gets a HUP once the run is
+# in its wait.
 hung_hup=""
 hung_run() { # seconds-allowed out-dir [env...]
   local allowed=$1 dir=$2 pid start=$SECONDS
@@ -185,6 +186,9 @@ hung_run() { # seconds-allowed out-dir [env...]
   pid=$!
   if [ -n "$hung_hup" ]; then wait_for_loop "$dir.log" && kill -HUP -- "-$pid"; fi
   while kill -0 "$pid" 2>/dev/null && (( SECONDS - start < allowed )); do sleep 0.2; done
+  sleep 0.5
+  hung_procs=$(pgrep -f "sleep 4242|$work/bin/adb" 2>/dev/null | wc -l | tr -d ' ')
+  hung_lock=$(lsof -t "$work/lock" 2>/dev/null | tr '\n' ' ')
   if kill -0 "$pid" 2>/dev/null; then
     kill -KILL -- "-$pid" 2>/dev/null; pkill -KILL -f 'sleep 4242' 2>/dev/null; wait "$pid" 2>/dev/null
     hung_status=hung
@@ -194,8 +198,8 @@ hung_run() { # seconds-allowed out-dir [env...]
   hung_took=$((SECONDS - start))
 }
 nothing_left() { # name
-  check "$1: no adb, and nothing an adb started, still running" 0 "$(pgrep -f "sleep 4242|$work/bin/adb" 2>/dev/null | wc -l | tr -d ' ')"
-  check "$1: nothing holds the phone lock" "" "$(lsof -t "$work/lock" 2>/dev/null)"
+  check "$1: no adb, and nothing an adb started, still running" 0 "$hung_procs"
+  check "$1: nothing holds the phone lock" "" "$hung_lock"
 }
 caps=(BAKEOFF_ADB_CAP_S=2 BAKEOFF_PULL_CAP_S=3)
 

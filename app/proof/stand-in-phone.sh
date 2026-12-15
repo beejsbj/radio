@@ -9,7 +9,8 @@
 #
 # Radio is dev.burooj.cockpitradio, uid 10345. It crashed as pid 2345, and again as pid 5678, which the messenger
 # then reused and crashed in. The messenger is uid 10111, pid 3456. A look-alike package (dev.burooj.cockpitradio.other)
-# has uid 103456 and pid 23456. Another app (pid 4567) crashed with Radio's "Process: ..., PID: 4567" in its message.
+# has uid 103456 and pid 23456. Another app (pid 4567) crashed with Radio's "Process: ..., PID: 4567" in its message,
+# and a notes app (pid 6789) with a later line of its trace that is exactly Radio's "Process: ..., PID: 6789".
 #
 # What the phone says, by environment: STAND_IN_AUDIO (unset; `fail`: dumpsys fails; `nosection`: no recording
 # record, a changed format; `notradio`: only the messenger records), STAND_IN_KEYGUARD (true), STAND_IN_WAKE (Asleep),
@@ -107,6 +108,11 @@ stand_in_logcat() {
 12-15 10:00:04.000 E/AndroidRuntime( 4567): Process: com.example.other, PID: 4567
 12-15 10:00:04.000 E/AndroidRuntime( 4567): java.lang.IllegalStateException: sibling reported: Process: dev.burooj.cockpitradio, PID: 4567
 12-15 10:00:04.000 E/AndroidRuntime( 4567):     at com.example.other.Secret.read(Secret.java:12)
+12-15 10:00:04.200 E/AndroidRuntime( 6789): FATAL EXCEPTION: main
+12-15 10:00:04.200 E/AndroidRuntime( 6789): Process: com.example.notes, PID: 6789
+12-15 10:00:04.200 E/AndroidRuntime( 6789): java.lang.IllegalStateException: notes crash
+12-15 10:00:04.200 E/AndroidRuntime( 6789): Process: dev.burooj.cockpitradio, PID: 6789
+12-15 10:00:04.200 E/AndroidRuntime( 6789):     at com.example.notes.Draft.read(Draft.java:7)
 12-15 10:00:04.500 I/Messenger( 3456): message from someone
 12-15 10:00:05.000 E/AndroidRuntime( 5678): FATAL EXCEPTION: main
 12-15 10:00:05.000 E/AndroidRuntime( 5678): Process: dev.burooj.cockpitradio, PID: 5678
