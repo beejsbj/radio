@@ -107,6 +107,22 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "walk me through it, not in detail" to usual,
             "explain it, but not in detail" to usual,
             "I don't want you to explain it" to usual,
+            // ...and every later ask in its clause, whatever words lie between, up to "but", "just" or a correction
+            // (round 4). A phrase uses up its words: a refused "in one sentence" is not read again as "one sentence".
+            "don't explain it in detail" to usual,
+            "no need to explain it in detail" to usual,
+            "don't walk me through it step by step" to usual,
+            "don't be so detailed" to usual,
+            "you don't need to explain it in detail" to usual,
+            "I don't need you to explain it step by step" to usual,
+            "don't explain how the backup works in detail" to usual,
+            "dont explain it in detail" to usual,
+            "explain it properly, not in one sentence" to long,
+            "walk me through it not in one sentence" to long,
+            "not the short version but the long version" to long,
+            "don't explain it in detail just give me the gist" to short,
+            "don't explain it actually explain it in detail" to long,
+            "don't give me any more detail" to usual,
             // Turning down one length is asking for the other (round 3, B2).
             "I don't want the long version" to short,
             "I don't want the short version" to long,
@@ -114,6 +130,15 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "I don't want to hear the whole explanation" to short,
             "no need for the full explanation" to short,
             "without the full story" to short,
+            "don't give me the long version" to short,
+            "don't tell me the long version" to short,
+            "spare me the long version" to short,
+            "don't give me the short version" to long,
+            "skip the long version" to short,
+            "never give me the long version" to short,
+            "stop with the long version" to short,
+            "don't read me the whole explanation" to short,
+            "don't give us the long version" to short,
             // A refused ask never cancels the other kind he kept (round 3, B2).
             "I want the long version, not the short version" to long,
             "I said explain it in detail, not just the gist" to long,
@@ -136,6 +161,8 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "I asked you to explain it" to long,
             // A task's content, a message to pass on, or put off: not an ask of the bot.
             "remind me to explain the backup to Sam tomorrow" to usual,
+            // A phrase uses up its words: "explain" inside "quickly explain" is not read again, past the relay's reach.
+            "tell my brother to quickly explain it" to usual,
             "add a note: explain the reasoning to Sam" to usual,
             "tell me more later" to usual,
             "tell me more about it later today" to usual,
@@ -154,6 +181,8 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "what does it say about the long version" to long,
             "explain what you'll do tomorrow" to usual,
             "fix the typo in one sentence of the readme" to short,
+            // "get" can't join a refusal to its ask, or "I don't get it explain it again" would be turned down.
+            "don't get too detailed" to long,
         ).map { (said, length) -> arrayOf(said, length) }
     }
 }

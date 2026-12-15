@@ -7,17 +7,21 @@ package dev.burooj.cockpitradio.call
  *
  * Only an explicit ask changes the usual short spoken style: "explain…", "walk me through it", "in detail", "more
  * detail", "the long version" ask for [JudgeAnswer.ReplyLength.Long]; "the short version", "briefly", "in one sentence"
- * for [JudgeAnswer.ReplyLength.Short]. A turn that holds both asks for a short explanation, so it is short: "briefly
- * explain how the backup works", "explain it in one sentence". Only a correction between them lets the later ask win:
- * "the short version, no wait, explain it fully" is long ([CORRECTIONS]). The turn is read clause by clause (split at
- * commas, colons, dashes and full stops):
- *  - An ask he turns down counts only when the refusal governs it: in its own clause, with only joining words between
- *    ("don't explain", "no need to go into detail", "I don't want you to explain it"). A refusal that is a clause of its
- *    own doesn't touch the ask after it: "No, walk me through it again", "I don't get it, explain"; nor does a bare
- *    "no" straight before the verb, as a recogniser may drop the comma: "no explain it again".
- *  - Turning down one length ([CHOICES]) asks for the other: "I don't want the long version" is short. Turning down a
- *    way of asking ("not in detail") cancels an ask of the same kind and is the usual style. Neither ever cancels the
- *    other kind of ask he kept: "I want the long version, not the short version" is long.
+ * for [JudgeAnswer.ReplyLength.Short]. A phrase uses up its words, so "in one sentence" is never read again as "one
+ * sentence". A turn that holds both asks for a short explanation, so it is short: "briefly explain how
+ * the backup works", "explain it in one sentence", "keep it short and explain why it failed". Only a correction between
+ * them lets the later ask win: "the short version, no wait, explain it fully" is long ([CORRECTIONS]).
+ * The turn is read clause by clause (split at commas, colons, dashes and full stops):
+ *  - An ask he turns down counts only when a refusal governs it. A refusal governs the first ask it reaches with only
+ *    joining words between ("don't explain", "no need to go into detail", "don't give me the long version"), and from
+ *    there every later ask in its clause, whatever words lie between, up to "but", "just" or a correction ("don't
+ *    explain how the backup works in detail"). A refusal that is a clause of its own doesn't touch the ask after it:
+ *    "No, walk me through it again", "I don't get it, explain"; nor does one with words of its own before the ask ("I
+ *    don't get it explain it again"), nor a bare "no" straight before the verb, as a recogniser may drop the comma: "no
+ *    explain it".
+ *  - Turning down one length ([LONG_CHOICES], [SHORT_CHOICES]) asks for the other: "don't give me the long version" is
+ *    short. Turning down a way of asking ("not in detail") cancels an ask of the same kind and is the usual style.
+ *    Neither ever cancels the other kind of ask he kept: "I want the long version, not the short version" is long.
  *  - An ask he reports from someone else counts for nothing: "Sam asked me to explain it", "my boss said, explain the
  *    reasoning". Only a reporting verb close before it in its clause, or ending the clause just before, with a subject
  *    other than "I" or "you", reports it: "The log says the backup failed, explain why" and "you said you'd explain
@@ -43,20 +47,39 @@ object ReplyLengthRules {
         "bottom line", "tldr", "tl dr",
     ).map(::words)
 
-    private val LONG = listOf(
-        "explain", "walk me through", "walk through", "talk me through", "in detail", "into detail", "in depth",
-        "detailed", "more detail", "more details", "tell me more", "tell me everything", "say more", "expand on",
-        "step by step", "go deeper", "elaborate", "break it down", "your reasoning", "the reasoning", "more depth",
-    ).map(::words) + LONG_CHOICES
+    /** Asking for depth with a verb. A bare "no" may stand straight before one ("no explain it again"). */
+    private val LONG_VERBS = listOf(
+        "explain", "walk me through", "walk through", "talk me through", "tell me more", "tell me everything",
+        "say more", "expand on", "go deeper", "elaborate", "break it down",
+    ).map(::words)
+
+    /** Asking for depth in a way of answering, not a verb. */
+    private val LONG_WAYS = listOf(
+        "in detail", "into detail", "in depth", "detailed", "more detail", "more details", "step by step",
+        "your reasoning", "the reasoning", "more depth",
+    ).map(::words)
+
     private val SHORT = listOf(
         "briefly", "in brief", "in short", "in one sentence", "in a sentence",
         "one sentence", "keep it short", "keep it brief", "a sentence or two", "two sentences",
         "quickly explain", "quickly walk me through", "quick explanation",
-    ).map(::words) + SHORT_CHOICES
+    ).map(::words)
+
+    private enum class Kind { Long, Short }
+
+    /** Every ask phrase with its kind. None is the start of another, so at most one starts at any word; it uses up
+     *  its words ([judge]). */
+    private val ASKS: List<Pair<List<String>, Kind>> =
+        (LONG_VERBS + LONG_WAYS + LONG_CHOICES).map { it to Kind.Long } + (SHORT + SHORT_CHOICES).map { it to Kind.Short }
 
     /** Words he corrects himself with, between two asks: then the later one wins. */
     private val CORRECTIONS = listOf("wait", "actually", "i mean", "sorry", "scratch that", "on second thought", "make that", "rather")
         .map(::words)
+
+    /** Words that end a refusal's reach in its clause, as a correction does: "not the short version but the long one",
+     *  "don't explain it in detail just give me the gist". Before the first ask it governs, "just" joins instead: "not
+     *  just the gist". */
+    private val REACH_ENDS = setOf("but", "just")
 
     /** Words that may stand between a reporting verb and the ask it reports: "Sam asked me to explain it". */
     private val REPORT_JOINING = setOf(
@@ -67,22 +90,20 @@ object ReplyLengthRules {
     /** Verbs that start a message for someone else: "tell Sam to explain it". */
     private val RELAY = setOf("tell", "ask", "text", "message", "email")
 
-    /** Verbs a bare "no" can stand straight before without turning them down: "no explain it again". */
-    private val VERBS = setOf("explain", "walk", "talk", "tell", "say", "expand", "go", "elaborate", "break")
-
     /** Question words after "remind me": a question to answer, not a reminder to set. */
     private val QUESTIONS = setOf("how", "what", "why", "when", "where", "who", "which")
 
     /** Verbs that report someone else's ask: "Sam asked me to explain it", "my boss said explain it". */
     private val REPORTED = setOf("said", "says", "asked", "asks", "told", "tells", "wants", "wanted", "wrote", "writes", "quote")
 
-    /** Words that turn down the ask they govern: "don't explain", "no need to explain", "without the full story". */
-    private val REFUSED = setOf("don't", "dont", "not", "no", "without", "never", "skip")
+    /** Words that turn down the ask they govern: "don't explain", "no need to explain", "spare me the long version". */
+    private val REFUSED = setOf("don't", "dont", "not", "no", "without", "never", "skip", "spare", "stop")
 
-    /** The only words that may stand between a refusal and the ask it governs: "no need to go into detail". */
+    /** The only words that may stand between a refusal and the first ask it governs: "no need to go into detail". */
     private val JOINING = setOf(
         "need", "needs", "to", "for", "the", "a", "an", "any", "bother", "go", "going", "into", "so", "too", "much",
         "you", "have", "it", "me", "us", "really", "even", "want", "wanna", "like", "hear", "listen", "just",
+        "give", "tell", "be", "read", "with",
     )
 
     /** Words earlier in the sentence that make an ask a reminder's or a note's content: "remind me to explain…". */
@@ -95,10 +116,10 @@ object ReplyLengthRules {
 
     private fun normal(text: String) = text.lowercase().replace('’', '\'')
 
-    private enum class Kind { Long, Short }
-
-    /** One ask found in the turn, at word [at] of the whole turn. [refused]: turned down by a refusal that governs it. */
-    private class Ask(val kind: Kind, val choice: Boolean, val refused: Boolean, val at: Int)
+    /** One ask found in the turn: [phrase], at word [at] of the whole turn. [refused]: turned down by a refusal. */
+    private class Ask(val kind: Kind, val phrase: List<String>, val refused: Boolean, val at: Int) {
+        val choice get() = phrase in LONG_CHOICES || phrase in SHORT_CHOICES
+    }
 
     private class Clause(val words: List<String>, val sentence: Int, val start: Int)
 
@@ -109,44 +130,46 @@ object ReplyLengthRules {
             val said = clause.words
             // Once an ask in a clause is reported, so is the rest of it: "my boss said explain the reasoning".
             var reporting = false
-            for (i in said.indices) {
-                val (kind, phrase) = LONG.firstOrNull { starts(said, i, it) }?.let { Kind.Long to it }
-                    ?: SHORT.firstOrNull { starts(said, i, it) }?.let { Kind.Short to it }
-                    ?: continue
-                if (reporting || reported(clauses, c, i)) { reporting = true; continue }
-                if (task(clauses, c, i) || relayed(said, i) ||
-                    said.drop(i + phrase.size).any { it in LATER }
-                ) continue
-                val choice = phrase in LONG_CHOICES || phrase in SHORT_CHOICES
-                asks += Ask(kind, choice, refused(said, i), clause.start + i)
+            // Once a refusal governs an ask, it governs every later one in the clause, up to [REACH_ENDS] or a correction.
+            var reach = false
+            var i = 0
+            while (i < said.size) {
+                if (said[i] in REACH_ENDS || CORRECTIONS.any { starts(said, i, it) }) reach = false
+                val match = ASKS.firstOrNull { starts(said, i, it.first) }
+                if (match == null) { i++; continue }
+                val (phrase, kind) = match
+                val at = i
+                i += phrase.size
+                if (reporting || reported(clauses, c, at)) { reporting = true; continue }
+                if (task(clauses, c, at) || relayed(said, at) || said.drop(i).any { it in LATER }) continue
+                val refused = reach || refused(said, at, phrase)
+                reach = refused
+                asks += Ask(kind, phrase, refused, clause.start + at)
             }
         }
         val flat = clauses.flatMap { it.words }
-        var now: Kind? = null
+        // The asks he kept since his last correction, each with the length it asks for.
+        val kept = mutableListOf<Pair<Ask, Kind>>()
         var lastAt = -1
         for (ask in asks) {
-            val corrected = lastAt >= 0 && corrects(flat, lastAt + 1, ask.at)
+            if (lastAt >= 0 && corrects(flat, lastAt + 1, ask.at)) kept.clear()
             lastAt = ask.at
             val wants = when {
                 !ask.refused -> ask.kind
                 // Turning down one length by name asks for the other.
                 ask.choice -> if (ask.kind == Kind.Long) Kind.Short else Kind.Long
                 // Turning down a way of asking cancels an ask of its own kind, never the other.
-                else -> {
-                    if (now == ask.kind || corrected) now = null
-                    continue
-                }
+                else -> { kept.removeAll { it.second == ask.kind }; continue }
             }
-            now = when {
-                now == null || now == wants || corrected -> wants
-                // Both kinds in one turn: a short explanation.
-                else -> Kind.Short
-            }
+            kept += ask to wants
         }
-        return when (now) {
-            Kind.Long -> JudgeAnswer.ReplyLength.Long
-            Kind.Short -> JudgeAnswer.ReplyLength.Short
-            null -> JudgeAnswer.ReplyLength.Usual
+        val kinds = kept.map { it.second }.toSet()
+        return when {
+            kinds.isEmpty() -> JudgeAnswer.ReplyLength.Usual
+            Kind.Short !in kinds -> JudgeAnswer.ReplyLength.Long
+            Kind.Long !in kinds -> JudgeAnswer.ReplyLength.Short
+            // Both kinds in one turn: a short explanation.
+            else -> JudgeAnswer.ReplyLength.Short
         }
     }
 
@@ -177,13 +200,14 @@ object ReplyLengthRules {
     private fun starts(said: List<String>, i: Int, phrase: List<String>): Boolean =
         said.subList(i, minOf(said.size, i + phrase.size)) == phrase
 
-    /** A refusal governs the ask at [i]: before it in its clause, with only [JOINING] words between. */
-    private fun refused(said: List<String>, i: Int): Boolean {
+    /** A refusal governs [phrase], the first ask it reaches at [i]: before it in its clause, with only [JOINING] words
+     *  between. */
+    private fun refused(said: List<String>, i: Int, phrase: List<String>): Boolean {
         var j = i - 1
         while (j >= 0 && said[j] in JOINING) j--
         if (j < 0 || said[j] !in REFUSED) return false
         // "no explain it again": a bare "no" straight before the verb is "No, explain…" with its comma lost.
-        return !(said[j] == "no" && j == i - 1 && said[i] in VERBS)
+        return !(said[j] == "no" && j == i - 1 && phrase in LONG_VERBS)
     }
 
     /** The ask at [i] of clause [c] is someone else's, reported: a reporting verb before it in its clause, or ending the
