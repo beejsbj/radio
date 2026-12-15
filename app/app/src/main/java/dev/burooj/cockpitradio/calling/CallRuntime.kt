@@ -751,9 +751,10 @@ class CallRuntime(
      *  the stream or the judge is doing, so nothing keeps this runtime or its transcript. */
     private fun closeAfterEndFollows() {
         afterEndFollows.forEach { it.close() }
-        afterEndFollows.clear()
         afterEndJobs.forEach { it.cancel() }
-        afterEndJobs.clear()
+        // Only what has stopped is let go of: one that did not stop stays counted by [afterEndWork].
+        afterEndFollows.removeAll { !it.active }
+        afterEndJobs.removeAll { !it.isActive }
     }
 
     /** What still runs for the watch after the end: follows and jobs. Zero once it is done (a test reads it). */
