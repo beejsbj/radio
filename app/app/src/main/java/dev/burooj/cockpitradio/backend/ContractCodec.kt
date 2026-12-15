@@ -60,12 +60,14 @@ object ContractCodec {
     const val VOICE_MESSAGE = "voice_message"
     const val VOICE_REPLY = "voice_reply"
 
-    fun encodeSend(text: String, clientMessageId: String, kind: String = TEXT): String =
+    /** [replyLength] (T-311): `long` or `short` for a spoken kind's turn, or null for the usual spoken style. */
+    fun encodeSend(text: String, clientMessageId: String, kind: String = TEXT, replyLength: String? = null): String =
         JsonObject(
             buildMap {
                 put("text", JsonPrimitive(text))
                 put("client_message_id", JsonPrimitive(clientMessageId))
                 if (kind != TEXT) put("kind", JsonPrimitive(kind))
+                if (replyLength != null && kind != TEXT) put("reply_length", JsonPrimitive(replyLength))
             },
         ).toString()
 

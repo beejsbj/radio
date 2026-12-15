@@ -61,6 +61,12 @@ VOICE_TURN = "voice_turn"
 VOICE_MESSAGE = "voice_message"
 # What reaches Hermes Agent as a voice message: the transcript is all it ever gets of either.
 SPOKEN_KINDS = (VOICE_TURN, VOICE_MESSAGE)
+
+# T-311: how long a spoken turn's reply should be, for that turn only. A message without ``reply_length`` gets the
+# usual short spoken style; typed text takes none.
+REPLY_LONG = "long"
+REPLY_SHORT = "short"
+REPLY_LENGTHS = (REPLY_SHORT, REPLY_LONG)
 # The kind of a bot's message that answers a voice message, on the stream, in history, and as the
 # push's ``voice`` flag. A bot's other messages have no kind on the stream and read back as ``text``.
 VOICE_REPLY = "voice_reply"

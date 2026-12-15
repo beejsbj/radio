@@ -688,7 +688,8 @@ class CallEngine(private val callId: String) {
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         return (if (turn.quiet) emptyList() else cue(Cue.HeardYou)) + listOf(
             append(TranscriptLine(at, Speaker.Burooj, turn.text)),
-            CallAction.SendVoiceTurn(to, turn.text, clientTurnId),
+            // How long a reply he asked for, from this turn's own words: no judge is waited on (T-311).
+            CallAction.SendVoiceTurn(to, turn.text, clientTurnId, ReplyLengthRules.judge(turn.text)),
         )
     }
 

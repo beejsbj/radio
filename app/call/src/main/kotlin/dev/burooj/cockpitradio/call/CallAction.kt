@@ -23,8 +23,14 @@ sealed interface CallAction {
     /**
      * Direct mode: send Burooj's turn to [bot] as a voice turn. It reaches Hermes Agent as a voice
      * message holding only the transcript. [clientTurnId] comes back on the bot's run events.
+     * [replyLength] is how long he asked this turn's reply to be (T-311); it applies to this turn only.
      */
-    data class SendVoiceTurn(val bot: CallBot, val text: String, val clientTurnId: String) : CallAction
+    data class SendVoiceTurn(
+        val bot: CallBot,
+        val text: String,
+        val clientTurnId: String,
+        val replyLength: JudgeAnswer.ReplyLength = JudgeAnswer.ReplyLength.Usual,
+    ) : CallAction
 
     /** Live mode: the app passes a job to [bot], because the judge heard an ask or a change
      *  (ADR 0002; T-226). */

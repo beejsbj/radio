@@ -12,6 +12,7 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.OwnVoice
@@ -458,7 +459,7 @@ class CallRuntime(
         }
         sends.launch {
             try {
-                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId, replyLengthOnWire(action.replyLength))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -532,6 +533,13 @@ class CallRuntime(
     }
 
     companion object {
+        /** The call's reply length as the contract's `reply_length` (T-311): none for the usual spoken style. */
+        fun replyLengthOnWire(length: JudgeAnswer.ReplyLength): String? = when (length) {
+            JudgeAnswer.ReplyLength.Long -> "long"
+            JudgeAnswer.ReplyLength.Short -> "short"
+            JudgeAnswer.ReplyLength.Usual -> null
+        }
+
         private const val TAG = "RadioCall"
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L

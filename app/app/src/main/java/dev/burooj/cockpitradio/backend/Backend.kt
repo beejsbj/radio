@@ -54,6 +54,14 @@ interface Backend {
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
     /**
+     * [sendVoiceTurn], asking for a reply of [replyLength] for this turn only (T-311): `long` (the full explanation)
+     * or `short` (the short version); null is the usual short spoken style. A backend without reply lengths sends
+     * the turn as usual.
+     */
+    suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt =
+        sendVoiceTurn(botId, transcript, clientMessageId)
+
+    /**
      * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
      * recognised, never audio, with the same [clientMessageId] and idempotency rules as [sendText]. The bot
      * treats it as spoken and its reply comes back as a voice reply ([HistoryMessage.kind], [ConversationEvent.BotText.kind]).

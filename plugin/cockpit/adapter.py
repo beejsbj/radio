@@ -420,7 +420,8 @@ class CockpitAdapter(BasePlatformAdapter):
 
     async def send_text(self, bot_id: str, text: str, client_message_id: str,
                         kind: str = contract.DEFAULT_MESSAGE_KIND,
-                        attachments: Optional[list[Stored]] = None) -> dict[str, Any]:
+                        attachments: Optional[list[Stored]] = None,
+                        reply_length: Optional[str] = None) -> dict[str, Any]:
         bots = {b["id"]: b for b in await self.list_bots()}
         if bot_id not in bots:
             raise UnknownBot(bot_id)
@@ -463,7 +464,7 @@ class CockpitAdapter(BasePlatformAdapter):
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
-            channel_prompt=channel_prompt_for(kind),
+            channel_prompt=channel_prompt_for(kind, reply_length),
             allow_gateway_control=not spoken,
         )
         if attachments:

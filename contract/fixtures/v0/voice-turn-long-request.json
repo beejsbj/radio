@@ -1,0 +1,6 @@
+{
+  "client_message_id": "v2",
+  "kind": "voice_turn",
+  "reply_length": "long",
+  "text": "walk me through how the kettle works"
+}

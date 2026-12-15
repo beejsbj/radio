@@ -23,6 +23,27 @@ SPOKEN_STYLE_NOTE = (
 )
 
 
-def channel_prompt_for(kind: str) -> Optional[str]:
-    """The note for a spoken kind; None for typed text, which keeps the bot's own written style."""
-    return SPOKEN_STYLE_NOTE if kind in contract.SPOKEN_KINDS else None
+# T-311: a spoken turn that asked for the full explanation, or for the short version. Each is that turn's note only;
+# the next turn without a preference is back to SPOKEN_STYLE_NOTE.
+LONG_SPOKEN_NOTE = (
+    "This turn is spoken aloud, and the listener asked for the full explanation. Give all of it, in order, as "
+    "spoken sentences: as many as it takes, in plain words, with no lists, headings, markdown, links, code or "
+    "emoji. Lead with the answer in one sentence, then walk through the rest and say when you have finished. "
+    "When you start a task that takes a while, say briefly what you are doing first."
+)
+SHORT_SPOKEN_NOTE = (
+    "This turn is spoken aloud, and the listener asked for the short version. Answer in one sentence, plain "
+    "words, no lists, headings, markdown, links, code or emoji."
+)
+
+
+def channel_prompt_for(kind: str, reply_length: Optional[str] = None) -> Optional[str]:
+    """The note for a spoken kind, in the length the turn asked for (T-311); None for typed text, which keeps the
+    bot's own written style."""
+    if kind not in contract.SPOKEN_KINDS:
+        return None
+    if reply_length == contract.REPLY_LONG:
+        return LONG_SPOKEN_NOTE
+    if reply_length == contract.REPLY_SHORT:
+        return SHORT_SPOKEN_NOTE
+    return SPOKEN_STYLE_NOTE
