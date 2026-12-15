@@ -38,12 +38,14 @@ class TurnLedger:
         while len(done) > self.REMEMBERED_PER_BOT:
             done.popitem(last=False)
 
-    def retire_session(self, session_key: str) -> None:
+    def retire_session(self, session_key: str) -> list[str]:
         """The agent run of the turn in this gateway session is over and something else is next in it (the
-        runner dequeued a follow-up to run in the same call). That turn's id must not reach what runs next."""
-        for bot_id, (_turn_id, key) in list(self._running.items()):
-            if key == session_key:
-                self.finish(bot_id)
+        runner dequeued a follow-up to run in the same call). That turn's id must not reach what runs next.
+        Returns the bots whose running turn this retired."""
+        retired = [bot_id for bot_id, (_turn_id, key) in self._running.items() if key == session_key]
+        for bot_id in retired:
+            self.finish(bot_id)
+        return retired
 
     def lookup(self, bot_id: str, turn_id: str) -> Optional[tuple[str, Optional[str]]]:
         """``("running", session_key)``, ``("finished", None)``, or None when this bot never ran that turn."""

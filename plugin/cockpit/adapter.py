@@ -274,6 +274,8 @@ class CockpitAdapter(BasePlatformAdapter):
         self._turn_ids: dict[str, str] = {}
         self._idle_held: set[str] = set()  # T-301: bots whose idle status a stop in progress holds back
         self._turn_ledger = TurnLedger()  # T-301: which turn runs for each bot, and which are done
+        self._turn_events: dict[str, MessageEvent] = {}  # T-320: the event of each bot's running turn
+        self._ended_early: dict[str, MessageEvent] = {}  # T-320: turns whose turn.completed already went out
         # T-224: which turn answers a voice message, so its replies are marked as voice replies.
         self._reply_forms = ReplyForms()
         self._working: set[str] = set()
@@ -655,6 +657,7 @@ class CockpitAdapter(BasePlatformAdapter):
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
         self._turn_ledger.start(bot_id, turn_id, self._turn_session_key(event))
+        self._turn_events[bot_id] = event
         self._reply_forms.start(bot_id, event.message_id)
         self._open_messages[bot_id] = {}
         self.hub.publish(bot_id, contract.TURN_STARTED, {
@@ -662,6 +665,14 @@ class CockpitAdapter(BasePlatformAdapter):
 
     async def on_processing_complete(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
         bot_id = str(event.source.chat_id)
+        if self._ended_early.get(bot_id) is event:
+            # T-320: this turn ended when the runner took its follow-up off the queue, and said so then, under
+            # its own id. Hermes Agent calls this hook only when the whole chain is over: it adds nothing.
+            del self._ended_early[bot_id]
+            return
+        self._end_turn(bot_id, event, getattr(outcome, "value", str(outcome)))
+
+    def _end_turn(self, bot_id: str, event: MessageEvent, outcome: str) -> None:
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
             self._complete(bot_id, message_id, text)
         self._open_messages[bot_id] = {}
@@ -672,9 +683,10 @@ class CockpitAdapter(BasePlatformAdapter):
         self.hub.publish(bot_id, contract.TURN_COMPLETED, {
             "turn_id": self._turn_id(bot_id),
             "client_message_id": event.message_id,
-            "outcome": getattr(outcome, "value", str(outcome)),
+            "outcome": outcome,
         })
         self._turn_ids.pop(bot_id, None)
+        self._turn_events.pop(bot_id, None)
         self._turn_ledger.finish(bot_id)
         self._reply_forms.end(bot_id)
 
@@ -703,7 +715,14 @@ class CockpitAdapter(BasePlatformAdapter):
         stop for its id must never reach what runs next (T-301)."""
         pending = super().get_pending_message(session_key)
         if pending is not None:
-            self._turn_ledger.retire_session(session_key)
+            for bot_id in self._turn_ledger.retire_session(session_key):
+                # T-320: the turn's run is over, so its turn.completed goes out now, under its own id. Left to
+                # Hermes Agent's completion hook it would come last, after the follow-up's whole run and its
+                # own hooks, with the id already gone (turn_id null). The outcome is not known here: success.
+                event = self._turn_events.get(bot_id)
+                if event is not None:
+                    self._end_turn(bot_id, event, "success")
+                    self._ended_early[bot_id] = event
         return pending
 
     async def stop_turn(self, bot_id: str, turn_id: str) -> dict[str, Any]:
