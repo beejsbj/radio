@@ -351,7 +351,6 @@ class CallRuntime(
         post { CallEvent.PhoneHold(now(), held = true) }
     }
 
-    /** Run [block] on the serial queue, then refresh the screen from the engine. */
     /** Waits for Burooj's answer to "download about this much?" ([paused]: one already under way stopped, T-258). */
     private suspend fun askDownload(bytes: Long, mobile: Boolean, paused: Boolean): Boolean {
         val answer = CompletableDeferred<Boolean>()
@@ -362,6 +361,7 @@ class CallRuntime(
         return answer.await().also { serially { preparing = CallPhase.Preparing(0) } }
     }
 
+    /** Run [block] on the serial queue, then refresh the screen from the engine. */
     private fun serially(block: () -> Unit) {
         scope.launch(serial) {
             block()
@@ -537,12 +537,6 @@ class CallRuntime(
         private const val TICK_MS = 1_000L
         private const val ROSTER_TIMEOUT_MS = 10_000L
 
-        /**
-         * What an interruption (a phone call, another app's audio, a dead microphone) tells the
-         * engine: the talk control's release, to shut the gate; what was heard so far still goes as
-         * the turn. Push-to-talk only while talking. Hands-free the gate stays open while a reply
-         * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
-         */
         /** What a call starts with: [base] and the cues switch as it stands in [radio] (off, on a fresh install). */
         fun startingSettings(base: CallSettings, radio: RadioSettings): CallSettings = base.copy(cues = radio.cuesEnabled.value)
 
@@ -559,6 +553,12 @@ class CallRuntime(
         fun afterHold(handsFree: Boolean, micOpen: Boolean, at: Long): CallEvent? =
             if (handsFree && !micOpen) CallEvent.TalkPressed(at) else null
 
+        /**
+         * What an interruption (a phone call, another app's audio, a dead microphone) tells the
+         * engine: the talk control's release, to shut the gate; what was heard so far still goes as
+         * the turn. Push-to-talk only while talking. Hands-free the gate stays open while a reply
+         * is awaited or plays, so always, and the engine ignores it if the gate is already shut.
+         */
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
 

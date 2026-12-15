@@ -273,6 +273,36 @@ class StartEndCallsTimelineTest {
         assertEquals(listOf(CallAction.EndCall(EndReason.Bye)), call.endings().map { it.value })
     }
 
+    // T-293 (CodeRabbit g, PR #8): a bot's name is split into words the way the transcript is, so "Dr." is "dr".
+    @Test
+    fun `bye to a bot whose name has punctuation ends the call`() {
+        val doctor = CallBot("rose", "Dr. Rose", voice = "af_nicole")
+
+        assertTrue(Goodbye.isGoodbye("bye Dr. Rose", doctor, listOf(doctor)))
+        assertTrue(Goodbye.isGoodbye("Thanks, bye Dr Rose!", null, listOf(doctor)))
+    }
+
+    // T-293 (CodeRabbit f, PR #8): when a tick finds a push-to-talk "bye" whose end the front never signalled, the call
+    // ends there; a turn still awaiting its bot is the call's ending, not a NoAnswer recorded after it.
+    @Test
+    fun `a bye found by a tick ends the call, and nothing is reported after the end`() {
+        val call = call(handsFree = false)
+        call.burooj.losesEndOfTurn = true
+        // Released at 2 s, sent by the tick at 12 s, never answered: it is due to count as unanswered at 32 s.
+        call.turn("add eggs to my list", from = 1_000, to = 1_800)
+        // Released at 22 s: the tick at 32 s finds it too.
+        call.turn("bye", from = 21_000, to = 21_800)
+        call.ticks(untilMs = 40_000)
+
+        call.run(untilMs = 40_000)
+
+        val ended = call.actions.indexOfFirst { it.value is CallAction.EndCall }
+        assertEquals(CallAction.EndCall(EndReason.Bye), call.actions[ended].value)
+        assertEquals("nothing after the end", emptyList<Timed<CallAction>>(), call.actions.drop(ended + 1))
+        assertTrue("the turn awaiting its bot is timed as the call's end",
+            call.actions.any { (it.value as? CallAction.RecordTiming)?.timing?.outcome == TimingOutcome.CallEnded })
+    }
+
     // --- the end button -----------------------------------------------------------------------
 
     @Test

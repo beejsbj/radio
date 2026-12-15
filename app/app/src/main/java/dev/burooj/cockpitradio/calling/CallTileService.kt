@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import dev.burooj.cockpitradio.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,7 +51,8 @@ class CallTileService : TileService() {
     private fun show(active: Boolean) {
         val tile = qsTile ?: return
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = "Radio"
+        // The name it has in the tile editor, in both states (CodeRabbit, PR #8).
+        tile.label = getString(R.string.tile_label)
         tile.subtitle = if (active) "Call open: tap to end" else "Start a call"
         tile.updateTile()
     }

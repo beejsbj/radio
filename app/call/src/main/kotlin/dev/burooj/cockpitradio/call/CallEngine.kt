@@ -256,9 +256,11 @@ class CallEngine(private val callId: String) {
             is CallEvent.Tick -> {
                 gateQuiet(event.at)
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
-                // asked whether ten minutes have passed with nothing happening (T-220).
-                val due = tick(event.at) + judgeTimedOut(event.at) + if (listening) apply(event.at, handsFree.tick(event.at)) else emptyList()
-                due + if (due.any { it is CallAction.EndCall }) emptyList() else idleEnd(event.at)
+                // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
+                // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
+                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) }
+                    .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
+                due + if (ended) emptyList() else idleEnd(event.at)
             }
             is CallEvent.SettingsChanged -> settingsChanged(event)
             is CallEvent.CueSounding -> cueSounding(event)
@@ -803,6 +805,8 @@ class CallEngine(private val callId: String) {
         // The audio front never said the turn was over: send what was heard.
         val closed = windowClosedAt
         if (!gateOpen && closed != null && at - closed >= END_OF_TURN_TIMEOUT_MS) actions += endOfTurn(at)
+        // That turn was a "bye": the call is over, and its turns still out were timed as its end.
+        if (ended) return actions
         for ((client, turn) in sentTurns.entries.toList()) {
             val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
             if (at - turn.lastHeardAt >= limit) actions += noAnswer(at, client)

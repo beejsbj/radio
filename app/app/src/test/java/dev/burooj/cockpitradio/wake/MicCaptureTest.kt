@@ -40,7 +40,7 @@ class MicCaptureTest {
 
     private fun capture(recorder: MicCapture.Recorder, spotter: MicCapture.Spotting, stopped: MutableList<MicCapture>, latch: CountDownLatch, onHit: (WakeTarget) -> Unit = {}): MicCapture {
         lateinit var made: MicCapture
-        made = MicCapture(recorder, spotter, onHit, onStopped = { stopped += it; latch.countDown() })
+        made = MicCapture(recorder, spotter, { _, target -> onHit(target) }, onStopped = { stopped += it; latch.countDown() })
         return made.also { it.begin() }
     }
 

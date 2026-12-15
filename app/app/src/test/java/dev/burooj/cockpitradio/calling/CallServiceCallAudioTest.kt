@@ -155,9 +155,12 @@ class CallServiceCallAudioTest {
 
     // PR #8 round 4 (Opus): the phone call's hold is reported before the call has begun (the voice lookup is still
     // out), when Calls.current is empty. The call that begins afterwards must still be told.
+    // T-293 (Opus (b), PR #8 round 4): the flag alone doesn't show the engine is told. The engine ignores every event
+    // before CallStarted, which start() posts, so the hold must be told after start(): checked by the flag's value then.
     @Test fun `a phone call that came while the call was still starting holds the call that begins`() {
         val started = mutableListOf<CallRuntime>()
-        CallService.startRuntime = { started += it }
+        var heldWhenStarted: Boolean? = null
+        CallService.startRuntime = { heldWhenStarted = it.phoneHeld; started += it }
         try {
             starting()
             audio.phone(MODE_RINGTONE)
@@ -170,6 +173,7 @@ class CallServiceCallAudioTest {
             }
 
             val runtime = checkNotNull(Calls.current.value) { "the call never began" }
+            assertEquals("not told before start(), where the engine would drop it", false, heldWhenStarted)
             assertTrue("the call that began is held", runtime.phoneHeld)
         } finally {
             CallService.startRuntime = { it.start() }

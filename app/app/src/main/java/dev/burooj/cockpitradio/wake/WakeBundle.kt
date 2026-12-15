@@ -45,7 +45,7 @@ object WakeBundle {
  *
  * Feed it 16 kHz audio as it arrives; it answers with the bots whose wake phrases it heard.
  */
-internal class WakeSpotter private constructor(private val spotter: KeywordSpotter, private val table: List<WakePhrase>) : AutoCloseable, MicCapture.Spotting {
+internal class WakeSpotter private constructor(private val spotter: KeywordSpotter, private val table: List<WakePhrase>) : LoadedSpotter {
     override fun push(samples: FloatArray, count: Int): List<WakeTarget> =
         spotter.pushAudio(samples, count).mapNotNull { WakeRouting.target(it.phrase, table) }
 
@@ -82,6 +82,9 @@ internal class WakeSpotter private constructor(private val spotter: KeywordSpott
         }
     }
 }
+
+/** A loaded wake spotter, as [WakeService] holds it: frames in, bots out, and closed when the service stops. */
+internal interface LoadedSpotter : MicCapture.Spotting, AutoCloseable
 
 /**
  * Holds the wake spotter once it has loaded, however late. The bundle loads off the main thread; if the

@@ -108,12 +108,12 @@ class WakeListener(
     }
 
     /**
-     * The keyword spotter heard [target]'s wake phrase. Ignored unless the capture is open, so a hit
-     * that arrives after it closed (a late callback) starts nothing.
+     * The keyword spotter of capture [from] heard [target]'s wake phrase. Ignored unless [from] is the capture open
+     * now, so a hit that arrives after it closed (a late callback), even once a new capture is open, starts nothing.
      */
-    fun heard(target: WakeTarget) {
+    fun heard(from: WakeCapture, target: WakeTarget) {
         val taken = synchronized(this) {
-            if (capture == null) return
+            if (capture == null || capture !== from) return
             waking = true
             take()
         }
@@ -131,14 +131,16 @@ class WakeListener(
     /**
      * [which] ended by itself (the microphone failed, or the spotter did) and has already given the microphone
      * back. The listener stops believing it is listening; the next [update] may open a new capture, so whoever
-     * retries decides when. A report from a capture that is no longer the open one is ignored.
+     * retries decides when. A report from a capture that is no longer the open one is ignored, and answers false,
+     * so the caller doesn't treat the capture open now as failed (CodeRabbit, PR #8).
      */
-    fun captureStopped(which: WakeCapture) {
+    fun captureStopped(which: WakeCapture): Boolean {
         val stopped = synchronized(this) {
-            if (capture !== which) return
+            if (capture !== which) return false
             take()
         }
         close(stopped)
+        return true
     }
 
     /**
