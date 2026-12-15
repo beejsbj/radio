@@ -78,10 +78,16 @@ class CallRuntimeWiringTest {
 
     @Test fun `a card's reading is asked to stop if another app ducks it, and an ordinary reply is not`() {
         call.start(startedLocked = false)
+        // His turn's reply first: an ordinary one, before any card is open.
+        call.says("how's it going")
+        call.waitFor("his turn reaches the bot") { call.backend.voiceTurns.toList().isNotEmpty() }
+        val sent = call.backend.voiceTurns.toList().last().third
+        call.backend.turnStarted("otto", "t2", sent)
+        call.backend.botSays("otto", "m2", "All good.", turnId = "t2")
+        call.backend.turnCompleted("otto", "t2")
+        assertFalse("a reply plays on under a duck", call.saidLine("All good").cutIfDucked)
+
         approvalAsked()
         assertTrue("the card's reading is cut if ducked", reading().cutIfDucked)
-
-        call.backend.botSays("otto", "m1", "All done.")
-        assertFalse("a reply plays on under a duck", call.saidLine("All done").cutIfDucked)
     }
 }

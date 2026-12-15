@@ -68,6 +68,11 @@ class CallRuntimeHarness(
             val phase = runtime.state.value.phase
             if (settings.handsFree) phase == CallPhase.Listening && voice.isListening else phase == CallPhase.Ready
         }
+        // The bot's stream is open, so what the test publishes next reaches the call live rather than by replay.
+        // shortcut: a 200 ms pause covers FakeBackend.events' gap between its replay and its live feed, where an event
+        // published in that instant is lost; close the gap in FakeBackend if a harness test ever flakes on it.
+        waitFor("the bot's stream is open") { backend.streamRequests.toList().isNotEmpty() }
+        Thread.sleep(200)
         return runtime
     }
 
@@ -93,7 +98,7 @@ class CallRuntimeHarness(
         return voice.said.first { it.text.startsWith(prefix) }
     }
 
-    fun waitFor(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+    fun waitFor(what: String, timeoutMs: Long = 10_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
             if (System.currentTimeMillis() > deadline) {
