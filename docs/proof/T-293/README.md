@@ -46,3 +46,18 @@ radio_recording()    { adb shell dumpsys audio | grep -A3 -i "recording" | grep 
 **4. The microphone asked for only from the wake control (b').** `adb shell pm revoke dev.burooj.cockpitradio android.permission.RECORD_AUDIO`. Feel page with Wake phrases on "With a headset or the car": pick Push-to-talk. No permission dialog (`adb shell dumpsys window | grep -c permissioncontroller` is 0). Change Wake phrases to Always on: the dialog appears. Grant it.
 
 **5. A bundle push is heard (h').** Push the bundle as `docs/dev.md` says, with its restart line. `adb logcat -d -s RadioWake | grep -c "wake phrases off"` is 0 after the restart.
+
+## Part 2: criteria
+
+| # | Criterion | Proof | Result |
+|---|---|---|---|
+| 6 | Talk the own-voice gate turns away doesn't keep a forgotten call open | `StartEndCallsTimelineTest`: "talk the own-voice gate turns away does not keep a forgotten call open" | red (the call never ended), then green |
+| 6 | A push-to-talk Talk left on with nothing said ends after ten minutes; speech with Talk on counts | "a push-to-talk call left with Talk on and nothing said ends after ten minutes", "speech with Talk on counts, so the ten minutes run from the last of it" | red, then green |
+| 6 | A hold that never ends ends the call after two hours | "a phone call that never gives the audio back ends the call after two hours" | red, then green |
+| 6 | Burooj's own turn at the ten-minute mark, with the room talking, still reaches the bot | "with the room talking, Burooj's own turn at 595 seconds still reaches the bot and keeps the call" | guard: green before and after |
+| 7 | A call started from a locked phone can't approve by voice | `shortcut:` on `CallAction.AnswerApproval`. No rule emits it yet, so a test would prove nothing; the note is on T-249 and T-218 | marker, not a guard |
+| h | After a stop for another reason a swipe stands, and opening Radio brings the button back | `WakeServiceTest`: "after a stop for another reason a swipe stands, and opening Radio brings the button back" | pins today's behaviour (no red: nothing changed) |
+
+The decisions on 6 and h are provisional and recorded on T-293.
+
+**6. Snoozing (Opus (f); recipe only, not run: device run after 2 am by the device runner).** Turn on Settings → Notifications → Advanced → "Allow notification snoozing". Wake phrases → Always on, so `radio_recording` > 0. Swipe the Cockpit Radio notification partway and tap the snooze control for 15 min. Record two things on T-293: whether Android offers snooze for it at all (it is a foreground service's notification), and whether `radio_notification` goes to 0 while `radio_recording` stays above 0. If both, wake listens unseen for the snooze: the fix would be to stop listening on snooze (`NotificationListenerService` is not available to Radio), so file it as a follow-up.

@@ -236,6 +236,8 @@ class CallEngine(private val callId: String) {
             is CallEvent.Credit -> credit(event)
             is CallEvent.SpeechStarted -> {
                 speechStartedAt = event.at
+                // Push-to-talk with Talk on: speech is his, and it is what keeps the call from being forgotten (T-293).
+                if (!settings.handsFree && gateOpen) lastActiveAt = event.at
                 if (listening) {
                     // Burooj talks again: the last turn's missing answer is old news (push-to-talk clears it at the press).
                     // With the own-voice gate, only once the stretch proves to be his ([segment]).
@@ -419,6 +421,8 @@ class CallEngine(private val callId: String) {
             actions += CallAction.StopPlayback
         }
         unanswered = null
+        // The press is Burooj using the call; while Talk stays on, only his speech counts again (T-293).
+        lastActiveAt = event.at
         gateOpen = true
         windowOpenedAt = event.at
         windowClosedAt = null
@@ -735,6 +739,7 @@ class CallEngine(private val callId: String) {
 
     private fun approvalRequested(run: RunEvent.ApprovalRequested): List<CallAction> {
         if (run.botId != bot?.id || !announcedApprovals.add(run.requestId)) return emptyList()
+        // Only a cue: approvals still need the phone. Answering by voice needs the locked-phone guard first (see AnswerApproval).
         return cue(Cue.NeedsYesOrNo)
     }
 
@@ -770,21 +775,24 @@ class CallEngine(private val callId: String) {
     }
 
     /**
-     * Ten minutes with nothing said to a bot and nothing under way: the call is forgotten. "Under way" is a turn
-     * being said or waiting to end (either way of talking), a turn sent or held for the judge, and a reply playing.
+     * Ten minutes with nothing said to a bot: the call is forgotten. Only what passes the gate restarts the quiet
+     * (T-293, provisional): a turn sent and awaited, a reply playing, and the turn Burooj is saying when nothing
+     * stands between him and the bot (no own-voice gate; push-to-talk, from the press and each stretch of his
+     * speech, to the turn being recognised). Speech the own-voice gate hasn't judged yet, and a turn waiting for
+     * the judge, hold the end off until they are decided but don't restart the quiet: talk in the room that the gate
+     * turns away, and a Talk left on with nothing said, no longer keep a forgotten call open.
      */
     private fun idleEnd(at: Long): List<CallAction> {
-        if (heldSince != null) return emptyList()
-        // A hands-free call's gate and window are open all call long; what is under way there is Burooj speaking, or
-        // words heard that haven't been sent. Push-to-talk: the key held, the turn being recognised, words not yet sent.
-        val turnUnderWay = if (settings.handsFree) handsFree.inProgress else gateOpen || windowOpenedAt != null || heard.isNotEmpty()
-        val underWay = sentTurns.isNotEmpty() || held.isNotEmpty() || playing != null || turnUnderWay
-        if (underWay) {
-            // Whatever is going on counts as the call being used: the quiet starts again when it is over.
+        // A phone call holds the clock, up to a ceiling: a hold that never ends is a forgotten call too.
+        heldSince?.let { since -> return if (at - since >= HOLD_CEILING_MS) end(at, EndReason.Idle) else emptyList() }
+        val turnUnderWay = if (settings.handsFree) gate == null && handsFree.inProgress else !gateOpen && windowOpenedAt != null
+        if (sentTurns.isNotEmpty() || playing != null || turnUnderWay) {
+            // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
             return emptyList()
         }
-        return if (at - lastActiveAt >= IDLE_END_MS) end(at, EndReason.Idle) else emptyList()
+        val undecided = held.isNotEmpty() || (settings.handsFree && handsFree.inProgress)
+        return if (!undecided && at - lastActiveAt >= IDLE_END_MS) end(at, EndReason.Idle) else emptyList()
     }
 
     private fun phoneHold(event: CallEvent.PhoneHold): List<CallAction> {
@@ -908,6 +916,9 @@ class CallEngine(private val callId: String) {
 
         /** Ten minutes with nothing said to a bot ends the call (T-220; spec user story 10). */
         const val IDLE_END_MS = 10 * 60 * 1_000L
+
+        /** A phone call that holds the call this long ends it, as a forgotten call (T-293; provisional). */
+        const val HOLD_CEILING_MS = 2 * 60 * 60 * 1_000L
 
         /** How many transcript lines the engine keeps for a mark's window (T-214). A window holds
          *  a few; this only bounds a very long call. */

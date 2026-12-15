@@ -56,7 +56,13 @@ sealed interface CallAction {
     data object ResumePlayback : CallAction
     data object StopPlayback : CallAction
 
-    /** Answer a bot's approval request or question (T-218). */
+    /**
+     * Answer a bot's approval request or question (T-218). No rule emits it yet.
+     * shortcut: no locked-phone guard (T-293 gap 7). A call started from a locked phone (a wake phrase in the pocket,
+     * the side key over the keyguard) must never approve anything by voice; the Feel page promises "Approvals still
+     * need the phone". Before the first rule emits this, add the start's lock state to CallStarted, refuse this action
+     * for such a call, and test it (T-249/T-218), or change that Feel text.
+     */
     data class AnswerApproval(val botId: String, val requestId: String, val approved: Boolean) : CallAction
     data class AnswerQuestion(val botId: String, val requestId: String, val text: String) : CallAction
 

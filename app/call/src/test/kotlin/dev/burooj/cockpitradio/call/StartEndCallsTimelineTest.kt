@@ -204,6 +204,94 @@ class StartEndCallsTimelineTest {
         assertEquals(emptyList<Timed<CallAction>>(), call.endings())
     }
 
+    // --- forgotten calls (T-293 gap 6, a provisional ceiling) -------------------------------------
+
+    /** A hands-free call with Burooj's voice enrolled: the own-voice gate turns other people away. */
+    private fun enrolledCall() = CallTimeline(CallEngine("call-1")).apply {
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        // His lines call Otto by name.
+        judge = ScriptedJudge().apply { answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed("otto")) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true), roster = roster, ownVoice = true) }
+    }
+
+    /** Someone in the room talks for 3 s every 30 s, from 20 s to [untilMs]. */
+    private fun CallTimeline.roomTalks(untilMs: Long) {
+        var from = 20_000L
+        while (from < untilMs) {
+            burooj.someoneElseSays("did you see the match last night", fromMs = from, toMs = from + 3_000)
+            from += 30_000
+        }
+    }
+
+    @Test
+    fun `talk the own-voice gate turns away does not keep a forgotten call open`() {
+        val call = enrolledCall()
+        call.roomTalks(untilMs = 1_200_000)
+        call.ticks(untilMs = 1_200_000)
+
+        call.run(untilMs = 1_200_000)
+
+        assertEquals(emptyList<ReceivedTurn>(), call.backend.received)
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("ten minutes after the start, not held open by the room (ended at ${ended.at})", ended.at in tenMinutes..(tenMinutes + 4_000))
+    }
+
+    @Test
+    fun `with the room talking, Burooj's own turn at 595 seconds still reaches the bot and keeps the call`() {
+        val call = enrolledCall()
+        call.backend.answers("otto", "Done.")
+        call.roomTalks(untilMs = 590_000)
+        // By now the gate has closed with the quiet, so he calls the bot by name, as he would.
+        call.burooj.says("Otto, add milk to my list", fromMs = 595_000, toMs = 603_000)
+        call.ticks(untilMs = 900_000)
+
+        call.run(untilMs = 900_000)
+
+        assertEquals(listOf("Otto, add milk to my list"), call.backend.received.map { it.text })
+        assertEquals("open until ten minutes after the reply", emptyList<Timed<CallAction>>(), call.endings())
+    }
+
+    @Test
+    fun `a push-to-talk call left with Talk on and nothing said ends after ten minutes`() {
+        val call = call(handsFree = false)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.ticks(untilMs = 700_000)
+
+        call.run(untilMs = 700_000)
+
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("ten minutes after the press (ended at ${ended.at})", ended.at in (1_000 + tenMinutes)..(2_000 + tenMinutes))
+    }
+
+    @Test
+    fun `speech with Talk on counts, so the ten minutes run from the last of it`() {
+        val call = call(handsFree = false)
+        call.at(1_000) { CallEvent.TalkPressed(it) }
+        call.at(300_000) { CallEvent.SpeechStarted(it) }
+        call.ticks(untilMs = 1_000_000)
+
+        call.run(untilMs = 1_000_000)
+
+        val ended = call.endings().single()
+        assertTrue("ten minutes after the speech (ended at ${ended.at})", ended.at in (300_000 + tenMinutes)..(301_000 + tenMinutes))
+    }
+
+    @Test
+    fun `a phone call that never gives the audio back ends the call after two hours`() {
+        val call = call(handsFree = true)
+        call.at(60_000) { CallEvent.PhoneHold(it, held = true) }
+        call.ticks(everyMs = 60_000, untilMs = 3 * 3_600_000L)
+
+        call.run(untilMs = 3 * 3_600_000L)
+
+        val ended = call.endings().single()
+        assertEquals(CallAction.EndCall(EndReason.Idle), ended.value)
+        assertTrue("two hours into the hold (ended at ${ended.at})", ended.at in (60_000 + 7_200_000L)..(120_000 + 7_200_000L))
+    }
+
     // --- "bye" --------------------------------------------------------------------------------
 
     @Test
