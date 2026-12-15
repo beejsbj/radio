@@ -40,6 +40,8 @@ class CallTimeline(val engine: CallEngine) {
     val burooj = ScriptedBurooj()
     val backend = ScriptedBackend()
     val speaker = ScriptedSpeaker()
+    /** The live voice of a live-mode call (T-225). */
+    val liveVoice = ScriptedLiveVoice()
     /** The call's judge. A [ScriptedJudge] by default; T-215's tests give it the real
      *  [FallbackJudge] over a scripted chain. Its answer arrives [judgeLatencyMs] after the question
      *  (by default the [ScriptedJudge]'s own latency, if there is one, else 400 ms). */
@@ -105,6 +107,7 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
+            is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
             is CallAction.AskJudge -> {
                 val answer = answerNow(judge, action.question)
