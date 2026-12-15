@@ -115,6 +115,7 @@ class CallService : Service() {
                 proofAudio = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_AUDIO) else null,
                 proofFeedback = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_FEEDBACK, false),
                 skipOwnVoice = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PROOF_SKIP_OWN_VOICE, false),
+                proofReply = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_PROOF_REPLY)?.take(PROOF_REPLY_MAX_CHARS) else null,
                 startedLocked = phoneLocked(this),
             )
             ACTION_TALK -> {
@@ -206,7 +207,8 @@ class CallService : Service() {
      * asked for it first, for at most [VOICE_LOOKUP_TIMEOUT_MS].
      */
     private fun start(botId: String, name: String?, engine: VoiceEngine, voice: String?, handsFree: Boolean, proofAudio: String?,
-                      proofFeedback: Boolean = false, skipOwnVoice: Boolean = false, startedLocked: Boolean = true) {
+                      proofFeedback: Boolean = false, proofReply: String? = null, skipOwnVoice: Boolean = false,
+                      startedLocked: Boolean = true) {
         // A second start mid-call (or while the first is still looking up the bot's voice) keeps
         // the running call's notification.
         Calls.current.value?.let { running ->
@@ -230,7 +232,7 @@ class CallService : Service() {
         val proofFiles = proofAudio?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) }?.let { dir ->
             File(filesDir, dir).listFiles { f -> f.name.endsWith(".wav") }?.sortedBy { it.name }.orEmpty()
         }
-        val proof = Proof.of(BuildConfig.DEBUG, proofFiles, handsFree, proofFeedback, skipOwnVoice, startedLocked)
+        val proof = Proof.of(BuildConfig.DEBUG, proofFiles, handsFree, proofFeedback, skipOwnVoice, startedLocked, reply = proofReply)
         // Every use is logged: a call that runs without the own-voice gate takes anyone's voice as Burooj's.
         if (proof.skipsOwnVoice) Log.w(TAG, "own-voice gate skipped for this proof_audio call (debug build, ${proofFiles?.size ?: 0} files)")
         val backend = HermesBackend(BuildConfig.BACKEND_URL, deviceKey = vault::key)
@@ -252,8 +254,8 @@ class CallService : Service() {
     }
 
     /**
-     * How a call starts: hands-free or not, whether the phone was locked (T-218), and, for T-213's debug proof, the audio
-     * to play. [skipsOwnVoice] (T-347): the own-voice gate hears a synthetic proof voice as someone else's, so a proof
+     * How a call starts: hands-free or not, whether the phone was locked (T-218), and, for the debug proofs, the audio to
+     * play (T-213) or the reply the bot gives (T-217). [skipsOwnVoice] (T-347): the own-voice gate hears a synthetic proof voice as someone else's, so a proof
      * call may run without it. Only a debug build's call that plays [files] in place of the microphone; a call on the
      * real microphone keeps the gate whatever its intent asked.
      */
@@ -261,6 +263,7 @@ class CallService : Service() {
         val handsFree: Boolean,
         val files: List<File>?,
         val feedback: Boolean,
+        val reply: String?,
         val startedLocked: Boolean,
         val skipsOwnVoice: Boolean,
     ) {
@@ -268,18 +271,20 @@ class CallService : Service() {
         fun ownVoice(print: OwnVoiceProfile?): OwnVoiceProfile? = print.takeUnless { skipsOwnVoice }
 
         /**
-         * A call that plays [files] is a dry run: its turns are timed and logged, never sent to a bot. This is what
-         * makes [skipsOwnVoice] safe on the phone, which runs a debug build day to day (PR #50 round 1): a call
-         * without the gate hears only the files, and nothing it hears reaches a bot.
+         * A call that plays [files], or whose bot's reply is the proof's own [reply], is a dry run: its turns are timed
+         * and logged, never sent to a bot. This is what makes [skipsOwnVoice] safe on the phone, which runs a debug
+         * build day to day: a call without the gate hears only the files, and nothing it hears reaches a bot.
          */
-        val dryRun: Boolean get() = files != null
+        val dryRun: Boolean get() = files != null || reply != null
 
         companion object {
-            fun of(debug: Boolean, files: List<File>?, handsFree: Boolean, feedback: Boolean, skipOwnVoiceAsked: Boolean, startedLocked: Boolean) =
+            fun of(debug: Boolean, files: List<File>?, handsFree: Boolean, feedback: Boolean, skipOwnVoiceAsked: Boolean, startedLocked: Boolean,
+                   reply: String? = null) =
                 Proof(
                     handsFree = handsFree || files != null,
                     files = files,
                     feedback = feedback,
+                    reply = reply,
                     startedLocked = startedLocked,
                     skipsOwnVoice = debug && files != null && skipOwnVoiceAsked,
                 )
@@ -312,6 +317,7 @@ class CallService : Service() {
             // harness exists.
             dryRun = proof.dryRun,
             feedbackInDryRun = proof.feedback,
+            proofReply = proof.reply,
             ownVoice = proof.ownVoice(ownVoice),
             // Live or direct (T-225): the Feel page's choice, direct by default.
             modeChoice = FeelStore.get(this).current.mode,
@@ -472,6 +478,14 @@ class CallService : Service() {
 
         /** The bot a call opens with when the way in names none (the tile, the side key): Otto, the default bot. */
         const val DEFAULT_BOT = "otto"
+
+        /**
+         * Debug proofs: `--es proof_reply TEXT` makes the call a dry run whose bot answers every turn with TEXT, a
+         * second later, spoken on the phone: a reply to talk over with no bot run and nothing billed (T-217's
+         * barge-in proofs). The microphone is the input unless `proof_audio` is given too.
+         */
+        const val EXTRA_PROOF_REPLY = "proof_reply"
+        private const val PROOF_REPLY_MAX_CHARS = 2_000
 
         /** Debug proofs: `--ez proof_feedback true` sends a proof call's Feel feedback to the intake (T-214). */
         const val EXTRA_PROOF_FEEDBACK = "proof_feedback"

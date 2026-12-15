@@ -144,6 +144,8 @@ class CallRuntime(
     feedbackInDryRun: Boolean = false,
     /** Burooj's voice print, when he has enrolled (T-216): a hands-free call then runs the own-voice gate. */
     private val ownVoice: OwnVoiceProfile? = null,
+    /** Debug proofs only: in a [dryRun], the bot answers every turn with this, a second later (T-217's barge-in proofs). */
+    private val proofReply: String? = null,
     /** The Feel page's mode switch (T-225): direct unless Burooj chose otherwise. */
     private val modeChoice: ModeChoice = ModeChoice.Direct,
     /** Makes the call's live session; tests give a scripted one. */
@@ -168,6 +170,9 @@ class CallRuntime(
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val startedAt = SystemClock.elapsedRealtime()
     private fun now(): Long = SystemClock.elapsedRealtime() - startedAt
+
+    /** When the front last heard speech begin, for the barge-in's duck latency (T-217). */
+    @Volatile private var speechStartedAt = 0L
 
     private val callId = "c_" + UUID.randomUUID().toString().replace("-", "").take(12)
     private val engine = CallEngine(callId)
@@ -253,7 +258,10 @@ class CallRuntime(
             _state.update { it.copy(problem = message) }
             serially { preparing = CallPhase.VoiceFailed }
         }
-        override fun onSpeechStarted(at: Long) = post { CallEvent.SpeechStarted(at) }
+        override fun onSpeechStarted(at: Long) {
+            speechStartedAt = at
+            post { CallEvent.SpeechStarted(at) }
+        }
         override fun onTurnModel(pausedAt: Long, probability: Float) = post {
             CallEvent.TurnModelVerdict(now(), pausedAt, complete = probability >= TurnModel.THRESHOLD, probability = probability)
         }
@@ -532,6 +540,15 @@ class CallRuntime(
                 voice.stopPlayback()
                 live?.stop()
             }
+            // T-217: speech over a reply turns it down until the judge says what it was. Numbers only in the log.
+            CallAction.DuckPlayback -> {
+                voice.duck()
+                Log.i(TIMING, "barge-in duck afterSpeechMs=${now() - speechStartedAt}")
+            }
+            CallAction.ResumePlayback -> {
+                voice.unduck()
+                Log.i(TAG, "barge-in: the reply plays on")
+            }
             is CallAction.SwitchMode -> {
                 Log.i(TAG, "the call is in ${action.mode.name.lowercase()} mode")
                 _state.update { it.copy(mode = action.mode) }
@@ -612,6 +629,12 @@ class CallRuntime(
         // A dry run still asks the judge (AskJudge above), which sends the heard text when the judge chain is on.
         if (dryRun) {
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
+            proofReply?.let { reply ->
+                scope.launch {
+                    delay(PROOF_REPLY_DELAY_MS)
+                    for (run in proofReplyEvents(action.bot.id, action.clientTurnId, reply)) post { CallEvent.Run(now(), run) }
+                }
+            }
             return
         }
         sends.launch {
@@ -764,6 +787,19 @@ class CallRuntime(
         /** What to log for an action no adapter handles yet: its kind, never its text (a hand-off or a
          *  question carries what Burooj said). */
         fun unhandled(action: CallAction): String = "no adapter for ${action::class.simpleName} yet"
+
+        /** How long a proof call's bot takes to answer (T-217's barge-in proofs). */
+        const val PROOF_REPLY_DELAY_MS = 1_000L
+
+        /** A proof call's bot answering [clientTurnId] with [reply], as the backend's stream would: no bot run. */
+        fun proofReplyEvents(botId: String, clientTurnId: String, reply: String): List<RunEvent> {
+            val turnId = "proof-$clientTurnId"
+            return listOf(
+                RunEvent.TurnStarted(botId, turnId, clientTurnId),
+                RunEvent.BotMessage(botId, turnId, "$turnId-message", reply, complete = true),
+                RunEvent.TurnCompleted(botId, turnId, clientTurnId, "success"),
+            )
+        }
 
         /** The screen once [action]'s line is taken back (T-298): that line leaves it; every other stays, one said in
          *  the same words at another time too. */

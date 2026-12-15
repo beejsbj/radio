@@ -41,11 +41,12 @@ class ProofOwnVoiceTest {
     @Test
     fun `a call that skips the gate reads files and is a dry run, however it was asked for`() {
         for (debug in listOf(true, false)) for (files in listOf(wavs, emptyList(), null)) for (asked in listOf(true, false))
-            for (handsFree in listOf(true, false)) for (feedback in listOf(true, false)) for (locked in listOf(true, false)) {
-                val proof = CallService.Proof.of(debug, files, handsFree, feedback, asked, locked)
+            for (handsFree in listOf(true, false)) for (feedback in listOf(true, false)) for (locked in listOf(true, false))
+            for (reply in listOf(null, "a proof reply")) {
+                val proof = CallService.Proof.of(debug, files, handsFree, feedback, asked, locked, reply)
                 if (proof.skipsOwnVoice) {
-                    assertTrue("$debug $files $asked: a call without the gate reads files", proof.files != null)
-                    assertTrue("$debug $files $asked: a call without the gate is a dry run", proof.dryRun)
+                    assertTrue("$debug $files $asked $reply: a call without the gate reads files", proof.files != null)
+                    assertTrue("$debug $files $asked $reply: a call without the gate is a dry run", proof.dryRun)
                 }
             }
         assertTrue("the case that skips is among them", proof().skipsOwnVoice)
@@ -55,6 +56,17 @@ class ProofOwnVoiceTest {
     fun `a call on the microphone is not a dry run`() {
         assertFalse(proof(files = null).dryRun)
         assertTrue(proof(files = wavs).dryRun)
+    }
+
+    // T-217's proof reply (merged from main): a microphone call whose bot's reply is the proof's own is a dry run too,
+    // and a reply alone never skips the gate.
+    @Test
+    fun `a proof reply makes a dry run, and never skips the gate`() {
+        val proof = CallService.Proof.of(debug = true, files = null, handsFree = true, feedback = false, skipOwnVoiceAsked = true,
+            startedLocked = true, reply = "Monday is sunny.")
+        assertTrue(proof.dryRun)
+        assertFalse(proof.skipsOwnVoice)
+        assertSame(print, proof.ownVoice(print))
     }
 
     @Test

@@ -1,0 +1,20 @@
+# PR #42 round 3: the new and changed tests against the engine before the fix
+
+Engine: the round-2 sources at bedf1841 (round 2 with main a47d172e merged), with only the names the new tests call added: InterruptionRules.echoOf's 'verified' parameter (unused) and BargeIn.DUCK_WATCHDOG_MS. Behaviour unchanged.
+Run: radio-mac-gradle <worktree> :call:test --tests '*BargeInTimelineTest*' --tests '*InterruptionRulesTest*' --tests '*BargeInCardsTimelineTest*' (Mac lane).
+
+BargeInCardsTimelineTest > "stop, yes" over a card's reading answers nothing, and the yes goes to no one FAILED
+BargeInCardsTimelineTest > "stop" over a card's reading ends it, and the card is left on the phone, not read again FAILED
+BargeInCardsTimelineTest > "stop" with a request over a card's reading sends the request to the bot FAILED
+BargeInTimelineTest > "stop" with a correction that repeats the reply cuts it and sends the correction, enrolled or not FAILED
+BargeInTimelineTest > a duck whose words never come gives the volume back after the watchdog FAILED
+BargeInTimelineTest > "wait" with a correction that repeats the reply cuts it and sends the correction, enrolled or not FAILED
+BargeInTimelineTest > a short echo of the reply's own stop phrase, misheard, never cuts it and is never sent FAILED
+BargeInTimelineTest > a stretch longer than the watchdog still cuts the reply once its words are in FAILED
+BargeInTimelineTest > his voice, verified, questioning the reply's own "wait" cuts it FAILED
+InterruptionRulesTest > his voice, verified, is never the reply's echo FAILED
+InterruptionRulesTest > unenrolled, a stretch that starts with a stop phrase is echo only if the reply says that phrase FAILED
+InterruptionRulesTest > a stop said with the usual tails leaves nothing to send FAILED
+42 tests completed, 12 failed
+
+12 failed on their own assertions. The one new test that passed is a pin of behaviour that already held: "stop, yes" over a card that can't be answered by voice goes to the bot as an ordinary turn.

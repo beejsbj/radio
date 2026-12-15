@@ -1,0 +1,32 @@
+# PR #42 round 2: the new tests against the engine before the fix (head d8ab6dd0, tests only added)
+# :call:test --tests '*BargeInTimelineTest*' --tests '*InterruptionRulesTest*'
+FAILED  BargeInTimelineTest > "Otto, stop", "please stop" and "um, stop" cut the reply
+        java.lang.AssertionError: Otto, stop expected:<[7550]> but was:<[]>
+FAILED  BargeInTimelineTest > "stop at once" never cuts for a cue's own words heard over the reply
+        java.lang.AssertionError: expected:<[(6200, true), (7150, false)]> but was:<[]>
+FAILED  BargeInTimelineTest > a bare "wait" cuts a reply that says "wait" itself
+        java.lang.AssertionError: expected:<[wait]> but was:<[]>
+FAILED  BargeInTimelineTest > "stop at once" never cuts for the reply's own words heard back
+        java.lang.AssertionError: expected:<[(7000, true), (8750, false)]> but was:<[]>
+FAILED  BargeInTimelineTest > another app taking the audio mid-stretch restores the reply, and a later line is sent once
+        java.lang.AssertionError: restored when the gate closed expected:<[(6000, true), (6200, false)]> but was:<[(6000, true)]>
+FAILED  BargeInTimelineTest > a stop said with the usual tails cuts the reply and sends nothing
+        java.lang.AssertionError: hold on a second expected:<[what's the weather this week]> but was:<[what's the weather this week, a second]>
+FAILED  BargeInTimelineTest > a "stop" decided after its reply ended never cuts the next one
+        java.lang.AssertionError: the second reply plays to its end expected:<[]> but was:<[7650]>
+FAILED  BargeInTimelineTest > the reply's own words misheard, starting with a stop phrase, never cut it and are never sent
+        java.lang.AssertionError: never cut expected:<[]> but was:<[8750]>
+FAILED  BargeInTimelineTest > hands-free switched off mid-stretch restores the reply, and a later line is sent once
+        java.lang.AssertionError: expected:<[(6000, true), (6100, false)]> but was:<[(6000, true)]>
+FAILED  BargeInTimelineTest > "stop at once" ducks as Burooj speaks and cuts once his words are in, and they are his turn
+        java.lang.AssertionError: ducked at his first word expected:<[(6000, true)]> but was:<[]>
+FAILED  InterruptionRulesTest > a stop after the common lead-ins still cuts
+        java.lang.AssertionError: please stop expected:<Stop> but was:<OtherSpeaker>
+FAILED  InterruptionRulesTest > the reply's words misheard are still its echo, a bare stop never is
+        java.lang.AssertionError: one word misheard
+FAILED  InterruptionRulesTest > words said to the room are not stop words
+        java.lang.AssertionError: cancel that order. Actual: Stop
+FAILED  InterruptionRulesTest > a stop said with the usual tails leaves nothing to send
+        org.junit.ComparisonFailure: hold on a second expected:<[]> but was:<[a second]>
+
+30 tests completed, 14 failed (all 14 are the round-2 tests; the 16 earlier tests pass)
