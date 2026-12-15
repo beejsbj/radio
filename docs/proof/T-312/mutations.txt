@@ -1,0 +1,74 @@
+# T-312 mutations: AsideTimelineTest (24) with one guard line removed at a time, Mac lane via radio-mac-gradle
+# M0 is the red-first run: the whole guard disabled (guarded always false).
+
+## M0 the whole guard disabled (red first: guarded is always false)
+AsideTimelineTest > a mark keeps an aside out of its excerpt FAILED
+AsideTimelineTest > an aside that mentions Rose doesn't move the call, and calling Rose leaves it behind FAILED
+AsideTimelineTest > naming Otto after "who was that for" sends the held lines to him, once, in order FAILED
+AsideTimelineTest > a mark while an aside still waits for the chain keeps it out of the excerpt FAILED
+AsideTimelineTest > once a held line's time runs out, a later unnamed line doesn't join it FAILED
+AsideTimelineTest > measured - what the guard costs an ordinary admitted turn FAILED
+AsideTimelineTest > a late verdict for an older line grants nothing, and the named line after it still goes FAILED
+AsideTimelineTest > the phone's rules, a slow chain or a chain that is down never grant authority FAILED
+AsideTimelineTest > a "yes" said to the room after turning away doesn't answer the approval Otto waits on FAILED
+AsideTimelineTest > naming Rose claims the held line for her, and the call moves FAILED
+AsideTimelineTest > End before the chain's verdict sends nothing that had no authority FAILED
+AsideTimelineTest > a delayed "for the room" from the chain finds nothing to take back FAILED
+AsideTimelineTest > an actionable aside never reaches Otto, and Radio asks who it was for FAILED
+AsideTimelineTest > a held line no name claims in time is let go FAILED
+AsideTimelineTest > the same words said to Otto act once, at once, without asking the judge FAILED
+AsideTimelineTest > a new request to Otto lets the held aside go, so a later "Otto" alone doesn't send it FAILED
+AsideTimelineTest > the earlier topic and its work survive the aside, in order FAILED
+AsideTimelineTest > a reconnect replays nothing held, and a claim after one sends the line once FAILED
+24 tests completed, 18 failed
+## M1 the mark keeps lines still waiting
+AsideTimelineTest > a mark while an aside still waits for the chain keeps it out of the excerpt FAILED
+24 tests completed, 1 failed
+## M2 held lines never expire
+AsideTimelineTest > once a held line's time runs out, a later unnamed line doesn't join it FAILED
+24 tests completed, 1 failed
+## M3 the end sends unclaimed lines
+AsideTimelineTest > End before the chain's verdict sends nothing that had no authority FAILED
+24 tests completed, 1 failed
+## M4 a new request keeps the held aside
+AsideTimelineTest > a new request to Otto lets the held aside go, so a later "Otto" alone doesn't send it FAILED
+24 tests completed, 1 failed
+## M5 later unnamed lines aren't held with the first
+AsideTimelineTest > naming Otto after "who was that for" sends the held lines to him, once, in order FAILED
+24 tests completed, 1 failed
+## M6 an unnamed line doesn't wait for the judge
+AsideTimelineTest > a mark keeps an aside out of its excerpt FAILED
+AsideTimelineTest > naming Otto after "who was that for" sends the held lines to him, once, in order FAILED
+AsideTimelineTest > a mark while an aside still waits for the chain keeps it out of the excerpt FAILED
+AsideTimelineTest > once a held line's time runs out, a later unnamed line doesn't join it FAILED
+AsideTimelineTest > measured - what the guard costs an ordinary admitted turn FAILED
+AsideTimelineTest > a late verdict for an older line grants nothing, and the named line after it still goes FAILED
+AsideTimelineTest > the phone's rules, a slow chain or a chain that is down never grant authority FAILED
+AsideTimelineTest > naming Rose claims the held line for her, and the call moves FAILED
+AsideTimelineTest > a delayed "for the room" from the chain finds nothing to take back FAILED
+AsideTimelineTest > an actionable aside never reaches Otto, and Radio asks who it was for FAILED
+AsideTimelineTest > a held line no name claims in time is let go FAILED
+AsideTimelineTest > a new request to Otto lets the held aside go, so a later "Otto" alone doesn't send it FAILED
+AsideTimelineTest > the earlier topic and its work survive the aside, in order FAILED
+AsideTimelineTest > a reconnect replays nothing held, and a claim after one sends the line once FAILED
+24 tests completed, 14 failed
+## M7 the rules' answer counts as authority
+AsideTimelineTest > a mark keeps an aside out of its excerpt FAILED
+AsideTimelineTest > an aside that mentions Rose doesn't move the call, and calling Rose leaves it behind FAILED
+AsideTimelineTest > naming Otto after "who was that for" sends the held lines to him, once, in order FAILED
+AsideTimelineTest > once a held line's time runs out, a later unnamed line doesn't join it FAILED
+AsideTimelineTest > measured - what the guard costs an ordinary admitted turn FAILED
+AsideTimelineTest > a late verdict for an older line grants nothing, and the named line after it still goes FAILED
+AsideTimelineTest > the phone's rules, a slow chain or a chain that is down never grant authority FAILED
+AsideTimelineTest > a "yes" said to the room after turning away doesn't answer the approval Otto waits on FAILED
+AsideTimelineTest > naming Rose claims the held line for her, and the call moves FAILED
+AsideTimelineTest > End before the chain's verdict sends nothing that had no authority FAILED
+AsideTimelineTest > an actionable aside never reaches Otto, and Radio asks who it was for FAILED
+AsideTimelineTest > a held line no name claims in time is let go FAILED
+AsideTimelineTest > a new request to Otto lets the held aside go, so a later "Otto" alone doesn't send it FAILED
+AsideTimelineTest > the earlier topic and its work survive the aside, in order FAILED
+AsideTimelineTest > a reconnect replays nothing held, and a claim after one sends the line once FAILED
+24 tests completed, 15 failed
+## M8 a card answer needn't pass the gate
+AsideTimelineTest > a "yes" said to the room after turning away doesn't answer the approval Otto waits on FAILED
+24 tests completed, 1 failed

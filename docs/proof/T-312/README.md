@@ -1,5 +1,12 @@
 # T-312: turning away and back, and the aside never starts work or becomes memory
 
+**Status: a handover branch, not a PR.** Lane A built this. Lane B builds T-312 from it, under the orchestrator's design:
+- judge off (the default): today's behaviour, with no hold;
+- judge on: `isolated` (wait for the verdict) or `fast` (T-298's take-back);
+- this branch's ask-back ("Who was that for?") becomes a stricter setting Burooj opts into.
+
+As written here, the guard is on by default for every enrolled call. That default is the part lane B changes.
+
 Stacked on T-298 (PR #34) and its T-301 stop wiring. Synthetic speech, synthetic bots and harmless fakes only: no paid
 turns, no phone, no real voice.
 
