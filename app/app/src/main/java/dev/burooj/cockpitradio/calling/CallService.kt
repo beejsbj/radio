@@ -306,6 +306,10 @@ class CallService : Service() {
             engine,
             settings = FeelStore.get(this).current.callSettings().copy(handsFree = proof.handsFree),
             input = proofFiles?.let { files -> { clock, endCall -> FileInput(files, clock, onDone = endCall) } },
+            // shortcut: these two arguments are tested apart (ProofOwnVoiceTest, CardAnswersTest), not as one call:
+            // nothing runs begin() to show that a call without the own-voice gate is always a dry run, which keeps
+            // what the file input hears from a bot. Upgrade to a test of a whole file-input call when a CallRuntime
+            // harness exists.
             dryRun = proof.dryRun,
             feedbackInDryRun = proof.feedback,
             ownVoice = proof.ownVoice(ownVoice),
