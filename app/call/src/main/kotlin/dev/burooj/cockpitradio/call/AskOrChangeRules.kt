@@ -72,9 +72,13 @@ object AskOrChangeRules {
         val text = said.trim().lowercase()
         if (!text.endsWith("?")) return false
         val question = text.dropLast(1).split(Regex("[.?!]")).last()
-        val words = Regex("[\\p{L}\\p{N}']+").findAll(question).map { it.value }.toList()
+        val word = Regex("[\\p{L}\\p{N}']+")
+        val words = word.findAll(question).map { it.value }.toList()
+        // The bot's whole name, in order: "Burooj Inc" is two words (Codex on #45).
+        val name = word.findAll(bot.lowercase()).map { it.value }.toList()
         // A yes-or-no question about this line: not "what should I pass…", "…to Rose, or wait for Otto?" (round 5).
-        return words.any { it == "pass" || it == "passing" } && bot.lowercase() in words && words.any { it in POINTERS } &&
+        return words.any { it == "pass" || it == "passing" } && name.isNotEmpty() && name in words.windowed(name.size) &&
+            words.any { it in POINTERS } &&
             words.firstOrNull() !in QUESTIONS && "or" !in words
     }
 

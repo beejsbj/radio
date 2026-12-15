@@ -84,6 +84,9 @@ class LiveSession(
     /** The reply ended on its tool calls: it carries on once they all have output. */
     private var awaitingTools = false
 
+    /** The reply's tool outputs went back, and it hasn't ended since: what it has said so far is not yet its answer. */
+    private var continuing = false
+
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<Op>(Channel.UNLIMITED)
@@ -185,31 +188,36 @@ class LiveSession(
     }
 
     private fun continueAfterTools() {
-        val (ws, outputs) = synchronized(lock) {
+        // Sent under the lock, as a stop's cancel is: a stop comes wholly before them (the reply doesn't carry on) or
+        // after (it cancels the reply that does), never between, where its cancel would cancel nothing (Codex on #45).
+        // A send only queues the frame.
+        synchronized(lock) {
             if (finished || !awaitingTools || toolCalls.values.any { it == null }) return
             val outputs = toolCalls.map { (id, output) -> id to output.orEmpty() }
             toolCalls.clear()
             awaitingTools = false
-            socket to outputs
+            val ws = socket ?: return
+            continuing = true
+            log("live: tool outputs sent count=${outputs.size}")
+            outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
+            ws.send(LiveProtocol.reply())
         }
-        ws ?: return
-        log("live: tool outputs sent count=${outputs.size}")
-        outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
-        ws.send(LiveProtocol.reply())
     }
 
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop() {
-        val (ws, freed) = synchronized(lock) {
+        val freed = synchronized(lock) {
             // A reply waiting on its tools doesn't carry on after a stop. The provider has already ended that reply, so
             // there is nothing to cancel, and no end will come to free the session: it is free now (PR #45 round 2).
             val waitedOnTools = awaitingTools
             toolCalls.clear()
             awaitingTools = false
+            continuing = false
             if (waitedOnTools) replying = false
-            (if (replying) socket else null) to waitedOnTools
+            // Under the lock, in order with a continuation's frames (see [continueAfterTools]).
+            if (replying) socket?.send(LiveProtocol.cancel())
+            waitedOnTools
         }
-        ws?.send(LiveProtocol.cancel())
         val gen = generation.incrementAndGet()
         player.stop()
         queue.trySend(Op.Stopped(gen))
@@ -245,7 +253,8 @@ class LiveSession(
     private fun refuse(reason: LiveRefusal, words: Boolean = true) {
         // A reply still waiting on its tools has said only its preamble ("Let me check."): not its answer, so its turn
         // goes to the bot at the fallback (PR #45 round 3, N4).
-        val midTools = synchronized(lock) { awaitingTools || toolCalls.isNotEmpty() }
+        // So has one whose tool outputs went back, cut before it carried on to its end (Codex on #45).
+        val midTools = synchronized(lock) { awaitingTools || toolCalls.isNotEmpty() || continuing }
         if (!stopTaking(reason)) return
         // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
         // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
@@ -367,6 +376,7 @@ class LiveSession(
                         // ends now, and the next turn goes.
                         val tools = synchronized(lock) {
                             if (toolCalls.isEmpty()) replying = false else awaitingTools = true
+                            continuing = false
                             awaitingTools
                         }
                         if (tools) {
