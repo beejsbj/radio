@@ -160,7 +160,10 @@ class VoiceFront(
     private val turnAudio = TurnAudio(TurnModel.WINDOW)
     // Own voice (T-216). The check's printer is native, guarded by [native] like the turn model.
     private val checksVoice = handsFree && ownVoice != null
-    @androidx.annotation.VisibleForTesting internal val stretch = StretchAudio()
+    // A count of stretches let go, never anything about them (T-283 item 3): how often the pairing slips.
+    @androidx.annotation.VisibleForTesting internal val stretch = StretchAudio(onLetGo = { n ->
+        Log.i(TAG, "own voice: $n stretch(es) let go without a transcript")
+    })
     private var voiceCheck: OwnVoiceCheck? = null
     private var printer: VoicePrinter? = null
     @Volatile private var pausedAt: Long? = null
@@ -429,7 +432,9 @@ class VoiceFront(
                     lastEngineEventAt = now
                     val text = event.text.trim()
                     if (handsFree) {
+                        // Timings only, never words. A transcript with no pause heard is counted too (T-283 item 3).
                         pausedAt?.let { Log.i(TAG, "segment in %d ms after the pause (stt %.0f ms)".format(now - it, event.sttMs)) }
+                            ?: Log.i(TAG, "segment with no pause heard (stt %.0f ms)".format(event.sttMs))
                         // Every stretch closes with a segment, blank or not, so the engine knows
                         // the speech it heard starting has ended.
                         if (checksVoice) {

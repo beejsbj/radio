@@ -192,6 +192,36 @@ class StretchAudioTest {
         assertEquals(0L, audio.take(now = 2_000 + StretchAudio.STALE_MS).own!!.startedAt)
     }
 
+    // T-283 item 3 (whatever is decided): each time stretches are let go, a count is reported, so a slip can be counted
+    // on the phone. Only a number: what the stretch said or sounded like never leaves this class.
+    @Test fun `stretches let go for want of a transcript are counted when they go`() {
+        val gone = mutableListOf<Int>()
+        val audio = StretchAudio(onLetGo = { gone += it })
+        for (end in listOf(100L, 200L, 10_600L)) {
+            gap(audio)
+            audio.begin(end - 50, heard = true)
+            frames(audio, 0, 1_000)
+            audio.end(end, 0)
+        }
+        assertEquals("nothing is let go yet", emptyList<Int>(), gone)
+
+        audio.take(now = 10_700)
+
+        assertEquals("the two that waited past the limit, in one report", listOf(2), gone)
+    }
+
+    @Test fun `a stretch pushed out for want of room is counted too`() {
+        val gone = mutableListOf<Int>()
+        val audio = StretchAudio(onLetGo = { gone += it })
+        repeat(StretchAudio.MAX_PLACES + 1) { i ->
+            audio.begin(i * 100L, heard = true)
+            frames(audio, 0, 100)
+            audio.end(i * 100L + 50, 0)
+        }
+
+        assertEquals(listOf(1), gone)
+    }
+
     @Test fun `the call ending keeps nothing`() {
         val audio = StretchAudio()
         audio.begin(0, heard = true)

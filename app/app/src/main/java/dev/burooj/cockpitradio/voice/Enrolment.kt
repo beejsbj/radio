@@ -137,9 +137,18 @@ object Enrolment {
  * The recogniser's events carry no index, so that pairing is by order alone, and a transcript that
  * never comes (or comes twice) would put the rest out of step. So a transcript is not judged on one
  * stretch: [take] also gives every stretch still waiting, and the voice check passes it only if
- * all of them are Burooj's (PR #45 round 3). Out of step, it fails closed: a line of his is lost, and
- * never someone else's sent. A stretch that has waited [STALE_MS] for its transcript is let go, which
- * ends any such slip within seconds: transcripts come within about 2 s of their pause.
+ * all of them are Burooj's (PR #45 round 3). Out of step, a line of his is lost, and that is the usual
+ * cost; it is not a guarantee. A stretch that has waited [STALE_MS] for its transcript is let go
+ * ([onLetGo] is told how many, as a count), which ends a slip: transcripts come within about 2 s of
+ * their pause.
+ *
+ * Another voice can still pass as Burooj's, in two known cases (T-283 item 3; whether to close them,
+ * at the cost of more of his lines, is Burooj's decision; neither has been seen on the phone):
+ *  1. The other voice's transcript arrives more than [STALE_MS] after its pause. Its stretch has been
+ *     let go, so the transcript is paired with the next stretch to finish, and if that is Burooj's the
+ *     words pass as his.
+ *  2. A transcript of his never arrives, and then the other voice's arrives while its own stretch is
+ *     still open (before its pause). It takes his waiting stretch, which no one else is waiting with.
  *
  * A stretch whose audio isn't all here can't pass. One that began while the gate was shut, and any from
  * before the gate shut ([shut]), have none. One longer than [maxSamples] (PR #45, Sonnet F2: the recogniser's
@@ -148,7 +157,7 @@ object Enrolment {
  * but the stretch never passes. Each still waits in its place.
  * At most [MAX_WAITING] waiting stretches keep their audio; older ones keep their place without it.
  */
-internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
+internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES, private val onLetGo: (Int) -> Unit = {}) {
     /** One finished stretch: its call-clock span, and its audio, null when it can't be judged. A [tooLong]
      *  stretch's audio is only its first part. */
     class Stretch(val startedAt: Long, val endedAt: Long, audio: FloatArray?, val tooLong: Boolean = false) {
@@ -220,7 +229,9 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
     @Synchronized
     fun take(now: Long = latest): Pairing {
         seen(now)
+        val before = finished.size
         finished.removeAll { now - it.endedAt > STALE_MS }
+        if (finished.size < before) onLetGo(before - finished.size)
         val own = finished.removeFirstOrNull()
         if (own == null && startedAt != null) drop()
         return Pairing(own, finished.toList())
@@ -253,7 +264,9 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
         finished.addLast(stretch)
         // Bounded however long the transcripts take: the oldest let go of their audio, then their place.
         finished.filter { it.audio != null }.dropLast(MAX_WAITING).forEach { it.audio = null }
-        while (finished.size > MAX_PLACES) finished.removeFirst()
+        var pushedOut = 0
+        while (finished.size > MAX_PLACES) { finished.removeFirst(); pushedOut++ }
+        if (pushedOut > 0) onLetGo(pushedOut)
     }
 
     private fun drop() {
@@ -270,7 +283,12 @@ internal class StretchAudio(private val maxSamples: Int = MAX_SAMPLES) {
         const val LEAD_SAMPLES = AudioInput.SAMPLE_RATE / 2
         const val MAX_SAMPLES = 30 * AudioInput.SAMPLE_RATE
 
-        /** Waiting stretches that keep their audio: at most this many times 30 s of it in memory. */
+        /**
+         * Waiting stretches that keep their audio: at most this many times 30 s of it, 7.7 MB as 16 kHz floats.
+         * The memory held is more than that (T-283 item 4): the capture buffer is always allocated (1.92 MB), so
+         * the worst case at rest is about 9.6 MB; and a stretch whose transcript is in but not yet checked has
+         * left the line and is not counted here, so while the check runs there can be 1.92 MB more for each.
+         */
         const val MAX_WAITING = 4
 
         /** Waiting stretches kept at all. */
