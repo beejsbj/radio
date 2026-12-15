@@ -422,3 +422,31 @@ Known limits (T-249, tune on phone logs): a partial echo ("you") reaches the bot
 
 An interruption (a phone call, another app's audio) holds the cues, so none plays over someone else's audio, and a cue the worker had already taken doesn't play either. **Choice (Opus 3 on a0b8a54):** the cues come back when a phone call ends (the audio mode returns to normal) or when Burooj opens the gate again. After another app takes the audio they stay held until he opens the gate, because Radio drops its focus request when its reply stops, so there is no signal for "focus regained". Not yet proven on the phone: whether the echo canceller already keeps a cue out of the microphone, and the mode/gate wiring in `VoiceFront` (native audio, no unit test). Known follow-up: a cue's words can leak into a push-to-talk turn (T-249).
 
+
+## Live mode (T-225)
+
+In live mode a fast speech-to-speech model, the live voice, chats with Burooj while the bot stays reachable. Burooj's speech is still recognised on the phone and passes the same gate as in direct mode (the own-voice check, then the judge's "to whom"); only an admitted turn reaches the live voice, and it goes as text. His voice never leaves the phone. The live voice answers aloud, and each exchange is appended to the bot's Hermes Agent session without starting a run, so the bot sees it next time. The live voice never starts a hand-off (ADR 0002); that is T-226's, through the call engine.
+
+**Off on both sides by default.** The plugin has no live voice until it has a key, and the Feel page's **Mode** switch is **Direct** until Burooj picks Auto or Live. Auto is live whenever the backend can mint a credential and direct otherwise; Live says so, with the "switching to direct mode" cue, when it can't be. A call that loses live mode mid-way (credit, quota, key, network, or the live voice silent for 8 s) carries on in direct mode, between turns, never mid-sentence, and a turn the live voice never began answering goes to the bot instead.
+
+**The key never reaches the phone.** The plugin reads the provider key from `COCKPIT_LIVE_OPENAI_KEY` in the gateway's environment, or from Bitwarden by `key_secret_id` (the id lives in `~/.hermes/config.yaml` on bjslab, never in this repository). It is deliberately not `OPENAI_API_KEY`, which other tools on bjslab use with other credit. For each call the plugin mints a short-lived client credential (`POST /cockpit/v0/live/credential`, `docs/contract/v0.md`), and the phone opens the provider's WebSocket with that alone.
+
+```yaml
+platforms:
+  cockpit:
+    extra:
+      live:
+        persona_name: Hermes        # what the live voice calls itself; the default
+        memory_bot: hermes          # whose Hermes Agent memory it reads, read-only; the default
+        model: gpt-realtime-2.1     # the default
+        voice: marin                # the default
+        ttl_seconds: 600            # how long a minted credential opens a session, 60-3600
+        key_secret_id: <Bitwarden secret id>   # or COCKPIT_LIVE_OPENAI_KEY in the gateway's environment
+```
+
+Restart the gateway after changing it (plugin lock, restart log, as above). A bad value keeps its default and is logged as a problem with `live`.
+
+- **Spending.** Every minted credential and every live reply bills the key's account. The only approved spend is the $10 of prepaid OpenAI credit for live mode, with no top-up. With the credit gone, the provider refuses, and calls go direct.
+- **Provider (provisional).** The OpenAI Realtime API (`gpt-realtime-2.1`), because it mints short-lived client credentials (`/v1/realtime/client_secrets`) and GPT-Live, as documented on 2026-12-15, does not: its phone path is a server-side WebRTC exchange. To change it, add a provider beside `OpenAIRealtime` in `plugin/cockpit/live.py` and a matching session in the app (`calling/LiveSession.kt`, `LiveProtocol.kt`).
+- **Logs.** The plugin logs a mint's outcome and time, the app the turn's length in characters and the refusal's reason: never what was said, the memory, or the credential.
+- **Phone proofs:** `docs/proof/T-225/README.md`. They need the $10 of credit.
