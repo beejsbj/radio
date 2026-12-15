@@ -149,7 +149,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun heard(at: Long, text: String, spokenFrom: Long?): List<CallAction>? {
         val stopped = stoppedCard
         stoppedCard = null
-        if (at < holdUntil) holdUntil = at + STOP_HOLD_MS
+        // A turn begun inside the stop's hold renews it, though it ends after (T-355).
+        hold.turn(spokenFrom ?: at, at)
         // Said with the stop, in the stretch that stopped the reading ("stop, yes"): not an answer to a card he didn't
         // hear whole, so an answer to it goes to neither; anything else is for the bot (PR #42 rounds 3 and 4).
         if (stopped != null && spokenFrom != null && spokenFrom <= stopped.stretchFrom) {
@@ -249,7 +250,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** The next card waiting, if none is being asked and no answer waits to be confirmed. */
     private fun next(at: Long): List<CallAction> {
-        if (at < holdUntil) return emptyList()
+        if (hold.holds(at)) return emptyList()
         if (asking != null || sent.values.any { at - it.at < CLOSE_WAIT_MS }) return emptyList()
         val card = waiting.firstOrNull { it.bot.id !in heldBots } ?: return emptyList()
         waiting.remove(card)
@@ -273,14 +274,23 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             }
         }
         val again = cutReading?.let { askAgain(at, it, it.question) }.orEmpty()
+        // A card's line waits out a stop's hold, even one queued before it (T-355); the call is woken at its end.
+        if (lines.firstOrNull()?.cardId != null && hold.holds(at)) {
+            if (holdTickFor == hold.until) return again
+            holdTickFor = hold.until
+            return again + CallAction.ScheduleTick(hold.until)
+        }
         val line = lines.removeFirstOrNull() ?: return again
         val reading = line.reading?.takeIf { it === asking }
         if (reading != null && lockedNow) {
             // Locked or dark as it is read: say it is on the phone, and ask nothing a spoken answer couldn't answer.
             asking = null
-            return again + line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, reading.onPhone) + next(at)
+            val told = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, reading.onPhone)
+            cardLine = told.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+            return again + told + next(at)
         }
         val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, line.text, reading = reading != null)
+        if (line.cardId != null) cardLine = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
         line.reading?.takeIf { it === asking }?.let { a ->
             a.readAt = at
             a.readId = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
@@ -312,13 +322,20 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * is left on the phone: not read again, and nothing he says next answers it. Its run still waits on it there.
      */
     internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long): List<CallAction> {
-        val a = asking?.takeIf { it.readId == utteranceId } ?: return emptyList()
+        val a = asking?.takeIf { it.readId == utteranceId }
+        if (a == null) {
+            if (utteranceId != cardLine) return emptyList()
+            // A card only told (a call started locked, one voice can't answer): nothing he says answers it, but a stop
+            // ends readings all the same (T-355).
+            hold.stopped(at)
+            return listOf(CallAction.ScheduleTick(hold.until))
+        }
         asking = null
         lines.removeAll { it.reading === a }
         stoppedCard = Stopped(a.card, stretchFrom)
         // A stop ends readings: a card waiting is read only once the call has gone on without one for a while (round 4).
-        holdUntil = at + STOP_HOLD_MS
-        return listOf(CallAction.ScheduleTick(holdUntil))
+        hold.stopped(at)
+        return listOf(CallAction.ScheduleTick(hold.until))
     }
 
     /**
@@ -329,8 +346,15 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     private class Stopped(val card: Card, val stretchFrom: Long)
     private var stoppedCard: Stopped? = null
 
-    /** Cards waiting aren't read before this: [STOP_HOLD_MS] after a stop, and after each turn of his since. */
-    private var holdUntil = Long.MIN_VALUE
+    /** Cards waiting aren't read while it holds: [STOP_HOLD_MS] after a stop, and after each turn of his since, at most
+     *  [StopHold.CAP_MS] from the stop. A reading already queued waits too (T-355). */
+    private val hold = StopHold()
+
+    /** The hold's end the call has been asked to wake for. */
+    private var holdTickFor: Long? = null
+
+    /** The last card line said, read out or only told: a stop over it holds the cards behind it (T-355). */
+    private var cardLine: String? = null
 
     /** [requestId] stopped waiting, answered with [answer] or not at all. */
     internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
@@ -407,11 +431,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         const val MAX_REASKS = 2
 
         /**
-         * After a stop over a reading, how long a card waiting is held: 10 s from the stop, and from each turn of his
-         * since. A stop ends readings, so the next card waits for a gap in the call, not the moment after "stop"; 10 s
-         * is room for what he stopped it to say, and its reply then plays first, since a card is read only when quiet.
+         * After a stop over a reading, how long a card waiting is held: 10 s from the stop, and from the end of each
+         * turn of his begun before the hold ran out, at most [StopHold.CAP_MS] from the stop (T-355). A stop ends
+         * readings, so the next card waits for a gap in the call, not the moment after "stop"; 10 s is room for what he
+         * stopped it to say. Its reply plays before the card only if it comes within the hold (a card is read only when
+         * nothing plays); a slower one may follow the card.
          */
-        const val STOP_HOLD_MS = 10_000L
+        const val STOP_HOLD_MS = StopHold.HOLD_MS
 
         /** How long a reading that wasn't heard waits before it is read again. */
         const val REREAD_PAUSE_MS = 4_000L

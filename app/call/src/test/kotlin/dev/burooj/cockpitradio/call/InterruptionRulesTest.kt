@@ -64,6 +64,23 @@ class InterruptionRulesTest {
         assertEquals("only filler after the stop is nothing", "", InterruptionRules.withoutStop("stop, um"))
     }
 
+    // T-355 (CodeRabbit on #42): a second stop phrase is part of the stop only where it ends the stretch or a clause.
+
+    @Test fun `a second stop verb that starts his request keeps it`() {
+        assertEquals("stop the timer", InterruptionRules.withoutStop("wait, stop the timer"))
+        assertEquals("pause the music", InterruptionRules.withoutStop("hold on, pause the music"))
+        assertEquals("stop the timer", InterruptionRules.withoutStop("wait wait, stop the timer"))
+        assertEquals("", InterruptionRules.withoutStop("stop, stop"))
+        assertEquals("", InterruptionRules.withoutStop("wait, stop"))
+        assertEquals("what about Friday", InterruptionRules.withoutStop("stop stop, what about Friday"))
+    }
+
+    @Test fun `with no punctuation, a tail that starts his request stays (disclosed)`() {
+        // T-355 item 11: a recogniser that leaves out commas runs the tail into his request; the stretch keeps it. The
+        // bot reads "a second what about Friday" well enough, and stripping it would cut "hold on a bit slower please".
+        assertEquals("a second what about Friday", InterruptionRules.withoutStop("hold on a second what about Friday"))
+    }
+
     @Test fun `a stop after the common lead-ins still cuts`() {
         for (said in listOf("please stop", "um, stop", "uh wait", "hey wait", "sorry, wait", "actually wait", "no no no no stop",
             "Radio, stop", "hold-on", "never-mind", "pause", "hold up"))

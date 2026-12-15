@@ -45,11 +45,12 @@ object InterruptionRules {
 
     private fun stop(names: List<String>): Regex {
         val filler = FILLER.joinToString("|")
-        // A tail counts when, after any more stops and tails, a clause ends (a comma, a full stop…) or the stretch
-        // does, with only filler left.
+        // A tail, or another stop phrase, counts when, after any more of them, a clause ends (a comma, a full stop…) or
+        // the stretch does, with only filler left: "wait, stop" is all stop, "wait, stop the timer" asks to stop the
+        // timer (T-355).
         val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
         return Regex(
-            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL$ends))*$SEP*""",
+            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }

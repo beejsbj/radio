@@ -449,4 +449,70 @@ class BargeInTimelineTest {
         /** One audio frame: 512 samples at 16 kHz. */
         const val FRAME_MS = 32L
     }
+
+    // T-355 (CodeRabbit on #42; Opus on #53): what a stop leaves, and what plays after it.
+
+    @Test
+    fun `a stop's words decided while a newer line is under way join it, and wait for its end`() {
+        // Item 2: the reply ends and he starts again before the verdict lands; the saved words mustn't end his new line.
+        val call = call(reply = "Sunny all week, with a light wind.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Interruption) 2_000L else null }
+        // Over the reply (4.57 s to 6.61 s); its segment is in at 6.35 s and the verdict comes at 8.35 s.
+        call.burooj.says("stop, what about Friday", fromMs = 4_800, toMs = 5_800)
+        call.burooj.says("and Saturday too", fromMs = 7_500, toMs = 9_500)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week", "what about Friday and Saturday too"), call.sent())
+        assertTrue("sent after he finished", call.backend.received.last().at > 9_500)
+    }
+
+    @Test
+    fun `a stop's words survive a newer stretch over the next reply`() {
+        // Item 3, CodeRabbit's five steps: the next reply's ignored stretch must not swallow the stop's own words.
+        val call = call(reply = "Sunny all week, with a light wind.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Interruption) 2_000L else null }
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        // Over the first reply; the verdict comes at 8.35 s, after the second reply began (6.61 s) and a stretch over
+        // it began (7.5 s), and before that stretch's words (9.15 s).
+        call.burooj.says("stop, what about Friday", fromMs = 4_800, toMs = 5_800)
+        call.burooj.says("mm-hm", fromMs = 7_500, toMs = 8_600)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week", "and tomorrow", "what about Friday"), call.sent())
+    }
+
+    @Test
+    fun `after a stop, the next queued reply waits for a gap`() {
+        // Item 7: he stopped one reply; the one queued behind it doesn't start the moment it is cut.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+
+        call.run(untilMs = 40_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        val next = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+        assertTrue("the queued reply began at $next, the stop cut at $cut", next >= cut + SpokenApprovals.STOP_HOLD_MS)
+    }
+
+    @Test
+    fun `after a stop, the queued reply waits past his turns, but not past a minute`() {
+        // Item 7 with item 6's cap: each turn of his renews the hold, up to 60 s from the stop.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        for (from in 12_000L..96_000L step 8_000L) call.burooj.says("what's on my list", fromMs = from, toMs = from + 1_200)
+        call.ticks(untilMs = 120_000)
+
+        call.run(untilMs = 120_000)
+
+        val cut = call.speaker.stoppedAt.first()
+        val next = call.speaker.spoken.first { it.text.startsWith("And tomorrow") }.at
+        assertTrue("began at $next, the stop cut at $cut", next in (cut + 60_000)..(cut + 70_000))
+    }
 }
