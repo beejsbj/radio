@@ -45,6 +45,7 @@ import dev.burooj.cockpitradio.ui.face.FaceCharacter
 import dev.burooj.cockpitradio.ui.face.FaceFrame
 import dev.burooj.cockpitradio.ui.face.RADIUS
 import dev.burooj.cockpitradio.ui.face.VIEW_HALF
+import dev.burooj.cockpitradio.ui.face.characterPose
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.min
@@ -54,6 +55,7 @@ import kotlin.math.min
  * [presence]. It blinks and breathes when idle, leans in while a tool runs, folds into a pen while it
  * replies, and bobs wide-eyed when it is waiting for Burooj. Offline, the colour drains toward grey. It shows
  * [presence] as given: a screen that changes it quickly holds it first (rememberHeldPresence, Threebot's hold).
+ * [keepCharacter] keeps a pose where the presence would fold the face away (the call screen, T-294).
  *
  * The shape is the one Burooj picked for the bot ([LocalFaceChoices]), else the bot's default, and [shape]
  * overrides both (the picker's previews). A new shape morphs in. The colour is the backend's `color`. When
@@ -63,7 +65,7 @@ import kotlin.math.min
 @Composable
 fun BotFace(
     bot: Bot, size: Int = 40, presence: BotPresence = BotPresence.Idle, modifier: Modifier = Modifier,
-    shape: String? = null, decorative: Boolean = false,
+    shape: String? = null, decorative: Boolean = false, keepCharacter: Boolean = false,
 ) {
     val context = LocalContext.current
     val still = remember {
@@ -74,13 +76,15 @@ fun BotFace(
     // its words alike; the list's presences change too rarely to need it.
     val shown = presence
     val wanted = shape ?: LocalFaceChoices.current.shapeFor(bot)
-    val character = remember(bot.id) { FaceCharacter(wanted, shown.faceState) }
+    // Where the face is the screen's subject (the call), it never folds away: the caller shows the state beside it.
+    val drawn = if (keepCharacter) characterPose(shown.faceState) else shown.faceState
+    val character = remember(bot.id) { FaceCharacter(wanted, drawn) }
     character.setShape(wanted)
-    character.setState(shown.faceState)
+    character.setState(drawn)
     var tick by remember { mutableLongStateOf(0L) }
     // Held still, no frame comes to redraw the face: a new presence or a newly picked shape restarts this effect,
     // which ticks the draw once. Animated, the loop's own frames show both, so the keys stay the same and it runs on.
-    LaunchedEffect(character, still, if (still) shown.faceState else null, if (still) wanted else null) {
+    LaunchedEffect(character, still, if (still) drawn else null, if (still) wanted else null) {
         if (still) {
             character.holdFrame()
             tick++
@@ -116,11 +120,11 @@ fun BotFace(
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .then(
                 // In a row that says who and how, the face adds nothing for TalkBack; on its own it says both.
-                if (decorative) Modifier.semantics { set(FacePresenceKey, shown); set(FaceDrawnKey, shown.faceState) } else Modifier.semantics {
+                if (decorative) Modifier.semantics { set(FacePresenceKey, shown); set(FaceDrawnKey, drawn) } else Modifier.semantics {
                     contentDescription = bot.name
                     stateDescription = shown.spoken
                     set(FacePresenceKey, shown)
-                    set(FaceDrawnKey, shown.faceState)
+                    set(FaceDrawnKey, drawn)
                 },
             ),
     ) {

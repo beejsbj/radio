@@ -6,6 +6,25 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.toPath
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.min
+import androidx.graphics.shapes.Morph
+import dev.burooj.cockpitradio.ui.face.isFold
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,10 +37,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -36,7 +53,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -147,70 +163,118 @@ internal fun CallContent(
         Modifier.fillMaxSize().testTag("call").semantics { set(CallAccentKey, accent) },
         color = MaterialTheme.colorScheme.surface,
     ) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            StatusChips(state)
-            Spacer(Modifier.height(20.dp))
-            Faces(state, bot, hermes, live)
-            Spacer(Modifier.height(12.dp))
-            Text(if (live) hermes.name else bot.name, style = MaterialTheme.typography.headlineMedium)
-            Text(
-                if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = if (live) hermes.name else bot.name),
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                // Said by TalkBack as it changes: the call's state is the one thing worth hearing without looking.
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            state.problem?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(16.dp))
-            // Each bot line under the name of the bot that said it: a call can move between bots (T-215). In live
-            // mode a bot's words reach Burooj in Hermes's voice, so the label says Hermes is relaying them.
-            val lines = state.lines.map { line ->
-                when (val speaker = line.speaker) {
-                    Speaker.Burooj -> Line("You", line.text, ofBot = false)
-                    is Speaker.Bot -> {
-                        val name = state.botNames[speaker.botId] ?: bot.name
-                        Line(if (live) "${hermes.name} · relaying $name" else name, line.text, ofBot = true)
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+            val lines = transcriptLines(state, bot, hermes, live)
+            // A phone on its side, as in a car mount (T-294), is too short for one column: End call would be squeezed
+            // to nothing. Who and how go on the left, the transcript and the controls on the right.
+            if (maxWidth > maxHeight) {
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(0.42f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        StatusChips(state)
+                        Spacer(Modifier.height(12.dp))
+                        // The face takes the room the words leave, up to its full size.
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            val room = min(maxWidth, maxHeight).value * FACE / facesExtent(live)
+                            Faces(state, bot, hermes, live, size = room.toInt().coerceIn(0, FACE))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        WhoAndHow(state, bot, hermes, live)
                     }
-                    Speaker.Hermes -> Line(hermes.name, line.text, ofBot = false)
-                }
-            }
-            if (lines.isEmpty()) Spacer(Modifier.weight(1f)) else Transcript(lines, Modifier.weight(1f))
-            Spacer(Modifier.height(20.dp))
-            val consent = state.phase as? CallPhase.NeedsDownloadConsent
-            if (consent != null) {
-                // The models aren't on the phone and the network is metered: nothing downloads
-                // until Burooj says so. End call below is the way to say no.
-                FilledTonalButton(
-                    onClick = onAllowDownload,
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                    shapes = ButtonDefaults.shapes(),
-                ) {
-                    Text("Download about ${consent.megabytes} MB", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(0.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (lines.isEmpty()) Spacer(Modifier.weight(1f)) else Transcript(lines, Modifier.weight(1f))
+                        Spacer(Modifier.height(12.dp))
+                        TalkOrDownload(state, onTalk, onAllowDownload, compact = true)
+                        Spacer(Modifier.height(12.dp))
+                        EndCall(onEnd)
+                    }
                 }
             } else {
-                TalkControl(state.gateOpen, state.handsFree, enabled = canTalk(state.phase), onClick = onTalk)
-            }
-            Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = onEnd,
-                modifier = Modifier.fillMaxWidth().height(72.dp),
-                shapes = ButtonDefaults.shapes(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Icon(painterResource(R.drawable.ic_call_end), contentDescription = null, modifier = Modifier.size(28.dp))
-                Spacer(Modifier.size(10.dp))
-                Text("End call", style = MaterialTheme.typography.titleLarge)
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    StatusChips(state)
+                    Spacer(Modifier.height(20.dp))
+                    Faces(state, bot, hermes, live, size = FACE)
+                    Spacer(Modifier.height(12.dp))
+                    WhoAndHow(state, bot, hermes, live)
+                    Spacer(Modifier.height(16.dp))
+                    if (lines.isEmpty()) Spacer(Modifier.weight(1f)) else Transcript(lines, Modifier.weight(1f))
+                    Spacer(Modifier.height(20.dp))
+                    TalkOrDownload(state, onTalk, onAllowDownload, compact = false)
+                    Spacer(Modifier.height(20.dp))
+                    EndCall(onEnd)
+                }
             }
         }
+    }
+}
+
+/**
+ * Each bot line under the name of the bot that said it: a call can move between bots (T-215). In live mode a bot's
+ * words reach Burooj in Hermes's voice, so the label says Hermes is relaying them.
+ */
+private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean): List<Line> = state.lines.map { line ->
+    when (val speaker = line.speaker) {
+        Speaker.Burooj -> Line("You", line.text, ofBot = false)
+        is Speaker.Bot -> {
+            val name = state.botNames[speaker.botId] ?: bot.name
+            Line(if (live) "${hermes.name} · relaying $name" else name, line.text, ofBot = true)
+        }
+        Speaker.Hermes -> Line(hermes.name, line.text, ofBot = false)
+    }
+}
+
+/** Whose call it is and what it is doing: the name, the status line TalkBack says as it changes, and any problem. */
+@Composable
+private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean) {
+    Text(if (live) hermes.name else bot.name, style = MaterialTheme.typography.headlineMedium)
+    Text(
+        if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = if (live) hermes.name else bot.name),
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // Said by TalkBack as it changes: the call's state is the one thing worth hearing without looking. The faces
+        // are pictures (T-294), so this is the one voice that says it.
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    state.problem?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+    }
+}
+
+/** The talk control, or while the models wait on Burooj's yes, the download's. */
+@Composable
+private fun TalkOrDownload(state: CallUiState, onTalk: () -> Unit, onAllowDownload: () -> Unit, compact: Boolean) {
+    val consent = state.phase as? CallPhase.NeedsDownloadConsent
+    if (consent != null) {
+        // The models aren't on the phone and the network is metered: nothing downloads
+        // until Burooj says so. End call below is the way to say no.
+        FilledTonalButton(
+            onClick = onAllowDownload,
+            modifier = Modifier.fillMaxWidth().height(if (compact) 56.dp else 64.dp),
+            shapes = ButtonDefaults.shapes(),
+        ) {
+            Text("Download about ${consent.megabytes} MB", style = MaterialTheme.typography.titleMedium)
+        }
+    } else {
+        TalkControl(state.gateOpen, state.handsFree, enabled = canTalk(state.phase), compact = compact, onClick = onTalk)
+    }
+}
+
+/** End call: the dominant control, full width (of its pane, in landscape) at the bottom (PICK.md's driving rule). */
+@Composable
+private fun EndCall(onEnd: () -> Unit) {
+    Button(
+        onClick = onEnd,
+        modifier = Modifier.fillMaxWidth().height(72.dp),
+        shapes = ButtonDefaults.shapes(),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+        ),
+    ) {
+        Icon(painterResource(R.drawable.ic_call_end), contentDescription = null, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.size(10.dp))
+        Text("End call", style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -218,14 +282,13 @@ internal fun CallContent(
 private const val HELD_LINE = "On hold: phone call"
 
 /**
- * The large face: the bot's, acting out the call. In live mode (PICK.md, from Expressive Pulse) it is Hermes's,
- * since the live voice speaks as him, and the bot's sits small beside it, thinking while a hand-off is out.
+ * The large face, [size] dp across: the bot's, acting out the call. In live mode (PICK.md, from Expressive Pulse) it
+ * is Hermes's, since the live voice speaks as him, and the bot's sits small beside it, thinking while a hand-off is out.
  */
 @Composable
-private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean) {
-    val presence = rememberHeldPresence(callPresence(state.phase, state.held))
+private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, size: Int) {
     if (!live) {
-        BotFace(bot, size = FACE, presence = presence, modifier = Modifier.testTag(FACE_TAG))
+        CallFace(bot, size, rememberHeldPresence(callPresence(state.phase, state.held)), FACE_TAG)
         return
     }
     // While the bot works on a hand-off it is the one thinking; Hermes waits with Burooj.
@@ -238,13 +301,55 @@ private fun Faces(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean) {
             else -> BotPresence.Idle
         },
     )
-    Box(Modifier.size(FACE.dp + 24.dp)) {
-        BotFace(hermes, size = FACE, presence = hermesPresence, modifier = Modifier.align(Alignment.Center).testTag(FACE_TAG))
+    Box(Modifier.size((size * facesExtent(live = true) / FACE).dp)) {
+        CallFace(hermes, size, hermesPresence, FACE_TAG, Modifier.align(Alignment.Center))
         // The page's own colour around the small face, so it reads as beside Hermes, not on him.
         Box(
             Modifier.align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface, CircleShape).padding(4.dp),
         ) {
-            BotFace(bot, size = SMALL_FACE, presence = botPresence, modifier = Modifier.testTag(SMALL_FACE_TAG))
+            CallFace(bot, size * SMALL_FACE / FACE, botPresence, SMALL_FACE_TAG)
+        }
+    }
+}
+
+/** How far the faces reach, for a large face of [FACE]: live mode's picture is wider than the face alone. */
+private fun facesExtent(live: Boolean) = if (live) FACE + 24 else FACE
+
+/**
+ * A face on the call screen (T-294): a picture, since the status line says who and how (one TalkBack voice), and
+ * always the bot's own character. Where the face would fold into a planet or a "!" (evening review item E), it keeps
+ * a pose and wears the state as a small badge. Provisional, for Burooj's eye: see docs/proof/T-294/README.md.
+ */
+@Composable
+private fun CallFace(bot: Bot, size: Int, presence: BotPresence, tag: String, modifier: Modifier = Modifier) {
+    Box(modifier) {
+        BotFace(bot, size = size, presence = presence, modifier = Modifier.testTag(tag), decorative = true, keepCharacter = true)
+        PresenceBadge(presence, size, Modifier.align(Alignment.TopEnd).testTag("$tag badge"))
+    }
+}
+
+/**
+ * The state a folded face would have acted out, as a badge on the character: three dots while the bot thinks, a "!"
+ * in the error colour when it gave no answer. Drawn, not typeset, so large text can't push it off the face.
+ */
+@Composable
+private fun PresenceBadge(presence: BotPresence, faceSize: Int, modifier: Modifier) {
+    if (!isFold(presence.faceState)) return
+    val scheme = MaterialTheme.colorScheme
+    val failed = presence == BotPresence.Failed
+    val container = if (failed) scheme.error else scheme.primaryContainer
+    val ink = if (failed) scheme.onError else scheme.onPrimaryContainer
+    val ring = scheme.surface
+    Canvas(modifier.size((faceSize * 0.3f).coerceAtLeast(18f).dp)) {
+        val r = size.minDimension / 2
+        drawCircle(ring, r)
+        drawCircle(container, r * 0.84f)
+        val d = size.minDimension
+        if (failed) {
+            drawLine(ink, Offset(d * 0.5f, d * 0.27f), Offset(d * 0.5f, d * 0.56f), strokeWidth = d * 0.12f, cap = StrokeCap.Round)
+            drawCircle(ink, d * 0.065f, Offset(d * 0.5f, d * 0.73f))
+        } else {
+            for (x in listOf(0.31f, 0.5f, 0.69f)) drawCircle(ink, d * 0.068f, Offset(d * x, d * 0.5f))
         }
     }
 }
@@ -257,10 +362,15 @@ private const val FACE = 152
 private const val SMALL_FACE = 56
 
 /** The status chips: the call's mode and its gate, said, never offered as controls (PICK.md's driving rule). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatusChips(state: CallUiState) {
     val extras = LocalRadioColors.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // They wrap rather than clip where the pane is narrow (landscape, large text).
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         // One meaning per colour (PICK.md): amber is direct mode, green the gate open.
         Chip(
             if (state.mode == CallMode.Direct) "Direct mode" else "Live mode",
@@ -300,11 +410,12 @@ private fun canTalk(phase: CallPhase): Boolean = when (phase) {
 
 /**
  * The talk control, Material 3 Expressive: a round button while the microphone is off, a cookie in the gate's
- * green while it is open, so its state reads from its shape as well as its colour. Its label is the action.
+ * green while it is open, so its state reads from its shape as well as its colour; the one morphs into the other.
+ * Its label is the action: under the shape, or beside it when [compact] (landscape, where height is short).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TalkControl(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun TalkControl(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean, compact: Boolean, onClick: () -> Unit) {
     // Hands-free (T-213), the microphone is on through the call and the control sends the turn now.
     val label = when {
         handsFree -> "Send now"
@@ -312,34 +423,62 @@ private fun TalkControl(gateOpen: Boolean, handsFree: Boolean, enabled: Boolean,
         else -> "Talk"
     }
     val scheme = MaterialTheme.colorScheme
-    val container = if (gateOpen) LocalRadioColors.current.gateOpen else scheme.primaryContainer
+    val container by animateColorAsState(
+        if (gateOpen) LocalRadioColors.current.gateOpen else scheme.primaryContainer,
+        MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "talk colour",
+    )
     // On the gate's green, the page's own colour reads in both themes (near-white on dark green, near-black on mint).
     val content = if (gateOpen) scheme.surface else scheme.onPrimaryContainer
-    val shape = (if (gateOpen) MaterialShapes.Cookie9Sided else MaterialShapes.Circle).toShape()
+    val open by animateFloatAsState(if (gateOpen) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "talk shape")
+    val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
+    val path = remember { Path() }
+    val side = if (compact) TALK_COMPACT else TALK
     val interactions = remember { MutableInteractionSource() }
-    Column(
-        Modifier
-            .alpha(if (enabled) 1f else 0.38f)
-            .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val shape: @Composable () -> Unit = {
         Box(
-            Modifier.size(TALK.dp).background(container, shape).indication(interactions, ripple(bounded = false, radius = (TALK / 2).dp)),
+            Modifier
+                .size(side.dp)
+                .drawBehind {
+                    // The morph's outline, fitted to the control: a spring's overshoot is held to the two shapes.
+                    morph.toPath(open.coerceIn(0f, 1f), path)
+                    val bounds = path.getBounds()
+                    withTransform({
+                        scale(size.width / bounds.width, size.height / bounds.height, pivot = Offset.Zero)
+                        translate(-bounds.left, -bounds.top)
+                    }) { drawPath(path, container) }
+                }
+                .indication(interactions, ripple(bounded = false, radius = (side / 2).dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painterResource(if (gateOpen) R.drawable.ic_send else R.drawable.ic_mic),
                 contentDescription = null,
                 tint = content,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(if (compact) 30.dp else 36.dp),
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+    }
+    val clickable = Modifier
+        .alpha(if (enabled) 1f else 0.38f)
+        .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+    if (compact) {
+        Row(clickable, verticalAlignment = Alignment.CenterVertically) {
+            shape()
+            Spacer(Modifier.width(12.dp))
+            Text(label, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+        }
+    } else {
+        Column(clickable, horizontalAlignment = Alignment.CenterHorizontally) {
+            shape()
+            Spacer(Modifier.height(8.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = scheme.onSurface)
+        }
     }
 }
 
 private const val TALK = 96
+private const val TALK_COMPACT = 72
 
 internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = false, voice: String = name): String = when (phase) {
     is CallPhase.Preparing ->
@@ -363,9 +502,13 @@ internal fun statusLine(phase: CallPhase, name: String, handsFree: Boolean = fal
     CallPhase.Ended -> "Call ended"
 }
 
-/** The top 24 dp fade out, so a line scrolled half out of the card leaves no cut glyphs at its edge. */
-private fun Modifier.fadeTop(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+/**
+ * The top 24 dp fade out, so a line scrolled half out of the card leaves no cut glyphs at its edge; only once there
+ * is something above, so the first line's label is never dimmed (T-294).
+ */
+private fun Modifier.fadeTop(list: LazyListState): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
+    if (!list.canScrollBackward) return@drawWithContent
     val fade = 24.dp.toPx() / size.height
     drawRect(Brush.verticalGradient(0f to Color.Transparent, fade to Color.Black), blendMode = BlendMode.DstIn)
 }
@@ -388,7 +531,7 @@ private fun Transcript(lines: List<Line>, modifier: Modifier) {
     Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Box {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("transcript").fadeTop(),
+                Modifier.fillMaxSize().testTag("transcript").fadeTop(listState),
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
