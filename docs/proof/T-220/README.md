@@ -58,10 +58,10 @@ flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private
 ```sh
 adb logcat -c
 # an hour, or at least 5 minutes, of normal use with no headset
-adb shell dumpsys audio | grep -A3 -i "recording"          # no Radio entry: nothing is capturing
-adb logcat -d | grep -E "RadioWake|AudioRecord|AudioFlinger" # no "wake-listening" line, no RadioWake record start
+adb shell dumpsys audio | grep -A3 -i "recording" | grep -c dev.burooj.cockpitradio  # 0: Radio is not capturing (a count only)
+adb logcat -d -s RadioWake                                    # Radio's own log: no "wake-listening" line
 ```
-Then connect a Bluetooth headset: `dumpsys audio` lists `dev.burooj.cockpitradio` as recording, Android's microphone indicator is on, and `adb logcat -d | grep RadioWake` is quiet (counts only). Disconnect it: the recording entry goes and `wake-listening-stopped listenedS=… wakes=…` is logged. Repeat with the switch on Always on (records with no headset) and Off (never).
+Then connect a Bluetooth headset: the same count is above 0, Android's microphone indicator is on, and `adb logcat -d | grep RadioWake` is quiet (counts only). Disconnect it: the recording entry goes and `wake-listening-stopped listenedS=… wakes=…` is logged. Repeat with the switch on Always on (records with no headset) and Off (never).
 
 **B. The assistant role.** On the Feel page tap "Make Radio the default assistant", pick Radio. Then:
 ```sh
@@ -69,11 +69,11 @@ adb shell cmd role get-role-holders android.app.role.ASSISTANT   # lists dev.bur
 ```
 `proof: human`: a long press of the side key (and a headset's button) starts a call; `adb logcat -d | grep "call requested from"` says "the assistant key".
 
-**C. The tile and the lock-screen button.** Add the "Radio call" tile from the tile editor, tap it with Radio closed: a call opens (`call requested from the tile`); screenshot the lit tile. Lock the phone; the "Cockpit Radio" notification with "Start call" is on the lock screen; tap it (and unlock if asked): a call opens (`call requested from the notification button`); screenshot it. `adb exec-out screencap -p > shot.png` for each. (Never read the notification shade's content.)
+**C. The tile and the lock-screen button.** `proof: human` for the taps: the tile and the button sit under the shade and on the lock screen, which show Burooj's other notifications, so the runner never opens or screenshots them (corrected by T-293). Burooj adds the "Radio call" tile and taps it with Radio closed; then, locked, taps "Start call" on the Cockpit Radio notification and unlocks. The runner checks only Radio's log: `adb logcat -d -s RadioCallService | grep -c "call requested from the tile"` and `… "call requested from the notification button"`, each 1.
 
 **D. False wakes.** Headset connected, an hour of normal talk (driving, calls, music, a podcast), Radio in the background:
 ```sh
-adb logcat -d | grep -c "RadioWake.*wake-hit"          # hits
-adb logcat -d | grep "wake-listening-stopped"          # listenedS and wakes
+adb logcat -d -s RadioWake | grep -c "wake-hit"          # hits
+adb logcat -d -s RadioWake | grep "wake-listening-stopped" # listenedS and wakes
 ```
 A hit Burooj didn't mean is a false wake; the call it opened ends by itself after 10 minutes, or by his End. Post the count per hour on T-220. If it is high, raise `WakeSpotter.THRESHOLD`; if the phrases are missed, lower it, and rebuild.
