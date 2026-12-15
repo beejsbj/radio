@@ -43,6 +43,9 @@ class FakeBackend(
     /** Call turns handed over with [sendVoiceTurn]: (bot, transcript, client message id). */
     val voiceTurns = mutableListOf<Triple<String, String, String>>()
 
+    /** Turns asked to stop with [stopTurn], in order: (bot, turn id). */
+    val turnStops = mutableListOf<Pair<String, String>>()
+
     /** The cursor each [events] call asked to resume from, in order: what a reconnect really sent. */
     val streamRequests = mutableListOf<StreamCursor?>()
 
@@ -178,6 +181,12 @@ class FakeBackend(
         val receipt = sendText(botId, transcript, clientMessageId)
         voiceTurns += Triple(botId, transcript, clientMessageId)
         return receipt
+    }
+
+    override suspend fun stopTurn(botId: String, turnId: String): TurnStop {
+        online()
+        turnStops += botId to turnId
+        return TurnStop.Stopping
     }
 
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = flow {

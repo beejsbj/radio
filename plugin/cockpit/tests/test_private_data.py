@@ -405,7 +405,8 @@ def test_install_tightening_tightens_the_rest_and_fails_when_a_file_cannot_be_ch
 def test_install_sh_tightens_after_the_new_code_is_in_place_and_reports_its_failure():
     text = (PLUGIN_DIR / "install.sh").read_text()
     call = text.index("tighten-data.sh\" \"$hermes_home/plugin-data/cockpit\"")
-    assert text.index("rsync -a --delete") < text.index("INSTALLED_FROM") < call
+    assert text.index("rsync -a --delete") < call
+    assert text.rindex("INSTALLED_FROM") > text.index("hermes plugins enable")  # written last (T-319), not before the steps
     assert call < text.index("hermes plugins enable")  # before any step that can stop the install
     assert "tighten_status" in text[call:]
 
