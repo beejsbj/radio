@@ -208,6 +208,9 @@ class WakeService : Service() {
         // Android refused the microphone (another app has it, or it won't initialise): try again like a capture that
         // failed, rather than sit showing "Ready" (CodeRabbit, PR #8). Posted: this runs inside the listener's update.
         return openMic(spotter, ::heard, ::stopped) ?: null.also {
+            // Paused at once, not only when the posted back-off runs: a refresh already queued ahead of it would
+            // otherwise see nothing paused and open the microphone again, skipping the wait (T-340).
+            paused = true
             handler.removeCallbacks(openFailed)
             handler.post(openFailed)
         }
