@@ -1,13 +1,17 @@
 package dev.burooj.cockpitradio.backend
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 /** Live mode's routes (T-225) against the plugin's recorded answers. */
 class HermesBackendLiveTest {
@@ -87,6 +91,20 @@ class HermesBackendLiveTest {
                 """{"speaker":"live_voice","text":"all good here"}]}""",
             request.body!!.utf8(),
         )
+    }
+
+    @Test fun `giving up on a credential closes its request, so the call starts within its limit`() = runBlocking {
+        // PR #36 round 2 (Sonnet B3, Opus 3): the blocking read didn't see the cancellation, so a slow backend held
+        // the call's start for its own timeouts, not the call's 4 s.
+        server.enqueue(MockResponse.Builder().headersDelay(5, TimeUnit.SECONDS).code(200)
+            .body(Fixtures.read("live-credential.json")).build())
+
+        val started = System.nanoTime()
+        val credential = withTimeoutOrNull(300) { backend.liveCredential("otto") }
+        val tookMs = (System.nanoTime() - started) / 1_000_000
+
+        assertEquals(null, credential)
+        assertTrue("gave up in $tookMs ms", tookMs < 2_000)
     }
 
     @Test fun `the default backend has no live voice`() = runTest {
