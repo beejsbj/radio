@@ -268,6 +268,9 @@ private fun transcriptLines(state: CallUiState, bot: Bot, hermes: Bot, live: Boo
  * whole; a glyph is never cut. The room goes first to one line of the status, then to the problem, then to the name,
  * then to the rest of the status. A long bot name is shortened in the status line, so the words that say what the
  * call is doing stay on the screen; TalkBack hears the whole line.
+ *
+ * shortcut: lines give way whole rather than shrink, so a 360x360 window at 2x text shows only the chips and controls;
+ * upgrade to a smaller type ramp for split screen if Burooj wants the name there too.
  */
 @Composable
 private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) {
