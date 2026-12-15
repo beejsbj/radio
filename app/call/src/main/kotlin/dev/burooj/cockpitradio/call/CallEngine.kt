@@ -624,7 +624,7 @@ class CallEngine(private val callId: String) {
                 // the spotter heard in it is someone else's too, and so is one that comes later.
                 spottedMarkAt = null
                 g.dropped(event.startedAt, event.endedAt)
-                return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
+                return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt), minOf(event.startedAt, event.endedAt))) else emptyList()
             }
             if (event.transcript.isNotBlank()) {
                 // His own voice is him using the call, even in a line not for a bot (a mark, a line kept back): it
@@ -858,7 +858,7 @@ class CallEngine(private val callId: String) {
 
     /** The judge took too long: the phone's own rules decide, still in order. */
     private fun judgeTimedOut(at: Long): List<CallAction> =
-        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.stretch.transcript, botNames())) }.orEmpty()
+        drain(at) + bargeIn.timedOut(at)?.let { interrupted(at, it, InterruptionRules.interruption(it.stretch.transcript, botNames(), verified(it.stretch))) }.orEmpty()
 
     /**
      * Burooj began speaking at [at] while a reply plays, in a hands-free call (T-217). By [CallSettings.bargeIn]: the
@@ -885,7 +885,7 @@ class CallEngine(private val callId: String) {
     private fun bargedIn(at: Long, stretch: CallEvent.SpeechSegment, cueWordsOnly: Boolean): List<CallAction> {
         val names = botNames()
         // With a voice enrolled, the gate has let only his voice this far: his words are never the reply's echo (round 3).
-        val verified = gate != null
+        val verified = verified(stretch)
         if (stretch.transcript.isBlank() || cueWordsOnly ||
             InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names, verified)) return restore()
         if (settings.bargeIn == BargeInStyle.StopAtOnce) {
@@ -896,10 +896,13 @@ class CallEngine(private val callId: String) {
         val questionId = "$callId-judge-${++questionCount}"
         bargeIn.asked(questionId, at, stretch)
         return listOf(
-            CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript, names)),
+            CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript, names, verified)),
             CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS),
         )
     }
+
+    /** Whether the own-voice gate has said [stretch] is Burooj's: a voice is enrolled, and the check heard his. */
+    private fun verified(stretch: CallEvent.SpeechSegment): Boolean = gate != null && stretch.ownVoice == OwnVoice.Burooj
 
     /** The names a stop may come after ("Otto, stop"): the call's bots. */
     private fun botNames(): List<String> = (roster.map { it.name } + listOfNotNull(bot?.name)).distinct()
@@ -943,9 +946,8 @@ class CallEngine(private val callId: String) {
         }
         val stretch = decided.stretch
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
-        if (rest.isBlank() || !listening) return actions
-        handsFree.speechStarted(stretch.startedAt, replyPlaying = false)
-        return actions + apply(at, handsFree.segment(stretch.copy(transcript = rest)))
+        if (!listening) return actions
+        return actions + apply(at, handsFree.replyCut(at, stretch.startedAt, stretch.endedAt, rest))
     }
 
     /** A watched line is decided (T-298): one the gate turns away is taken back; one it lets through is acknowledged

@@ -53,7 +53,12 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var heardEndedAt: Long? = null
     private var speaking = false
     private var stretchStartedAt = 0L
-    private var ignoringStretch = false
+    /**
+     * When each stretch begun over a reply started: each one's own segment is ignored, never a later stretch's
+     * (T-313; before, one flag ignored whatever segment came next, so a stretch whose words never came swallowed his
+     * next line).
+     */
+    private val overReply = ArrayDeque<Long>()
     private var pausedAt: Long? = null
     /** Pauses the turn model called complete. A set, so a verdict on a cue's echo can't overwrite his. */
     private val completePauses = mutableSetOf<Long>()
@@ -87,7 +92,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun speechStarted(at: Long, replyPlaying: Boolean): Step {
         if (replyPlaying) {
-            ignoringStretch = true
+            overReply.addLast(at)
             return Step()
         }
         // Burooj carries on after "hold on": the usual rules apply from the next pause. Kept from
@@ -107,14 +112,48 @@ internal class HandsFreeTurns(var settings: CallSettings) {
      * not answered with "heard you" (a leak that came back with every cue would chain them).
      */
     fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
-        if (ignoringStretch) {
-            ignoringStretch = false
-            return Step()
+        if (beganOverReply(event.startedAt)) return Step()
+        absorb(event, echo, duringCue)
+        return decide(event.at)
+    }
+
+    /** Whether the stretch that began at [startedAt] began over a reply; it is then the barge-in's, and its entry goes.
+     *  Entries for stretches before it whose segment never came go too. */
+    private fun beganOverReply(startedAt: Long): Boolean {
+        val head = CallEngine.SEGMENT_HEAD_MS
+        val mine = overReply.indexOfFirst { startedAt in (it - head)..(it + head) }
+        if (mine < 0) {
+            overReply.removeAll { it < startedAt - head }
+            return false
         }
+        repeat(mine + 1) { overReply.removeFirst() }
+        return true
+    }
+
+    /**
+     * The reply was cut by a stop said in the stretch from [stopFrom] to [stopEndedAt] (T-217, T-313): [rest], what
+     * he asked for after the stop phrase, is his turn's first words, and a stretch begun over the reply after the stop
+     * is his too, so its words join the turn when they come ("stop, don't" … "send that email"). The turn is decided
+     * once the last of them is in.
+     */
+    fun replyCut(at: Long, stopFrom: Long, stopEndedAt: Long, rest: String): Step {
+        val later = overReply.filter { it > stopFrom + CallEngine.SEGMENT_HEAD_MS }.maxOrNull()
+        overReply.clear()
+        if (rest.isNotBlank()) absorb(CallEvent.SpeechSegment(at, stopFrom, stopEndedAt, rest), echo = false, duringCue = false)
+        if (later != null) {
+            if (!speaking) holdingBefore = holding
+            speaking = true
+            stretchStartedAt = later
+        }
+        return decide(at)
+    }
+
+    /** A stretch's words, his, joined to the turn; the turn is not decided here. */
+    private fun absorb(event: CallEvent.SpeechSegment, echo: Boolean, duringCue: Boolean) {
         if (echo) {
             speaking = false
             spotted = null
-            return decide(event.at)
+            return
         }
         if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
@@ -158,18 +197,14 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         }
         // The spotter heard a command the transcript missed.
         if (spottedHere != null && alone == null && trailing != spottedHere) act(spottedHere)
-        return decide(event.at)
     }
 
     /**
      * The stretch that just ended was someone else's, or couldn't be judged (T-216): it adds nothing,
      * its pause is not Burooj's, and a command the spotter heard in it is dropped.
      */
-    fun otherVoice(at: Long, endedAt: Long): Step {
-        if (ignoringStretch) {
-            ignoringStretch = false
-            return Step()
-        }
+    fun otherVoice(at: Long, endedAt: Long, startedAt: Long = endedAt): Step {
+        if (beganOverReply(startedAt)) return Step()
         if (!speaking) return decide(at)
         // A newer stretch began after this one ended, and is still under way: what is being said
         // now, and any command heard in it, waits for its own verdict (PR #45 round 3, Sonnet 1,
@@ -287,7 +322,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         heardEndedAt = null
         speaking = false
         stretchStartedAt = 0L
-        ignoringStretch = false
+        overReply.clear()
         pausedAt = null
         completePauses.clear()
         sendNow = false
