@@ -327,7 +327,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         val a = asking?.takeIf { it.readId == utteranceId } ?: return
         when {
             state == PlaybackState.Started -> a.started = true
-            state == PlaybackState.Finished && a.started -> a.heardAt = at
+            state == PlaybackState.Finished && a.started -> {
+                a.heardAt = at
+                // A card of the bot heard whole: what he says next answers it, not the request a correction replaced.
+                replaced.remove(a.card.bot.id)
+            }
             else -> {
                 a.readId = null
                 a.cut = true
@@ -413,6 +417,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** [botId]'s backend restarted: its cards went with it. */
     internal fun restarted(at: Long, botId: String): List<CallAction> {
+        replaced.remove(botId)
         open.values.removeAll { it.first == botId }
         if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
         waiting.removeAll { it.bot.id == botId }
@@ -420,6 +425,52 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         lines.removeAll { it.bot.id == botId && it.cardId != null }
         if (asking?.card?.bot?.id == botId) asking = null
         return next(at)
+    }
+
+    /**
+     * Bots whose request a correction replaced (T-313), with when. Until a card of the bot's is heard whole, the
+     * replacement's run ends ([replacementDone]) or [REPLACED_MS] pass, a clear yes or no is an answer to a card that
+     * is gone: it answers nothing and never reaches the bot ([lateAnswer]).
+     */
+    private val replaced = mutableMapOf<String, Long>()
+
+    /**
+     * A correction replaced [botId]'s request (T-313): the cards its run asked for leave voice. Not read out, read
+     * again or answered by voice; each stays on the phone until its run's stop closes it.
+     */
+    internal fun replaced(at: Long, botId: String): List<CallAction> {
+        asking?.takeIf { it.card.bot.id == botId }?.let { a ->
+            asking = null
+            lines.removeAll { it.reading === a }
+        }
+        waiting.removeAll { it.bot.id == botId }
+        lines.removeAll { it.bot.id == botId && it.cardId != null }
+        if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
+        replaced[botId] = at
+        return next(at)
+    }
+
+    /** The run that replaced [botId]'s request ended: a yes or no from now on is the bot's again. */
+    internal fun replacementDone(botId: String) {
+        replaced.remove(botId)
+    }
+
+    /** [text], said to [bot] after a correction replaced its request: kept, with word that nothing was approved, if it
+     *  is a clear yes or no meant for the card that went (T-313: a late yes authorises neither version). Else null. */
+    internal fun lateAnswer(at: Long, bot: CallBot, text: String): List<CallAction>? {
+        val since = replaced[bot.id] ?: return null
+        if (at - since > REPLACED_MS) {
+            replaced.remove(bot.id)
+            return null
+        }
+        if (YesOrNoRules.judge(text) == JudgeAnswer.YesOrNo.Unclear) return null
+        lines.addLast(Line(bot, CHANGED))
+        return emptyList()
+    }
+
+    /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
+    internal fun tell(bot: CallBot, text: String) {
+        lines.addLast(Line(bot, text))
     }
 
     /**
@@ -458,6 +509,12 @@ class SpokenApprovals internal constructor(private val callId: String, private v
          * nothing plays); a slower one may follow the card.
          */
         const val STOP_HOLD_MS = StopHold.HOLD_MS
+
+        /** How long after a correction a clear yes or no is still taken as meant for the card it replaced (T-313). */
+        const val REPLACED_MS = 60_000L
+
+        /** Said when a late yes or no is kept from the bot (T-313). */
+        const val CHANGED = "That request changed, so I didn't approve anything."
 
         /** How long a reading that wasn't heard waits before it is read again. */
         const val REREAD_PAUSE_MS = 4_000L

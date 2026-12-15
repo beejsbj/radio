@@ -1,0 +1,61 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** T-313: which outstanding request a line corrects, if any. */
+class CorrectionRulesTest {
+    private val names = listOf("Otto", "Rose")
+    private val email = listOf("email Sam the report")
+    private val two = listOf("email Sam the report", "set a timer for ten minutes")
+
+    private fun target(text: String, outstanding: List<String> = email) = CorrectionRules.target(text, outstanding, names)
+
+    @Test
+    fun `a correction that says "instead" changes the latest request`() {
+        assertEquals(0, target("actually, send it to Alex instead"))
+        assertEquals(0, target("no, send it to Alex instead"))
+        assertEquals(0, target("Otto, actually, send it to Alex instead"))
+        assertEquals(1, target("actually, do it at noon instead", two))
+    }
+
+    @Test
+    fun `a correction that names the request changes that one, not the latest`() {
+        assertEquals(0, target("actually, make the report for Alex", two))
+        assertEquals(1, target("no, make the timer twenty minutes", two))
+    }
+
+    @Test
+    fun `a line that only starts like a correction is a new request`() {
+        assertEquals(null, target("don't forget to add milk"))
+        assertEquals(null, target("actually, what time is it"))
+        assertEquals(null, target("no worries, what's the weather"))
+        assertEquals(null, target("what's on my list"))
+    }
+
+    @Test
+    fun `an answer is never a correction`() {
+        assertEquals(null, target("yes"))
+        assertEquals(null, target("no"))
+        assertEquals(null, target("no thanks"))
+        assertEquals(null, target("um"))
+    }
+
+    @Test
+    fun `nothing outstanding, nothing to correct`() {
+        assertEquals(null, target("actually, send it to Alex instead", emptyList()))
+    }
+
+    @Test
+    fun `a cancel changes the latest request and asks for nothing new`() {
+        assertEquals(1, target("scratch that", two))
+        assertEquals(0, target("Otto, cancel that"))
+        assertEquals(0, target("never mind that"))
+        assertTrue(CorrectionRules.cancelOnly("scratch that", names))
+        assertTrue(CorrectionRules.cancelOnly("okay, cancel that", names))
+        assertFalse(CorrectionRules.cancelOnly("scratch that, send it to Alex", names))
+        assertFalse(CorrectionRules.cancelOnly("actually, send it to Alex instead", names))
+    }
+}

@@ -1,0 +1,17 @@
+T-313 criteria 2-4, red: the new tests against the call engine before the change (TurnStopped and CorrectionRules as stubs, so it compiles).
+Mac lane, :call:test, 2026-12-15T12:11Z. Format: tests failures, then each failure.
+497 14
+CorrectionRulesTest: a cancel changes the latest request and asks for nothing new :: java.lang.AssertionError: expected:<1> but was:<null>
+CorrectionRulesTest: a correction that names the request changes that one, not the latest :: java.lang.AssertionError: expected:<0> but was:<null>
+CorrectionRulesTest: a correction that says "instead" changes the latest request :: java.lang.AssertionError: expected:<0> but was:<null>
+CorrectionWorkTimelineTest: "scratch that" stops the job and sends nothing :: java.lang.AssertionError: expected:<[call-1-turn-1]> but was:<[]>
+CorrectionWorkTimelineTest: a call started on a locked phone stops the replaced job but approves nothing by voice :: java.lang.AssertionError: expected:<[call-1-turn-1]> but was:<[]>
+CorrectionWorkTimelineTest: a correction stops the running job it changes, and its replacement goes once :: java.lang.AssertionError: the job, stopped by its id as the correction came expected:<[(5250, call-1-turn-1)]> but was:<[]>
+CorrectionWorkTimelineTest: a job that ends stopped before the stop's answer comes is taken as stopped :: java.lang.AssertionError: expected:<null> but was:<1>
+CorrectionWorkTimelineTest: a job that had already finished, said so, its stale reply never plays, and the replacement goes :: java.lang.AssertionError: [Sending it to Alex too., Sent the report to Sam.]
+CorrectionWorkTimelineTest: a late yes approves neither version, and a fresh clear yes approves the new one once :: java.lang.AssertionError: expected:<[AnswerApproval(botId=otto, requestId=a_t_2, approved=true)]> but was:<[AnswerApproval(botId=otto, requestId=a_t_1, approved=true)]>
+CorrectionWorkTimelineTest: a stop that is never answered counts as unknown :: java.lang.AssertionError: [Sending it to Alex as well., Sent the report to Sam.]
+CorrectionWorkTimelineTest: a stop whose outcome is unknown, said so, and nothing else goes until the job ends :: java.lang.AssertionError: the replacement waited for the job's end expected:<9270> but was:<5250>
+CorrectionWorkTimelineTest: correcting Otto's job leaves Rose's job running :: java.lang.AssertionError: Otto's job only expected:<[call-1-turn-1]> but was:<[]>
+CorrectionWorkTimelineTest: late words from a stopped job never play :: java.lang.AssertionError
+CorrectionWorkTimelineTest: on the new card a mumble asks again, and a no denies it :: java.lang.AssertionError: expected:<[AnswerApproval(botId=otto, requestId=a_t_2, approved=false)]> but was:<[AnswerApproval(botId=otto, requestId=a_t_1, approved=false)]>

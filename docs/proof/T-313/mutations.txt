@@ -1,0 +1,59 @@
+# T-313: mutations
+
+One guard removed at a time, in one Mac lock with the green runs and the full suites, at 78d0f210: :call:test --tests *Correction* (C1-C3), :app:testDebugUnitTest --tests *StopOutcomeTest* *TakeBackTurnTest* (C4a). Each source was put back after its run. 13 of 13 caught. Counts include Gradle's own task line.
+
+Plugin: removing the stop route's "nothing was signalled" check (adapter.stop_turn raises StopUnavailable) fails test_a_stop_that_cannot_be_signalled_is_unknown_and_the_run_goes_on (1 failed, 2 passed); restored.
+
+mut-C1a: BUILD FAILED in 16s, 4 failing
+    CorrectionTimelineTest > with no voice enrolled, a stop and his correction after it still go whole FAILED
+    CorrectionTimelineTest > words after a stop are kept when he carries on before the verdict FAILED
+    CorrectionTimelineTest > his own voice correcting the reply cuts it, and the correction goes whole FAILED
+  ^ C1a his words after the stop dropped (criterion 1)
+mut-C1b: BUILD FAILED in 17s, 2 failing
+    CorrectionTimelineTest > his own voice correcting the reply cuts it, and the correction goes whole FAILED
+  ^ C1b his own voice cuts only with a stop phrase (criterion 1)
+mut-C1c: BUILD FAILED in 14s, 2 failing
+    CorrectionTimelineTest > "mm-hm" in his own voice leaves the reply and the request alone FAILED
+  ^ C1c a backchannel in his own voice cuts the reply (criterion 1)
+mut-C2a: BUILD FAILED in 12s, 3 failing
+    CorrectionRulesTest > an answer is never a correction FAILED
+    CorrectionRulesTest > a line that only starts like a correction is a new request FAILED
+  ^ C2a a weak marker corrects whatever follows (criterion 2)
+mut-C2b: BUILD FAILED in 12s, 2 failing
+    CorrectionRulesTest > a correction that names the request changes that one, not the latest FAILED
+  ^ C2b the latest request corrected, not the one named (criterion 2)
+mut-C2c: BUILD FAILED in 15s, 8 failing
+    CorrectionWorkTimelineTest > a stop whose outcome is unknown, said so, and nothing else goes until the job ends FAILED
+    CorrectionWorkTimelineTest > a job that had already finished, said so, its stale reply never plays, and the replacement goes FAILED
+    CorrectionWorkTimelineTest > a stop that is never answered counts as unknown FAILED
+    CorrectionWorkTimelineTest > "scratch that" stops the job and sends nothing FAILED
+    CorrectionWorkTimelineTest > late words from a stopped job never play FAILED
+    CorrectionWorkTimelineTest > a correction stops the running job it changes, and its replacement goes once FAILED
+    CorrectionWorkTimelineTest > a job that ends stopped before the stop's answer comes is taken as stopped FAILED
+  ^ C2c the replacement sent before the stop is answered (criterion 2)
+mut-C2d: BUILD FAILED in 15s, 4 failing
+    CorrectionWorkTimelineTest > a job that had already finished, said so, its stale reply never plays, and the replacement goes FAILED
+    CorrectionWorkTimelineTest > late words from a stopped job never play FAILED
+    CorrectionWorkTimelineTest > a correction stops the running job it changes, and its replacement goes once FAILED
+  ^ C2d the stopped run not forgotten: its late words play (criterion 2)
+mut-C2e: BUILD FAILED in 15s, 3 failing
+    CorrectionWorkTimelineTest > a stop whose outcome is unknown, said so, and nothing else goes until the job ends FAILED
+    CorrectionWorkTimelineTest > a stop that is never answered counts as unknown FAILED
+  ^ C2e not known taken as stopped (criterion 4)
+mut-C2f: BUILD FAILED in 14s, 2 failing
+    CorrectionWorkTimelineTest > a stop that is never answered counts as unknown FAILED
+  ^ C2f a stop never answered waits for ever (criterion 4)
+mut-C3a: BUILD FAILED in 14s, 2 failing
+    CorrectionWorkTimelineTest > a late yes approves neither version, and a fresh clear yes approves the new one once FAILED
+  ^ C3a the replaced run's card kept on voice (criterion 3)
+mut-C3b: BUILD FAILED in 14s, 2 failing
+    CorrectionWorkTimelineTest > a late yes approves neither version, and a fresh clear yes approves the new one once FAILED
+  ^ C3b a late yes not kept (criterion 3)
+mut-C3c: BUILD FAILED in 15s, 3 failing
+    CorrectionWorkTimelineTest > on the new card a mumble asks again, and a no denies it FAILED
+    CorrectionWorkTimelineTest > a late yes approves neither version, and a fresh clear yes approves the new one once FAILED
+  ^ C3c the late-answer window not closed by a card heard (criterion 3)
+mut-C4a: BUILD FAILED in 18s, 3 failing
+    StopOutcomeTest > each answer of the stop route is an outcome, and anything else is unknown FAILED
+    StopOutcomeTest > the outcome is handed on once, after the log FAILED
+  ^ C4a a refused stop taken as stopping (criterion 4)
