@@ -6,6 +6,7 @@ import dev.burooj.cockpitradio.ui.defaultFaceShape
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -65,29 +66,38 @@ class FaceShapesTest {
         assertTrue("the bloom's top ($top) is well short of the stem ($down)", top < down * 0.9f)
     }
 
+    /**
+     * The time the thread spends running [block], in milliseconds. This is CPU time, not the clock on the wall:
+     * the time the thread waits for a core while a build lane is busy is not counted, so a loaded computer does
+     * not fail the budget (T-349). Work made heavier still does, for it runs longer on the core.
+     */
+    private fun cpuMillis(block: () -> Unit): Double {
+        val threads = ManagementFactory.getThreadMXBean()
+        assertTrue("this JVM cannot time a thread's CPU use, so the budget cannot be checked", threads.isCurrentThreadCpuTimeSupported)
+        val start = threads.currentThreadCpuTime
+        block()
+        return (threads.currentThreadCpuTime - start) / 1_000_000.0
+    }
+
     @Test fun `building the face library costs less than a frame`() {
         buildFaceLibrary() // warm: classes loaded, as on the phone after the first screen
-        val runs = (0 until 3).map {
-            val start = System.nanoTime()
-            buildFaceLibrary()
-            (System.nanoTime() - start) / 1_000_000.0
-        }
-        println("buildFaceLibrary: ${runs.joinToString { "%.1f ms".format(it) }}")
-        assertTrue("building the library took ${runs.min()} ms at best, on this computer", runs.min() < 8.0)
+        val runs = (0 until 3).map { cpuMillis { buildFaceLibrary() } }
+        println("buildFaceLibrary: ${runs.joinToString { "%.1f ms".format(it) }} of CPU")
+        assertTrue("building the library took ${runs.min()} ms of CPU at best, on this computer", runs.min() < FRAME_BUDGET_MS)
     }
 
     @Test fun `a face is traced when it is first drawn, not when the library is listed`() {
         buildFaceLibrary().forEach { it.outline } // warm, as prewarmFaces leaves the phone
         val library = buildFaceLibrary()
         assertTrue("listing the library builds no outline", library.none { it.isBuilt })
-        val times = library.map { shape ->
-            val start = System.nanoTime()
-            shape.outline
-            shape.name to (System.nanoTime() - start) / 1_000_000.0
-        }
-        val worst = times.maxBy { it.second }
-        println("tracing every face: %.1f ms in all, the slowest %s at %.1f ms".format(times.sumOf { it.second }, worst.first, worst.second))
-        assertTrue("tracing ${worst.first} took ${worst.second} ms on this computer", worst.second < 8.0)
+        // Each face is traced three times, in a library of its own each time (a face is traced once), and judged
+        // by its best: one slow pass of the three is a stall on the computer, not the face.
+        val passes = listOf(library) + List(2) { buildFaceLibrary() }
+        val times = passes.map { pass -> pass.map { shape -> shape.name to cpuMillis { shape.outline } } }
+        val best = times[0].indices.map { i -> times.minBy { it[i].second }[i] }
+        val worst = best.maxBy { it.second }
+        println("tracing every face: %.1f ms of CPU in all, the slowest %s at %.1f ms".format(best.sumOf { it.second }, worst.first, worst.second))
+        assertTrue("tracing ${worst.first} took ${worst.second} ms of CPU at best, on this computer", worst.second < FRAME_BUDGET_MS)
     }
 
     @Test fun `every outline fits the face's square, at every moment`() {
@@ -168,5 +178,8 @@ class FaceShapesTest {
 
     private companion object {
         const val TAU = (Math.PI * 2).toFloat()
+
+        /** About half a frame at 60 Hz, in milliseconds: what the first screen can spare. */
+        const val FRAME_BUDGET_MS = 8.0
     }
 }
