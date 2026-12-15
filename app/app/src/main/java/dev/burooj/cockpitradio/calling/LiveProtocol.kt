@@ -61,7 +61,10 @@ object LiveProtocol {
                         LiveServerEvent.ReplyDone(refusal(error?.text("code"), error?.text("type")))
                     }
                     // Cut by the provider (T-343): its turn must reach the bot, as after a refusal. One this phone
-                    // cancelled (client_cancelled) is Burooj's own stop, already handled.
+                    // cancelled (client_cancelled) is Burooj's own stop, already handled. turn_detection is left unset
+                    // (live.py mint) because no audio goes up to the provider. If mic audio is ever streamed up (barge-in,
+                    // T-217), set turn_detection to null explicitly, or every interruption reads as turn_detected below
+                    // and drops the call to direct.
                     "incomplete" -> LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = cutReason(reason))
                     "cancelled" -> if (reason == "client_cancelled") LiveServerEvent.ReplyDone(null)
                         else LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = cutReason(reason))
