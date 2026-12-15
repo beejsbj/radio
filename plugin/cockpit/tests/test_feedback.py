@@ -183,7 +183,8 @@ def test_the_spoken_marker_is_stored_with_its_settings_and_transcript_and_never_
 
 def test_a_calls_timings_are_stored(tmp_path):
     # T-310's fixture comes from the real engine, which also sends T-217's barge-in setting.
-    check_fixture("feedback-timings.json", {**TIMINGS, "settings": {**SETTINGS, "barge_in": "duck_then_judge"}})
+    check_fixture("feedback-timings.json",
+                  {**TIMINGS, "settings": {**SETTINGS, "barge_in": "duck_then_judge", "gate": "conversation"}})
     app, key, store = _setup(tmp_path)
 
     status, _body = run(_post(app, key, body=TIMINGS))
