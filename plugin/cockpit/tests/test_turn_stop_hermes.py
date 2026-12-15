@@ -62,29 +62,45 @@ def live(test_home, tmp_path):
         turn.ended = True
         return key
 
-    async def runner_turn(event):
-        """The gateway runner's turn. With ``drains`` it follows ``gateway/run_turn.py``: when the run ends it
-        dequeues the session's pending message (``_dequeue_pending_event``), clears the guard so the next run
-        is not interrupted, fires the follow-up's processing hooks (``_run_followup_processing_hook``: only
-        for a message with an id) and runs it in the same call, then its completion hook."""
+    adapter.after_dequeue = None  # an async callable run after a dequeue, before the follow-up's start hook (T-320)
+    adapter.final_reply = None  # an async callable: the chain's last reply, which the outer loop sends after every nested hook
+    adapter.follow_up_outcomes = []  # the outcomes the follow-ups' completion hooks get, in order (default: success)
+
+    async def run_chain(event, key):
+        """One turn and, after it, what is queued, as ``gateway/run_turn.py`` does: dequeue the session's pending
+        message (``_dequeue_pending_event``), clear the guard so the next run is not interrupted, deliver the turn's
+        own final reply (``after_dequeue``: the real runner does this after the dequeue and before the follow-up's
+        start hook), fire the follow-up's start hook (``_run_followup_processing_hook``: only for a message with an
+        id), run it, and, as the recursion unwinds, fire its completion hook. So hooks nest: with A, B and C the
+        completion hooks run C, B, then A's own (the base class's) last."""
         from gateway.run import _dequeue_pending_event  # the runner's own helper, not the method it calls
-        key = await run_one(event)
-        while adapter.drains:
-            pending = _dequeue_pending_event(adapter, key)
-            if pending is None:
-                break
-            guard = adapter._active_sessions.get(key)
-            if guard is not None:
-                guard.clear()
-            hooked = adapter.drain_hooks and bool(getattr(pending, "message_id", None))
-            if hooked:
-                from gateway.run_turn_followup_ack import _run_followup_processing_hook
-                await _run_followup_processing_hook(adapter, pending, "on_processing_start")
-            await run_one(pending)
-            if hooked:
-                from gateway.platforms.event import ProcessingOutcome
-                await _run_followup_processing_hook(adapter, pending, "on_processing_complete",
-                                                    ProcessingOutcome.SUCCESS)
+        await run_one(event)
+        if not adapter.drains:
+            return
+        pending = _dequeue_pending_event(adapter, key)
+        if pending is None:
+            return
+        guard = adapter._active_sessions.get(key)
+        if guard is not None:
+            guard.clear()
+        if adapter.after_dequeue is not None:
+            await adapter.after_dequeue()
+        hooked = adapter.drain_hooks and bool(getattr(pending, "message_id", None))
+        if hooked:
+            from gateway.run_turn_followup_ack import _run_followup_processing_hook
+            await _run_followup_processing_hook(adapter, pending, "on_processing_start")
+        await run_chain(pending, key)
+        if hooked:
+            from gateway.platforms.event import ProcessingOutcome
+            outcome = adapter.follow_up_outcomes.pop(0) if adapter.follow_up_outcomes else ProcessingOutcome.SUCCESS
+            await _run_followup_processing_hook(adapter, pending, "on_processing_complete", outcome)
+
+    async def runner_turn(event):
+        await run_chain(event, adapter._event_session_key(event))
+        if adapter.final_reply is not None:
+            # ``_process_message_background`` sends the merged final reply here: after the follow-ups' completion
+            # hooks (they fired as the recursion unwound) and before the first turn's own completion hook.
+            await adapter.final_reply()
         return None
 
     adapter._message_handler = runner_turn
