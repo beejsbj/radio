@@ -89,7 +89,8 @@ class FeelWakeTest {
     }
 
     // PR #8, round 3 (Haiku): the default also listens while the phone is locked. The page says so, for the default
-    // and not only for Always on, and that approvals still need the phone.
+    // and not only for Always on, and that approvals still need the phone. T-218: by voice too, from a call started
+    // on a locked phone (CallService.phoneLocked, SpokenApprovalsTimelineTest).
     @Test
     fun `the wake help says that with a headset or the car Radio listens while the phone is locked, and who can start a call`() {
         compose.setContent {
@@ -97,7 +98,7 @@ class FeelWakeTest {
         }
 
         compose.onNodeWithText(
-            "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". Approvals still need the phone.",
+            "With a headset or the car connected, Radio listens while the phone is locked, and anyone near the microphone can start a call by saying \"Hey Otto\". A call started on a locked phone never answers an approval or a question: those still need the phone.",
             substring = true,
         ).performScrollTo().assertExists()
         compose.onNodeWithText("Without a headset, under the default setting, it does not touch the microphone.", substring = true)

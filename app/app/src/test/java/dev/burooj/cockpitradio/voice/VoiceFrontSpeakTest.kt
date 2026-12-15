@@ -187,6 +187,33 @@ class VoiceFrontSpeakTest {
         assertTrue("stopping u2 paused its own track", current.pausedBy.contains(Thread.currentThread()))
     }
 
+    // T-218, #35 round 3 (Opus 1): "finished" means it played. A spoken approval counts as heard only after one.
+
+    @Test fun `a reply that can't get the audio reports a stop, never a finish`() = runBlocking<Unit> {
+        shadowOf(audio).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        assertTrue(voice.adopt(pipeline))
+        withTimeout(5_000) {
+            voice.spoken.onSubscription { voice.speak("u1", "Otto wants to run touch /tmp/x. Yes or no?", "") }
+                .first { it.utteranceId == "u1" }
+            while (heard.isEmpty()) kotlinx.coroutines.delay(5)
+        }
+        assertEquals(listOf("u1:stopped"), heard.toList())
+    }
+
+    @Test fun `a reply that played reports its start, then a finish`() = runBlocking<Unit> {
+        pipeline.chunkAfterGate = true
+        finishTrack.countDown() // the track comes at once
+        assertTrue(voice.adopt(pipeline))
+        withTimeout(5_000) {
+            voice.spoken.onSubscription {
+                voice.speak("u1", "A reply.", "")
+                pipeline.gates[0].countDown()
+            }.first { it.utteranceId == "u1" }
+            while (heard.size < 2) kotlinx.coroutines.delay(5)
+        }
+        assertEquals(listOf("u1:started", "u1:finished"), heard.toList())
+    }
+
     /** A real track that remembers what it was asked to do. */
     private class RecordingTrack(rate: Int, val callNo: Int) : AudioTrack(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(),

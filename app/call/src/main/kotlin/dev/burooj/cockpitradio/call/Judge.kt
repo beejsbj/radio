@@ -72,7 +72,12 @@ class FallbackJudge(
                 onFallback(failure)
                 JudgeAnswer.AskOrChange(AskOrChangeRules.isAskOrChange(question.transcript))
             }
-            // The phone has rules for these two only; the other questions arrive with later tickets.
+            // Was that a clear yes or no (T-218)? The chain doesn't answer it yet, so the phone's rule usually does.
+            is JudgeQuestion.YesOrNo -> {
+                onFallback(failure)
+                YesOrNoRules.judge(question.transcript)
+            }
+            // The phone has rules for addressing, ask-or-change and yes-or-no only; the other questions arrive with later tickets.
             else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")
         }
     }
