@@ -444,14 +444,27 @@ class CockpitAdapter(BasePlatformAdapter):
         # media, so the gateway has nothing to transcribe, and its VOICE type is the marker spoken-style
         # and the auxiliary.voice_chat route read. T-297: the same turn carries the short spoken style as its
         # channel prompt, so every bot answers briefly, whatever plugins its profile has.
+        #
+        # Spoken words are the person's literal text, never a gateway control (T-218): Hermes Agent would otherwise
+        # take a bare "yes" or "always" as /approve while an approval blocks, and the next message as the answer to
+        # an open question. A call may have started on a locked phone, with anyone near the microphone, so a spoken
+        # answer reaches a card only through the card routes.
+        #
+        # While one of the bot's cards waits, a spoken line goes in as text instead. In interrupt mode the busy
+        # gateway interrupts a run for a voice message, and an interrupted approval wait returns deny
+        # (approval/gateway_wait.py); text it steers into the running turn, or queues, and the card stays open.
+        # shortcut: reads this adapter's own cards, not the gate, so a card whose close never reached it keeps the
+        # bot's spoken lines as text until a restart; read the gate instead if that ever shows up.
+        spoken = kind in contract.SPOKEN_KINDS
         event = MessageEvent(
             text=text,
-            message_type=MessageType.VOICE if kind in contract.SPOKEN_KINDS else MessageType.TEXT,
+            message_type=MessageType.VOICE if spoken and not self._card_waits(bot_id) else MessageType.TEXT,
             source=source,
             message_id=client_message_id,
             user_id=RADIO_USER_ID,
             user_name=RADIO_USER_NAME,
             channel_prompt=channel_prompt_for(kind),
+            allow_gateway_control=not spoken,
         )
         if attachments:
             await self._attach(event, attachments)
@@ -755,6 +768,10 @@ class CockpitAdapter(BasePlatformAdapter):
         self.hub.publish(bot_id, contract.APPROVAL_RESOLVED, {
             "approval_id": approval_id, "choice": choice, "outcome": "answered"})
         return {"approval_id": approval_id, "choice": choice}
+
+    def _card_waits(self, bot_id: str) -> bool:
+        """An approval or question of this bot's is still open, so its run is blocked on it."""
+        return any(card.open and card.bot == bot_id for card in self._cards.values())
 
     @staticmethod
     def _approval_pending(card: _Card) -> bool:
