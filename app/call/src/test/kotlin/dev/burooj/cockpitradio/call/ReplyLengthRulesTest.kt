@@ -1,53 +1,85 @@
 package dev.burooj.cockpitradio.call
 
+import dev.burooj.cockpitradio.call.JudgeAnswer.ReplyLength
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
-/** T-311: the phone's rule for how long a turn's reply should be. Only an explicit ask changes the usual short style. */
-class ReplyLengthRulesTest {
-    private fun judged(vararg lines: String) = lines.associateWith { ReplyLengthRules.judge(it) }
-
+/**
+ * T-311: the phone's rule for how long a turn's reply should be. Only an explicit ask changes the usual short style.
+ *
+ * One test per phrasing, named for it, so a red run says which phrasing broke (#44 round 3). The groups follow the
+ * rules in [ReplyLengthRules]. The "pinned" rows are data, not choices: they show what the rules give today.
+ */
+@RunWith(Parameterized::class)
+class ReplyLengthRulesTest(private val said: String, private val expected: ReplyLength) {
     @Test
-    fun `an explicit ask for depth is long`() {
-        val lines = arrayOf(
-            "explain how the kettle works", "can you walk me through it", "tell me more about that",
-            "go through it step by step", "explain your reasoning", "give me the long version",
-            "I want the full explanation", "go deeper on the second part", "break it down for me", "in detail please",
-        )
-        assertEquals(lines.associateWith { JudgeAnswer.ReplyLength.Long }, judged(*lines))
-    }
+    fun `gives the length he asked for`() = assertEquals(said, expected, ReplyLengthRules.judge(said))
 
-    @Test
-    fun `an explicit ask for brevity is short`() {
-        val lines = arrayOf(
-            "give me the short version", "just the short version", "briefly, what happened", "in one sentence",
-            "tldr", "keep it short", "just the answer", "what's the gist",
-        )
-        assertEquals(lines.associateWith { JudgeAnswer.ReplyLength.Short }, judged(*lines))
-    }
+    companion object {
+        private val long = ReplyLength.Long
+        private val short = ReplyLength.Short
+        private val usual = ReplyLength.Usual
 
-    @Test
-    fun `anything else, a quoted ask, a refused ask or both at once, is the usual style`() {
-        val lines = arrayOf(
-            "", "what time is it", "add milk to my list", "what's the weather tomorrow",
-            "my boss said explain the reasoning", "she asked me to walk her through it", "he wants the long version",
-            "don't explain, just do it", "no need to explain", "no need for the full explanation",
-            "quickly add milk", "the short story is on my desk",
-        )
-        assertEquals(lines.associateWith { JudgeAnswer.ReplyLength.Usual }, judged(*lines))
-    }
-
-    /**
-     * #44 round 2: every phrasing the Opus and Sonnet reviews raised, with what it gives. A refusal cancels only the ask
-     * it governs, reported speech only an ask inside someone else's clause, and the last ask wins. The "pinned" rows
-     * are data, not choices: they show what the rules give today ("detailed" is a bare keyword).
-     */
-    @Test
-    fun `the reviews' phrasings, as a table`() {
-        val long = JudgeAnswer.ReplyLength.Long
-        val short = JudgeAnswer.ReplyLength.Short
-        val usual = JudgeAnswer.ReplyLength.Usual
-        val table = linkedMapOf(
+        @JvmStatic
+        @Parameterized.Parameters(name = "\"{0}\" is {1}")
+        fun phrasings(): List<Array<Any>> = listOf(
+            // An explicit ask for depth.
+            "explain how the kettle works" to long,
+            "can you walk me through it" to long,
+            "tell me more about that" to long,
+            "go through it step by step" to long,
+            "explain your reasoning" to long,
+            "give me the long version" to long,
+            "I want the full explanation" to long,
+            "go deeper on the second part" to long,
+            "break it down for me" to long,
+            "in detail please" to long,
+            "more detail" to long,
+            "go into more detail" to long,
+            "give me more details" to long,
+            "expand on that" to long,
+            "tell me everything" to long,
+            "say more" to long,
+            "can you go over it in more depth" to long,
+            "go into more depth" to long,
+            "give me the long answer" to long,
+            // An explicit ask for brevity.
+            "give me the short version" to short,
+            "just the short version" to short,
+            "briefly, what happened" to short,
+            "in one sentence" to short,
+            "tldr" to short,
+            "keep it short" to short,
+            "just the answer" to short,
+            "what's the gist" to short,
+            // Anything else.
+            "" to usual,
+            "what time is it" to usual,
+            "add milk to my list" to usual,
+            "what's the weather tomorrow" to usual,
+            "quickly add milk" to usual,
+            "the short story is on my desk" to usual,
+            // Brevity and depth in one turn: a short explanation (round 3, B1).
+            "briefly explain how the backup works" to short,
+            "briefly, explain how the backup works" to short,
+            "in one sentence, explain the plan" to short,
+            "in one sentence, explain how it works" to short,
+            "keep it short and explain why it failed" to short,
+            "in short, explain why" to short,
+            "quickly explain how the backup works" to short,
+            "explain it in one or two sentences" to short,
+            "explain it briefly" to short,
+            "explain it but keep it short" to short,
+            "explain the first part briefly and then the second part in detail" to short,
+            // ...unless he corrects himself between them: then the later ask wins.
+            "tell me the long version, no wait, the short version" to short,
+            "the short version, no wait, explain it fully" to long,
+            "briefly, actually, walk me through it" to long,
+            "keep it short, I mean, explain it properly" to long,
+            "in one sentence, sorry, explain it in detail" to long,
+            "the gist, scratch that, the long version" to long,
             // A refusal that is its own clause doesn't touch the ask after it.
             "I don't understand, can you explain it" to long,
             "I don't get it, explain" to long,
@@ -55,49 +87,69 @@ class ReplyLengthRulesTest {
             "Not quite, tell me more" to long,
             "don't worry, explain it" to long,
             "never mind, explain it" to long,
+            "actually never mind, explain it fully" to long,
             "I'm not sure, can you explain" to long,
             "No, explain it to me fully" to long,
-            // ...nor does one with words of its own between, even with no comma (a recogniser may leave it out).
+            // ...nor does one with words of its own between, nor a bare "no" before the verb, even with no comma (a
+            // recogniser may leave it out).
             "I don't get it explain it again" to long,
             "I'm not sure can you explain" to long,
+            "no explain it again" to long,
             // A refusal that governs the ask turns it down.
             "don't explain" to usual,
+            "don't explain, just do it" to usual,
+            "no need to explain" to usual,
             "no need to go into detail" to usual,
             "not in detail" to usual,
             "don't bother to explain" to usual,
-            "without the full story" to usual,
             "walk me through it, not in detail" to usual,
-            // Reported speech cancels only an ask inside someone else's clause.
+            "explain it, but not in detail" to usual,
+            "I don't want you to explain it" to usual,
+            // Turning down one length is asking for the other (round 3, B2).
+            "I don't want the long version" to short,
+            "I don't want the short version" to long,
+            "I don't need the long version" to short,
+            "I don't want to hear the whole explanation" to short,
+            "no need for the full explanation" to short,
+            "without the full story" to short,
+            // A refused ask never cancels the other kind he kept (round 3, B2).
+            "I want the long version, not the short version" to long,
+            "I said explain it in detail, not just the gist" to long,
+            "I don't want the short version, explain it properly" to long,
+            // Reported speech cancels only an ask inside someone else's clause, close after the reporting verb.
+            "my boss said explain the reasoning" to usual,
+            "she asked me to walk her through it" to usual,
+            "he wants the long version" to usual,
             "Sam asked me to explain it" to usual,
             "my boss said, explain the reasoning" to usual,
             "The log says the backup failed, explain why" to long,
+            "the log says the backup failed explain why" to long,
+            "your note says the backup failed, explain why" to long,
+            "you said you'd explain it" to long,
             "I told Sam I'm busy, now explain how the backup works" to long,
             "My boss wants a report. Walk me through how to write it" to long,
             "I asked you yesterday, explain it again" to long,
             "I asked you to explain it" to long,
-            // The last ask wins.
-            "tell me the long version, no wait, the short version" to short,
-            "explain it but keep it short" to short,
-            "explain it briefly" to short,
-            // More ways to ask for depth.
-            "more detail" to long,
-            "go into more detail" to long,
-            "give me more details" to long,
-            "expand on that" to long,
-            "tell me everything" to long,
-            "say more" to long,
-            // The word is a task's content, or put off, not an ask.
+            // A task's content, a message to pass on, or put off: not an ask of the bot.
             "remind me to explain the backup to Sam tomorrow" to usual,
             "add a note: explain the reasoning to Sam" to usual,
             "tell me more later" to usual,
+            "tell me more about it later today" to usual,
+            "walk me through it tomorrow" to usual,
+            "explain it tonight" to usual,
+            "tell Sam to explain it" to usual,
+            "remind me, how does the backup work, explain it" to long,
+            "remind me how the backup works, explain it" to long,
             // Pinned data: what the rules give today, not a choice.
             "what's the detailed forecast" to long,
             "how detailed is the report" to long,
             "write a detailed report" to long,
             "write a detailed report and email it to me" to long,
             "do the migration step by step" to long,
+            "explain the bill to Sam in a text" to long,
+            "what does it say about the long version" to long,
+            "explain what you'll do tomorrow" to usual,
             "fix the typo in one sentence of the readme" to short,
-        )
-        assertEquals(table, LinkedHashMap(table.keys.associateWith { ReplyLengthRules.judge(it) }))
+        ).map { (said, length) -> arrayOf(said, length) }
     }
 }
