@@ -82,6 +82,13 @@ class InterruptionRulesTest {
         assertEquals("what about Friday", InterruptionRules.withoutStop("hold on hold on what about Friday"))
         assertEquals("stop the timer", InterruptionRules.withoutStop("wait wait stop the timer"))
         assertEquals("", InterruptionRules.withoutStop("wait wait wait"))
+        // Round 2 (CodeRabbit): the same phrase in another spelling is the same phrase.
+        assertEquals("what about Friday", InterruptionRules.withoutStop("hold on hold-on what about Friday"))
+        assertEquals("what about Friday", InterruptionRules.withoutStop("hold-on hold on what about Friday"))
+        assertEquals("what about Friday", InterruptionRules.withoutStop("never mind nevermind what about Friday"))
+        assertEquals("", InterruptionRules.withoutStop("hold-on hold on"))
+        assertEquals("stop the timer", InterruptionRules.withoutStop("wait, stop the timer"))
+        assertEquals("stop what about Friday", InterruptionRules.withoutStop("wait stop what about Friday"))
     }
 
     @Test fun `with no punctuation, two different stop phrases before his request keep the second (disclosed)`() {

@@ -22,4 +22,18 @@ class HandsFreeAdmitTest {
         assertNull("sent at once, at 7.0 s", step.turn)
         assertEquals("sent after the usual pause", "what about Friday", turns.tick(5_800 + settings.turnModelMaxPauseMs).turn)
     }
+
+    @Test fun `a stop's own "send now" sends the words before it at once, and the newer stretch keeps its own pause`() {
+        // PR #56 round 2 (CodeRabbit): the older command acts on the older words only.
+        val turns = HandsFreeTurns(settings)
+        turns.speechStarted(1_000, replyPlaying = false)
+        assertNull(turns.segment(CallEvent.SpeechSegment(2_550, 1_000, 2_000, "what about Friday")).turn)
+        // A newer stretch starts; then the stop's words, said before it, are admitted: only "send now".
+        turns.speechStarted(4_000, replyPlaying = false)
+        assertEquals("the older words go now", "what about Friday",
+            turns.admit(4_400, startedAt = 3_000, endedAt = 3_500, text = "send now").turn)
+        // The newer stretch's words wait for their own pause.
+        assertNull("not sent at once", turns.segment(CallEvent.SpeechSegment(5_550, 4_000, 5_000, "and Saturday")).turn)
+        assertEquals("and Saturday", turns.tick(5_000 + settings.turnModelMaxPauseMs).turn)
+    }
 }

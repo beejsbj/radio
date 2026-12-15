@@ -133,12 +133,15 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         if (newer != null) spotted = null
         if (!speaking) holdingBefore = holding
         absorb(CallEvent.SpeechSegment(at, startedAt, endedAt, text), duringCue = false)
+        // A command in the stop's words acts on the words before the newer stretch only: "send now" sends them now, and
+        // the newer stretch keeps its own pause and command rules (PR #56 round 2, CodeRabbit).
+        val sent = if (newer != null && sendNow) finish() else null
         if (newer != null) {
             speaking = true
             stretchStartedAt = newer
             spotted = spottedNewer
         }
-        return decide(at)
+        return sent ?: decide(at)
     }
 
     /** [event]'s words join the turn being said, and its pause is the turn's latest. Never touches the ignore of a

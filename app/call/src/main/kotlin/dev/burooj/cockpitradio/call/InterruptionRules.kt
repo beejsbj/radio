@@ -19,7 +19,13 @@ object InterruptionRules {
     /** The end of a word, not the start of a longer one ("stopwatch", "that's"). */
     private const val END = """(?![\p{L}\p{N}'’])"""
 
-    private const val STOP_PHRASE = """(?:stop|wait|hold[\s-]+on|hang[\s-]+on|hold[\s-]+up|pause|never[\s-]*mind)$END"""
+    /** The stop phrases, each with the spellings a recogniser writes ("hold on", "hold-on"). */
+    private val PHRASES = listOf("""stop""", """wait""", """hold[\s-]+on""", """hang[\s-]+on""", """hold[\s-]+up""", """pause""", """never[\s-]*mind""")
+
+    private val STOP_PHRASE = PHRASES.joinToString("|", prefix = "(?:", postfix = ")$END")
+
+    /** A stop phrase said again at once, in any of its spellings: "wait wait", "hold on hold-on" (PR #56 rounds 1 and 2). */
+    private val REPEATED_STOP = PHRASES.joinToString("|", prefix = "(?:", postfix = ")") { "$it$END(?:$SEP+$it$END)*" }
 
     /** Said before the stop: "okay, stop", "um, wait", "please stop", "Otto, stop". Bot names come from the call. */
     private val LEAD_INS = listOf("okay", "ok", "no", "oh", "um", "uh", "er", "hey", "please", "sorry", "actually", "radio")
@@ -51,7 +57,7 @@ object InterruptionRules {
         // (PR #56 round 1).
         val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
         return Regex(
-            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}(?<first>$STOP_PHRASE)(?:$SEP+\k<first>$END)*""" +
+            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$REPEATED_STOP""" +
                 """(?:$SEP+(?:$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
