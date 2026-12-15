@@ -69,7 +69,7 @@ Both reviews said not ready. What changed, each with a test that failed first (`
 
 What this gives up: a reply that says a bare stop phrase, heard back word for word with nothing after it ("No, wait."), still cuts itself in a call with no voice enrolled. Words alone can't tell that from Burooj. With his voice enrolled, the gate turns it away as another voice. Recipe C counts how often the canceller leaks at all.
 
-**Mutations.** `round2/mutations.txt`: each new guard removed in turn; every one makes a test fail.
+**Mutations.** `round2/mutations.txt`: ten guards removed in turn; each makes a test fail (M8 only after a timeline was added for it).
 
 **Not this round** (noted on T-217 and T-313): the stop-words-only rule for enrolled calls; the window where his words after a stop are lost to a newer stretch (Opus 3); a bare "stop" whose voice check is inconclusive (Opus 5); replies parked behind a cut one still playing (Sonnet 9); the live voice's own player (#36).
 
