@@ -19,7 +19,13 @@ unit test, a script test against a stand-in `adb`, a dry run, or shellcheck. The
 
 ## Item 1's switch-offs
 
-SWITCHOFFS
+All three ran in one Mac build lock, against `ProofOwnVoiceTest`, and all three went red:
+
+- **M1:** a microphone call may skip (`files != null` dropped). Red: "a call on the real microphone keeps the gate, whatever the extra says".
+- **M2:** a release build may skip (`debug &&` dropped). Red: "a release build keeps the gate, even for a proof_audio call".
+- **M3:** the voice print is kept on a skip (`ownVoice` returns the print). Red: "a debug proof_audio call asked to skip the gate runs without the voice print".
+
+Before the fix, the test didn't compile: `CallService.Proof.of` didn't exist yet.
 
 ## Not run
 
