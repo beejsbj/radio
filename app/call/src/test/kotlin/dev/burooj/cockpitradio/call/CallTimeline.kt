@@ -97,6 +97,8 @@ class CallTimeline(val engine: CallEngine) {
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
+            CallAction.DuckPlayback -> speaker.duck(now)
+            CallAction.ResumePlayback -> speaker.resume(now)
             is CallAction.AskJudge -> {
                 val answer = answerNow(judge, action.question)
                 at(now + latencyOf(judge)) { CallEvent.JudgeAnswered(it, action.questionId, answer) }
@@ -343,9 +345,27 @@ class ScriptedSpeaker(var firstAudioMs: Long = 300, var msPerChar: Long = 60) {
         )
     }
 
+    /** Volume changes while a reply played (T-217): when, and whether it was ducked. */
+    val volume = mutableListOf<Pair<Long, Boolean>>()
+
+    /** Whether the reply playing now is ducked. */
+    val ducked: Boolean get() = volume.lastOrNull()?.second == true
+
+    /** When playback was last stopped, cut short. */
+    val stoppedAt = mutableListOf<Long>()
+
+    internal fun duck(now: Long) {
+        volume += now to true
+    }
+
+    internal fun resume(now: Long) {
+        volume += now to false
+    }
+
     internal fun stop(now: Long): ((Long) -> CallEvent)? {
         val id = playing?.takeIf { now < playingUntil } ?: return null
         playing = null
+        stoppedAt += now
         return { t -> CallEvent.Playback(t, id, PlaybackState.Stopped) }
     }
 }
