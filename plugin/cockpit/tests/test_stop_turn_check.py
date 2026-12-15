@@ -16,18 +16,32 @@ FINISHED = {"result": "already_finished"}
 
 
 def test_a_stop_that_worked_passes():
-    assert check.verdict(200, STOPPING, 1.2, 200, FINISHED, 0)
+    assert check.verdict(200, STOPPING, 1.2, 200, FINISHED, 0) == "PASS"
 
 
-def test_a_reply_of_the_stopped_turn_that_still_completed_fails_the_check():
-    """Codex review of #37: the stop was acknowledged and the turn ended, but the turn's reply was still
-    delivered, so the stop did not do what the check proves."""
-    assert not check.verdict(200, STOPPING, 1.2, 200, FINISHED, 1)
+def test_a_stop_that_was_acknowledged_while_the_turn_still_spoke_fails():
+    """Codex review of #37: we claimed the turn was stopped and its reply still completed."""
+    assert check.verdict(200, STOPPING, 1.2, 200, FINISHED, 1) == "FAIL"
+
+
+def test_a_turn_that_had_already_finished_proves_nothing_whatever_it_said():
+    """The first stop answered ``already_finished``: the reply had gone out before the stop, as the contract
+    allows, so the stop was never tested. Not a PASS, and not a FAIL either."""
+    assert check.verdict(200, FINISHED, 0.1, 200, FINISHED, 0) == "INCONCLUSIVE"
+    assert check.verdict(200, FINISHED, 0.1, 200, FINISHED, 3) == "INCONCLUSIVE"
+
+
+def test_an_error_answer_fails_whatever_was_said():
+    for code, body in ((404, {"error": "unknown_turn"}), (503, {"error": "stop_unavailable"}), (500, {})):
+        for after in (0, 2):
+            assert check.verdict(code, body, 1.2, 200, FINISHED, after) == "FAIL", (code, after)
 
 
 def test_each_other_part_of_the_rule_still_fails_it():
-    assert not check.verdict(200, FINISHED, 1.2, 200, FINISHED, 0)  # the first stop was not "stopping"
-    assert not check.verdict(200, STOPPING, None, 200, FINISHED, 0)  # the turn never completed
-    assert not check.verdict(200, STOPPING, 61.0, 200, FINISHED, 0)  # too slowly
-    assert not check.verdict(200, STOPPING, 1.2, 200, STOPPING, 0)  # the second stop still signalled
-    assert not check.verdict(503, {"error": "stop_unavailable"}, 1.2, 200, FINISHED, 0)
+    assert check.verdict(200, STOPPING, None, 200, FINISHED, 0) == "FAIL"  # the turn never completed
+    assert check.verdict(200, STOPPING, 61.0, 200, FINISHED, 0) == "FAIL"  # too slowly
+    assert check.verdict(200, STOPPING, 1.2, 200, STOPPING, 0) == "FAIL"  # the second stop still signalled
+
+
+def test_the_exit_codes_tell_the_three_apart():
+    assert [check.EXIT[v] for v in ("PASS", "FAIL", "INCONCLUSIVE")] == [0, 1, 3]  # 2 stays the usage error

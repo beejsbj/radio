@@ -9,8 +9,11 @@ stop that turn, and prints counts and timings only (never the reply): the stop's
 ``turn.completed``, how many replies of that turn completed after the stop (must be 0), and what the same stop says a
 second time. It stops only the turn of
 the message it sent (matched on ``client_message_id``).
-Exit 0 when the stop answered ``stopping``, the turn completed within 60 s of it, no reply of that turn completed after
-the stop, and a second stop answered ``already_finished``. The key is read from the file and never printed.
+Exit 0 (PASS) when the stop answered ``stopping``, the turn completed within 60 s of it, no reply of that turn completed
+after the stop, and a second stop answered ``already_finished``. Exit 1 (FAIL) when it answered ``stopping`` and a reply
+still completed, or answered with an error. Exit 3 (INCONCLUSIVE) when the first stop answered ``already_finished``: the
+reply had gone out before the stop, as the contract allows, so nothing was tested; rerun with a longer prompt. (2 is
+the usage error.) The key is read from the file and never printed.
 """
 import http.client
 import json
@@ -24,12 +27,25 @@ PROMPT = ("Count out loud from 1 to 400, one number per line, and after each num
           "about the number. Do not use any tools.")
 
 
+EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 3}  # 2 is the usage error
+
+
 def verdict(code, body, seconds, again_code, again, after):
-    """True when the stop answered ``stopping``, the turn completed within 60 s, and a second stop answered
-    ``already_finished``, and no reply of that turn completed after the stop (``after``): a stop that is
-    acknowledged while the turn's reply still goes out has not stopped the turn."""
-    return code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
+    """PASS, FAIL or INCONCLUSIVE, from what the first stop answered (``code``, ``body``), the seconds to
+    ``turn.completed`` (None if it never came), what a second stop answered, and ``after``: replies of that turn
+    completed after the stop.
+
+    - ``already_finished`` first: the reply had gone out before the stop, as the contract allows, so the stop
+      was never tested: INCONCLUSIVE, whatever ``after`` is.
+    - ``stopping``: PASS only if no reply of the turn completed after the stop, the turn completed within 60 s,
+      and a second stop answered ``already_finished``; a stop that is acknowledged while the reply still goes out
+      has not stopped the turn, so that is FAIL.
+    - Anything else (an error, 404, 503): FAIL."""
+    if code == 200 and body.get("result") == "already_finished":
+        return "INCONCLUSIVE"
+    ok = code == 200 and body.get("result") == "stopping" and seconds is not None and seconds <= 60 \
         and after == 0 and again_code == 200 and again.get("result") == "already_finished"
+    return "PASS" if ok else "FAIL"
 
 
 def main():
@@ -104,9 +120,11 @@ def main():
     again_code, again = post(f"/bots/{bot}/turns/{turn_id}/stop")
     print(f"seconds from stop to turn.completed={seconds}  replies of this turn completed after the stop={after} (must be 0)")
     print(f"stop again -> {again_code} result={again.get('result')}")
-    ok = verdict(code, body, seconds, again_code, again, after)
-    print("PASS" if ok else "FAIL")
-    return 0 if ok else 1
+    result = verdict(code, body, seconds, again_code, again, after)
+    print(result)
+    if result == "INCONCLUSIVE":
+        print("the turn had already finished when it was stopped, so nothing was tested: rerun with a longer prompt")
+    return EXIT[result]
 
 
 if __name__ == "__main__":
