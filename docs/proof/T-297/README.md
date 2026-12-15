@@ -31,11 +31,12 @@ The limit used by the check: at most **60 words, 3 sentences and 3 lines**, and 
    plugin/proof/spoken-reply-check.py /mnt/server-ssd/BJsWorkspace/scratch/t297-$bot.sse
    ```
    Expected after the deploy: PASS for all three. Before it (on `main`), Rose fails. Keep the `.sse` files and the check's lines on bjslab; commit only the counts and PASS/FAIL (T-274). The `message.completed` event is stored as text only.
-3. Typed, unchanged: the same question without `KIND` to Rose; the reply keeps her written style (the check is not for this one: expect it may FAIL, which is the point).
-4. Core: `git -C ~/.hermes/hermes-agent status --short` prints nothing.
-5. Undo, run once, then reapply: `git revert` the T-297 commit on a branch, `$lock plugin/install.sh`, `$lock plugin/restart-gateway.sh T-297 "undo spoken style"`; repeat step 2 for Rose with `KIND=voice_turn` (a written reply is expected again, so the check may FAIL); then revert the revert, install and restart again.
+3. Timing (the cost of switching): the first answer of a call after a typed message, against a second voice turn straight after it. With `cook`, send a typed message and wait for its reply; then send a voice turn (`KIND=voice_turn`) and note the seconds from the POST to `turn.completed` in the stream (the `at` times of `turn.started` and `turn.completed`, or `time` around `ask-bot.sh`); then send a second voice turn and time it the same way. The first should be the slower: the difference is the agent rebuild plus the uncached conversation, once per switch. Do the same after a voice turn followed by a typed one. Record the seconds (counts and timings only) on T-297: Burooj decides from them whether the cost is acceptable.
+4. Typed, unchanged: the same question without `KIND` to Rose; the reply keeps her written style (the check is not for this one: expect it may FAIL, which is the point).
+5. Core: `git -C ~/.hermes/hermes-agent status --short` prints nothing.
+6. Undo, run once, then reapply (see `docs/dev.md`, "Undo"): in the install checkout, `git switch -c undo-spoken-style origin/main`, `git revert` the T-297 commit, `$lock plugin/install.sh`, `$lock plugin/restart-gateway.sh T-297 "undo spoken style"`; repeat step 2 for Rose with `KIND=voice_turn` (a written reply is expected again, so the check may FAIL; a session whose last turn was spoken may keep the note until its next message). Then `git switch main` (at `origin/main`), `git branch -D undo-spoken-style`, install and restart again. End by checking `git rev-parse HEAD` equals `git rev-parse origin/main` in that checkout and `~/.hermes/plugins/cockpit/INSTALLED_FROM` names it.
 
 ## Not checked
 
 - Whether Hermes Agent, at the version on bjslab, adds `channel_prompt` to the system prompt for the cockpit platform's turns, end to end. The field's contract (`gateway/platforms/event.py`: "applied at API call time, never persisted to transcript") and the code path (`_pinned_channel_inputs` -> `_combined_ephemeral_prompt`) were read, not run: running it needs a bot turn. Steps 2 to 3 above are the proof.
-- The prompt-cache cost of a bot's system prompt differing between spoken and typed turns: not measured.
+- The cost of switching between spoken and typed turns (a rebuilt cached agent, an uncached conversation once): not measured; step 3 measures it.

@@ -3,7 +3,7 @@
 A voice turn (one of Burooj's turns in a call) and a voice message are answered as a phone call would
 be: one to three short sentences, no lists, headings, markdown or code. The adapter sets this note as
 the event's ``channel_prompt``, Hermes Agent's own per-turn ephemeral system prompt ("applied at API
-call time, never persisted to transcript"), so the instruction travels with the turn and depends on
+call time, never written to the transcript; it is stored with the session, see docs/dev.md), so the instruction travels with the turn and depends on
 no bot's profile: a bot added later gets it too. A typed message carries none.
 
 The wording belongs to the voice, not to a persona: it names nobody.
