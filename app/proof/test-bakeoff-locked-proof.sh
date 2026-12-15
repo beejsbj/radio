@@ -19,6 +19,7 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: expected 
 # FAKE_BENCH_STATUS. Radio's own folder is $FAKE_DIR/app: `run-as` commands really run there, and the benchmark, once
 # started, writes files/bench/samples.jsonl, and files/bench/results.json only once it is done (as VoiceBenchmarkService). FAKE_HANG (a regex on the command) makes that adb call never answer,
 # as a stalled link does: it waits on a child of its own. FAKE_HANG_AFTER_STOP=1 hangs it only after the stop was sent;
+# FAKE_ESCAPE=1 makes it also start a child that leaves its tree at once (its parent exits), holding the call's output;
 # FAKE_STUBBORN=1 makes the hung call, and its child, ignore TERM; otherwise a TERM it gets lands in $FAKE_DIR/signals
 # (a shell can't trap a signal it started with ignored).
 # Every command lands in $FAKE_DIR/calls; what the phone's shell gives back, in $STAND_IN_EGRESS.
@@ -34,6 +35,7 @@ if [ -n "${FAKE_HANG:-}" ] && [[ "$*" =~ $FAKE_HANG ]]; then
     if [ -n "${FAKE_STUBBORN:-}" ]; then trap '' TERM # an adb that doesn't stop on TERM: only KILL ends it
     else trap 'echo "TERM: $*" >>"$FAKE_DIR/signals"; exit 143' TERM # a TERM it can act on, as adb's own cleanup
     fi
+    [ -z "${FAKE_ESCAPE:-}" ] || (sleep "4343.${FAKE_SLEEP#*.}" &) # a child that leaves the tree, holding the output
     sleep "$FAKE_SLEEP" & wait $!
   fi
 fi
@@ -330,5 +332,16 @@ check "an adb server started by the run: exit 0" 0 "$hung_status"
 check "an adb server started by the run: it is still running" yes "$(kill -0 "$(cat "$FAKE_DIR/server.pid" 2>/dev/null)" 2>/dev/null && echo yes || echo no)"
 check "an adb server started by the run: it doesn't hold the phone lock" "" "$hung_lock"
 kill "$(cat "$FAKE_DIR/server.pid" 2>/dev/null)" 2>/dev/null; rm -f "$FAKE_DIR/server.pid"
+
+# 18. A child of the stalled pull that left the tree (a daemon, say) still holds the log's FIFO: the cleanup must not
+# wait for the log's tee to see its end, which never comes while that child lives.
+fresh
+hung_signal="TERM" hung_after="bring the results back" hung_run 40 "$work/out18" BAKEOFF_ADB_CAP_S=2 \
+  BAKEOFF_PULL_CAP_S=60 FAKE_BENCH_STATUS="done" FAKE_HANG='exec-out run-as' FAKE_ESCAPE=1
+check "a pull's child outside the tree holds the log: exit 130" 130 "$hung_status"
+check "a pull's child outside the tree holds the log: the cleanup ends at once" yes "$( (( hung_took < 25 )) && echo yes || echo "no ($hung_took s)")"
+check "a pull's child outside the tree holds the log: the log says it stopped" yes "$(grep -q "stopped by TERM" "$work/out18/bakeoff-proof.log" && echo yes || echo no)"
+left_quiet "a pull's child outside the tree holds the log"
+pkill -f "sleep 4343.${FAKE_SLEEP#*.}" 2>/dev/null
 
 if [ "$failed" -eq 0 ]; then echo "all passed"; else echo "$failed failed"; exit 1; fi

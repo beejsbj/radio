@@ -5,9 +5,11 @@
 #     app/proof/bakeoff-locked-proof.sh APK SAMPLE_SPEC OUT_DIR [ROUNDS [REPLIES]]
 #
 # Run it on bjslab under the phone lock, as one script, so no other worker installs over the app
-# while it runs. `-o` keeps the lock's fd out of what the run starts, so nothing it leaves behind holds the lock. APK is the debug build; SAMPLE_SPEC comes from app/proof/make-sample-spec.py;
-# OUT_DIR receives results.json, the WAV samples and the log. It never wakes or unlocks the phone,
-# keeps media volume at 0 while it runs, and plays nothing: audio is rendered to buffers and files inside the app.
+# while it runs. `-o` keeps the lock's fd out of what the run starts, so nothing it leaves behind (an adb server it
+# started) holds the lock; the run also starts the server itself with its files closed. APK is the debug build;
+# SAMPLE_SPEC comes from app/proof/make-sample-spec.py; OUT_DIR receives results.json, the WAV samples and the log.
+# It never wakes or unlocks the phone, keeps media volume at 0 while it runs, and plays nothing: audio is rendered to
+# buffers and files inside the app.
 #
 # It stops, changing nothing, when the phone is not locked (someone may be using it; set BAKEOFF_AWAKE=1
 # only when you are the one using it) or is not on

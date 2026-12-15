@@ -73,13 +73,15 @@ done; }'
 # Runs a command (or a shell function) for at most $1 seconds (it fires within that plus 1 s: SECONDS counts whole
 # seconds); then stops it and everything it started (TERM, then KILL after 1 s), and returns 124. An adb that hangs
 # must not keep the phone lock held, and a child left running holds the lock's fd. macOS has no `timeout`. The caller
-# must not ignore TERM: children inherit an ignored signal. With BOUNDED_DIR set, the command's pid is a file there
-# while it runs, for a caller's stop to end it (the command ignores INT: it runs in the background).
+# must not ignore TERM: children inherit an ignored signal. The command ignores INT, on every bash (bash 3.2 does that
+# for a background job, bash 5 doesn't): a Ctrl-C goes to the caller, whose stop ends the whole tree, rather than
+# killing the command and leaving its children to pid 1, out of reach. With BOUNDED_DIR set, the command's pid is a
+# file there while it runs, for a caller's stop to end it.
 process_tree() { local p; for p in $(pgrep -P "$1"); do process_tree "$p"; done; echo "$1"; }
 bounded() { # seconds, then the command
   local deadline=$((SECONDS + $1 + 1)) pid tree grace=10 status
   shift
-  "$@" &
+  (trap '' INT; "$@") &
   pid=$!
   [ -n "${BOUNDED_DIR:-}" ] && : >"$BOUNDED_DIR/$pid"
   while kill -0 "$pid" 2>/dev/null; do
