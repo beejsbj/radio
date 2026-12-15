@@ -81,11 +81,13 @@ class WakeListeningTest {
     private class FakeMic {
         var opened = 0
         var open = 0
+        /** The capture opened last, whose spotter a hit comes from. */
+        var last: WakeCapture = WakeCapture { }
         fun capture(): WakeCapture {
             opened++
             open++
             var closed = false
-            return WakeCapture { if (!closed) { closed = true; open-- } }
+            return WakeCapture { if (!closed) { closed = true; open-- } }.also { last = it }
         }
     }
 
@@ -103,7 +105,7 @@ class WakeListeningTest {
         )
         for (inputs in day) listener.update(inputs)
         // Even a hit that somehow reaches the listener (a stale callback) opens nothing.
-        listener.heard(WakeTarget("otto", "Otto"))
+        listener.heard(mic.last, WakeTarget("otto", "Otto"))
 
         assertEquals("the microphone was never opened", 0, mic.opened)
         assertFalse(listener.listening)
@@ -148,7 +150,7 @@ class WakeListeningTest {
         val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
         listener.update(headset)
 
-        listener.heard(WakeTarget("rose", "Rose"))
+        listener.heard(mic.last, WakeTarget("rose", "Rose"))
         assertEquals(listOf(WakeTarget("rose", "Rose")), woken)
         assertEquals("the call gets the microphone at once", 0, mic.open)
 
@@ -170,7 +172,7 @@ class WakeListeningTest {
         listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
         listener.update(ListeningInputs(headsetOrCar = false, micAllowed = true))
 
-        listener.heard(WakeTarget("otto", "Otto"))
+        listener.heard(mic.last, WakeTarget("otto", "Otto"))
 
         assertEquals(emptyList<WakeTarget>(), woken)
     }
@@ -181,7 +183,7 @@ class WakeListeningTest {
         val listener = WakeListener(mic::capture) { false }
         listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
 
-        listener.heard(WakeTarget("otto", "Otto"))
+        listener.heard(mic.last, WakeTarget("otto", "Otto"))
 
         assertTrue(listener.listening)
         assertEquals(1, mic.open)
@@ -217,6 +219,41 @@ class WakeListeningTest {
         assertTrue("the new capture is still open", listener.listening)
     }
 
+    // T-293 (CodeRabbit e, PR #8): "the capture is open" is not "this hit came from it". A hit the old capture's thread
+    // reports after a new capture opened must not start a call, or a call could start from audio heard before a change.
+    @Test
+    fun `a hit from a capture already replaced starts nothing, and the new capture stays open`() {
+        val mic = FakeMic()
+        val woken = mutableListOf<WakeTarget>()
+        val listener = WakeListener(mic::capture) { woken += it; true }
+        val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
+        listener.update(headset)
+        val old = mic.last
+        listener.update(headset.copy(headsetOrCar = false))
+        listener.update(headset)
+
+        listener.heard(old, WakeTarget("otto", "Otto"))
+
+        assertEquals(emptyList<WakeTarget>(), woken)
+        assertTrue(listener.listening)
+        assertEquals(1, mic.open)
+    }
+
+    // T-293 (CodeRabbit d, PR #8): the service backs off only for the capture that really stopped.
+    @Test
+    fun `a stop report says whether it was the open capture's`() {
+        val mic = FakeMic()
+        val listener = WakeListener(mic::capture) { true }
+        val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
+        listener.update(headset)
+        val old = mic.last
+        listener.update(headset.copy(headsetOrCar = false))
+        listener.update(headset)
+
+        assertFalse("the old capture's report is stale", listener.captureStopped(old))
+        assertTrue("the open capture's report is taken", listener.captureStopped(mic.last))
+    }
+
     // Closing a capture waits for its thread, which may be waiting for the listener's lock to report a hit:
     // so the listener must not close it while holding the lock (it used to stall Main for a second).
     @Test
@@ -243,7 +280,7 @@ class WakeListeningTest {
         val listener = WakeListener(mic::capture) { true }
         val headset = ListeningInputs(headsetOrCar = true, micAllowed = true)
         listener.update(headset)
-        listener.heard(WakeTarget("otto", "Otto"))
+        listener.heard(mic.last, WakeTarget("otto", "Otto"))
         listener.update(headset)
         assertEquals("waiting for the call", 0, mic.open)
 
@@ -296,7 +333,7 @@ class WakeListeningTest {
             true
         }
         listener.update(ListeningInputs(headsetOrCar = true, micAllowed = true))
-        listener.heard(WakeRouting.target("hey rose", table)!!)
+        listener.heard(mic.last, WakeRouting.target("hey rose", table)!!)
 
         val timeline = call!!.run()
 

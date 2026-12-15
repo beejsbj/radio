@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import dev.burooj.cockpitradio.calling.CallService
 import dev.burooj.cockpitradio.calling.Calls
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -54,12 +56,20 @@ class WakeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var listener: WakeListener
     private lateinit var headsets: HeadsetWatcher
-    private val spotter = SpotterSlot<WakeSpotter>()
+    private val spotter = SpotterSlot<LoadedSpotter>()
     private val handler = Handler(Looper.getMainLooper())
     private var spotterLoaded = false
+
+    /** The keyword bundle has been looked for (loaded or not), and the service has refreshed with the answer. */
+    @VisibleForTesting
+    internal val spotterReady: Boolean get() = spotterLoaded
     private var callActive = false
     private var observing = false
     private var destroyed = false
+
+    // From stop() until a new start: nothing here may open the microphone or say it is listening, however the
+    // settings, a headset or a retry change meanwhile (T-293: PR #8 round 5, Opus (g) and Haiku).
+    private var stopping = false
     private var statusShown = ""
     private var listeningSince = 0L
     private val wakes = AtomicInteger()
@@ -68,6 +78,7 @@ class WakeService : Service() {
     private var failures = 0
     private var paused = false
     private val retry = Runnable { paused = false; refresh() }
+    private val openFailed = Runnable { backOff(ran = false, "the microphone could not be opened") }
     private val settle = Runnable { settleWake() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -87,6 +98,10 @@ class WakeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A start after stop() (switched Off, then on again, before onDestroy) is the same instance, listening again:
+        // it is the running service once more, so a swipe brings its notification back (T-293 item 1, Haiku).
+        stopping = false
+        running = this
         // Every start must call startForeground again; saying what the notification says already, so it doesn't flicker.
         if (!goForeground(statusShown.ifEmpty { "Starting" })) return START_NOT_STICKY
         if (!observing) {
@@ -108,7 +123,7 @@ class WakeService : Service() {
                 // The slot is offered inside the IO block: if the service stopped meanwhile, the spotter is closed there
                 // and then, rather than lost when the cancelled coroutine returns.
                 withContext(Dispatchers.IO) {
-                    spotter.offer(WakeSpotter.load(filesDir) { e -> Log.w(TAG, "the keyword bundle could not be loaded: ${e.javaClass.simpleName}") })
+                    spotter.offer(loadSpotter(filesDir) { e -> Log.w(TAG, "the keyword bundle could not be loaded: ${e.javaClass.simpleName}") })
                 }
                 spotterLoaded = true
                 if (spotter.current == null) Log.w(TAG, "wake phrases off: no usable keyword bundle with wake phrases on the phone")
@@ -126,6 +141,7 @@ class WakeService : Service() {
         if (observing) headsets.stop()
         handler.removeCallbacks(retry)
         handler.removeCallbacks(settle)
+        handler.removeCallbacks(openFailed)
         listener.shutDown()
         spotter.close()
         scope.cancel()
@@ -134,6 +150,7 @@ class WakeService : Service() {
 
     /** Re-read the phone's state and tell the listener; stop the service when there is nothing left to wait for. */
     private fun refresh() {
+        if (stopping || destroyed) return
         val setting = FeelStore.get(this).current.wakeListening
         val micAllowed = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         // Wake listening never holds the microphone without its notification; the Feel page says why (PR #8, round 3).
@@ -176,26 +193,36 @@ class WakeService : Service() {
 
     private fun openCapture(): WakeCapture? {
         val spotter = spotter.current ?: return null
-        return MicCapture.open(spotter, ::heard, ::stopped)
+        // Android refused the microphone (another app has it, or it won't initialise): try again like a capture that
+        // failed, rather than sit showing "Ready" (CodeRabbit, PR #8). Posted: this runs inside the listener's update.
+        return openMic(spotter, ::heard, ::stopped) ?: null.also {
+            handler.removeCallbacks(openFailed)
+            handler.post(openFailed)
+        }
+    }
+
+    /** The capture ended by itself (on its thread): the microphone is already back. A report from a capture already replaced changes nothing. */
+    private fun stopped(capture: WakeCapture) {
+        handler.post {
+            if (destroyed || !listener.captureStopped(capture)) return@post
+            backOff(ran = true, "wake listening stopped by itself")
+        }
     }
 
     /**
-     * The capture ended by itself (on its thread): the microphone is already back. Say so, show "Paused", and try again
-     * after a wait that grows (2 s, 10 s, 30 s, then every 2 minutes) so a microphone that keeps failing isn't hammered.
+     * Show "Paused" and try again after a wait that grows (2 s, 10 s, 30 s, then every 2 minutes), so a microphone that
+     * keeps failing isn't hammered. A capture that [ran] for a while before failing starts the waits over.
      */
-    private fun stopped(capture: MicCapture) {
-        handler.post {
-            if (destroyed) return@post
-            listener.captureStopped(capture)
-            if (android.os.SystemClock.elapsedRealtime() - listeningSince > STABLE_MS) failures = 0
-            val wait = RETRY_MS[minOf(failures, RETRY_MS.lastIndex)]
-            failures++
-            Log.w(TAG, "wake listening stopped by itself; trying again in ${wait / 1000} s")
-            paused = true
-            handler.removeCallbacks(retry)
-            handler.postDelayed(retry, wait)
-            refresh()
-        }
+    private fun backOff(ran: Boolean, why: String) {
+        if (stopping || destroyed) return
+        if (ran && android.os.SystemClock.elapsedRealtime() - listeningSince > STABLE_MS) failures = 0
+        val wait = RETRY_MS[minOf(failures, RETRY_MS.lastIndex)]
+        failures++
+        Log.w(TAG, "$why; trying again in ${wait / 1000} s")
+        paused = true
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, wait)
+        refresh()
     }
 
     /** A call asked for by a wake phrase that never showed up as running (abandoned too fast to see): listen again. */
@@ -204,8 +231,8 @@ class WakeService : Service() {
         refresh()
     }
 
-    /** A wake phrase was heard (on the capture's thread). */
-    private fun heard(target: WakeTarget) = listener.heard(target)
+    /** A wake phrase was heard (on the capture's thread), by [capture]: the listener ignores one it has already closed. */
+    private fun heard(capture: WakeCapture, target: WakeTarget) = listener.heard(capture, target)
 
     private fun startCall(target: WakeTarget): Boolean = try {
         // The phrase says which bot; it says nothing else, and is never logged.
@@ -221,8 +248,17 @@ class WakeService : Service() {
 
     private fun stop() {
         // Nothing listens from here: a swipe between stopSelf() and onDestroy() must not re-show "Listening".
+        stopping = true
         if (running === this) running = null
         listener.shutDown()
+        // A start before onDestroy() begins again from scratch: no retry left waiting, nothing paused.
+        handler.removeCallbacks(retry)
+        handler.removeCallbacks(settle)
+        handler.removeCallbacks(openFailed)
+        paused = false
+        failures = 0
+        // What QuickStart.post shows; a start before onDestroy() then shows it too, not the old "Listening" (Opus (e)).
+        statusShown = "Ready"
         QuickStart.post(this)
         stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf()
@@ -254,6 +290,7 @@ class WakeService : Service() {
 
     private fun refused(e: Exception): Boolean {
         Log.w(TAG, "Android would not start the microphone service from here: ${e.message}")
+        stopping = true
         if (running === this) running = null
         QuickStart.post(this)
         stopSelf()
@@ -266,6 +303,15 @@ class WakeService : Service() {
         /** The service that is running, for the delete intent of its notification to reach. Main thread only. */
         @Volatile
         internal var running: WakeService? = null
+
+        /** Loads the keyword bundle; a test stands in for it (no native model under Robolectric). */
+        @VisibleForTesting
+        internal var loadSpotter: (File, (Throwable) -> Unit) -> LoadedSpotter? = { dir, onFailure -> WakeSpotter.load(dir, onFailure) }
+
+        /** Opens the microphone for the spotter; a test stands in for it (no AudioRecord under Robolectric). */
+        @VisibleForTesting
+        internal var openMic: (MicCapture.Spotting, (WakeCapture, WakeTarget) -> Unit, (WakeCapture) -> Unit) -> WakeCapture? =
+            { spotter, onHit, onStopped -> MicCapture.open(spotter, onHit, onStopped) }
         // shortcut: fixed back-off steps; upgrade when a phone log shows they are wrong.
         private val RETRY_MS = longArrayOf(2_000, 10_000, 30_000, 120_000)
 

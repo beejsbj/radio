@@ -21,7 +21,7 @@ import dev.burooj.cockpitradio.voice.AudioInput
 internal class MicCapture(
     private val record: Recorder,
     private val spotter: Spotting,
-    private val onHit: (WakeTarget) -> Unit,
+    private val onHit: (MicCapture, WakeTarget) -> Unit,
     private val onStopped: (MicCapture) -> Unit,
 ) : WakeCapture {
     /** What [MicCapture] needs of an [AudioRecord]; a test gives it a fake one. */
@@ -61,7 +61,7 @@ internal class MicCapture(
                     break
                 }
                 // One hit wakes one call; the listener closes this capture from inside onHit.
-                heard.firstOrNull()?.let(onHit)
+                heard.firstOrNull()?.let { onHit(this, it) }
             }
         } catch (e: Exception) {
             Log.e(TAG, "microphone failed", e)
@@ -92,7 +92,7 @@ internal class MicCapture(
         private const val TAG = "RadioWake"
 
         /** The open capture, listening; null when Android refuses the microphone (no permission, or another app has it). */
-        fun open(spotter: WakeSpotter, onHit: (WakeTarget) -> Unit, onStopped: (MicCapture) -> Unit): MicCapture? {
+        fun open(spotter: Spotting, onHit: (MicCapture, WakeTarget) -> Unit, onStopped: (MicCapture) -> Unit): MicCapture? {
             val bytes = maxOf(
                 AudioRecord.getMinBufferSize(AudioInput.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT),
                 AudioInput.FRAME * 4 * 4,
