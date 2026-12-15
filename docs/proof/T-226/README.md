@@ -1,6 +1,6 @@
 # T-226: hand-offs from live mode, proofs
 
-Branch `feat/live-hand-offs` (PR #45), on main since #36 (T-225, live mode) landed. Everything that doesn't need the provider's credit is built and tested here. The device proofs below **need the $10 of prepaid OpenAI credit**, which has not been bought, and Burooj's yes, so they are **not run**. No paid call was made while building this: every test runs against a scripted provider, a scripted bot and fake tool sources.
+Branch `feat/live-hand-offs` (PR #45), on main since #36 (T-225, live mode) landed. The timeline tests use a scripted live voice and backend. The device checks below remain open. The device proofs below **need the $10 of prepaid OpenAI credit**, which has not been bought, and Burooj's yes, so they are **not run**. No paid call was made while building this: every test runs against a scripted provider, a scripted bot and fake tool sources.
 
 ## Criteria
 
@@ -17,6 +17,14 @@ Branch `feat/live-hand-offs` (PR #45), on main since #36 (T-225, live mode) land
 | After a switch the live voice knows the new bot (Sonnet N6 on #36) | `HermesBackendLiveTest`: `a bot's memory summary is read for the live voice, and none is null`, `after a switch the live voice hears who the call is with…`; `LiveSessionTest`: `silent context is known at once…` | passed. Switch-off: a summary read that always answers null fails its test. The runtime's few lines that join them (`CallRuntime.tellLiveVoiceOfSwitch`) are covered by reading only: no runtime harness exists |
 | End to end on the device: "add buy cat food to my list" leads to a tududi item that exists by the time the live voice says it's done, with the approval spoken if one is needed | Device recipe, steps 1 to 3 | **not run: needs the $10 and Burooj's yes**, then the device runner |
 | Reads skip the bot: "what's on my calendar today" is answered through a read tool, and the plugin log shows a tool call with no run | Device recipe, step 4 | **not run: needs the $10 and Burooj's yes** |
+
+## Push-to-talk and hand-offs (PR #45, review 6359954550)
+
+Run `radio-mac-gradle "$PWD" :call:test --tests '*LiveHandOffTimelineTest' --tests '*QueuedRepliesTimelineTest'` from the repository root on the Mac build lane.
+
+- Two bots finish in reverse request order during Talk. Both outcomes must reach the live voice once, in completion order, at the end of recognition (11.25 s), with or without a later hang-up. Returning after the first relay delays the second until a tick on main with #56.
+- A failed hand-off must wait for the same boundary. Without the hold the failure is relayed at 9.25 s.
+- A complete message followed by a failed run must never become a success relay or a transcript result, even on hang-up during Talk. Check each path by ignoring the failed outcome when draining or appending at hang-up.
 
 ## Device recipe
 

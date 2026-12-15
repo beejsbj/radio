@@ -139,4 +139,3 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
  * [CallEngine.IDLE_END_MS], [Bye] he said goodbye (T-220).
  */
 enum class EndReason { Burooj, Idle, Bye }
-
