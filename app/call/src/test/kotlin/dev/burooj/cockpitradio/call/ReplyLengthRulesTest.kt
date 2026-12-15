@@ -59,6 +59,7 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "tell me the full story" to long,
             "a longer answer please" to long,
             "the full answer" to long,
+            "give me the whole explanation" to long,
             // An explicit ask for brevity.
             "give me the short version" to short,
             "just the short version" to short,
@@ -109,8 +110,16 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "explain part one briefly then part two in depth" to long,
             "explain the plan in detail and give me the risks in one sentence" to long,
             "briefly, explain the plan in detail" to short,
+            "in one sentence, explain the plan in detail" to short,
             "explain the backup and restore briefly" to short,
             "keep it short, and explain the second part in detail" to short,
+            "explain the plan in detail briefly" to short,
+            // A whole-turn limit wins wherever it sits and whatever else the turn asks (round 5, Opus B2, Sonnet B2).
+            "please keep it short and explain it in detail" to short,
+            "explain it in detail, but keep it brief" to short,
+            "explain it in detail but keep it brief" to short,
+            "I'm driving so keep it short and explain the risks in detail" to short,
+            "the short version please, and explain the risks in detail" to short,
             // ...unless he corrects himself between them: then the later ask wins.
             "tell me the long version, no wait, the short version" to short,
             "the short version, no wait, explain it fully" to long,
@@ -131,12 +140,14 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "actually never mind, explain it fully" to long,
             "I'm not sure, can you explain" to long,
             "No, explain it to me fully" to long,
-            // ...nor does one with words of its own between, nor a bare "no" before the verb, even with no comma (a
-            // recogniser may leave it out).
-            "I don't get it explain it again" to long,
-            "I'm not sure can you explain" to long,
+            // ...nor does a bare "no" before the verb, even with no comma (a recogniser may leave it out).
             "no explain it again" to long,
-            // A refusal that governs the ask turns it down.
+            "no no explain it again" to long,
+            // A refusal never flips a length (round 5): an ask after a refusal in its part decides nothing, and the
+            // turn is the usual style, which is already brief. With no comma, a refusal of something else turns the
+            // ask down too, the safe direction (round 5 changed these two from Long).
+            "I don't get it explain it again" to usual,
+            "I'm not sure can you explain" to usual,
             "don't explain" to usual,
             "don't explain, just do it" to usual,
             "no need to explain" to usual,
@@ -146,8 +157,6 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "walk me through it, not in detail" to usual,
             "explain it, but not in detail" to usual,
             "I don't want you to explain it" to usual,
-            // ...and every later ask in its clause, whatever words lie between, up to "but", "just" or a correction
-            // (round 4). A phrase uses up its words: a refused "in one sentence" is not read again as "one sentence".
             "don't explain it in detail" to usual,
             "no need to explain it in detail" to usual,
             "don't walk me through it step by step" to usual,
@@ -159,9 +168,8 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "explain it properly, not in one sentence" to long,
             "walk me through it not in one sentence" to long,
             "not the short version but the long version" to long,
-            "don't explain it in detail just give me the gist" to short,
+            "don't explain it in detail just give me the gist" to usual,
             "don't explain it actually explain it in detail" to long,
-            // The words that join a refusal to the first ask it governs.
             "I don't want a detailed answer" to usual,
             "I don't need an in depth answer" to usual,
             "don't give me any more detail" to usual,
@@ -171,29 +179,43 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "I don't need it in detail" to usual,
             "don't even explain it" to usual,
             "don't bother explaining it in detail" to usual,
-            // Turning down one length is asking for the other (round 3, B2).
-            "I don't want the long version" to short,
-            "I don't want the short version" to long,
-            "I don't need the long version" to short,
-            "I don't want to hear the whole explanation" to short,
-            "no need for the full explanation" to short,
-            "without the full story" to short,
-            "don't give me the long version" to short,
-            "don't tell me the long version" to short,
-            "spare me the long version" to short,
-            "don't give me the short version" to long,
-            "skip the long version" to short,
-            "never give me the long version" to short,
-            "stop with the long version" to short,
-            "don't read me the whole explanation" to short,
-            "don't give us the long version" to short,
-            "I'm not going to need the full story" to short,
-            "I don't really need the long version" to short,
-            "I don't wanna hear the long version" to short,
-            "I don't like the long version" to short,
-            "I don't want to listen to the long version" to short,
-            "I don't want just the gist" to long,
-            // A refused ask never cancels the other kind he kept (round 3, B2).
+            // The refusals (round 5, Opus B1), and a length turned down by name: the usual style, never the other
+            // length (round 5 changed these from the other length).
+            "it doesn't have to be detailed" to usual,
+            "it doesnt have to be detailed" to usual,
+            "I'd rather you didn't explain it in detail" to usual,
+            "I'd rather you didnt explain it in detail" to usual,
+            "don't make it too detailed" to usual,
+            "don't get too detailed" to usual,
+            "don't do the short version" to usual,
+            "don't answer in one sentence" to usual,
+            "I don't want the long version" to usual,
+            "I don't want the short version" to usual,
+            "I don't need the long version" to usual,
+            "I don't want to hear the whole explanation" to usual,
+            "no need for the full explanation" to usual,
+            "without the full story" to usual,
+            "don't give me the long version" to usual,
+            "don't tell me the long version" to usual,
+            "spare me the long version" to usual,
+            "don't give me the short version" to usual,
+            "skip the long version" to usual,
+            "never give me the long version" to usual,
+            "stop with the long version" to usual,
+            "don't read me the whole explanation" to usual,
+            "don't give us the long version" to usual,
+            "I'm not going to need the full story" to usual,
+            "I don't really need the long version" to usual,
+            "I don't wanna hear the long version" to usual,
+            "I don't like the long version" to usual,
+            "I don't want to listen to the long version" to usual,
+            "I don't want just the gist" to usual,
+            // A refusal reaches only its own part: "and", "then" and "but" end it (round 5, Sonnet B1).
+            "don't explain it in detail and give me the short version" to short,
+            "don't elaborate and give me the short version" to short,
+            "skip the long version and give me the short version" to short,
+            "don't give me the long version and then give me the short version" to short,
+            // A refused ask cancels only an ask of its own kind he kept elsewhere, never the other kind.
             "I want the long version, not the short version" to long,
             "I said explain it in detail, not just the gist" to long,
             "I don't want the short version, explain it properly" to long,
@@ -274,8 +296,11 @@ class ReplyLengthRulesTest(private val said: String, private val expected: Reply
             "what does it say about the long version" to long,
             "explain what you'll do tomorrow" to usual,
             "fix the typo in one sentence of the readme" to short,
-            // "get" can't join a refusal to its ask, or "I don't get it explain it again" would be turned down.
-            "don't get too detailed" to long,
+            "explain it but don't go into too much detail" to long,
+            "walk me through it in detail, but keep it to one sentence" to long,
+            "give me the gist and then the full story" to short,
+            "short version first, then the long version" to short,
+            "it's not working explain why in detail" to usual,
         ).map { (said, length) -> arrayOf(said, length) }
     }
 }
