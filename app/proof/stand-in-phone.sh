@@ -146,7 +146,7 @@ stand_in_foreign() {
     [ -z "$line" ] && continue
     printf '%s\n' "$STAND_IN_RADIO_LINES" | grep -qxF -- "$line" && continue
     printf '%s\n' "$line" | grep -qxE \
-      'AUDIO_DUMP_FAILED|NO_RECORDING_RECORD|[0-9]+|isKeyguardShowing=(true|false)|[[:space:]]*mWakefulness=[A-Za-z]+|[[:space:]]*(AC|USB|Wireless|Dock) powered: (true|false)|[[:space:]]*(level|temperature|status): [0-9]+|[[:space:]]*Thermal Status: [0-9]+' \
+      'AUDIO_DUMP_FAILED|NO_RECORDING_RECORD|READ_OK|[0-9]+|isKeyguardShowing=(true|false)|[[:space:]]*mWakefulness=[A-Za-z]+|[[:space:]]*(AC|USB|Wireless|Dock) powered: (true|false)|[[:space:]]*(level|temperature|status): [0-9]+|[[:space:]]*Thermal Status: [0-9]+' \
       && continue
     printf '%s\n' "$line"
   done < "$1"

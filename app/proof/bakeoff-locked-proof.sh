@@ -257,7 +257,8 @@ while :; do
 done
 
 step "bring the results back"
-fetch_results || brought=no
+# A benchmark the cap cut short is still writing: the cleanup stops it first, then brings the results back.
+if (( gave_up )); then echo "after the stop, in the cleanup"; else fetch_results || brought=no; fi
 ls -l "$out" "$out/samples" 2>/dev/null
 volume
 echo "$(locked)  (the phone was never woken or unlocked)"

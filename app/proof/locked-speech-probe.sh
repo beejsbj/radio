@@ -76,7 +76,8 @@ threads() {
 # Radio's own recording sessions only (T-347). Other apps' sessions must never be read: the filter runs on the phone,
 # so a line that names neither Radio's package nor its uid never leaves it. Without the uid, nothing is looked at.
 # "none" means the record was read and holds none of Radio's: a dump that failed, or one without the recording record
-# (a changed format), says so instead (PR #50 round 1), and only a marker word leaves the phone.
+# (a changed format), says so instead (PR #50 round 1), and only a marker word leaves the phone. A read adb lost
+# (nothing came back, not even the READ_OK the phone's shell prints first) says so too (round 4).
 mic_record() {
   "${adb[@]}" shell cmd appops get "$package" RECORD_AUDIO
   local uid sessions
@@ -85,8 +86,15 @@ mic_record() {
     echo "Radio's uid could not be read: its recording sessions were not looked at"
     return
   fi
-  sessions=$("${adb[@]}" shell "d=\$(dumpsys audio) || { echo AUDIO_DUMP_FAILED; exit 0; }; case \"\$d\" in *RecordActivityMonitor*) ;; *) echo NO_RECORDING_RECORD; exit 0 ;; esac; printf '%s\n' \"\$d\" | grep -E 'pack(age)?:$package([^.A-Za-z0-9_]|\$)|uid:$uid([^0-9]|\$)'" | tr -d '\r' | head -16)
+  sessions=$("${adb[@]}" shell "d=\$(dumpsys audio) || { echo AUDIO_DUMP_FAILED; exit 0; }; case \"\$d\" in *RecordActivityMonitor*) ;; *) echo NO_RECORDING_RECORD; exit 0 ;; esac; echo READ_OK; printf '%s\n' \"\$d\" | grep -E 'pack(age)?:$package([^.A-Za-z0-9_]|\$)|uid:$uid([^0-9]|\$)'" | tr -d '\r' | head -17)
   case $sessions in
+    READ_OK) sessions="" ;;
+    READ_OK$'\n'*) sessions=${sessions#READ_OK$'\n'} ;;
+    AUDIO_DUMP_FAILED|NO_RECORDING_RECORD) ;;
+    *) sessions=LOST ;;
+  esac
+  case $sessions in
+    LOST) echo "the audio read failed over adb: Radio's recording sessions were not read" ;;
     AUDIO_DUMP_FAILED) echo "the audio dump failed: Radio's recording sessions were not read" ;;
     NO_RECORDING_RECORD) echo "the audio dump has no recording record (has its format changed?): Radio's recording sessions were not read" ;;
     *) echo "Radio's recording sessions (uid $uid): ${sessions:-none}" ;;
