@@ -1,4 +1,4 @@
-"""Every bot Radio serves answers a call in short spoken style (T-297), not only the one whose profile
+"""Every bot Radio serves answers a call in spoken style (T-297, T-360), not only the one whose profile
 happens to carry a ``spoken-style`` plugin.
 
 The cockpit plugin hands the gateway a voice turn or a voice message with Hermes Agent's own
@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from cockpit import contract
+from cockpit.spoken_style import SPOKEN_STYLE_NOTE
 from .conftest import requires_hermes, run
 from .test_adapter_hermes import _build_adapter
 
@@ -19,6 +20,13 @@ pytestmark = requires_hermes
 # Every bot the gateway serves for Radio, as a synthetic roster: the default profile plus one profile each.
 BOT_PROFILES = ["otto", "rose", "cook", "accountant", "burooj-inc", "coach", "klaw", "librarian"]
 QUESTION = "what can you help me with today?"
+
+
+def _caps_length(note):
+    """True when the note fixes a length: a count of sentences or words, or a word limit."""
+    import re
+    return bool(re.search(r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b[\w\s-]{0,24}\b(?:sentences?|words?|lines?|paragraphs?)\b", note, re.I)
+                or re.search(r"\b(?:at most|no more than|up to|under|fewer than)\b[\w\s-]{0,16}\b(?:sentences?|words?)\b", note, re.I))
 
 
 class AllRoutedRunner:
@@ -78,6 +86,8 @@ def test_every_served_bot_gets_the_spoken_style_note_on_a_call_turn_and_a_voice_
         assert event.source.chat_id == bot
         assert event.channel_prompt, f"{bot}: no spoken style on a {kind}"
         assert "spoken aloud" in event.channel_prompt and "no lists" in event.channel_prompt
+        assert event.channel_prompt == SPOKEN_STYLE_NOTE, f"{bot}: not the spoken style note on a {kind}"
+        assert not _caps_length(event.channel_prompt), f"{bot}: the note caps the length on a {kind}"
 
 
 def test_a_typed_message_to_every_served_bot_keeps_its_normal_style(served):

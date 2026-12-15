@@ -1,6 +1,6 @@
-# T-297: every bot answers a call in short spoken style
+# T-297: every bot answers a call in spoken style (length rule dropped by T-360)
 
-Route chosen: the cockpit plugin sets the short spoken-style note as the event's `channel_prompt` for `voice_turn` and `voice_message` (`plugin/cockpit/spoken_style.py`, `CockpitAdapter.send_text`). No profile is touched; no plugin is installed in any profile; Hermes Agent's core is untouched. Why, cost and undo: `docs/dev.md`, "Every bot answers a call in short spoken style (T-297)".
+Route chosen: the cockpit plugin sets the spoken-style note as the event's `channel_prompt` for `voice_turn` and `voice_message` (`plugin/cockpit/spoken_style.py`, `CockpitAdapter.send_text`). No profile is touched; no plugin is installed in any profile; Hermes Agent's core is untouched. Why, cost and undo: `docs/dev.md`, "Every bot answers a call in spoken style (T-297, T-360)".
 
 ## What ran on the Mac (no paid turn, no bjslab change)
 
@@ -9,14 +9,14 @@ Route chosen: the cockpit plugin sets the short spoken-style note as the event's
 | Every served bot speaks briefly | `plugin/test.sh cockpit/tests/test_spoken_style_hermes.py`: a fake profile tree (the default profile and eight profiles, none with a plugin), a `voice_turn` and a `voice_message` to each | **Passed.** Red first for the stated reason: `plugin-test-red.txt` (`accountant: no spoken style on a voice_turn`, with the adapter line removed), green: `plugin-tests-green.txt` (588 passed, 1 skipped; the skip is the test that needs Otto's own plugin on this machine) |
 | Typed messages are unchanged | `test_a_typed_message_to_every_served_bot_keeps_its_normal_style`: `channel_prompt` is None and the type is text for every served bot | **Passed** |
 | The note never enters the words | `test_the_note_rides_beside_the_words_never_in_them`: the event's text and Radio's history row hold only the transcript | **Passed** |
-| The live check itself works | `cockpit/tests/test_spoken_reply_check.py` (11 cases: short plain replies pass; lists, headings, code, links, bold, over 3 sentences, over 60 words fail; the reply is never printed) | **Passed** |
+| The live check itself works | `cockpit/tests/test_spoken_reply_check.py` (plain replies pass, a 120-word one too; lists, headings, code, links, bold and italics fail; the reply is never printed). **T-360:** the check no longer fails on word, sentence or line count | **Passed** |
 | Core untouched | `git -C ~/.hermes/hermes-agent status --short` on bjslab, read-only, today, before any deploy | **Passed (before deploy):** printed nothing. `install.sh` checks it again after the install, as it always does |
 | Reversible | Steps are in `docs/dev.md`. The run on bjslab needs a deploy | **Not run:** needs the orchestrator to deploy and undo once (steps below) |
 | On the live gateway: Otto, Rose and Cook, the same voice turn | Needs a deploy, and each is a real bot turn | **Not run:** needs the deploy, and Burooj's yes for three paid bot turns (steps below) |
 
 ## Recipe on bjslab (deploy first; each bot turn is a real, paid turn: needs Burooj's yes)
 
-The limit used by the check: at most **60 words, 3 sentences and 3 lines**, and no Markdown list item, heading, code, link or emphasis. It prints counts only, never the reply.
+What the check requires (T-360 dropped the old limit of 60 words, 3 sentences and 3 lines): no Markdown list item, heading, code, link or emphasis, in a reply of any length. It prints the word count and a verdict only, never the reply.
 
 1. Deploy (the orchestrator): from this branch's merge commit,
    ```sh

@@ -38,12 +38,47 @@ def test_a_short_plain_reply_passes(tmp_path, text):
     "I can *plan* your day.",
     "I can _plan_ your day.",
     "See [the notes](https://example.com/n).",
-    "One. Two. Three. Four.",
-    "word " * 61,
 ])
 def test_a_written_reply_fails(tmp_path, text):
     code, out = _check(tmp_path, text)
     assert code == 1 and "FAIL" in out
+
+
+PLAIN_120 = " ".join(
+    ["I think the question of what a good life is has been with people for as long as they have been talking."] * 6)
+
+
+def test_a_120_word_plain_spoken_reply_passes(tmp_path):
+    assert len(PLAIN_120.split()) >= 120
+    code, out = _check(tmp_path, PLAIN_120)
+    assert code == 0 and "PASS" in out
+
+
+def test_a_long_plain_reply_in_several_paragraphs_passes(tmp_path):
+    paragraph = " ".join(["Here is one more thing to think about, said plainly and without any list."] * 8)
+    code, out = _check(tmp_path, "\n\n".join([paragraph] * 5))
+    assert code == 0 and "PASS" in out
+
+
+@pytest.mark.parametrize("marked", [
+    "- Plan your day\n- Write code",
+    "# Plan",
+    "I can **plan** your day.",
+    "See [the notes](https://example.com/n).",
+    "Use `ls` to list files.",
+])
+def test_a_long_reply_with_a_list_or_markdown_still_fails(tmp_path, marked):
+    code, out = _check(tmp_path, PLAIN_120 + "\n\n" + marked)
+    assert code == 1 and "FAIL" in out
+
+
+def test_the_check_takes_no_length_limit(tmp_path):
+    """A second argument was the word limit; there is none now, and an old call must not pass quietly with it ignored."""
+    stream = tmp_path / "stream.sse"
+    event = {"type": "message.completed", "data": {"role": "assistant", "text": PLAIN_120}}
+    stream.write_text(f"data: {json.dumps(event)}\n\n")
+    done = subprocess.run([sys.executable, str(CHECK), str(stream), "60"], capture_output=True, text=True)
+    assert done.returncode == 2 and "limit" in done.stdout.lower() and "PASS" not in done.stdout
 
 
 @pytest.mark.parametrize("text", [
