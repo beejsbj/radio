@@ -17,12 +17,20 @@ internal class AsideGuard {
     private class Held(val line: JudgeQueue.Line, val at: Long)
 
     private val waiting = mutableListOf<Held>()
+    private var lastStop = Long.MIN_VALUE
+
+    /** Stop retires earlier holds, including lines whose verdict has yet to arrive. A late stop leaves newer lines alone. */
+    fun stopped(at: Long) {
+        lastStop = maxOf(lastStop, at)
+        waiting.removeAll { it.line.endedAt <= lastStop }
+    }
 
     /** Lines held back, waiting for a name. */
     val holding: Boolean get() = waiting.isNotEmpty()
 
     /** Hold [line] at [at]; true when it is the first of a run, so Radio asks once. */
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
+        if (line.endedAt <= lastStop) return false
         val first = waiting.isEmpty()
         waiting += Held(line, at)
         return first

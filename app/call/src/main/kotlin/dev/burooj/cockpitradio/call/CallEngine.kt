@@ -151,8 +151,7 @@ class CallEngine(private val callId: String) {
     /** The judge's chain is off for this call: a verdict came back [Fallback.NoJudge] (T-312). */
     private var judgeOff = false
     /** The judge's chain has answered a line of this call itself, or said `judge_failed`, so it is on (#48 rounds 1
-     *  and 2). Until then, or until [judgeOff], the call doesn't know: an unreachable or slow verdict then lets the line
-     *  go as [WithoutJudge.Open] does. */
+     *  and 2). Until then, or until [judgeOff], only strict admission holds an unnamed line on a missing verdict. */
     private var judgeHeard = false
     /** Speech over a reply, being decided (T-217). */
     private val bargeIn = BargeIn()
@@ -925,16 +924,15 @@ class CallEngine(private val callId: String) {
     /**
      * Whether a line the phone's rules placed as [answer], not the judge, is held (T-312): a line that calls a bot by
      * name never is. Otherwise, when the judge failed or was too slow it is with [Admission.Isolated], and with the judge off it is as
-     * [CallSettings.withoutJudge] says. A held line is not for the room as far as anyone knows, so it leaves the gate as
-     * it was.
+     * [CallSettings.withoutJudge] says. A hold closes the gate.
      */
     private fun heldBack(answer: JudgeAnswer.Addressed, current: CallBot): Boolean {
         if (gate == null || answer.botId != null) return false
         return when (answer.fallback) {
             null -> false
-            // Admission.Fast is T-298's path whole: there the rules decide, and the line was sent anyway. Before the call
-            // knows the judge is on, a failure is taken as the judge being off, with today's behaviour (#48 round 1).
-            Fallback.Failed -> settings.admission == Admission.Isolated && judgeHeard
+            // Strict free admission needs a name even before the first no_judge, including at End (T-314).
+            Fallback.Failed -> settings.admission == Admission.Isolated &&
+                (judgeHeard || settings.withoutJudge == WithoutJudge.NameOnly)
             // judge_failed comes only from a chain that is on (#48 round 2): hold, as for a failure once it is known on.
             Fallback.ChainFailed -> settings.admission == Admission.Isolated
             Fallback.NoJudge -> when (settings.withoutJudge) {
@@ -996,11 +994,13 @@ class CallEngine(private val callId: String) {
         }
         (event.answer as? JudgeAnswer.YesOrNo)?.let { return cards.judged(event.at, event.questionId, it).orEmpty() }
         val answer = event.answer as? JudgeAnswer.Addressed ?: return emptyList()
+        // A line already settled by timeout cannot change admission for a newer turn.
+        if (!verdicts.answered(event.questionId, answer)) return emptyList()
         // T-312: the call has no judge, so a line stops waiting on it.
         if (answer.fallback == Fallback.NoJudge) judgeOff = true
         // A verdict, or the plugin's judge_failed, says the chain is on (#48 round 2).
         if (answer.fallback == null || answer.fallback == Fallback.ChainFailed) judgeHeard = true
-        return if (verdicts.answered(event.questionId, answer)) drain(event.at) else emptyList()
+        return drain(event.at)
     }
 
     /** The judge took too long: the phone's own rules decide, still in order. */
@@ -1092,10 +1092,13 @@ class CallEngine(private val callId: String) {
         }
         // A stop speaks to the bot about its reply: it lets held lines go, so the words after it ("stop Otto") never
         // claim them (#48 round 3, Sonnet 1).
-        asides.clear()
         val stretch = decided.stretch
+        asides.stopped(stretch.startedAt)
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())
         if (rest.isBlank() || !listening) return actions
+        // A stop's bare address is part of the stop, even if a preceding line is still waiting on its verdict.
+        val current = bot ?: return actions
+        if (guarded && AsideGuard.bareName(rest, botsFor(current)) != null) return actions
         // Admitted apart from any newer stretch, which keeps its own state (T-355).
         return actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, rest))
     }
