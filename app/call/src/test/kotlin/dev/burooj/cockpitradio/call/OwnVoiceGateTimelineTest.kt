@@ -590,7 +590,7 @@ class OwnVoiceGateTimelineTest {
         call.run(untilMs = 130_000)
 
         // T-298: the line to the room went at once and was then taken back (it closed the gate all the same).
-        assertEquals("the unnamed line never leaves", listOf("Otto, what time is it", "can you grab the door"), call.sent())
+        assertEquals("the unnamed line after the hold never leaves", listOf("Otto, what time is it", "can you grab the door"), call.sent())
         assertEquals(listOf("call-1-turn-2"), call.actions.mapNotNull { (it.value as? CallAction.TakeBackTurn)?.clientTurnId })
     }
 

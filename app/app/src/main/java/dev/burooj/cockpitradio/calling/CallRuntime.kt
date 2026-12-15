@@ -37,6 +37,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -436,7 +437,7 @@ class CallRuntime(
                 _state.update { takenBack(it, action) }
             }
             // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
-            is CallAction.StopBotTurn -> if (!dryRun) scope.launch { Log.i(TAG, stopTakenBack(backend, action)) }
+            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action) { Log.i(TAG, it) }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
                 if (sendsFeedback) feedback.send(feel.marker(action.mark))
@@ -582,6 +583,14 @@ class CallRuntime(
             state.copy(lines = state.lines - action.line)
 
         /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
+        /**
+         * Send [action]'s stop on [sends], the scope that outlives the call: the take-back and the end can come in one
+         * batch ("Otto, bye" said within the room line's verdict), and the call's own scope is cancelled at the end
+         * before a stop launched on it leaves the phone (PR #34 round 5, Opus N1).
+         */
+        fun stopOutlivingTheCall(sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit): Job =
+            sends.launch { log(stopTakenBack(backend, action)) }
+
         suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
             val which = "taken back: run ${action.turnId} of ${action.bot.id}"
             return try {
