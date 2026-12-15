@@ -760,7 +760,7 @@ class CallEngine(private val callId: String) {
         turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
-        val addressedByTalk = gate?.takeTalkAddress(speechEndedAt) == true
+        val addressedByStartOrTalk = gate?.takeStartOrTalkAddress(speechEndedAt) == true
         // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
         replyHold.turn(spokenFrom ?: at, at)
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
@@ -768,7 +768,7 @@ class CallEngine(private val callId: String) {
         if (Goodbye.isGoodbye(text, to, roster)) {
             if (gate == null) return farewell(at, text)
             verdicts.add(JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet,
-                farewell = true, addressedByTalk = addressedByTalk, addressingText = addressingText))
+                farewell = true, addressedByStartOrTalk = addressedByStartOrTalk, addressingText = addressingText))
             return drain(at)
         }
         // A card being asked takes this turn as its answer if it was said after the card was heard; one said over the
@@ -780,7 +780,7 @@ class CallEngine(private val callId: String) {
         }
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
         val line = JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet,
-            addressedByTalk = addressedByTalk, addressingText = addressingText)
+            addressedByStartOrTalk = addressedByStartOrTalk, addressingText = addressingText)
         if (!verdicts.holding && !waitsForJudge(line, to)) {
             val actions = dispatch(at, to, line, watch = gate != null)
             if (line.sent != null) verdicts.add(line)
@@ -859,7 +859,7 @@ class CallEngine(private val callId: String) {
      * with the gate open, it goes at once and the judge watches it.
      */
     private fun waitsForJudge(line: JudgeQueue.Line, current: CallBot): Boolean =
-        gate?.openFor(line.addressedByTalk) == false || AddressingRules.namesAnotherBot(line.addressingText, current, roster) ||
+        gate?.openFor(line.addressedByStartOrTalk) == false || AddressingRules.namesAnotherBot(line.addressingText, current, roster) ||
             (gate != null && (mode == CallMode.Live || line.farewell || working(current)))
 
     /** Whether [bot] is still working on a turn of this call: sent, and its reply not in yet. */
@@ -979,7 +979,7 @@ class CallEngine(private val callId: String) {
      *  now ("heard you" waited for this, so it never plays for a line taken back), and has its reply spoken if that
      *  is already in. */
     private fun watchDecided(at: Long, line: JudgeQueue.Line, sent: JudgeQueue.Sent, answer: JudgeAnswer.Addressed): List<CallAction> {
-        if (gate?.admitsTurn(answer, at, line.addressedByTalk) == false) return takeBack(sent)
+        if (gate?.admitsTurn(answer, at, line.addressedByStartOrTalk) == false) return takeBack(sent)
         val heard = if (line.quiet) emptyList() else cue(Cue.HeardYou)
         val timing = heldTimings.remove(sent.clientTurnId)?.let { listOf(CallAction.RecordTiming(it)) }.orEmpty()
         untrackedStarts.remove(sent.clientTurnId)
@@ -1007,7 +1007,7 @@ class CallEngine(private val callId: String) {
     /** [head], held, was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another bot of
      *  the roster, and send the turn. With the own-voice gate, a turn it turns away is dropped instead (T-216). */
     private fun decided(at: Long, head: JudgeQueue.Line, answer: JudgeAnswer.Addressed): List<CallAction> {
-        if (gate?.admitsTurn(answer, at, head.addressedByTalk) == false) return emptyList()
+        if (gate?.admitsTurn(answer, at, head.addressedByStartOrTalk) == false) return emptyList()
         if (head.farewell) return farewell(at, head.text)
         val botId = answer.botId
         val actions = mutableListOf<CallAction>()
@@ -1034,13 +1034,13 @@ class CallEngine(private val callId: String) {
             val sent = line.sent
             if (sent != null) {
                 val answer = line.answer ?: continue
-                if (gate?.admitsTurn(answer, at, line.addressedByTalk) == false) actions += takeBack(sent)
+                if (gate?.admitsTurn(answer, at, line.addressedByStartOrTalk) == false) actions += takeBack(sent)
                 continue
             }
             // The judge's word if it is in (a "for the room" waiting behind an earlier verdict: Opus N3), else the rules'.
             val answer = line.answer ?: byTheRules(line, current)
             // The gate still decides whether it goes at all (T-216).
-            if (gate?.admitsTurn(answer, at, line.addressedByTalk) == false) continue
+            if (gate?.admitsTurn(answer, at, line.addressedByStartOrTalk) == false) continue
             // The call is ending anyway: a held farewell only keeps its place in the transcript.
             if (line.farewell) {
                 actions += append(TranscriptLine(at, Speaker.Burooj, line.text))
