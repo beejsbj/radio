@@ -77,8 +77,9 @@ fun rememberOfflineShown(stream: SyncStatus): Boolean {
     val down = !stream.connected && stream.problem != null
     var waited by remember { mutableStateOf(down) }
     LaunchedEffect(down) {
-        waited = false
-        if (down) {
+        // Already down when the screen opened: shown at once, as the face's first presence is.
+        if (!down) waited = false
+        else if (!waited) {
             delay(OFFLINE_ENTRY_MS)
             waited = true
         }

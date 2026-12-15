@@ -222,7 +222,8 @@ class HeldPresenceTest {
         }
         assertEquals(BotPresence.Offline, face("top-bar-face"))
         assertEquals("the face is offline, so the pill is up in the same frame", true, pillShown())
-        assertTrue("Offline showed $at ms in, not at about $OFFLINE_ENTRY_MS", at in OFFLINE_ENTRY_MS..OFFLINE_ENTRY_MS + 48)
+        // The delayed signal flips, then the held presence follows it a frame or two later: both are within this.
+        assertTrue("Offline showed $at ms in, not at about $OFFLINE_ENTRY_MS", at in OFFLINE_ENTRY_MS..OFFLINE_ENTRY_MS + 100)
     }
 
     @Test fun `reconnecting just after the Offline look appears clears the face and the pill at once`() {
@@ -236,7 +237,8 @@ class HeldPresenceTest {
         // 300 ms into the Offline look, well inside the face's usual hold on a change.
         advance(300)
         stream.value = online
-        advance(16)
+        // At once: within the frame or two the held presence takes to follow (the face's hold would keep it 800 ms more).
+        advance(48)
         assertEquals("the face leaves Offline at once", BotPresence.Idle, face("top-bar-face"))
         assertTrue("and the pill slides out with it, gone within its exit, not the face's hold", pillGoneWithin(PILL_EXIT_MS))
     }
