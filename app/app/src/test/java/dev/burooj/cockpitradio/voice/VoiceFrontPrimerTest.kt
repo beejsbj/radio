@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,6 +124,39 @@ class VoiceFrontPrimerTest {
         handsFree.close()
     }
 
+    // T-345 item 4 (Opus on #35): a navigation prompt asks to play over the call, allowing it to duck. A card's reading
+    // must be heard whole, so it is stopped and reported stopped (the call reads it again); a reply ducks and plays on.
+    @Test fun `a card's reading ducked under another app is stopped, and reported stopped, without shutting the gate`() {
+        val heard = RecordingListener()
+        val front = VoiceFront(app, scope, System::currentTimeMillis, heard) { FakePrimer().also { primers += it } }
+        assertTrue(front.adopt(pipeline))
+        front.speak("r1", "Otto wants to add 'buy cat food' to tududi. Yes or no?", "", cutIfDucked = true)
+        assertTrue("the reading reaches the renderer", pipeline.rendering.await(2, TimeUnit.SECONDS))
+        val primer = awaitPrimer()
+
+        shadowOf(audio).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+
+        assertStopsAtOnce(primer, "a navigation prompt ducks the reading")
+        assertEquals(listOf("r1"), heard.stopped)
+        assertEquals("not an interruption", 1L, heard.interrupted.count)
+        front.close()
+    }
+
+    @Test fun `a reply ducked under another app plays on`() {
+        val heard = RecordingListener()
+        val front = VoiceFront(app, scope, System::currentTimeMillis, heard) { FakePrimer().also { primers += it } }
+        assertTrue(front.adopt(pipeline))
+        front.speak("u1", "It's eighteen degrees and sunny in Lisbon.", "")
+        assertTrue("the reply reaches the renderer", pipeline.rendering.await(2, TimeUnit.SECONDS))
+        val primer = awaitPrimer()
+
+        shadowOf(audio).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+
+        assertFalse("the reply goes on under the prompt", primer.closed.await(300, TimeUnit.MILLISECONDS))
+        assertEquals(emptyList<String>(), heard.stopped)
+        front.close()
+    }
+
     @Test fun `a render that fails stops the primer`() {
         pipeline.failure = RuntimeException("render failed")
         assertTrue(voice.adopt(pipeline))
@@ -228,7 +262,11 @@ class VoiceFrontPrimerTest {
         override fun onReady() {}
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String) {}
         override fun onEndOfTurn() {}
-        override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {}
+        /** Replies reported stopped short (not started, not finished), by id. */
+        val stopped = CopyOnWriteArrayList<String>()
+        override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {
+            if (!started && !finished) stopped += utteranceId
+        }
         override fun onInterrupted(reason: String) = interrupted.countDown()
         override fun onProblem(message: String) {}
     }

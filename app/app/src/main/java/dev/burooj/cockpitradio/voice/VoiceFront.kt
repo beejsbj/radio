@@ -769,9 +769,11 @@ class VoiceFront(
 
     /**
      * Speak [text] in [voice] (a voice id of [engine]; empty for the engine's default). A voice that
-     * isn't available on this phone is spoken in the engine's default voice instead.
+     * isn't available on this phone is spoken in the engine's default voice instead. [cutIfDucked]: a card's
+     * reading, which must be heard whole; if another app asks to play over it (a navigation prompt), it is
+     * stopped and reported stopped rather than ducked under it (T-345). Everything else ducks.
      */
-    fun speak(utteranceId: String, text: String, voice: String) {
+    fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean = false) {
         val handedAt = clock()
         stopPlayback()
         if (closing) return
@@ -793,7 +795,7 @@ class VoiceFront(
             try {
                 beforeFocus(utteranceId)
                 // Null: a newer reply replaced this one before it got here; it touches nothing.
-                val asked = requestFocus(utteranceId) ?: return@launch
+                val asked = requestFocus(utteranceId, cutIfDucked) ?: return@launch
                 myFocus = asked.request
                 if (!asked.granted) {
                     failed = "Another app has the audio"
@@ -1063,7 +1065,7 @@ class VoiceFront(
      * once would tell the first it lost focus), and a reply that a newer one replaced asks for
      * nothing (null). [abandonOwnFocus] gives a reply's own request up only while it is the one held.
      */
-    private fun requestFocus(utteranceId: String): Focus? = synchronized(focusLock) {
+    private fun requestFocus(utteranceId: String, cutIfDucked: Boolean = false): Focus? = synchronized(focusLock) {
         if (playingId.get() != utteranceId) return@synchronized null
         focus?.let { audio.abandonAudioFocusRequest(it) }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -1071,6 +1073,11 @@ class VoiceFront(
             .setOnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     interrupt("Another app took the audio")
+                } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && cutIfDucked && playingId.get() == utteranceId) {
+                    // A card's reading under a navigation prompt isn't heard: stop it, so the call reads it again
+                    // once the prompt is over. Not an interruption: the gate and the cues stay as they are.
+                    Log.i(TAG, "a reading was ducked under another app: stopped, to be read again")
+                    stopPlayback()
                 }
             }
             .build()
