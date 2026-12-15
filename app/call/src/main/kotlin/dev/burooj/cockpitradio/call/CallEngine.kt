@@ -794,6 +794,9 @@ class CallEngine(private val callId: String) {
         // reading is kept from the bot too. Either way it never goes to the bot (T-218). Push-to-talk's speech began at
         // the press; hands-free's at its first stretch with words.
         // A spoken answer must pass the gate (T-309): once Burooj has turned away, his "yes" is the room's (T-312).
+        // A yes or no must neither overtake an unresolved line nor join a held one for a later name to send.
+        if (guarded && (verdicts.holding || asides.holding) && cards.holds(to.id, at) &&
+            YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return emptyList()
         if (!(guarded && gate?.open == false)) cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
