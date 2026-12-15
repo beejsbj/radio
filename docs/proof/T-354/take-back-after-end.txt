@@ -21,3 +21,36 @@ the watch gives up at its limit, says so once, and stops nothing after it FAILED
 == re-ask
 a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
 5 tests completed, 1 failed
+
+# Round 1 (Opus 6351213970 and Sonnet 6351207986 at eefc2d3)
+## Red on eefc2d3 (new tests, AfterEndFollow stubbed with no cancel and no limit): call 8 tests, 3 failed; BotStreamFollowerTest 6 tests, 2 failed
+two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first FAILED
+a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end FAILED
+a send that never reached the backend leaves nothing to watch FAILED
+a follow after the end gives up at its limit even if the watch never closes it FAILED
+a follow after the end stops when the watch closes it, though the stream stays open FAILED
+## With the fixes, merged with main c5cc30d1 and #53's branch 9878d28: :call:test 491 tests, 0 failed; :app:testDebugUnitTest 1309 tests, 0 failed
+## Switch-off, each alone
+-- no-close
+a follow after the end stops when the watch closes it, though the stream stays open FAILED
+6 tests completed, 1 failed
+-- no-backstop
+a follow after the end gives up at its limit even if the watch never closes it FAILED
+6 tests completed, 1 failed
+-- arrival-order
+two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first FAILED
+8 tests completed, 1 failed
+-- one-map
+a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end FAILED
+8 tests completed, 1 failed
+-- watch-forgotten
+a send that never reached the backend leaves nothing to watch FAILED
+8 tests completed, 1 failed
+-- no-hand-off
+a stop waiting for its turn's id is sent when the turn starts after the call has ended FAILED
+two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first FAILED
+a verdict that says the line was for Otto stops nothing FAILED
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end FAILED
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+8 tests completed, 6 failed

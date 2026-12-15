@@ -93,6 +93,5 @@ internal class AfterEndFollow(private val follower: BotStreamFollower, private v
     /** The watch is done with it: ends the follow now, mid-stream. */
     fun close() {
         job?.cancel()
-        job = null
     }
 }
