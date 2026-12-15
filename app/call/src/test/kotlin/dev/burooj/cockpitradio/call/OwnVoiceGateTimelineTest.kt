@@ -517,6 +517,30 @@ class OwnVoiceGateTimelineTest {
         assertTrue("the judge was asked first", "Otto, bye" in judge.asked)
     }
 
+    // PR #56 round 2 (CodeRabbit): a farewell whose judge times out ends the call from a tick, which then also asks for
+    // the next reply. The reply waiting at End is in the transcript once, and nothing is spoken after End.
+    @Test
+    fun `a farewell whose judge times out, with a reply waiting, leaves that reply once in the transcript`() {
+        val judge = LineJudge()
+        val call = call(judge)
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Addressed && "bye" in q.transcript) 60_000L else null }
+        call.backend.answers("otto", "Monday is sunny and warm, Tuesday brings light rain in the afternoon, and the rest of the week stays mild.")
+        call.backend.answers("otto", "Tomorrow stays dry.")
+        call.burooj.says("Otto, what's the weather this week", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, and tomorrow", fromMs = 2_600, toMs = 3_100)
+        // Begun before the first reply plays (about 4.45 s): not speech over a reply.
+        call.burooj.says("Otto, bye", fromMs = 3_700, toMs = 4_200)
+
+        call.run(untilMs = 40_000)
+
+        val end = call.actions.single { it.value is CallAction.EndCall }.at
+        val second = call.actions.single { (it.value as? CallAction.AppendTranscript)?.line?.text == "Tomorrow stays dry." }
+        assertEquals("the waiting reply went into the transcript at End", end, second.at)
+        assertEquals("once", 1, call.transcript.count { it.text == "Tomorrow stays dry." })
+        assertTrue("nothing is spoken after End", call.actions.none { it.at >= end && it.value is CallAction.Speak })
+        assertEquals(listOf<CallAction>(CallAction.EndCall(EndReason.Bye)), call.endings())
+    }
+
     // PR #8 round 4 (Opus): a farewell held for the gate is never sent as a turn, even if hands-free is turned off
     // (so the gate is gone) before the judge has answered the turn ahead of it.
     @Test

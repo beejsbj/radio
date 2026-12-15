@@ -450,4 +450,223 @@ class BargeInTimelineTest {
         /** One audio frame: 512 samples at 16 kHz. */
         const val FRAME_MS = 32L
     }
+
+    // T-355 (CodeRabbit on #42; Opus on #53): what a stop leaves, and what plays after it.
+
+    @Test
+    fun `a stop's words decided while a newer line is under way join it, and wait for its end`() {
+        // Item 2: the reply ends and he starts again before the verdict lands; the saved words mustn't end his new line.
+        val call = call(reply = "Sunny all week, with a light wind.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Interruption) 2_000L else null }
+        // Over the reply (4.57 s to 6.61 s); its segment is in at 6.35 s and the verdict comes at 8.35 s.
+        call.burooj.says("stop, what about Friday", fromMs = 4_800, toMs = 5_800)
+        call.burooj.says("and Saturday too", fromMs = 7_500, toMs = 9_500)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week", "what about Friday and Saturday too"), call.sent())
+        assertTrue("sent after he finished", call.backend.received.last().at > 9_500)
+    }
+
+    @Test
+    fun `a stop's words survive a newer stretch over the next reply`() {
+        // Item 3, CodeRabbit's five steps: the next reply's ignored stretch must not swallow the stop's own words.
+        val call = call(reply = "Sunny all week, with a light wind.")
+        call.judgeLatencyFor = { q -> if (q is JudgeQuestion.Interruption) 2_000L else null }
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        // Over the first reply; the verdict comes at 8.35 s, after the second reply began (6.61 s) and a stretch over
+        // it began (7.5 s), and before that stretch's words (9.15 s).
+        call.burooj.says("stop, what about Friday", fromMs = 4_800, toMs = 5_800)
+        call.burooj.says("mm-hm", fromMs = 7_500, toMs = 8_600)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week", "and tomorrow", "what about Friday"), call.sent())
+    }
+
+    @Test
+    fun `after a stop, the next queued reply waits for a gap`() {
+        // Item 7: he stopped one reply; the one queued behind it doesn't start the moment it is cut.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+
+        call.run(untilMs = 40_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        val next = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+        assertTrue("the queued reply began at $next, the stop cut at $cut", next >= cut + SpokenApprovals.STOP_HOLD_MS)
+    }
+
+    @Test
+    fun `after a stop, the queued reply waits past his turns, but not past a minute`() {
+        // Item 7 with item 6's cap: each turn of his renews the hold, up to 60 s from the stop.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        for (from in 12_000L..96_000L step 8_000L) call.burooj.says("what's on my list", fromMs = from, toMs = from + 1_200)
+        call.ticks(untilMs = 120_000)
+
+        call.run(untilMs = 120_000)
+
+        val cut = call.speaker.stoppedAt.first()
+        val next = call.speaker.spoken.first { it.text.startsWith("And tomorrow") }.at
+        assertTrue("began at $next, the stop cut at $cut", next in (cut + 60_000)..(cut + 70_000))
+    }
+
+    @Test
+    fun `after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual`() {
+        // Round 1, B1: he stops, pauses to think, and starts a sentence just before the hold runs out. The reply held
+        // by the stop waits for him to finish, then for the hold his turn renews; the reply to his new turn plays at once.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.backend.answers("otto", "Saturday is the clearer day.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        call.burooj.says("what about the weekend, is Saturday any better than Sunday", fromMs = 15_000, toMs = 22_000)
+
+        call.run(untilMs = 50_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        assertTrue("his turn began inside the hold (cut at $cut)", 15_000 < cut + StopHold.HOLD_MS)
+        val sent = call.backend.received.single { it.text.startsWith("what about the weekend") }.at
+        val answer = call.speaker.spoken.single { it.text.startsWith("Saturday") }.at
+        assertTrue("the reply to his new turn plays as usual: sent at $sent, began at $answer", answer in (sent + 1_200)..(sent + 2_000))
+        val held = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+        assertTrue("the held reply began at $held, his turn ended at 22000 and was sent at $sent", held >= sent + StopHold.HOLD_MS)
+    }
+
+    @Test
+    fun `after a stop, a turn he began inside the hold keeps a held reply back only until the minute is up`() {
+        // Round 1, B1 at the cap: a turn begun inside the hold and still under way at 60 s from the stop doesn't
+        // stretch the hold past the minute.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        for (from in 12_000L..52_000L step 8_000L) call.burooj.says("what's on my list", fromMs = from, toMs = from + 1_200)
+        call.burooj.says("and the one after that, and the one after that, and then the rest of it", fromMs = 60_000, toMs = 80_000)
+        call.ticks(untilMs = 120_000)
+
+        call.run(untilMs = 120_000)
+
+        val cut = call.speaker.stoppedAt.first()
+        val next = call.speaker.spoken.first { it.text.startsWith("And tomorrow") }.at
+        assertTrue("began at $next, the stop cut at $cut", next in (cut + 60_000)..(cut + 61_500))
+    }
+
+    @Test
+    fun `a reply held by a stop when the call ends reaches the transcript, unplayed`() {
+        // Round 1 (Opus 2, Sonnet 2): End inside the hold never plays the held reply, but its words are on the screen.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        call.at(12_000) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 40_000)
+
+        assertTrue("nothing played after the cut", call.speaker.spoken.none { it.text.startsWith("And tomorrow") })
+        val line = call.transcript.single { it.text.startsWith("And tomorrow") }
+        assertEquals(12_000L, line.at)
+        assertEquals(Speaker.Bot("otto"), line.speaker)
+    }
+
+    @Test
+    fun `after a stop, a reply to a turn sent before it that comes in during the hold waits too`() {
+        // The other path into the hold: nothing is playing when this reply arrives, so speakReply itself holds it.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.", afterMs = 5_000)
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+
+        call.run(untilMs = 40_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        val arrived = call.backend.received.single { it.text == "and tomorrow" }.at + 5_000
+        assertTrue("the reply came in at $arrived, inside the hold from $cut", arrived in cut..(cut + StopHold.HOLD_MS))
+        val next = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+        assertTrue("the reply began at $next, the stop cut at $cut", next >= cut + StopHold.HOLD_MS)
+    }
+
+    // #53 (T-342) merged in: a reply held by a stop and by Talk at once waits for both, and the stop's minute bounds
+    // only the stop's hold. Stops happen hands-free, so each call switches to push-to-talk after the stop.
+
+    /** The item-7 call: "and tomorrow"'s reply is queued behind the one he stops, and held by the stop. */
+    private fun stoppedWithAReplyHeld(): CallTimeline = call().apply {
+        backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        ticks(untilMs = 120_000)
+    }
+
+    /** The call switches to push-to-talk at [atMs], and Burooj holds Talk down from [pressMs] to [releaseMs], saying nothing. */
+    private fun CallTimeline.talkDown(atMs: Long, pressMs: Long, releaseMs: Long) {
+        at(atMs) {
+            burooj.handsFree = false
+            CallEvent.SettingsChanged(it, CallSettings(handsFree = false, gateQuietMs = 10_000, bargeIn = BargeInStyle.DuckThenJudge))
+        }
+        at(pressMs) { CallEvent.TalkPressed(it) }
+        at(releaseMs) { CallEvent.TalkReleased(it) }
+    }
+
+    private fun CallTimeline.heldReplyAt(): Long = speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+
+    @Test
+    fun `a reply held by a stop and by Talk waits for Talk, when Talk is down longer`() {
+        val call = stoppedWithAReplyHeld()
+        call.talkDown(atMs = 8_000, pressMs = 9_000, releaseMs = 25_000)
+
+        call.run(untilMs = 60_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        assertTrue("the stop's hold ended first (cut at $cut)", cut + StopHold.HOLD_MS < 25_000)
+        val next = call.heldReplyAt()
+        assertTrue("began at $next; Talk was down until 25000", next in 25_000L..28_000L)
+    }
+
+    @Test
+    fun `a reply held by a stop and by Talk waits for the stop's hold, when that is longer`() {
+        val call = stoppedWithAReplyHeld()
+        call.talkDown(atMs = 7_500, pressMs = 8_000, releaseMs = 9_000)
+
+        call.run(untilMs = 60_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        val next = call.heldReplyAt()
+        assertTrue("began at $next; Talk was up at 9000, the stop cut at $cut", next in (cut + StopHold.HOLD_MS)..(cut + StopHold.HOLD_MS + 1_500))
+    }
+
+    /** Hands-free turns renew the stop's hold up to its minute, then the call switches to push-to-talk at 61 s. */
+    private fun heldToTheMinute(releaseMs: Long): CallTimeline = stoppedWithAReplyHeld().apply {
+        for (from in 12_000L..52_000L step 8_000L) burooj.says("what's on my list", fromMs = from, toMs = from + 1_200)
+        burooj.says("what's on my list", fromMs = 58_000, toMs = 59_200)
+        talkDown(atMs = 61_000, pressMs = 62_000, releaseMs = releaseMs)
+    }
+
+    @Test
+    fun `with Talk up before the minute, a reply held by both plays at the stop's minute`() {
+        val call = heldToTheMinute(releaseMs = 64_000)
+
+        call.run(untilMs = 120_000)
+
+        val cut = call.speaker.stoppedAt.first()
+        val next = call.heldReplyAt()
+        assertTrue("began at $next, the stop cut at $cut", next in (cut + StopHold.CAP_MS)..(cut + StopHold.CAP_MS + 1_500))
+    }
+
+    @Test
+    fun `with Talk still down at the minute, a reply held by both waits for Talk`() {
+        val call = heldToTheMinute(releaseMs = 75_000)
+
+        call.run(untilMs = 120_000)
+
+        val cut = call.speaker.stoppedAt.first()
+        assertTrue("the minute came while Talk was down (cut at $cut)", cut + StopHold.CAP_MS < 75_000)
+        val next = call.heldReplyAt()
+        assertTrue("began at $next; Talk was down until 75000", next in 75_000L..78_000L)
+    }
 }
