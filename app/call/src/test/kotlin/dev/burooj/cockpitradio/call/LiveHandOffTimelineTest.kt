@@ -612,6 +612,64 @@ class LiveHandOffTimelineTest {
         assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback })
     }
 
+    // Opus's merge check (Codex at CallEngine.kt:1397): in push-to-talk, two hand-off results that come in while Talk is
+    // held are both relayed once it is released. A relay doesn't take the speaker, so the first mustn't hold up the next.
+    private fun pushToTalkCall() = CallTimeline(CallEngine("call-1")).apply {
+        judge = FallbackJudge(chain = null)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(), roster = listOf(otto, rose), startedLocked = true) }
+        ticks(untilMs = 60_000)
+    }
+
+    private fun CallTimeline.pressAndSay(text: String, pressAt: Long) {
+        burooj.says(text, fromMs = pressAt + 100, toMs = pressAt + 1_400)
+        at(pressAt) { CallEvent.TalkPressed(it) }
+        at(pressAt + 1_500) { CallEvent.TalkReleased(it) }
+    }
+
+    @Test
+    fun `in push-to-talk, two results that come in while Talk is held are both relayed once it is released`() {
+        for (endAt in listOf<Long?>(null, 30_000)) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Otto's on it.")
+            call.liveVoice.answers("Rose is on it.")
+            call.backend.answers("otto", "Added eggs.", afterMs = 7_000)
+            call.backend.answers("rose", "Added milk.", afterMs = 4_000)
+            call.pressAndSay("Otto, add eggs to my list", pressAt = 500)
+            call.pressAndSay("Rose, add milk to my list", pressAt = 3_500)
+            // Talk held from 8 s to 11 s, while both runs finish.
+            call.at(8_000) { CallEvent.TalkPressed(it) }
+            call.at(11_000) { CallEvent.TalkReleased(it) }
+            endAt?.let { e -> call.at(e) { CallEvent.EndRequested(it) } }
+
+            call.run(untilMs = 40_000)
+
+            assertEquals("ended at $endAt: both runs started", listOf(otto, rose), call.handOffs().map { it.value.bot })
+            val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }.map { it.at }
+            assertTrue("ended at $endAt: both finished while Talk was held: $done", done.size == 2 && done.all { it in 8_000..11_000 })
+            val relayed = call.liveVoice.contexts.filter { it.third }
+            assertEquals("ended at $endAt", setOf("Otto has finished, and says: Added eggs.", "Rose has finished, and says: Added milk."),
+                relayed.map { it.second }.toSet())
+            assertTrue("ended at $endAt: none before the release: $relayed", relayed.all { it.first >= 11_000 })
+        }
+    }
+
+    // Opus's merge check, the sibling: a run that fails while Talk is held is told once Talk is released, as a result is.
+    @Test
+    fun `in push-to-talk, a run that fails while Talk is held is told as not done once it is released`() {
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Otto's on it.")
+        call.backend.fails("otto", afterMs = 7_000)
+        call.pressAndSay("Otto, add eggs to my list", pressAt = 500)
+        call.at(8_000) { CallEvent.TalkPressed(it) }
+        call.at(11_000) { CallEvent.TalkReleased(it) }
+
+        call.run(untilMs = 30_000)
+
+        val told = call.liveVoice.contexts.filter { it.third }
+        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told.map { it.second })
+        assertTrue("not over his turn: $told", told.all { it.first >= 11_000 })
+    }
+
     // Codex, round 5: a line naming Rose that the addressing rules leave with Otto never starts Otto's run.
     @Test
     fun `an ask that names another bot than the one the turn is with starts no run`() {
