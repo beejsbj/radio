@@ -308,8 +308,7 @@ class CallRuntime(
         _state.update { it.copy(mode = mode) }
         post {
             begun = true
-            // startedLocked (T-218, #35): without it the engine takes every call as locked, and no answer is spoken.
-            CallEvent.CallStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
+            callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
         }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
         post { if (endWanted) CallEvent.EndRequested(now()) else null }
@@ -718,6 +717,13 @@ class CallRuntime(
          */
         fun interruption(handsFree: Boolean, status: CallStatus, at: Long): CallEvent? =
             if (handsFree || status.talking) CallEvent.TalkReleased(at) else null
+
+        /**
+         * The event that starts the engine's call. [startedLocked] has no default here, unlike the event's own (locked):
+         * without it the engine takes every call as locked, and no answer is ever spoken (T-218, pinned by T-345).
+         */
+        fun callStarted(at: Long, bot: CallBot, mode: CallMode, settings: CallSettings, ownVoice: Boolean, startedLocked: Boolean) =
+            CallEvent.CallStarted(at, bot, mode, settings, ownVoice = ownVoice, startedLocked = startedLocked)
 
         /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the

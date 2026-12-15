@@ -74,4 +74,18 @@ class SpokenApprovalsUnitTest {
         val again = readOut(heard + 2_000)
         assertTrue(cards.heard(again + 1_000, "yes", spokenFrom = again + 200)!!.any { it is CallAction.AskJudge })
     }
+
+    // T-345 item 9: the last guard, unreachable in a timeline today (a call's lock state is set once, as it starts, and a
+    // card from a call started locked is never asked). It is the one that holds if a later change lets the state be
+    // told again mid-call, or asks a card before it is told.
+    @Test
+    fun `no answer is sent from a call started locked, even for a card asked before the call said so`() {
+        cards.requested(1_000, otto, approval("a_1"))
+        val heard = readOut(1_000)
+        val ask = cards.heard(heard + 500, "yes", spokenFrom = heard + 100)!!.filterIsInstance<CallAction.AskJudge>().single()
+
+        cards.startedLocked = true
+        val answered = cards.judged(heard + 700, ask.questionId, JudgeAnswer.YesOrNo.Yes)!!
+        assertTrue("$answered", answered.none { it is CallAction.AnswerApproval || it is CallAction.AnswerQuestion })
+    }
 }

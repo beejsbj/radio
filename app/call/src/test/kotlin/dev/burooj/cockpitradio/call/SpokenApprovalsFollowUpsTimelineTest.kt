@@ -113,4 +113,24 @@ class SpokenApprovalsFollowUpsTimelineTest {
         assertTrue(call.backend.received.isEmpty())
         assertEquals(2, call.spoken().count { it == reading })
     }
+
+    // T-345 item 9: the engine's tick is what lets the phone's own rule answer a card when the judge is slow. Without
+    // it, a clear "yes" waits for a judge that may never come.
+    @Test
+    fun `when the judge is slow, the phone's own rule answers the card on the call's tick`() {
+        val call = call().apply {
+            judge = ScriptedJudge(latencyMs = 60_000).apply {
+                answers(JudgeQuestion.YesOrNo::class.java, JudgeAnswer.YesOrNo.Yes)
+                answers(JudgeQuestion.Addressed::class.java, JudgeAnswer.Addressed(null))
+            }
+            ottoAsksApproval()
+            buroojSays("yes", pressAt = 10_000)
+            ticks(untilMs = 30_000)
+            run(untilMs = 30_000)
+        }
+
+        val answer = call.actions.single { it.value is CallAction.AnswerApproval }
+        assertEquals(CallAction.AnswerApproval("otto", "a_1", approved = true), answer.value)
+        assertTrue("answered within the judge's time limit, at ${answer.at}", answer.at <= 11_300 + CallEngine.JUDGE_TIMEOUT_MS + 1_000)
+    }
 }
