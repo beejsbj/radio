@@ -129,6 +129,9 @@ data class FeltOffMark(
     val turnId: String? = null,
     val during: MarkMoment? = null,
     val mode: CallMode = CallMode.Direct,
+    /** The keyword spotter heard it, and [at] is its hit; false: the transcript alone heard it, and [at] is when
+     *  the transcript arrived (T-351). */
+    val spotted: Boolean = false,
 )
 
 /** What Burooj was doing when he marked a moment (T-310). */

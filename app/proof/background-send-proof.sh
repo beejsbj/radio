@@ -17,12 +17,12 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
 
 step "phone state"
 "${adb[@]}" get-state || exit 1
 lock_state=$(locked); echo "$lock_state"
-"${adb[@]}" shell dumpsys power | grep -E 'mWakefulness=' | head -1
+"${adb[@]}" shell "dumpsys power | grep -E 'mWakefulness='" | tr -d '\r' | head -1
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 
 step "media volume to 0"
@@ -57,14 +57,14 @@ echo "delivered by the worker: $delivered"
 if [[ $delivered == no ]]; then
   # In Doze the system may simply not have run the job yet: show its state, so a deferral can be told from a failure (T-238 F5c).
   step "not delivered in 120 s: what the job scheduler says about Radio's jobs"
-  "${adb[@]}" shell dumpsys jobscheduler | grep -A3 "$package" | head -30
+  "${adb[@]}" shell "dumpsys jobscheduler $package | grep $package" | head -30
 fi
 
 step "PROOF: logcat (Radio's own lines)"
 "${adb[@]}" logcat -d -s CockpitRadioDebug:I CockpitRadioOutbox:I
 step "PROOF: phone still locked, Radio's process has no activity"
 locked
-"${adb[@]}" shell dumpsys activity activities | grep -c "dev.burooj.cockpitradio/.MainActivity" | sed 's/^/MainActivity records: /'
+"${adb[@]}" shell "dumpsys activity activities | grep -c dev.burooj.cockpitradio/.MainActivity" | tr -d '\r' | sed 's/^/MainActivity records: /'
 
 step "PROOF: the plugin's history route has it once"
 "$repo/plugin/proof/history-check.sh" otto "$id"

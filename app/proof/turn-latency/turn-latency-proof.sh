@@ -26,11 +26,13 @@ serial=${ANDROID_SERIAL:-$("$(dirname "$0")/../../../tools/local-config.sh" radi
 package=dev.burooj.cockpitradio
 service=$package/.calling.CallService
 adb=(adb -s "$serial")
+# shellcheck source=app/proof/phone-checks.sh
+source "$(dirname "$0")/../phone-checks.sh"
 export ANDROID_SERIAL=$serial
 
 step() { printf '\n== %s  %s\n' "$(date -u +%FT%TZ)" "$*"; }
-locked() { "${adb[@]}" shell dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)' | head -1; }
-awake() { "${adb[@]}" shell dumpsys power | grep -Eo 'mWakefulness=[A-Za-z]+' | head -1; }
+locked() { "${adb[@]}" shell "dumpsys window | grep -Eo 'isKeyguardShowing=(true|false)'" | tr -d '\r' | head -1; }
+awake() { "${adb[@]}" shell "dumpsys power | grep -Eo 'mWakefulness=[A-Za-z]+'" | tr -d '\r' | head -1; }
 volume() { "${adb[@]}" shell cmd media_session volume --stream 3 --get 2>&1 | grep -Eo 'volume is [0-9]+' | grep -Eo '[0-9]+$'; }
 
 # The screen is off: Asleep, or Dozing (the S23+'s locked state, with always-on display).
@@ -86,7 +88,8 @@ echo "$(locked) $(awake)"
 lock_state=$(locked)
 [[ $lock_state == "isKeyguardShowing=true" ]] || { echo "phone is not locked: stopping without touching it"; exit 3; }
 screen_off "$(awake)" || { echo "phone's screen is on: stopping without touching it"; exit 3; }
-wifi=$("${adb[@]}" shell dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED' || true)
+check_battery_saver || exit 7
+wifi=$("${adb[@]}" shell "dumpsys connectivity | grep -c 'NetworkAgentInfo.*WIFI.*CONNECTED'" | tr -d '\r')
 echo "Wi-Fi networks connected: $wifi"
 [[ $wifi -ge 1 ]] || { echo "not on Wi-Fi: stopping before any model download"; exit 4; }
 
@@ -116,8 +119,10 @@ run_set() {
   step "call with proof audio files/$dir (hands-free, dry run: nothing is sent to a bot)"
   "${adb[@]}" logcat -c
   call_started=true
+  # proof_skip_own_voice (T-347): with Burooj enrolled, the own-voice gate hears the synthetic voice as someone else's
+  # and no turn ends. Skipping it leaves the gate's own work per segment out of the timings.
   "${adb[@]}" shell am start-foreground-service -n "$service" \
-    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio "$dir"
+    -a dev.burooj.cockpitradio.action.START_CALL --es bot otto --es name Otto --es proof_audio "$dir" --ez proof_skip_own_voice true
   local waited=0
   while (( waited < limit )); do
     sleep 10
@@ -132,7 +137,7 @@ run_set() {
   step "PROOF: $dir"
   "${adb[@]}" logcat -d -v time -s RadioTurnProof
   step "turn ends, turn-model verdicts and keyword hits"
-  "${adb[@]}" logcat -d -v time -s RadioTurnTiming RadioVoiceFront RadioCall RadioCallService AndroidRuntime | tail -400
+  radio_log "$package" RadioTurnTiming RadioVoiceFront RadioCall RadioCallService | tail -400
   "${adb[@]}" shell am start-foreground-service -n "$service" -a dev.burooj.cockpitradio.action.END_CALL >/dev/null 2>&1
   call_started=false
   sleep 3

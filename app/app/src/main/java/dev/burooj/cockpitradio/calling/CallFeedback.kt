@@ -294,37 +294,32 @@ class FeedbackSender(
     fun send(record: FeedbackRecord): Job = scope.launch {
         val kind = FeedbackCodec.kind(record)
         var sending = record
-        for (attempt in 0..retryAfterMs.size) {
+        var retries = 0
+        while (true) {
             try {
                 backend.sendFeedback(sending)
-                log("feedback: the $kind record reached the backend")
+                log(if (sending === record) "feedback: the $kind record reached the backend"
+                    else "feedback: the $kind record reached the backend, without its T-310 fields")
                 return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // An intake from before T-310 refuses the fields it doesn't name (400, saying so). Send the
-                // record once more as T-214 shaped it, so a plugin deployed after the app loses only what
-                // T-310 adds. Any other refusal (a value the intake won't take) is not hidden that way.
+                // record again, at once, as T-214 shaped it, so a plugin deployed after the app loses only what
+                // T-310 adds; that send is tried again like any other (T-351). Any other refusal (a value the
+                // intake won't take) is not hidden that way.
                 if (e is BackendException.Http && e.status == 400 && sending.hasT310Fields && namesUnknownFields(e)) {
                     log("feedback: the backend refused the $kind record's T-310 fields; sending it without them")
                     sending = sending.inT214Shape()
-                    try {
-                        backend.sendFeedback(sending)
-                        log("feedback: the $kind record reached the backend, without its T-310 fields")
-                    } catch (e2: CancellationException) {
-                        throw e2
-                    } catch (e2: Exception) {
-                        log("feedback: the $kind record was not kept (${e2::class.simpleName})")
-                    }
-                    return@launch
+                    continue
                 }
                 // Feedback must never take a call or the app down: anything else is given up at once.
-                if ((e as? BackendException)?.retryable != true || attempt == retryAfterMs.size) {
+                if ((e as? BackendException)?.retryable != true || retries == retryAfterMs.size) {
                     log("feedback: the $kind record was not kept (${e::class.simpleName})")
                     return@launch
                 }
             }
-            delay(retryAfterMs[attempt])
+            delay(retryAfterMs[retries++])
         }
     }
 }

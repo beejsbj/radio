@@ -1,0 +1,30 @@
+package dev.burooj.cockpitradio.voice
+
+import dev.burooj.cockpitradio.cues.CuePlayer
+import kotlinx.coroutines.flow.SharedFlow
+
+/**
+ * What a call needs of its audio front: the models made ready, the microphone's gate, replies spoken and stopped, and
+ * the cues. [VoiceFront] is the real one. A test gives a stand-in, so a whole [dev.burooj.cockpitradio.calling.CallRuntime]
+ * runs with no native speech library (T-345).
+ */
+interface CallVoice {
+    val cues: CuePlayer
+    var tuning: SpeechTuning
+    val spoken: SharedFlow<SpokenTiming>
+    val isListening: Boolean
+
+    /** Fetch and load the models; the listener hears `onReady` or `onModelsFailed`. */
+    suspend fun prepare()
+    fun openGate(): Boolean
+    fun closeGate(dropTurn: Boolean = false)
+    /** Speak [text]; with [cutIfDucked], another app ducking it stops it (reported stopped, so it can be read again). */
+    fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean = false)
+    fun stopPlayback()
+
+    /** Barge-in (T-217): turn the reply down while the call decides what Burooj said over it, or back up. */
+    fun duck()
+    fun unduck()
+    fun turnEnded(at: Long, text: String)
+    fun close()
+}
