@@ -431,6 +431,7 @@ class HermesBackend(
             code == "no_bot_chat" -> BackendException.NoBotChat(botId ?: "?")
             code == "bot_not_routed" -> BackendException.NotRouted(botId ?: "?")
             code == "no_judge" -> BackendException.NoJudge(ContractCodec.errorMessage(body) ?: "The backend has no judge.")
+            code == "judge_failed" -> BackendException.JudgeFailed(ContractCodec.errorMessage(body) ?: "The backend's judge failed.")
             code == "not_permitted" -> BackendException.NotPermitted(
                 ContractCodec.errorMessage(body) ?: "Hermes Agent doesn't take this answer from Radio.",
             )

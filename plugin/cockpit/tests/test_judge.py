@@ -289,10 +289,13 @@ def test_the_endpoint_without_a_chain_at_all_says_no_judge(tmp_path):
     assert (status, body["error"]["code"]) == (503, "no_judge")
 
 
-def test_the_endpoint_when_every_provider_fails_says_no_judge(tmp_path):
+def test_the_endpoint_when_every_provider_fails_says_judge_failed(tmp_path):
+    # T-312: a chain that is on but failed this time is not one that is off. The phone holds a line that calls no bot
+    # by name when the judge failed, and asks again next line; with the chain off it stops asking.
     chain = judge.JudgeChain([FakeProvider("jev", fails="UNREACHABLE")])
     status, body = call_judge(tmp_path, chain, {"transcript": "Rose, what's for dinner", "current_bot": "otto"})
-    assert (status, body["error"]["code"]) == (503, "no_judge")
+    assert (status, body["error"]["code"]) == (503, "judge_failed")
+    check_fixture("judge-failed.json", body)
 
 
 def test_with_the_chain_off_the_endpoint_does_not_ask_hermes_for_its_bots(tmp_path):
