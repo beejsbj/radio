@@ -129,6 +129,8 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     fun admit(at: Long, startedAt: Long, endedAt: Long, text: String): Step {
         val newer = stretchStartedAt.takeIf { speaking && it > endedAt }
         val spottedNewer = spotted.takeIf { newer != null }
+        // The newer stretch's command is its own: it doesn't act on the stop's words too (PR #56 round 1, Opus 4).
+        if (newer != null) spotted = null
         if (!speaking) holdingBefore = holding
         absorb(CallEvent.SpeechSegment(at, startedAt, endedAt, text), duringCue = false)
         if (newer != null) {
@@ -277,6 +279,9 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     /** Burooj is saying something, or has said part of a turn that is still waiting to be sent (T-220: the idle end waits for it). */
     val inProgress: Boolean get() = speaking || wordsPending
+
+    /** When the stretch he is saying now began, or null between stretches. */
+    val stretchSince: Long? get() = stretchStartedAt.takeIf { speaking }
 
     /** Words of the turn heard and not yet sent (T-293: with the own-voice gate, these passed its voice check). */
     val wordsPending: Boolean get() = heard.isNotEmpty() || unconfirmed != null

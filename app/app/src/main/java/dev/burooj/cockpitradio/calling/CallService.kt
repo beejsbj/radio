@@ -437,8 +437,8 @@ class CallService : Service() {
         /**
          * Debug proofs: `--es proof_reply TEXT` makes the call a dry run whose bot answers every turn with TEXT, a
          * second later, spoken on the phone: a reply to talk over with no bot run (T-217's barge-in proofs). Nothing
-         * is billed only with the judge chain off: a dry run still asks the call's judge (who a line was for, with a
-         * voice enrolled), and with the chain on that goes to the plugin's paid provider (T-355). The microphone is
+         * is billed only with the judge chain off: a dry run still asks the call's judge who a line was for (with a
+         * voice enrolled, or when a line names another bot), and with the chain on that goes to the plugin's paid provider (T-355). The microphone is
          * the input unless `proof_audio` is given too.
          */
         const val EXTRA_PROOF_REPLY = "proof_reply"

@@ -47,10 +47,12 @@ object InterruptionRules {
         val filler = FILLER.joinToString("|")
         // A tail, or another stop phrase, counts when, after any more of them, a clause ends (a comma, a full stop…) or
         // the stretch does, with only filler left: "wait, stop" is all stop, "wait, stop the timer" asks to stop the
-        // timer (T-355).
+        // timer (T-355). The same stop phrase said again at once is always the stop: "wait wait what about Friday"
+        // (PR #56 round 1).
         val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
         return Regex(
-            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
+            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}(?<first>$STOP_PHRASE)(?:$SEP+\k<first>$END)*""" +
+                """(?:$SEP+(?:$STOP_PHRASE|$TAIL)$ends)*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }

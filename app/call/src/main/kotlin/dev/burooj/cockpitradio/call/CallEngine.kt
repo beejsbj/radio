@@ -89,7 +89,8 @@ package dev.burooj.cockpitradio.call
  *    transcript, and the gate closes. A turn that names another bot, one said while the gate is closed or
  *    while the bot still works on a turn of the call (the gateway would hand that turn over to it), and a
  *    "bye" wait for the judge before they are sent. Verdicts apply in the order the lines were said.
- *  - A reply never cuts another: one that is in while another plays waits for it to end.
+ *  - A reply never cuts another: one that is in while another plays waits for it to end. After a stop that cut
+ *    what was playing, replies to turns sent before it wait out the stop's hold too ([StopHold], T-355).
  *  - The "no answer" chip clears when his own voice is heard, not at any sound (T-259, item 8).
  *  - Without an enrolled voice, or in push-to-talk, none of this applies: the call is as before.
  *
@@ -1154,7 +1155,7 @@ class CallEngine(private val callId: String) {
         if (playing != null || held) {
             sentTurns[client]?.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
-            return if (held) listOf(CallAction.ScheduleTick(replyHold.until)) else emptyList()
+            return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
         val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
@@ -1298,14 +1299,32 @@ class CallEngine(private val callId: String) {
         return emptyList()
     }
 
-    /** Whether [client]'s reply waits out a stop's hold: its turn was sent before the stop (T-355). */
+    /**
+     * Whether [client]'s reply waits out a stop's hold: its turn was sent before the stop (T-355). It waits, too, while
+     * a turn of his that began inside the hold is still being said, as a card does, but never past the hold's minute
+     * (PR #56 round 1): once that turn is sent, it renews the hold.
+     */
     private fun heldBack(at: Long, client: String): Boolean =
-        replyHold.holds(at) && (sentTurns[client]?.timing?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt
+        (sentTurns[client]?.timing?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
+            (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
+
+    /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */
+    private fun turnUnderWaySince(): Long? = when {
+        !settings.handsFree -> null
+        handsFree.wordsPending -> turnFrom ?: handsFree.stretchSince
+        else -> handsFree.stretchSince
+    }
 
     private fun end(at: Long, reason: EndReason): List<CallAction> {
         // Turns still waiting for the judge are not dropped: each goes where the phone's rules say,
         // before the call ends, without moving the call (Haiku review 8, PR #25).
         val actions = settleForTheEnd(at).toMutableList()
+        // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
+        // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
+        readyReplies.forEach { client ->
+            val bot = sentTurns[client]?.bot ?: return@forEach
+            replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it)) }
+        }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }
         liveTurns.filter { !it.heard }.forEach { actions += CallAction.RecordTiming(it.timing.copy(outcome = TimingOutcome.CallEnded)) }

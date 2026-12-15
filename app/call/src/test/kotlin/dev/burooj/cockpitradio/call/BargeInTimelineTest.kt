@@ -515,4 +515,62 @@ class BargeInTimelineTest {
         val next = call.speaker.spoken.first { it.text.startsWith("And tomorrow") }.at
         assertTrue("began at $next, the stop cut at $cut", next in (cut + 60_000)..(cut + 70_000))
     }
+
+    @Test
+    fun `after a stop, a held reply waits for a turn he began inside the hold, and a reply to that turn plays as usual`() {
+        // Round 1, B1: he stops, pauses to think, and starts a sentence just before the hold runs out. The reply held
+        // by the stop waits for him to finish, then for the hold his turn renews; the reply to his new turn plays at once.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.backend.answers("otto", "Saturday is the clearer day.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        call.burooj.says("what about the weekend, is Saturday any better than Sunday", fromMs = 15_000, toMs = 22_000)
+
+        call.run(untilMs = 50_000)
+
+        val cut = call.speaker.stoppedAt.single()
+        assertTrue("his turn began inside the hold (cut at $cut)", 15_000 < cut + StopHold.HOLD_MS)
+        val sent = call.backend.received.single { it.text.startsWith("what about the weekend") }.at
+        val answer = call.speaker.spoken.single { it.text.startsWith("Saturday") }.at
+        assertTrue("the reply to his new turn plays as usual: sent at $sent, began at $answer", answer in (sent + 1_200)..(sent + 2_000))
+        val held = call.speaker.spoken.single { it.text.startsWith("And tomorrow") }.at
+        assertTrue("the held reply began at $held, his turn ended at 22000 and was sent at $sent", held >= sent + StopHold.HOLD_MS)
+    }
+
+    @Test
+    fun `after a stop, a turn he began inside the hold keeps a held reply back only until the minute is up`() {
+        // Round 1, B1 at the cap: a turn begun inside the hold and still under way at 60 s from the stop doesn't
+        // stretch the hold past the minute.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        for (from in 12_000L..52_000L step 8_000L) call.burooj.says("what's on my list", fromMs = from, toMs = from + 1_200)
+        call.burooj.says("and the one after that, and the one after that, and then the rest of it", fromMs = 60_000, toMs = 80_000)
+        call.ticks(untilMs = 120_000)
+
+        call.run(untilMs = 120_000)
+
+        val cut = call.speaker.stoppedAt.first()
+        val next = call.speaker.spoken.first { it.text.startsWith("And tomorrow") }.at
+        assertTrue("began at $next, the stop cut at $cut", next in (cut + 60_000)..(cut + 61_500))
+    }
+
+    @Test
+    fun `a reply held by a stop when the call ends reaches the transcript, unplayed`() {
+        // Round 1 (Opus 2, Sonnet 2): End inside the hold never plays the held reply, but its words are on the screen.
+        val call = call()
+        call.backend.answers("otto", "And tomorrow stays mild and dry, with light wind in the afternoon.")
+        call.burooj.says("and tomorrow", fromMs = 3_100, toMs = 3_600)
+        call.burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+        call.at(12_000) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 40_000)
+
+        assertTrue("nothing played after the cut", call.speaker.spoken.none { it.text.startsWith("And tomorrow") })
+        val line = call.transcript.single { it.text.startsWith("And tomorrow") }
+        assertEquals(12_000L, line.at)
+        assertEquals(Speaker.Bot("otto"), line.speaker)
+    }
 }

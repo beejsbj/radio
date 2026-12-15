@@ -30,6 +30,12 @@ internal class StopHold {
 
     fun holds(at: Long): Boolean = at < until
 
+    /** A turn of his begun at [startedAt] and still being said holds as well, if it began inside the hold: up to the cap. */
+    fun during(at: Long, startedAt: Long?): Boolean = startedAt != null && startedAt < until && at < cap
+
+    /** When to look again at what waits: the hold's end, or, past it, the cap. */
+    fun releaseAt(at: Long): Long = if (holds(at)) until else cap
+
     companion object {
         const val HOLD_MS = 10_000L
         const val CAP_MS = 60_000L
