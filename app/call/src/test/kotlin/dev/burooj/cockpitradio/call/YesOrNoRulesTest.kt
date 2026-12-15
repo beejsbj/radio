@@ -12,7 +12,7 @@ class YesOrNoRulesTest {
 
     @Test
     fun `a short plain yes is a yes`() {
-        val lines = arrayOf("yes", "Yes.", "yeah", "yep", "sure", "okay", "OK, go ahead", "yes please", "um, yes", "do it", "yes, go ahead Otto")
+        val lines = arrayOf("yes", "Yes.", "yeah", "yep", "sure", "okay", "OK, go ahead", "yes please", "um, yes", "do it", "yeah, do it", "okay go ahead", "yes, thanks")
         assertEquals(lines.associateWith { JudgeAnswer.YesOrNo.Yes }, judged(*lines))
     }
 
@@ -27,7 +27,19 @@ class YesOrNoRulesTest {
         val lines = arrayOf(
             "", "um", "hmm", "mm", "maybe", "I guess so", "I think so", "probably", "I don't know", "not sure",
             "yes no", "no wait yes", "sure, why not", "what was that", "which one?", "always", "approve always",
-            "yes but first tell me what the list has on it",
+            "yes but first tell me what the list has on it", "yeah no", "yes but wait",
+        )
+        assertEquals(lines.associateWith { JudgeAnswer.YesOrNo.Unclear }, judged(*lines))
+    }
+
+    @Test
+    fun `a yes word inside a dismissal, a condition, a question or anything more is unclear`() {
+        // Opus's and Sonnet's reviews of #35, and Codex's: each was a Yes under the old one-sided rule. Speech-to-text
+        // drops the question mark, so "are you sure" arrives as plain words. Only a short, closed set is a yes.
+        val lines = arrayOf(
+            "fine, forget it", "go back", "go away", "sure, after lunch", "I'm okay without it", "ok cool, next one",
+            "okay google", "ok google", "I can't approve that", "I didn't say yes", "are you sure", "is that okay",
+            "yes please read it again", "fine whatever", "fine", "correct me if I'm wrong", "yes, go ahead Otto",
         )
         assertEquals(lines.associateWith { JudgeAnswer.YesOrNo.Unclear }, judged(*lines))
     }

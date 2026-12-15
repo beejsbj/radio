@@ -269,6 +269,112 @@ class SpokenApprovalsTimelineTest {
         assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
     }
 
+    // Opus's three probes (#35 review): speech from before the read-out finished is never the answer ---------------
+
+    @Test
+    fun `push-to-talk, an approval that arrives mid-sentence is not answered by that sentence`() {
+        val call = call().apply {
+            burooj.says("okay, and add milk too", fromMs = 4_100, toMs = 4_900)
+            at(4_000) { CallEvent.TalkPressed(it) }
+            ottoAsksApproval(ms = 4_500)
+            at(5_000) { CallEvent.TalkReleased(it) }
+            run()
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertEquals(listOf("okay, and add milk too"), call.backend.received.map { it.text })
+        // Read out once his turn is over, never over it.
+        val readOut = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue(readOut.at > 5_000)
+    }
+
+    @Test
+    fun `hands-free, a sentence that ended just before the approval is not its answer`() {
+        val call = call(settings = CallSettings(handsFree = true)).apply {
+            burooj.handsFree = true
+            burooj.says("yes, sounds good", fromMs = 4_300, toMs = 4_900)
+            ottoAsksApproval(ms = 5_000)
+            ticks(untilMs = 20_000)
+            run(untilMs = 20_000)
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertEquals(listOf("yes, sounds good"), call.backend.received.map { it.text })
+    }
+
+    @Test
+    fun `a yes said over the read-out, cutting it, is not an answer, and the approval is read again`() {
+        val call = call().apply {
+            ottoAsksApproval(ms = 5_000)
+            burooj.says("yes", fromMs = 5_400, toMs = 5_900)
+            at(5_300) { CallEvent.TalkPressed(it) }
+            at(6_300) { CallEvent.TalkReleased(it) }
+            run()
+        }
+
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.backend.received.isEmpty()) // nor a turn for Otto: it was said to the card
+        assertEquals(2, call.spoken().count { it == "Otto wants to add 'buy cat food' to tududi. Yes or no?" })
+        assertTrue(call.transcript.any { it.speaker == Speaker.Burooj && it.text == "yes" })
+    }
+
+    @Test
+    fun `a yes after the read-out finished, once it was read again, approves`() {
+        val call = call().apply {
+            ottoAsksApproval(ms = 5_000)
+            buroojSays("yes", pressAt = 5_300) // over the read-out
+            buroojSays("yes", pressAt = 20_000) // after it was read again
+            run()
+        }
+
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+    }
+
+    // What the call says never cuts what it is saying (Codex, #35) ------------------------------------------------
+
+    @Test
+    fun `a confirmation waits for quiet, and the next approval is read only after it`() {
+        val call = call().apply {
+            ottoAsksApproval(ms = 5_000, id = "a_1")
+            ottoAsksApproval(ms = 5_100, id = "a_2", text = "run touch /tmp/b")
+            buroojSays("yes", pressAt = 10_000)
+            buroojSays("no", pressAt = 25_000)
+            run()
+        }
+
+        assertEquals(
+            listOf(
+                "Otto wants to add 'buy cat food' to tududi. Yes or no?",
+                "Approved.",
+                "Otto wants to run touch /tmp/b. Yes or no?",
+                "Denied.",
+            ),
+            call.spoken(),
+        )
+        // Each line starts after the one before it has finished (60 ms a character in the scripted speaker).
+        call.speaker.spoken.zipWithNext().forEach { (before, after) ->
+            assertTrue("\"${after.text}\" cut \"${before.text}\"", after.at >= before.at + before.text.length * 60)
+        }
+        assertEquals(
+            listOf(CallAction.AnswerApproval("otto", "a_1", approved = true), CallAction.AnswerApproval("otto", "a_2", approved = false)),
+            call.backend.cardAnswers,
+        )
+    }
+
+    @Test
+    fun `a run waiting on an approval the call could only announce is not given up on`() {
+        val call = call().apply {
+            backend.ignores("otto")
+            buroojSays("clean up my temp files", pressAt = 1_000)
+            at(3_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "call-1-turn-1")) }
+            ottoAsksApproval(text = "") // too long to read: it's on the phone
+            ticks(untilMs = 250_000)
+            run(untilMs = 250_000)
+        }
+
+        assertTrue(call.actions.none { it.value is CallAction.NoAnswer })
+    }
+
     @Test
     fun `another bot's approval waits on the phone`() {
         val call = call().apply {

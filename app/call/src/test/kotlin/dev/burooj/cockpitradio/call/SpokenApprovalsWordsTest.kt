@@ -32,4 +32,34 @@ class SpokenApprovalsWordsTest {
         assertEquals(null, SpokenApprovals.choiceIn("five", shifts)) // in two choices
         assertEquals("Work", SpokenApprovals.choiceIn("work", listOf("Home", "Work")))
     }
+
+    @Test
+    fun `a choice can be named by its number`() {
+        val shifts = listOf("Afternoon 12-5", "Evening 5-9", "Full day")
+        assertEquals("Evening 5-9", SpokenApprovals.choiceIn("option 2", shifts))
+        assertEquals("Full day", SpokenApprovals.choiceIn("option three", shifts))
+        assertEquals("Afternoon 12-5", SpokenApprovals.choiceIn("number one please", shifts))
+        assertEquals(null, SpokenApprovals.choiceIn("option 4", shifts))
+    }
+
+    @Test
+    fun `an answer that rules a choice out names none, so it is asked again`() {
+        val shifts = listOf("Afternoon 12-5", "Evening 5-9", "Full day")
+        assertEquals(null, SpokenApprovals.choiceIn("not the evening", shifts))
+        assertEquals(null, SpokenApprovals.choiceIn("anything except the evening", shifts))
+        assertEquals(null, SpokenApprovals.choiceIn("not work", listOf("Home", "Work")))
+        assertEquals(null, SpokenApprovals.choiceIn("no, not home", listOf("Home", "Work")))
+        assertEquals("No", SpokenApprovals.choiceIn("no", listOf("Yes", "No"))) // unless the negation is the choice
+    }
+
+    @Test
+    fun `a command with shell symbols is never read out, so a garbled reading can't be approved`() {
+        // Provisional (T-218, option b): only letters, digits, spaces and / . _ - : = , @ + ' " are read; a pipe, a
+        // redirect, a chain, a variable or a substitution can't be heard reliably, so the approval stays on the phone.
+        for (command in listOf("ls | rm -r /tmp/x", "cd /tmp; rm -r x", "echo hi > /etc/hosts", "sort < list",
+            "mkdir -p /tmp/a && rm -r /tmp/a", "rm -r \$HOME/x", "echo `id`", "rm -r /tmp/*", "rm -r ~/x", "a & b")) {
+            assertEquals(command, "", SpokenApprovals.approvalWords(command, "recursive delete"))
+        }
+        assertEquals("run rm -r /tmp/cockpit-t218", SpokenApprovals.approvalWords("rm -r /tmp/cockpit-t218", ""))
+    }
 }

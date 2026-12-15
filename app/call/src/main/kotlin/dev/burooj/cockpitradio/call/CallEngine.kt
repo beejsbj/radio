@@ -50,9 +50,11 @@ package dev.burooj.cockpitradio.call
  * a call; none of them starts a hand-off (ADR 0002).
  *
  * Approvals and questions (T-218, [SpokenApprovals]): the call's own bot's card is read out in its voice
- * ("Otto wants to add 'buy cat food' to tududi. Yes or no?"), and Burooj's next turn answers it instead of going
- * to the bot: a clear yes or no as the judge hears it, or the choice he names. A call that started on a locked
- * phone reads cards out and answers none.
+ * ("Otto wants to add 'buy cat food' to tududi. Yes or no?") once the call is quiet, and Burooj's next turn
+ * answers it instead of going to the bot, if he began it after the reading finished: a clear yes or no as the
+ * judge hears it, or the choice he names. A turn begun before the reading goes to the bot; one begun over it
+ * answers nothing, and the card is read again. A call that started on a locked phone reads cards out and answers
+ * none.
  *
  * Feel feedback (T-214):
  *  - "Radio, that felt off", with or without lead-in words ("Okay, Radio, …"), in either kind of
@@ -128,6 +130,9 @@ class CallEngine(private val callId: String) {
      *  is closed but [windowOpenedAt] is still set, the turn is being recognised. */
     private var gateOpen = false
     private var windowOpenedAt: Long? = null
+
+    /** Hands-free: when the speech of the turn being said began, so a card knows whether it was said after its reading (T-218). */
+    private var turnFrom: Long? = null
     private var windowClosedAt: Long? = null
     private val heard = mutableListOf<String>()
 
@@ -234,7 +239,7 @@ class CallEngine(private val callId: String) {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
-        return when (event) {
+        val actions = when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
             is CallEvent.TalkReleased -> talkReleased(event)
@@ -285,6 +290,20 @@ class CallEngine(private val callId: String) {
             is CallEvent.LiveVoice,
             -> emptyList()
         }
+        return actions + whenQuiet(event.at)
+    }
+
+    /**
+     * Once the call is quiet (nothing playing, Burooj not mid-turn), the cards say their next line (T-218): a card is
+     * never read over his turn or over another line, and a confirmation never cuts the next card's reading.
+     */
+    private fun whenQuiet(at: Long): List<CallAction> {
+        if (!active || ended || playing != null) return emptyList()
+        if (settings.handsFree) {
+            if (handsFree.inProgress) return emptyList()
+            if (handsFree.pending().isEmpty()) turnFrom = null
+        } else if (gateOpen || windowOpenedAt != null) return emptyList()
+        return cards.quiet(at)
     }
 
     /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
@@ -372,7 +391,7 @@ class CallEngine(private val callId: String) {
     private fun apply(at: Long, step: HandsFreeTurns.Step): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
-        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet) }
+        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom) }
         return actions
     }
 
@@ -510,6 +529,7 @@ class CallEngine(private val callId: String) {
             // the recogniser wrote nothing for, that began while a cue sounded, is the cue as well (not
             // one that was only the marker: that was said).
             val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
+            if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
             // Marked after the turn rules, so the mark holds what they just sent or kept.
             val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue))
             return if (markAt != null) actions + markFeltOff(markAt) else actions
@@ -533,11 +553,12 @@ class CallEngine(private val callId: String) {
         if (settings.handsFree || gateOpen || windowOpenedAt == null) return emptyList()
         val text = heard.joinToString(" ").trim()
         val speechEndedAt = heardEndedAt
+        val pressedAt = windowOpenedAt
         heard.clear()
         heardEndedAt = null
         windowOpenedAt = null
         windowClosedAt = null
-        return sendTurn(at, text, speechEndedAt)
+        return sendTurn(at, text, speechEndedAt, spokenFrom = pressedAt)
     }
 
     /** The keyword spotter heard the marker at [at]. If the stretch it was said in is already
@@ -575,7 +596,10 @@ class CallEngine(private val callId: String) {
      * Burooj's turn is over: send what he said to the current bot, unless it names another bot (or
      * an earlier turn still waits for the judge), in which case it waits its turn (T-215).
      */
-    private fun sendTurn(at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false): List<CallAction> {
+    private fun sendTurn(
+        at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false, spokenFrom: Long? = null,
+    ): List<CallAction> {
+        turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
@@ -585,10 +609,12 @@ class CallEngine(private val callId: String) {
             held.addLast(HeldTurn(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet, farewell = true))
             return nextHeld(at)
         }
-        // A card being asked takes this turn as its answer; it never goes to the bot (T-218).
-        if (cards.awaitsAnswer) {
+        // A card being asked takes this turn as its answer if it was said after the card was heard; one said over the
+        // reading is kept from the bot too. Either way it never goes to the bot (T-218). Push-to-talk's speech began at
+        // the press; hands-free's at its first stretch with words.
+        cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
-            return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + cards.answer(at, text)
+            return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }
         // Live mode sends turns to the live voice and starts hand-offs instead (T-225, T-226).
         if (mode != CallMode.Direct) return emptyList()
@@ -895,6 +921,7 @@ class CallEngine(private val callId: String) {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
         if (event.state != PlaybackState.Started && event.utteranceId == playing) playing = null
+        cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.
         val timing = awaitingAudio.remove(event.utteranceId) ?: return emptyList()
         return listOf(CallAction.RecordTiming(
