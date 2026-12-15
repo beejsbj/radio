@@ -5,7 +5,10 @@ Three kinds of record arrive from the phone, all as JSON:
 - ``tap``: Burooj's "felt good" or "felt off" after a call, with that call's Feel settings.
 - ``marker``: "Radio, that felt off", said during a call: the moment, the call's settings, and the
   transcript of the 30 seconds before it.
-- ``timings``: each turn of a call's end-of-turn latency and time to first audio.
+- ``timings``: each turn of a call's end-of-turn latency and time to first audio. Since T-310 a turn
+  may also say what Burooj heard while he waited (the bot's start and end, the cues and progress, the
+  reply's stalls and how it stopped) and why any of it is missing; a marker may say which turn it is
+  about. Those fields are optional, so a record from an older app is still taken as it is.
 
 **No audio, ever.** The intake takes JSON only: a body of any type that can carry audio is refused
 with 415 ``audio_refused``, and so is JSON with a field that would hold it, or a string that is not
@@ -44,6 +47,15 @@ KINDS = ("tap", "marker", "timings")
 FELT = ("good", "off")
 SPEAKERS = ("burooj", "bot", "hermes")
 OUTCOMES = ("spoken", "unspoken", "no_answer", "call_ended")
+# T-310: what a turn's wait may say, and a marker's moment.
+WAIT_FROM = ("speech_end", "turn_end")
+PLAYBACK_ENDS = ("finished", "stopped", "call_ended")
+MEASURES = ("speech_end", "bot_start", "bot_done", "speak", "answer", "playback_end", "stalls")
+CAUSES = ("not_reported", "no_answer", "unspoken", "call_ended")
+DURINGS = ("waiting", "playing", "listening")
+MODES = ("direct", "live")
+MAX_CUES = 32
+MAX_STALLS = 10_000
 
 DEFAULT_RETENTION_DAYS = 30
 MAX_RETENTION_DAYS = 365
@@ -63,6 +75,8 @@ MAX_WORD_CHARS = 200
 _RECORD_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _SHORT_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _SETTING_KEY = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+# A cue's or a route's name: open, so a cue or an output a later ticket adds needs no change here.
+_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _NO_SPACE_RUN = re.compile(r"\S{%d,}" % MAX_WORD_CHARS)
 # A data URI (RFC 2397): ``data:[type/subtype][;params],`` where a value or a word starts. Plain
 # prose with "data:" or "metadata:" in it is words, not a URI.
@@ -195,6 +209,84 @@ def _transcript(value: Any) -> list[dict[str, Any]]:
     return lines
 
 
+def _one_of(value: Any, allowed: tuple[str, ...], field: str) -> Optional[str]:
+    if value is not None and value not in allowed:
+        raise _bad(f"{field} must be one of {', '.join(allowed)}, or null.")
+    return value
+
+
+def _name(value: Any, field: str) -> Optional[str]:
+    if value is not None and (not isinstance(value, str) or not _NAME.match(value)):
+        raise _bad(f"{field} must be a snake_case name of at most 32 characters, or null.")
+    return value
+
+
+def _flag(value: Any, field: str) -> Optional[bool]:
+    if value is not None and not isinstance(value, bool):
+        raise _bad(f"{field} must be true, false or null.")
+    return value
+
+
+def _cues(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or len(value) > MAX_CUES:
+        raise _bad(f"a turn's cues must be a list of at most {MAX_CUES}.")
+    cues = []
+    for cue in value:
+        if not isinstance(cue, dict):
+            raise _bad("each cue must be an object.")
+        _only(cue, {"cue", "asked_at_ms", "sounded_at_ms"}, "a cue")
+        if cue.get("cue") is None:
+            raise _bad("a cue must name its cue.")
+        cues.append({"cue": _name(cue.get("cue"), "a cue's cue"),
+                     "asked_at_ms": _int(cue.get("asked_at_ms"), "a cue's asked_at_ms"),
+                     "sounded_at_ms": _int(cue.get("sounded_at_ms"), "a cue's sounded_at_ms", optional=True)})
+    return cues
+
+
+def _missing(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise _bad("a turn's missing must be an object of measure to cause.")
+    for measure, cause in value.items():
+        if measure not in MEASURES:
+            raise _bad(f"a missing measure must be one of {', '.join(MEASURES)}.")
+        if cause not in CAUSES:
+            raise _bad(f"a missing cause must be one of {', '.join(CAUSES)}.")
+    return dict(value)
+
+
+def _stalls(value: Any) -> Optional[int]:
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_STALLS):
+        raise _bad(f"stalls must be a whole number from 0 to {MAX_STALLS}, or null.")
+    return value
+
+
+# T-310's turn fields, each optional: a record from an older app has none, and is stored without them
+# rather than with invented nulls.
+_WAIT_FIELDS: dict[str, Callable[[Any], Any]] = {
+    "bot_started_at_ms": lambda v: _int(v, "bot_started_at_ms", optional=True),
+    "bot_done_at_ms": lambda v: _int(v, "bot_done_at_ms", optional=True),
+    "speak_at_ms": lambda v: _int(v, "speak_at_ms", optional=True),
+    "wait_from": lambda v: _one_of(v, WAIT_FROM, "wait_from"),
+    "cues": _cues,
+    "playback_ended_at_ms": lambda v: _int(v, "playback_ended_at_ms", optional=True),
+    "playback_end": lambda v: _one_of(v, PLAYBACK_ENDS, "playback_end"),
+    "stalls": _stalls,
+    "stall_ms": lambda v: _int(v, "stall_ms", optional=True),
+    "route": lambda v: _name(v, "route"),
+    "locked": lambda v: _flag(v, "locked"),
+    "missing": _missing,
+}
+
+# T-310's marker fields, each optional as above.
+_MOMENT_FIELDS: dict[str, Callable[[Any], Any]] = {
+    "turn_id": lambda v: None if v is None else _id(v, "turn_id"),
+    "during": lambda v: _one_of(v, DURINGS, "during"),
+    "mode": lambda v: _one_of(v, MODES, "mode"),
+    "route": lambda v: _name(v, "route"),
+    "locked": lambda v: _flag(v, "locked"),
+}
+
+
 def _turns(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list) or len(value) > MAX_TURNS:
         raise _bad(f"turns must be a list of at most {MAX_TURNS} turns.")
@@ -204,7 +296,7 @@ def _turns(value: Any) -> list[dict[str, Any]]:
     for turn in value:
         if not isinstance(turn, dict):
             raise _bad("each turn must be an object.")
-        _only(turn, fields, "a turn")
+        _only(turn, fields | set(_WAIT_FIELDS), "a turn")
         if turn.get("outcome") not in OUTCOMES:
             raise _bad(f"a turn's outcome must be one of {', '.join(OUTCOMES)}.")
         turns.append({
@@ -217,6 +309,7 @@ def _turns(value: Any) -> list[dict[str, Any]]:
             "end_of_turn_ms": _signed_int(turn.get("end_of_turn_ms"), "end_of_turn_ms"),
             "first_audio_ms": _signed_int(turn.get("first_audio_ms"), "first_audio_ms"),
             "outcome": turn["outcome"],
+            **{key: check(turn[key]) for key, check in _WAIT_FIELDS.items() if key in turn},
         })
     return turns
 
@@ -273,9 +366,10 @@ def validate(body: Any) -> dict[str, Any]:
                 raise _bad(f"note must be at most {MAX_NOTE_CHARS} characters.")
             record["note"] = note
     elif kind == "marker":
-        _only(body, common | {"at_ms", "transcript"}, "a marker")
+        _only(body, common | {"at_ms", "transcript"} | set(_MOMENT_FIELDS), "a marker")
         record["at_ms"] = _int(body.get("at_ms"), "at_ms")
         record["transcript"] = _transcript(body.get("transcript"))
+        record.update({key: check(body[key]) for key, check in _MOMENT_FIELDS.items() if key in body})
     else:
         _only(body, common | {"turns"}, "a timings record")
         record["turns"] = _turns(body.get("turns"))

@@ -100,7 +100,8 @@ class PushToTalkTimelineTest {
 
         call.run()
 
-        val atEnd = call.actions.filter { it.at == 3_000L }.map { it.value }
+        // The reply's timing is recorded as the call ends too, cut short by it (T-310).
+        val atEnd = call.actions.filter { it.at == 3_000L }.map { it.value }.filterNot { it is CallAction.RecordTiming }
         assertEquals(listOf(CallAction.StopPlayback, CallAction.EndCall(EndReason.Burooj)), atEnd)
     }
 
