@@ -34,6 +34,14 @@ class WaitTimelineTest {
 
     private val reply = "It's eighteen degrees and sunny in Lisbon until the evening."
 
+    /** A live call asks the judge about each turn: here the phone's own rules answer, as with the chain off. */
+    private val rulesJudge = object : Judge {
+        override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
+            val q = question as JudgeQuestion.Addressed
+            return AddressingRules.addressed(q.transcript, q.currentBotId, q.bots)
+        }
+    }
+
     // Criterion 1: a pause, a cue, spoken progress, a delayed answer and a playback stall.
     @Test
     fun `the wait runs from the last spoken word to the answer's own first audio, with cues, progress and a stall beside it`() {
@@ -106,6 +114,7 @@ class WaitTimelineTest {
     @Test
     fun `a mark in a live call says whether Burooj was waiting for the live voice or hearing it`() {
         val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = rulesJudge
             burooj.handsFree = true
             burooj.checksVoice = true
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
@@ -136,6 +145,7 @@ class WaitTimelineTest {
     @Test
     fun `a mark said in live mode keeps live mode, though the call went direct before its transcript came`() {
         val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = rulesJudge
             burooj.handsFree = true
             burooj.checksVoice = true
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, handsFree, roster = listOf(otto), ownVoice = true) }
