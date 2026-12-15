@@ -806,6 +806,19 @@ def test_a_partial_upload_left_by_a_crash_is_purged_and_a_save_in_progress_is_no
     assert sorted(p.name for p in root.iterdir()) == ["a_00000000f00d", "unrelated.txt"]
 
 
+def test_the_purge_leaves_a_file_whose_name_only_looks_like_an_attachment_with_a_newline(tmp_path):
+    # T-365: `$` also matches before a final newline, so "a_<hex>\n" passed for an attachment id and an old one was
+    # removed as an orphan. The store never names a file that way: it isn't the store's to remove.
+    store = AttachmentStore(tmp_path / "uploads", new_id=lambda: "a_" + "0" * 12)
+    store._ensure_root()
+    root = tmp_path / "uploads"
+    (root / "a_00000000dead\n").write_bytes(b"not ours")
+    _age(root / "a_00000000dead\n", 2 * 3600)
+
+    assert store.purge() == 0
+    assert (root / "a_00000000dead\n").exists()
+
+
 def test_the_uploads_folder_has_a_total_cap_and_an_upload_over_it_gets_a_plain_error(tmp_path):
     app, key, hub, bridge, store = _setup(tmp_path)
     store.max_disk_bytes = 3 * len(PDF) + 10
