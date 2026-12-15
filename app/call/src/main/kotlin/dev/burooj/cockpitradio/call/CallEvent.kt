@@ -248,6 +248,7 @@ enum class LiveRefusal { Credit, Quota, Key, Network }
  * - [gateQuietMs]: with an enrolled voice (T-216), how long a hands-free conversation may go quiet
  *   (no word from Burooj, no reply awaited or playing) before the gate closes and the next line
  *   must call a bot by name.
+ * - [bargeIn] (T-217): what Burooj's speech over a reply does in a hands-free call.
  */
 data class CallSettings(
     val cues: Boolean = true,
@@ -257,6 +258,14 @@ data class CallSettings(
     val turnModelMaxPauseMs: Long = 3_000,
     val holdOnMaxMs: Long = 30_000,
     val gateQuietMs: Long = 60_000,
+    val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
 )
 
 enum class EndOfTurnMethod { TurnModel, Pause }
+
+/**
+ * Barge-in styles (T-217; the Feel page's switch). [DuckThenJudge]: the reply ducks the moment Burooj speaks, then
+ * the judge decides: "stop" cuts it and listens, "mm-hm" or another voice restores it. [StopAtOnce]: any speech over a
+ * reply cuts it, with no judge (the TV too). [Off]: speech over a reply is ignored, as before T-217.
+ */
+enum class BargeInStyle { DuckThenJudge, StopAtOnce, Off }
