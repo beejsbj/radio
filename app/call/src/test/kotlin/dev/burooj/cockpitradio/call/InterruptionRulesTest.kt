@@ -54,6 +54,13 @@ class InterruptionRulesTest {
         assertEquals("it is Tuesday I meant", InterruptionRules.withoutStop("hold on, it is Tuesday I meant"))
         assertEquals("there is a problem", InterruptionRules.withoutStop("wait, there is a problem"))
         assertEquals("what about Friday", InterruptionRules.withoutStop("hold on a sec, what about Friday"))
+        // Round 4: a tail counts only where it ends the stretch or a clause; in his request it stays.
+        assertEquals("talking about the weather", InterruptionRules.withoutStop("stop talking about the weather"))
+        assertEquals("a bit slower please", InterruptionRules.withoutStop("hold on, a bit slower please"))
+        assertEquals("please send it", InterruptionRules.withoutStop("stop, please send it"))
+        assertEquals("read Tuesday", InterruptionRules.withoutStop("stop it, read Tuesday"))
+        assertEquals("what about Friday", InterruptionRules.withoutStop("wait up, what about Friday"))
+        assertEquals("what about Friday", InterruptionRules.withoutStop("hold on a sec please, what about Friday"))
         assertEquals("only filler after the stop is nothing", "", InterruptionRules.withoutStop("stop, um"))
     }
 

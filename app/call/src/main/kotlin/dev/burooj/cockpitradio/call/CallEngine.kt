@@ -939,7 +939,7 @@ class CallEngine(private val callId: String) {
             playing = null
             actions += CallAction.StopPlayback
             // A card's reading he stopped is left on the phone, not read again (round 3).
-            actions += decided.utterance?.let { cards.stopped(at, it) }.orEmpty()
+            actions += decided.utterance?.let { cards.stopped(at, it, decided.stretch.startedAt) }.orEmpty()
         }
         val stretch = decided.stretch
         val rest = InterruptionRules.withoutStop(stretch.transcript, botNames())

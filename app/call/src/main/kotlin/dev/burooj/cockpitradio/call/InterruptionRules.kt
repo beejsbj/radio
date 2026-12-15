@@ -24,15 +24,14 @@ object InterruptionRules {
     /** Said before the stop: "okay, stop", "um, wait", "please stop", "Otto, stop". Bot names come from the call. */
     private val LEAD_INS = listOf("okay", "ok", "no", "oh", "um", "uh", "er", "hey", "please", "sorry", "actually", "radio")
 
-    /** Said after it, and part of it, wherever they come: "hold on a second", "stop talking", "wait a bit". */
-    private const val TAIL = """(?:(?:(?:just\s+)?(?:a|one)|for\s+a)\s+(?:sec|second|moment|minute)|a\s+bit|talking|please)$END"""
-
     /**
-     * Said after it, and part of it, only when nothing of his follows (PR #42 round 3): "stop it", "never mind that",
-     * "wait up", "stop right now". The same words start his own sentence too ("wait, that is wrong", "hold on, it is
-     * Tuesday I meant"), and there they stay.
+     * Said after it, and part of it: "hold on a second", "stop talking", "wait a bit", "stop it", "never mind that",
+     * "wait up", "stop right now". A tail counts only where it ends the stretch or a clause (PR #42 round 4): the same
+     * words start or carry his own request ("wait, that is wrong", "stop talking about the weather", "hold on, a bit
+     * slower please"), and there they stay.
      */
-    private const val END_TAIL = """(?:right\s+now|it|that|there|now|up)$END"""
+    private const val TAIL =
+        """(?:(?:(?:just\s+)?(?:a|one)|for\s+a)\s+(?:sec|second|moment|minute)|a\s+bit|talking|please|right\s+now|it|that|there|now|up)$END"""
 
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
     private val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
@@ -46,10 +45,11 @@ object InterruptionRules {
 
     private fun stop(names: List<String>): Regex {
         val filler = FILLER.joinToString("|")
-        // An end-only tail counts when what follows it is only more stops, tails and filler, to the end.
-        val onlyTails = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL|$END_TAIL|(?:$filler)$END))*$SEP*$)"""
+        // A tail counts when, after any more stops and tails, a clause ends (a comma, a full stop…) or the stretch
+        // does, with only filler left.
+        val ends = """(?=(?:$SEP+(?:$STOP_PHRASE|$TAIL))*(?:\s*[,.;:!?]|(?:$SEP+(?:$filler)$END)*$SEP*$))"""
         return Regex(
-            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL|$END_TAIL$onlyTails))*$SEP*""",
+            """^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}$STOP_PHRASE(?:$SEP+(?:$STOP_PHRASE|$TAIL$ends))*$SEP*""",
             RegexOption.IGNORE_CASE,
         )
     }
