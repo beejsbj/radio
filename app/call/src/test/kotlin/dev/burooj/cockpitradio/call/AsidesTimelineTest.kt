@@ -349,21 +349,22 @@ class AsidesTimelineTest {
     }
 
     @Test
-    fun `with Admission Fast and NameOnly, the first line is taken back once the judge is known to be off, and Otto's name claims it`() {
+    fun `with Admission Fast and NameOnly, a line already sent is taken back once the judge is known to be off, and no claim sends it again`() {
         val call = call(chain = null, judgeMs = 150,
             settings = CallSettings(handsFree = true, admission = Admission.Fast, withoutJudge = WithoutJudge.NameOnly))
         call.burooj.says("book a table for two", fromMs = 1_000, toMs = 2_500)
-        // "Who was that for?" plays from about 3.2 s; the claim comes after it.
-        call.burooj.says("that was for Otto", fromMs = 7_000, toMs = 8_000)
+        // From here the call knows the judge is off: NameOnly holds the next unnamed line, and asks once.
+        call.burooj.says("and order the flowers", fromMs = 5_000, toMs = 6_000)
+        call.burooj.says("that was for Otto", fromMs = 10_000, toMs = 11_000)
 
         call.run(untilMs = 30_000)
 
         assertEquals("Fast sends the first line at once", endsAt, call.sentAt("book a table for two"))
         assertTrue("taken back once the verdict says the judge is off",
             call.actions.any { (it.value as? CallAction.TakeBackTurn)?.line?.text == "book a table for two" })
-        assertEquals(1, call.whoFor())
-        assertEquals("sent at once, then again when Otto's name claims it; the name itself is no turn",
-            listOf("book a table for two", "book a table for two"), call.sent())
+        assertEquals("asked for the held line only", 1, call.whoFor())
+        assertEquals("#48 round 1 (Opus N3): a line that reached Otto, whose tool may have run, is never sent again",
+            listOf("book a table for two", "and order the flowers"), call.sent())
     }
 
     @Test
@@ -376,6 +377,135 @@ class AsidesTimelineTest {
 
         assertEquals(listOf("Otto, yes"), call.sent())
         assertTrue(call.backend.toolCalls.isEmpty())
+    }
+
+    // #48 round 1 -------------------------------------------------------------------------------------------------
+
+    /** A chain that answers until a line has [word] in it: for that line it is down. So the call knows the judge is
+     *  on (it answered a line), and then the judge fails mid-call. */
+    private fun downFor(word: String) = Judge { q ->
+        val line = q as JudgeQuestion.Addressed
+        if (word in line.transcript) throw IllegalStateException("unreachable")
+        AddressingRules.addressed(line.transcript, line.currentBotId, line.bots)
+    }
+
+    private val nameOnly = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
+
+    @Test
+    fun `B1 - a question or a bare mention after a hold never claims it, and runs no tool`() {
+        val call = call(chain = null, judgeMs = 150, settings = nameOnly)
+        call.burooj.says(aside, fromMs = 1_000, toMs = 2_500) // held; "Who was that for?" from about 3.2 s
+        call.burooj.says("is it Rose?", fromMs = 6_000, toMs = 6_800)
+        call.burooj.says("it's Rose", fromMs = 8_000, toMs = 8_600)
+        call.burooj.says("was that Otto?", fromMs = 10_000, toMs = 10_800)
+
+        call.run(untilMs = 30_000)
+
+        assertEquals(emptyList<String>(), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
+        assertTrue("the call never moved", call.actions.none { it.value is CallAction.SwitchBot })
+    }
+
+    @Test
+    fun `B1 - "that's for Rose" claims a held line, and the same words asked as a question don't`() {
+        fun claimed(words: String) = call(chain = null, judgeMs = 150, settings = nameOnly).run {
+            burooj.says("what's for dinner", fromMs = 1_000, toMs = 2_500)
+            burooj.says(words, fromMs = 6_000, toMs = 6_800)
+            run(untilMs = 30_000)
+            backend.received.map { it.botId to it.text }
+        }
+        assertEquals(listOf("rose" to "what's for dinner"), claimed("that's for Rose"))
+        assertEquals(emptyList<Pair<String, String>>(), claimed("that's for Rose?"))
+    }
+
+    @Test
+    fun `B2 - each held line waits 10 s for a name by its own clock, so a later hold doesn't stretch an earlier one`() {
+        val call = call(chain = null, judgeMs = 150, settings = nameOnly)
+        call.burooj.says("book a table for two", fromMs = 1_000, toMs = 2_500) // held at about 3.2 s
+        call.burooj.says("and order the flowers", fromMs = 10_500, toMs = 11_800) // held at about 12.5 s
+        call.burooj.says("that was for Otto", fromMs = 17_500, toMs = 18_500) // in at 19.05 s
+
+        call.run(untilMs = 40_000)
+
+        assertEquals("only the line still inside its own 10 s", listOf("and order the flowers"), call.sent())
+    }
+
+    @Test
+    fun `B2 - a claim sends at most the newest three held lines`() {
+        val call = call(chain = null, judgeMs = 150, settings = nameOnly)
+        call.burooj.says("one", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("two", fromMs = 5_000, toMs = 5_800)
+        call.burooj.says("three", fromMs = 7_000, toMs = 7_800)
+        call.burooj.says("four", fromMs = 9_000, toMs = 9_800)
+        call.burooj.says("Otto", fromMs = 11_000, toMs = 11_500)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf("two", "three", "four"), call.sent())
+    }
+
+    @Test
+    fun `item 1 - before the call knows whether the judge is on, a failed verdict lets the line go as today`() {
+        val call = call(chain = unreachable, judgeMs = 200)
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("what's the weather"), call.sent())
+        assertEquals("nothing held, so Radio asks nothing", 0, call.whoFor())
+    }
+
+    @Test
+    fun `item 1 - a call that ends before the judge's first answer still sends its first line`() {
+        val call = call(chain = null, judgeMs = 6_000) // the judge is off, and its no_judge is slow
+        call.burooj.says("what's the weather", fromMs = 1_000, toMs = 2_500)
+        call.at(4_000) { CallEvent.EndRequested(it) }
+
+        call.run(untilMs = 20_000)
+
+        assertEquals(listOf("what's the weather"), call.sent())
+    }
+
+    @Test
+    fun `item 2 - a bare name said while an unnamed line waits for its verdict settles that line for the named bot`() {
+        val call = call(chain = downFor("delete"), judgeMs = 200)
+        call.judgeLatencyFor = { q -> if ("delete" in (q as JudgeQuestion.Addressed).transcript) 3_000L else null }
+        call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500) // the judge answers: it is on
+        call.burooj.says("delete the old ones", fromMs = 7_000, toMs = 8_000) // its verdict fails at about 11.55 s
+        call.burooj.says("Otto", fromMs = 9_500, toMs = 10_000) // said while that verdict is pending
+
+        call.run(untilMs = 40_000)
+
+        assertEquals("the waiting line went to Otto once; the name itself is no turn",
+            listOf("what's on today", "delete the old ones"), call.sent())
+        assertEquals("settled by the name, so Radio never asks", 0, call.whoFor())
+    }
+
+    @Test
+    fun `item 4 - live mode under Isolated - a judge that fails holds the line, and a name sends it to the live voice`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(downFor("delete"))
+            judgeLatencyMs = 200
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) {
+                CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, gateQuietMs = 30_000),
+                    roster = roster, ownVoice = true)
+            }
+            ticks(untilMs = 60_000)
+        }
+        call.liveVoice.answers("Two meetings.")
+        call.liveVoice.answers("Done.")
+        call.burooj.says("what's on today", fromMs = 1_000, toMs = 2_500) // the judge answers: it is on
+        call.burooj.says("delete the old ones", fromMs = 8_000, toMs = 9_000) // the judge is down: held
+        call.burooj.says("Otto", fromMs = 13_000, toMs = 13_500)
+
+        call.run(untilMs = 40_000)
+
+        assertEquals(listOf("what's on today", "delete the old ones"), call.liveVoice.received.map { it.second })
+        assertEquals("asked once, for the held line", 1, call.whoFor())
+        assertTrue("no bot run", call.backend.received.isEmpty())
     }
 
     companion object {
