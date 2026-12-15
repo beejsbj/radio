@@ -1,0 +1,137 @@
+"""The grouping report's wait (T-310): Feel shows the wait from Burooj's last word to a meaningful
+answer apart from cues and progress, with stalls, misses and missing values, by route and lock, and
+reads records from before T-310 without inventing precision.
+
+Every record goes through the real intake first, so the report reads what the plugin stores. The
+records are the contract fixtures (the app's tests send the same) and synthetic variations of them.
+"""
+
+from __future__ import annotations
+
+import json
+
+from .conftest import run
+from .test_feedback import MARKER, MARKER_T214, SETTINGS, TIMINGS, TIMINGS_T214, _post, _report, _setup
+
+
+def _store(tmp_path, *bodies):
+    app, key, store = _setup(tmp_path)
+    for body in bodies:
+        status, answer = run(_post(app, key, body=body))
+        assert status == 201, answer
+    return store
+
+
+def _json(store, *args):
+    out = _report(store.root, "--json", *args)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def _turn(**change):
+    turn = json.loads(json.dumps(TIMINGS["turns"][0]))
+    turn.update(change)
+    return turn
+
+
+def _timings(record_id, *turns, call_id="c_0a1b2c3d4e5f"):
+    return {**TIMINGS, "record_id": record_id, "call_id": call_id, "turns": list(turns)}
+
+
+def test_the_wait_is_reported_apart_from_the_cue_and_the_progress_heard_before_it(tmp_path):
+    [group] = _json(_store(tmp_path, TIMINGS))
+
+    assert group["wait_ms"] == {"n": 1, "median": 6870, "p90": 6870, "worst": 6870}, \
+        "the wait runs from the last word (2.0 s) to the answer's own first audio (8.87 s)"
+    assert group["first_cue_ms"] == {"n": 2, "median": 590, "p90": 590, "worst": 590}
+    assert group["first_progress_ms"] == {"n": 1, "median": 2040, "p90": 2040, "worst": 2040}
+    parts = group["parts_ms"]
+    assert parts["end_of_turn"]["median"] == 550
+    assert parts["judge"]["median"] == 0
+    assert parts["bot"] == {"n": 2, "median": 4550, "p90": 6020, "worst": 6020}
+    assert parts["render"] == {"n": 1, "median": 300, "p90": 300, "worst": 300}
+    assert group["stalls"] == {"replies_counted": 1, "replies_stalled": 1, "stalls": 1,
+                               "stall_ms": {"n": 1, "median": 1500, "p90": 1500, "worst": 1500}, "replies_not_counted": 0}
+    assert group["outcomes"] == {"spoken": 1, "no_answer": 1}
+    assert group["missing"] == {"answer: no_answer": 1, "playback_end: no_answer": 1, "speak: no_answer": 1,
+                                "stalls: no_answer": 1}
+
+
+def test_a_turn_with_no_answer_adds_nothing_to_the_wait(tmp_path):
+    silent = _turn(turn_id="c_0a1b2c3d4e5f-turn-9", outcome="no_answer", first_audio_at_ms=None, first_audio_ms=None,
+                   wait_from=None, speak_at_ms=None, playback_ended_at_ms=None, playback_end=None, stalls=None,
+                   stall_ms=None, missing={"speak": "no_answer", "answer": "no_answer", "playback_end": "no_answer",
+                                           "stalls": "no_answer"})
+    [group] = _json(_store(tmp_path, _timings("fb_time_0009", silent)))
+
+    assert group["wait_ms"] is None, "a turn with no reply is not a wait of 0"
+    assert group["first_cue_ms"]["n"] == 1, "its cue is still counted, as a cue"
+    assert group["outcomes"] == {"no_answer": 1}
+
+
+def test_an_estimated_start_and_a_record_from_before_t310_are_kept_apart_from_the_measured_wait(tmp_path):
+    estimated = _turn(turn_id="c_0a1b2c3d4e5f-turn-7", speech_ended_at_ms=None, end_of_turn_ms=None,
+                      first_audio_ms=8870 - 2550, wait_from="turn_end", missing={"speech_end": "not_reported"})
+    store = _store(tmp_path, TIMINGS, _timings("fb_time_0007", estimated, call_id="c_estimated"),
+                   {**TIMINGS_T214, "record_id": "fb_time_0214", "bot": "otto",
+                    "turns": [{**t, "bot": "otto"} for t in TIMINGS_T214["turns"]]})
+    [group] = _json(store)
+
+    assert group["wait_ms"]["n"] == 1 and group["wait_ms"]["median"] == 6870
+    assert group["wait_estimated_ms"] == {"n": 1, "median": 6320, "p90": 6320, "worst": 6320}
+    assert group["wait_before_t310_ms"] == {"n": 1, "median": 2070, "p90": 2070, "worst": 2070}
+    assert group["missing"]["speech_end: not_reported"] == 1
+    assert "route and lock not recorded (before T-310)" in group["by_place"]
+
+
+def test_a_reply_whose_stalls_were_not_counted_is_not_a_reply_without_stalls(tmp_path):
+    uncounted = _turn(turn_id="c_0a1b2c3d4e5f-turn-8", stalls=None, stall_ms=None, missing={"stalls": "not_reported"})
+    [group] = _json(_store(tmp_path, _timings("fb_time_0008", uncounted)))
+
+    assert group["stalls"]["replies_counted"] == 0
+    assert group["stalls"]["replies_not_counted"] == 1
+    assert group["stalls"]["stall_ms"] is None
+
+
+def test_locked_bluetooth_and_the_speaker_are_compared_with_their_sample_size_tail_and_misses(tmp_path):
+    speaker = [_turn(turn_id=f"c_speaker-turn-{i}", route="speaker", locked=False, first_audio_ms=ms, stalls=0,
+                     stall_ms=0) for i, ms in enumerate([1800, 2000, 2200], 1)]
+    bluetooth = [_turn(turn_id=f"c_bt-turn-{i}", first_audio_ms=ms) for i, ms in enumerate([2800, 3000, 9000], 1)]
+    store = _store(tmp_path, _timings("fb_time_spk1", *speaker, call_id="c_speaker"),
+                   _timings("fb_time_bt01", *bluetooth, TIMINGS["turns"][1], call_id="c_bt"))
+    [group] = _json(store)
+
+    places = group["by_place"]
+    assert places["route=speaker, locked=false"] == {
+        "turns": 3, "wait_ms": {"n": 3, "median": 2000, "p90": 2200, "worst": 2200}, "wait_estimated_ms": None,
+        "wait_before_t310_ms": None, "replies_stalled": 0, "replies_counted": 3, "misses": 0, "interrupted": 0}
+    assert places["route=bluetooth, locked=true"] == {
+        "turns": 4, "wait_ms": {"n": 3, "median": 3000, "p90": 9000, "worst": 9000}, "wait_estimated_ms": None,
+        "wait_before_t310_ms": None, "replies_stalled": 3, "replies_counted": 3, "misses": 1, "interrupted": 0}
+
+
+def test_a_marker_names_the_turn_it_was_about_and_that_turns_wait(tmp_path):
+    playing = {**MARKER, "record_id": "fb_mark_0002", "turn_id": "c_0a1b2c3d4e5f-turn-1", "during": "playing"}
+    [group] = _json(_store(tmp_path, TIMINGS, playing, MARKER, {**MARKER_T214, "record_id": "fb_mark_0214"}))
+
+    moments = {m["record_id"]: m for m in group["moments"]}
+    assert moments["fb_mark_0002"]["during"] == "playing"
+    assert moments["fb_mark_0002"]["turn"] == {"outcome": "spoken", "first_audio_ms": 6870, "wait_from": "speech_end",
+                                               "stalls": 1, "stall_ms": 1500, "playback_end": "finished"}
+    assert moments["fb_mark_0001"]["turn"] == "its timings are not in this window"
+    assert moments["fb_mark_0214"]["turn"] == "not recorded (marker from before T-310)"
+    assert "during" not in moments["fb_mark_0214"], "an old marker is given no moment it didn't record"
+
+
+def test_the_plain_report_says_the_wait_apart_from_the_cue(tmp_path):
+    store = _store(tmp_path, TIMINGS, {**TIMINGS_T214, "record_id": "fb_time_0214"})
+
+    plain = _report(store.root)
+
+    assert plain.returncode == 0, plain.stderr
+    assert "wait, last word to answer audio: median 6870 ms, p90 6870 ms, worst 6870 ms (n=1)" in plain.stdout
+    assert "first cue heard: median 590 ms" in plain.stdout
+    assert "first audio, records from before T-310 (start may be the turn's end)" in plain.stdout
+    assert "stalls: 1 of 1 counted replies stalled" in plain.stdout
+    assert "records by device: radio-test 2" in plain.stdout
+    assert SETTINGS["voice_engine"] in plain.stdout

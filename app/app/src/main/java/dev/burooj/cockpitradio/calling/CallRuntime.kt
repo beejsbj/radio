@@ -16,6 +16,7 @@ import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.Stalls
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.TranscriptLine
 import dev.burooj.cockpitradio.call.phrase
@@ -191,13 +192,17 @@ class CallRuntime(
         override fun onSegment(startedAt: Long, endedAt: Long, transcript: String, ownVoice: OwnVoice) =
             post { CallEvent.SpeechSegment(now(), startedAt, endedAt, transcript, ownVoice) }
         override fun onEndOfTurn() = post { CallEvent.EndOfTurn(now()) }
-        override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) {
+        override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean) =
+            onPlayback(utteranceId, started, finished, null)
+        override fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean, stalls: Stalls?) {
+            // Stamped when the front reports it, not when the queue gets to it: first audio is Feel's answer clock (T-310).
+            val at = now()
             val playback = when {
                 started -> PlaybackState.Started
                 finished -> PlaybackState.Finished
                 else -> PlaybackState.Stopped
             }
-            post { CallEvent.Playback(now(), utteranceId, playback) }
+            post { CallEvent.Playback(at, utteranceId, playback, stalls) }
         }
         override fun onInterrupted(reason: String) {
             _state.update { it.copy(problem = reason) }
@@ -429,12 +434,13 @@ class CallRuntime(
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "marked: that felt off at ${action.mark.at} ms (${action.mark.transcript.size} lines)")
-                if (sendsFeedback) feedback.send(feel.marker(action.mark))
+                if (sendsFeedback) feedback.send(feel.marker(action.mark, playbackPlace(context)))
             }
             is CallAction.RecordTiming -> action.timing.let {
                 // Numbers only: what was said is never logged.
-                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome}")
-                feel.timing(it)
+                Log.i(TIMING, "turn-timing endOfTurnMs=${it.endOfTurnMs} firstAudioMs=${it.firstAudioMs} outcome=${it.outcome} " +
+                    "waitFrom=${it.waitFrom} cues=${it.cues.size} stalls=${it.stalls?.count} stallMs=${it.stalls?.ms} playbackEnd=${it.playbackEnd}")
+                feel.timing(it, playbackPlace(context))
             }
             is CallAction.EndCall -> finish()
             // Not emitted by any rule yet (see CallAction).

@@ -22,6 +22,7 @@ import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.Stalls
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -118,6 +119,11 @@ class VoiceFront(
             onSegment(startedAt, endedAt, transcript)
         fun onEndOfTurn()
         fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean)
+
+        /** A reply stopped ([started] false) with [stalls], how often it ran dry while playing and for how long
+         *  (T-310); null when it never played. */
+        fun onPlayback(utteranceId: String, started: Boolean, finished: Boolean, stalls: Stalls?) =
+            onPlayback(utteranceId, started, finished)
         /** Something outside the call took the audio (a phone call, another app). */
         fun onInterrupted(reason: String)
         fun onProblem(message: String)
@@ -177,6 +183,9 @@ class VoiceFront(
     @Volatile private var lastEngineEventAt = 0L
 
     @Volatile private var track: AudioTrack? = null
+
+    /** The reply playing now and its gap counter, so a stop can say what stalls were heard (T-310). */
+    @Volatile private var replyGaps: Pair<String, GapCounter>? = null
     private val playingId = AtomicReference<String?>(null)
     private var speakJob: Job? = null
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -784,6 +793,7 @@ class VoiceFront(
             var chunks = 0
             var underruns: Int? = null
             val gapCounter = GapCounter()
+            replyGaps = utteranceId to gapCounter
             var myFocus: AudioFocusRequest? = null
             try {
                 beforeFocus(utteranceId)
@@ -861,6 +871,7 @@ class VoiceFront(
                         }
                     }
                     renderedAt = clock()
+                    gapCounter.done()
                 }
                 // Read now, with everything written: what comes after is the queue playing out, and
                 // the end of the stream would count as one more underrun.
@@ -898,7 +909,8 @@ class VoiceFront(
                 // Exactly one end report per utterance: here, unless stopPlayback already made it.
                 if (playingId.compareAndSet(utteranceId, null)) {
                     failed?.let { if (!closing) listener.onProblem("Couldn't speak the reply: $it") }
-                    listener.onPlayback(utteranceId, started = false, finished = true)
+                    listener.onPlayback(utteranceId, started = false, finished = true,
+                        stalls = if (firstAudioAt != null) Stalls(gapCounter.gaps, gapCounter.gapMs) else null)
                 }
             }
         }
@@ -910,7 +922,8 @@ class VoiceFront(
         // may hold while it waits for this one.
         synchronized(playbackLock) {
             val id = playingId.getAndSet(null) ?: return
-            listener.onPlayback(id, started = false, finished = false)
+            val stalls = replyGaps?.takeIf { it.first == id }?.second?.heardBy(clock())
+            listener.onPlayback(id, started = false, finished = false, stalls = stalls)
         }
         stopPrimer()
         withPipeline { runCatching { it.cancelSynthesis() } }

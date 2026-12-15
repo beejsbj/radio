@@ -4,11 +4,20 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FeedbackCodec
 import dev.burooj.cockpitradio.backend.FeedbackRecord
+import dev.burooj.cockpitradio.backend.hasT310Fields
+import dev.burooj.cockpitradio.backend.inT214Shape
+import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.FeltOffMark
+import dev.burooj.cockpitradio.call.MarkMoment
+import dev.burooj.cockpitradio.call.Measure
+import dev.burooj.cockpitradio.call.MissingCause
+import dev.burooj.cockpitradio.call.PlaybackEnd
 import dev.burooj.cockpitradio.call.Speaker
 import dev.burooj.cockpitradio.call.TimingOutcome
 import dev.burooj.cockpitradio.call.TurnTiming
+import dev.burooj.cockpitradio.call.WaitFrom
 import dev.burooj.cockpitradio.feel.feelSettingsForFeedback
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.CancellationException
@@ -30,16 +39,16 @@ class CallFeedback(
     private val startedAtWallMs: Long,
     private val newRecordId: () -> String = ::newFeedbackId,
 ) {
-    private val turns = mutableListOf<TurnTiming>()
+    private val turns = mutableListOf<Pair<TurnTiming, PlaybackPlace>>()
 
-    /** The marker as a record. Lines are cut to what the intake takes, never sent whole if longer.
-     *  To fit [MAX_LINES] and the intake's [MAX_RECORD_BYTES], the first line stays (the reply that
-     *  was playing, however long ago it began) with the newest; the ones between go (T-261). */
-    fun marker(mark: FeltOffMark): FeedbackRecord.Marker = fitted(markerOf(mark)) { record, keep ->
-        record.copy(transcript = firstAndNewest(record.transcript, keep))
-    }
+    /** The marker as a record, made where the call's audio was at the moment ([place], T-310). Lines are
+     *  cut to what the intake takes, never sent whole if longer. To fit [MAX_LINES] and the intake's
+     *  [MAX_RECORD_BYTES], the first line stays (the reply that was playing, however long ago it began)
+     *  with the newest; the ones between go (T-261). */
+    fun marker(mark: FeltOffMark, place: PlaybackPlace = PlaybackPlace.Unknown): FeedbackRecord.Marker =
+        fitted(markerOf(mark, place)) { record, keep -> record.copy(transcript = firstAndNewest(record.transcript, keep)) }
 
-    private fun markerOf(mark: FeltOffMark): FeedbackRecord.Marker = FeedbackRecord.Marker(
+    private fun markerOf(mark: FeltOffMark, place: PlaybackPlace): FeedbackRecord.Marker = FeedbackRecord.Marker(
         recordId = newRecordId(),
         callId = callId,
         botId = mark.botId,
@@ -59,10 +68,22 @@ class CallFeedback(
                 text = words(line.text),
             )
         },
+        about = FeedbackRecord.Marker.About(
+            turnId = mark.turnId,
+            during = when (mark.during) {
+                MarkMoment.Waiting -> "waiting"
+                MarkMoment.Playing -> "playing"
+                MarkMoment.Listening, null -> "listening"
+            },
+            mode = if (mark.mode == CallMode.Live) "live" else "direct",
+            route = place.route,
+            locked = place.locked,
+        ),
     )
 
-    fun timing(timing: TurnTiming) {
-        turns += timing
+    /** A turn's timings, taken where the call's audio was then ([place], T-310). */
+    fun timing(timing: TurnTiming, place: PlaybackPlace = PlaybackPlace.Unknown) {
+        turns += timing to place
     }
 
     /** The call's timings, once it has ended at [endedAtMs] with [botId]; null if no turn was sent.
@@ -79,7 +100,7 @@ class CallFeedback(
             botId = botId,
             at = iso(endedAtMs),
             settings = feelSettingsForFeedback(settings, voiceEngine),
-            turns = turns.takeLast(MAX_TURNS).map { t ->
+            turns = turns.takeLast(MAX_TURNS).map { (t, place) ->
                 FeedbackRecord.Timings.Turn(
                     turnId = t.clientTurnId,
                     botId = t.botId,
@@ -95,10 +116,35 @@ class CallFeedback(
                         TimingOutcome.NoAnswer -> "no_answer"
                         TimingOutcome.CallEnded -> "call_ended"
                     },
+                    waits = waitsOf(t, place),
                 )
             },
         )
     }
+
+    private fun waitsOf(t: TurnTiming, place: PlaybackPlace) = FeedbackRecord.Timings.Waits(
+        botStartedAtMs = t.botStartedAt,
+        botDoneAtMs = t.botDoneAt,
+        speakAtMs = t.speakAt,
+        waitFrom = when (t.waitFrom) {
+            WaitFrom.SpeechEnd -> "speech_end"
+            WaitFrom.TurnEnd -> "turn_end"
+            null -> null
+        },
+        cues = t.cues.map { FeedbackRecord.Timings.Cue(cueName(it.cue), it.askedAt, it.soundedAt) },
+        playbackEndedAtMs = t.playbackEndedAt,
+        playbackEnd = when (t.playbackEnd) {
+            PlaybackEnd.Finished -> "finished"
+            PlaybackEnd.Stopped -> "stopped"
+            PlaybackEnd.CallEnded -> "call_ended"
+            null -> null
+        },
+        stalls = t.stalls?.count,
+        stallMs = t.stalls?.ms,
+        route = place.route,
+        locked = place.locked,
+        missing = t.missing.entries.associate { (measure, cause) -> measureName(measure) to causeName(cause) },
+    )
 
     /**
      * What the after-call tap is about: this call, with [botId] at its end (call time [endedAtMs])
@@ -156,6 +202,46 @@ class CallFeedback(
 
         internal fun words(text: String): String =
             text.replace(LONG_RUN) { it.value.take(60) + "…" }.take(MAX_LINE_CHARS)
+
+        /** The contract's names (docs/contract/v0.md, T-310). */
+        internal fun cueName(cue: Cue): String = when (cue) {
+            Cue.HeardYou -> "heard_you"
+            Cue.Working -> "working"
+            Cue.Done -> "done"
+            Cue.Switching -> "switching"
+            Cue.NeedsYesOrNo -> "needs_yes_or_no"
+            Cue.SwitchedToDirect -> "switched_to_direct"
+            Cue.NoSignal -> "no_signal"
+        }
+
+        internal fun measureName(measure: Measure): String = when (measure) {
+            Measure.SpeechEnd -> "speech_end"
+            Measure.BotStart -> "bot_start"
+            Measure.BotDone -> "bot_done"
+            Measure.Speak -> "speak"
+            Measure.Answer -> "answer"
+            Measure.PlaybackEnd -> "playback_end"
+            Measure.Stalls -> "stalls"
+        }
+
+        internal fun causeName(cause: MissingCause): String = when (cause) {
+            MissingCause.NotReported -> "not_reported"
+            MissingCause.NoAnswer -> "no_answer"
+            MissingCause.Unspoken -> "unspoken"
+            MissingCause.CallEnded -> "call_ended"
+        }
+    }
+}
+
+/**
+ * Where a call's audio was when a turn was timed or a moment marked (T-310): [route], the output it
+ * went to (`bluetooth`, `wired`, `speaker`, `earpiece`, `hearing_aid` or `other`), and whether the phone
+ * was [locked]. Null when the phone couldn't say. It lets a locked call over Bluetooth be compared
+ * with one on the speaker.
+ */
+data class PlaybackPlace(val route: String?, val locked: Boolean?) {
+    companion object {
+        val Unknown = PlaybackPlace(null, null)
     }
 }
 
@@ -200,14 +286,30 @@ class FeedbackSender(
     // outbox, if feedback goes missing in practice.
     fun send(record: FeedbackRecord): Job = scope.launch {
         val kind = FeedbackCodec.kind(record)
+        var sending = record
         for (attempt in 0..retryAfterMs.size) {
             try {
-                backend.sendFeedback(record)
+                backend.sendFeedback(sending)
                 log("feedback: the $kind record reached the backend")
                 return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // An intake from before T-310 refuses the fields it doesn't name (400). Send the record once
+                // more as T-214 shaped it, so a plugin deployed after the app loses only what T-310 adds.
+                if ((e as? BackendException.Http)?.status == 400 && sending.hasT310Fields) {
+                    log("feedback: the backend refused the $kind record's T-310 fields; sending it without them")
+                    sending = sending.inT214Shape()
+                    try {
+                        backend.sendFeedback(sending)
+                        log("feedback: the $kind record reached the backend, without its T-310 fields")
+                    } catch (e2: CancellationException) {
+                        throw e2
+                    } catch (e2: Exception) {
+                        log("feedback: the $kind record was not kept (${e2::class.simpleName})")
+                    }
+                    return@launch
+                }
                 // Feedback must never take a call or the app down: anything else is given up at once.
                 if ((e as? BackendException)?.retryable != true || attempt == retryAfterMs.size) {
                     log("feedback: the $kind record was not kept (${e::class.simpleName})")

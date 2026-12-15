@@ -28,7 +28,8 @@ sealed interface FeedbackRecord {
         val feltGood: Boolean,
     ) : FeedbackRecord
 
-    /** "Radio, that felt off", at [atMs] of the call, with the transcript of the 30 s before it. */
+    /** "Radio, that felt off", at [atMs] of the call, with the transcript of the 30 s before it.
+     *  [about] is which turn it was about (T-310); null in a record shaped as T-214 sent it. */
     data class Marker(
         override val recordId: String,
         override val callId: String,
@@ -37,9 +38,14 @@ sealed interface FeedbackRecord {
         override val settings: Map<String, Any?>,
         val atMs: Long,
         val transcript: List<Line>,
+        val about: About? = null,
     ) : FeedbackRecord {
         /** [speaker] is `burooj`, `bot` or `hermes`; [botId] is set on a `bot` line only. */
         data class Line(val atMs: Long, val speaker: String, val botId: String?, val text: String)
+
+        /** The turn a mark is about, or null before any; [during] is `waiting`, `playing` or
+         *  `listening`; [mode] `direct` or `live`; [route] and [locked] as in [Timings.Waits]. */
+        data class About(val turnId: String?, val during: String, val mode: String, val route: String?, val locked: Boolean?)
     }
 
     /** A call's turns and how long each took. */
@@ -62,9 +68,48 @@ sealed interface FeedbackRecord {
             val firstAudioMs: Long?,
             /** `spoken`, `unspoken`, `no_answer` or `call_ended`. */
             val outcome: String,
+            /** What T-310 adds; null in a record shaped as T-214 sent it. */
+            val waits: Waits? = null,
         )
+
+        /**
+         * A turn's wait as Burooj heard it (T-310; docs/contract/v0.md). Every time is call time, and
+         * null when it wasn't observed, with the reason in [missing] (measure to cause, both snake_case).
+         * [waitFrom] is what `first_audio_ms` counts from: `speech_end`, or `turn_end` (an estimated start).
+         * [route] is where the call's audio went (`bluetooth`, `speaker`, …) and [locked] whether the phone
+         * was locked, when the turn's timing was taken; null when the phone couldn't say.
+         */
+        data class Waits(
+            val botStartedAtMs: Long?,
+            val botDoneAtMs: Long?,
+            val speakAtMs: Long?,
+            val waitFrom: String?,
+            val cues: List<Cue>,
+            val playbackEndedAtMs: Long?,
+            /** `finished`, `stopped` (cut short) or `call_ended`. */
+            val playbackEnd: String?,
+            val stalls: Int?,
+            val stallMs: Long?,
+            val route: String?,
+            val locked: Boolean?,
+            val missing: Map<String, String>,
+        )
+
+        /** A cue or progress sound asked for while the turn waited, and when it began to sound (null: never said). */
+        data class Cue(val cue: String, val askedAtMs: Long, val soundedAtMs: Long?)
     }
 }
+
+/** [this] as a T-214 app would have sent it, without what T-310 adds: for an intake that predates T-310. */
+fun FeedbackRecord.inT214Shape(): FeedbackRecord = when (this) {
+    is FeedbackRecord.Tap -> this
+    is FeedbackRecord.Marker -> copy(about = null)
+    is FeedbackRecord.Timings -> copy(turns = turns.map { it.copy(waits = null) })
+}
+
+/** Whether [this] holds anything T-310 added. */
+val FeedbackRecord.hasT310Fields: Boolean
+    get() = this is FeedbackRecord.Marker && about != null || this is FeedbackRecord.Timings && turns.any { it.waits != null }
 
 /** The feedback intake's JSON (docs/contract/v0.md, T-214). Kept apart from [ContractCodec]. */
 object FeedbackCodec {
@@ -81,6 +126,13 @@ object FeedbackCodec {
             is FeedbackRecord.Tap -> fields["felt"] = JsonPrimitive(if (record.feltGood) "good" else "off")
             is FeedbackRecord.Marker -> {
                 fields["at_ms"] = JsonPrimitive(record.atMs)
+                record.about?.let { about ->
+                    fields["turn_id"] = about.turnId?.let(::JsonPrimitive) ?: JsonNull
+                    fields["during"] = JsonPrimitive(about.during)
+                    fields["mode"] = JsonPrimitive(about.mode)
+                    fields["route"] = about.route?.let(::JsonPrimitive) ?: JsonNull
+                    fields["locked"] = about.locked?.let(::JsonPrimitive) ?: JsonNull
+                }
                 fields["transcript"] = JsonArray(record.transcript.map { line ->
                     JsonObject(mapOf(
                         "at_ms" to JsonPrimitive(line.atMs),
@@ -91,7 +143,7 @@ object FeedbackCodec {
                 })
             }
             is FeedbackRecord.Timings -> fields["turns"] = JsonArray(record.turns.map { turn ->
-                JsonObject(mapOf(
+                JsonObject(linkedMapOf(
                     "turn_id" to JsonPrimitive(turn.turnId),
                     "bot" to JsonPrimitive(turn.botId),
                     "speech_ended_at_ms" to number(turn.speechEndedAtMs),
@@ -101,7 +153,7 @@ object FeedbackCodec {
                     "end_of_turn_ms" to number(turn.endOfTurnMs),
                     "first_audio_ms" to number(turn.firstAudioMs),
                     "outcome" to JsonPrimitive(turn.outcome),
-                ))
+                ).apply { turn.waits?.let { putAll(waits(it)) } })
             })
         }
         return JsonObject(fields).toString()
@@ -114,6 +166,27 @@ object FeedbackCodec {
     }
 
     private fun number(value: Long?): JsonElement = value?.let(::JsonPrimitive) ?: JsonNull
+
+    private fun waits(w: FeedbackRecord.Timings.Waits): Map<String, JsonElement> = linkedMapOf(
+        "bot_started_at_ms" to number(w.botStartedAtMs),
+        "bot_done_at_ms" to number(w.botDoneAtMs),
+        "speak_at_ms" to number(w.speakAtMs),
+        "wait_from" to (w.waitFrom?.let(::JsonPrimitive) ?: JsonNull),
+        "cues" to JsonArray(w.cues.map { cue ->
+            JsonObject(mapOf(
+                "cue" to JsonPrimitive(cue.cue),
+                "asked_at_ms" to JsonPrimitive(cue.askedAtMs),
+                "sounded_at_ms" to number(cue.soundedAtMs),
+            ))
+        }),
+        "playback_ended_at_ms" to number(w.playbackEndedAtMs),
+        "playback_end" to (w.playbackEnd?.let(::JsonPrimitive) ?: JsonNull),
+        "stalls" to (w.stalls?.let(::JsonPrimitive) ?: JsonNull),
+        "stall_ms" to number(w.stallMs),
+        "route" to (w.route?.let(::JsonPrimitive) ?: JsonNull),
+        "locked" to (w.locked?.let(::JsonPrimitive) ?: JsonNull),
+        "missing" to JsonObject(w.missing.mapValues { JsonPrimitive(it.value) }),
+    )
 
     private fun scalar(value: Any?): JsonElement = when (value) {
         null -> JsonNull
