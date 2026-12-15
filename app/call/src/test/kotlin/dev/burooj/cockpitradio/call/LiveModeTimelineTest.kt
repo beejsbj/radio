@@ -338,4 +338,37 @@ class LiveModeTimelineTest {
         val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
         assertTrue("the card waited for the live voice to stop: read at ${card.at}", card.at >= 9_001)
     }
+
+    // PR #36 r5 (Opus N1, Codex at CallEngine.kt:330; T-339): a reply owed but not yet begun is as good as playing.
+    @Test
+    fun `a card that arrives while a live reply is owed waits for that reply`() {
+        val call = call(locked = false)
+        call.liveVoice.ignores()
+        call.burooj.says("tell me a story", fromMs = 1_000, toMs = 2_000)
+        call.at(3_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+        call.live(4_000, LiveVoiceEvent.Speaking(started = true))
+        call.live(7_000, LiveVoiceEvent.Said("Once upon a time, there was a short story."))
+        call.live(7_001, LiveVoiceEvent.Speaking(started = false))
+
+        call.run(untilMs = 30_000)
+
+        assertTrue("his turn was with the live voice before the card came", call.liveVoice.received.single().first < 3_000)
+        val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue("the card waited for the owed reply to end: read at ${card.at}", card.at >= 7_001)
+    }
+
+    @Test
+    fun `a card waits for an owed live reply no longer than the live timeout`() {
+        val call = call(locked = false)
+        call.liveVoice.ignores()
+        call.burooj.says("tell me a story", fromMs = 1_000, toMs = 2_000)
+        call.at(3_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
+
+        call.run(untilMs = 30_000)
+
+        val sentAt = call.liveVoice.received.single().first
+        val card = call.speaker.spoken.single { it.text.endsWith("Yes or no?") }
+        assertTrue("the card is read once the live voice is given up on: read at ${card.at}, turn sent at $sentAt",
+            card.at >= sentAt + CallEngine.LIVE_REPLY_TIMEOUT_MS && card.at < sentAt + CallEngine.LIVE_REPLY_TIMEOUT_MS + 5_000)
+    }
 }
