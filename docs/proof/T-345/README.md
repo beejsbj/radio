@@ -21,7 +21,7 @@ Each test was red before its fix. Each switch-off removed the fix or the line ag
 | 8. Numbered choices | Two different numbers named means no choice, and the card is asked again | `SpokenApprovalsWordsTest` "two choices named by number name none…" | "First number wins" made it red |
 | 9a. `startedLocked` reaches the engine | The start event is built by `CallRuntime.callStarted`, which has no default for `startedLocked`, so leaving it out of the call site doesn't compile | `SpokenAnswersTest` "a call the runtime starts on an unlocked phone asks the approval…" | Dropping the argument inside `callStarted` made it red |
 | 9b. `cards.tick` in the engine's `Tick` | — (tests only) | "when the judge is slow, the phone's own rule answers the card on the call's tick" | Removing `cards.tick` made it red |
-| 9c. The `startedLocked` guard in `decided()` | — (tests only) | `SpokenApprovalsUnitTest` "no answer is sent from a call started locked…" | Removing the guard: see the PR |
+| 9c. The `startedLocked` guard in `decided()` | — (tests only) | `SpokenApprovalsUnitTest` "no answer is sent from a call started locked…" | Removing the guard made it red |
 
 ## The safer bound for item 4
 
