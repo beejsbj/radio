@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.ui
 import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -77,7 +78,7 @@ class FeelAdmissionTest {
         choose("Send at once")
         for (mode in listOf("Live", "Auto")) {
             choose(mode)
-            compose.onNodeWithText("Live always waits for the judge", substring = true).assertExists()
+            compose.onNodeWithText("Live waits up to 4 s for the judge", substring = true).assertExists()
             compose.onNodeWithText("Live can send unnamed lines without asking", substring = true).assertExists()
             compose.onNodeWithText("Unanswered Live turns can go to the bot on fallback", substring = true).assertExists()
             if (mode == "Live") {
@@ -98,6 +99,29 @@ class FeelAdmissionTest {
         compose.onNodeWithText("Send at once · The first unnamed line can start work before the judge replies, " +
             "even if the judge is off.", substring = true).assertExists()
         compose.onNodeWithText("Take-back can’t undo completed actions", substring = true).assertExists()
+    }
+
+    @Test fun fastExplainsWhenARejectionCanNoLongerStopWork() {
+        show()
+        compose.onNodeWithText("Send at once").assertIsEnabled()
+        compose.onNodeWithText("After a 4 s timeout or End, a late rejection won’t stop it", substring = true).assertExists()
+        compose.onNodeWithText("A rejection in time asks the bot to stop", substring = true).assertExists()
+        choose("Send at once")
+        compose.onNodeWithText("After a 4 s timeout or End, a late rejection won’t stop it", substring = true).assertExists()
+    }
+
+    @Test fun liveWarnsAboutTheFirstMissEvenWithStrictDirectSaved() {
+        show()
+        choose("Always ask")
+        for (mode in listOf("Live", "Auto")) {
+            choose(mode)
+            val saved = FeelStore(prefs).current
+            assertEquals(Admission.Isolated, saved.admission)
+            assertEquals(WithoutJudge.NameOnly, saved.withoutJudge)
+            compose.onNodeWithText("Even with Always ask saved for Direct, the first unnamed line can reach Live " +
+                "on timeout or connection failure", substring = true).assertExists()
+            compose.onNodeWithText("Unanswered Live turns can go to the bot on fallback", substring = true).assertExists()
+        }
     }
 
     @Test fun firstWaitWarningAlsoCoversAnExplicitLiveRefusal() {

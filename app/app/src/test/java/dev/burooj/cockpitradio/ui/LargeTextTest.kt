@@ -220,6 +220,7 @@ class LargeTextTest {
         val words = "Accepted lines can stay in Radio history after take-back"
         val warning = drawn().single { words in it.text }
         assertTrue("The warning is shown whole when Fast first scrolls into view: $warning", warning.whole)
+        assertTrue("The warning includes the cutoff", "After a 4 s timeout or End, a late rejection won’t stop it" in warning.text)
         assertTrue("The warning includes completed work", "can’t undo completed actions" in warning.text)
         val bottom = compose.onNodeWithText(words, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
         assertTrue("Read the warning before the button", bottom <= button.fetchSemanticsNode().boundsInRoot.top)

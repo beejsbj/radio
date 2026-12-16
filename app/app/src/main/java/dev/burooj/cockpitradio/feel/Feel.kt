@@ -254,14 +254,15 @@ object FeelPage {
                     shown = { it.handsFree && it.mode != ModeChoice.Live },
                     enabled = { s, v -> v == Admission.Isolated || s.withoutJudge == WithoutJudge.Open },
                     warning = {
-                        "Send at once can start work early. Take-back can’t undo completed actions. " +
+                        "Send at once can start work. After a 4 s timeout or End, a late rejection won’t stop it. " +
+                            "Take-back can’t undo completed actions. " +
                             "Accepted lines can stay in Radio history after take-back."
                     },
                     cost = { _, choice ->
                         when (choice) {
                             Admission.Isolated -> "Adds a pause to check who you meant. $FIRST_WAIT"
                             Admission.Fast -> "The first unnamed line can start work before the judge replies, even if the judge is off. " +
-                                "Requires “Send without asking”."
+                                "A rejection in time asks the bot to stop. Requires “Send without asking”."
                         }
                     },
                 ),
@@ -317,8 +318,9 @@ object FeelPage {
                     key = "mode",
                     title = "Mode",
                     help = "Direct uses the bot’s own voice for free. Live uses prepaid credit to talk with Hermes, who can’t hand work to a bot yet. " +
-                        "Auto tries Live first. With a voice print, Live always waits for the judge. " +
+                        "Auto tries Live first. With a voice print, Live waits up to 4 s for the judge. " +
                         "With the judge off, Live can send unnamed lines without asking. " +
+                        "Even with Always ask saved for Direct, the first unnamed line can reach Live on timeout or connection failure. " +
                         "Unanswered Live turns can go to the bot on fallback. Direct then waits for the judge and keeps your judge-off choice, " +
                         "even if Live is refused.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
