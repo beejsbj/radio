@@ -107,6 +107,11 @@ package dev.burooj.cockpitradio.call
 class CallEngine(private val callId: String) {
     private var active = false
     private var ended = false
+
+    /** Whether the call has ended but a take-back still needs events (T-354): the app keeps feeding it until it is done. */
+    @Volatile var watching = false
+        private set
+    private var afterEnd: TakeBackWatch? = null
     private var bot: CallBot? = null
     private var mode = CallMode.Direct
     private var settings = CallSettings()
@@ -140,6 +145,12 @@ class CallEngine(private val callId: String) {
     /** The backend id of a watched turn that was started after the call stopped tracking it (its send was reported failed
      *  though the backend took it): kept until the judge's verdict, so a "for the room" can still stop its run (T-342). */
     private val untrackedStarts = mutableMapOf<String, String>()
+    /** Taken back after the call forgot them, with no run id: the send failed, or the turn was slow to start (20 s with no
+     *  start) and the call let it go. Either way the call has no sign it ever reached the backend, so the end does not watch
+     *  for it (T-354). */
+    private val forgottenWithoutId = mutableSetOf<String>()
+    /** The own-voice gate as [settleForTheEnd] found it at the first watched line with no verdict, for [TakeBackWatch]. */
+    private var gateBeforeFirstUnsettled: Boolean? = null
     /** The no-answer timing of a watched turn, held until the judge says whether it was for a bot: a line taken back was
      *  never one, so its timing is dropped, not exported (T-342). */
     private val heldTimings = mutableMapOf<String, TurnTiming>()
@@ -286,10 +297,16 @@ class CallEngine(private val callId: String) {
     private val waits = WaitClock()
 
     fun handle(event: CallEvent): List<CallAction> {
-        if (ended) return emptyList()
+        if (ended) return afterEnd(event)
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
         return waits.saw(event, rules(event))
+    }
+
+    /** The call is over; only a take-back's watch still hears events (T-354). */
+    private fun afterEnd(event: CallEvent): List<CallAction> {
+        val watch = afterEnd ?: return emptyList()
+        return watch.handle(event).also { if (!watch.open) { watching = false; afterEnd = null } }
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
@@ -974,15 +991,23 @@ class CallEngine(private val callId: String) {
         return heard + timing + if (sentTurns[sent.clientTurnId]?.parked == true) speakReply(at, sent.clientTurnId) else emptyList()
     }
 
+    /** The backend's id for [client]'s run, wherever the call keeps it: with the tracked turns, or kept past a forget (T-342). */
+    private fun runIdOf(client: String): String? =
+        backendTurns.entries.firstOrNull { it.value == client }?.key ?: untrackedStarts[client]
+
     /** [sent]'s turn was meant for someone in the room: stop its run, drop its reply and its line (T-298). Not a
      *  turn for a bot, so it has no timing. */
     private fun takeBack(sent: JudgeQueue.Sent): List<CallAction> {
         // Its run is stopped by its id (T-301). Even once completed: a completion may be a follow-up's (T-320), and
         // "already finished" is the route's own answer. Not yet started: stopped when it starts.
-        val turnId = backendTurns.entries.firstOrNull { it.value == sent.clientTurnId }?.key ?: untrackedStarts[sent.clientTurnId]
+        val turnId = runIdOf(sent.clientTurnId)
         // No id yet, tracked or not (a send reported failed may still have been taken): stopped when it starts (T-342).
+        // One already forgotten with no id never reached the backend, as far as the call knows: nothing for the end to watch.
         val stop = if (turnId != null) listOf(CallAction.StopBotTurn(sent.bot, turnId))
-        else emptyList<CallAction>().also { takenBack[sent.clientTurnId] = sent.bot }
+        else emptyList<CallAction>().also {
+            takenBack[sent.clientTurnId] = sent.bot
+            if (sent.clientTurnId !in sentTurns) forgottenWithoutId += sent.clientTurnId
+        }
         untrackedStarts.remove(sent.clientTurnId)
         heldTimings.remove(sent.clientTurnId)
         forget(sent.clientTurnId)
@@ -1018,10 +1043,16 @@ class CallEngine(private val callId: String) {
     private fun settleForTheEnd(at: Long): List<CallAction> {
         val current = bot ?: return emptyList()
         val actions = mutableListOf<CallAction>()
+        gateBeforeFirstUnsettled = null
         for (line in verdicts.all.toList()) {
             val sent = line.sent
             if (sent != null) {
-                val answer = line.answer ?: continue
+                // The first watched line with no verdict: the watch replays from the gate as it is here (T-354, round 2).
+                val answer = line.answer
+                if (answer == null) {
+                    if (gateBeforeFirstUnsettled == null) gateBeforeFirstUnsettled = gate?.open
+                    continue
+                }
                 if (gate?.admitsTurn(answer, at) == false) actions += takeBack(sent)
                 continue
             }
@@ -1322,6 +1353,32 @@ class CallEngine(private val callId: String) {
     }
 
     /**
+     * What the end leaves for [TakeBackWatch] (T-354): turns taken back whose id is not known yet, and watched lines whose
+     * verdict is not in, with the questions asked of the judge again. Null when there are none.
+     */
+    private fun watchAfterEnd(at: Long): Pair<TakeBackWatch, List<CallAction>>? {
+        val asks = mutableListOf<CallAction>()
+        val watch = TakeBackWatch(at, gateOpen = gateBeforeFirstUnsettled)
+        for ((client, bot) in takenBack) if (client !in forgottenWithoutId) watch.deferred(client, bot, null)
+        // The snapshot already includes answers before the first pending line. Every later answer still moves the copy.
+        for (line in verdicts.all.dropWhile { it.answer != null }) {
+            val sent = line.sent ?: continue
+            val answer = line.answer
+            if (answer != null) {
+                watch.settled(answer)
+                continue
+            }
+            val turnId = runIdOf(sent.clientTurnId)
+            // Forgotten with no id: nothing to stop, and nothing to ask about.
+            if (turnId == null && sent.clientTurnId !in sentTurns) continue
+            val questionId = "$callId-judge-${++questionCount}"
+            watch.pending(sent.clientTurnId, sent.bot, turnId, questionId)
+            asks += CallAction.AskJudge(questionId, JudgeQuestion.Addressed(line.text, sent.bot.id, botsFor(sent.bot)))
+        }
+        return if (watch.open) watch to asks else null
+    }
+
+    /**
      * Whether [client]'s reply waits out a stop's hold: its turn was sent before the stop (T-355). It waits, too, while
      * a turn of his that began inside the hold is still being said, as a card does, but never past the hold's minute
      * (PR #56 round 1): once that turn is sent, it renews the hold.
@@ -1367,8 +1424,16 @@ class CallEngine(private val callId: String) {
         // Replies held for Talk or a stop are dropped with the call, their words already in the transcript above: the
         // engine says nothing after the end (Opus on #53, N1).
         readyReplies.clear()
+        val watch = watchAfterEnd(at)
         ended = true
         active = false
+        if (watch != null) {
+            afterEnd = watch.first
+            watching = true
+            val follow = watch.first.botsToFollow()
+            if (follow.isNotEmpty()) actions += CallAction.FollowAfterEnd(follow)
+            actions += watch.first.ticks() + watch.second
+        }
         return actions
     }
 
@@ -1380,6 +1445,10 @@ class CallEngine(private val callId: String) {
         /** How long after the release the turn is sent without the audio front's end-of-turn
          *  signal. The front's own settle wait is about 6 s at most. */
         const val END_OF_TURN_TIMEOUT_MS = 10_000L
+
+        /** How long a take-back's watch keeps waiting after the call has ended (T-354; provisional). The app's follow of the
+         *  bot's stream outlives it by a few seconds at most. */
+        const val TAKE_BACK_WATCH_LIMIT_MS = 60_000L
 
         /** How long the backend has to start a sent turn before it counts as unanswered. */
         const val TURN_START_TIMEOUT_MS = 20_000L

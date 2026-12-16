@@ -103,6 +103,16 @@ sealed interface CallAction {
 
     data class EndCall(val reason: EndReason) : CallAction
 
+    /**
+     * The call has ended with a take-back still to carry out (T-354): a stop waiting for its turn's id, or a verdict still
+     * to come. The app keeps following these [bots]' streams, with no audio and no call, until the engine has stopped what
+     * it must or gives up ([GaveUpStopping]).
+     */
+    data class FollowAfterEnd(val bots: List<CallBot>) : CallAction
+
+    /** The after-call watch gave up (T-354): [count] stops were still waiting at its limit. Nothing is said about them. */
+    data class GaveUpStopping(val count: Int) : CallAction
+
     /** Feed the engine a [CallEvent.Tick] at [at] (call time), so a timed rule can fire then
      *  (T-213: the end of a pause). An earlier event may make it moot; the engine ignores those. */
     data class ScheduleTick(val at: Long) : CallAction

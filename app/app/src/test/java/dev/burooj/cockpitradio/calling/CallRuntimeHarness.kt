@@ -8,8 +8,10 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -43,6 +45,9 @@ class CallRuntimeHarness(
     /** How many times the runtime has read [locked]: once a second by its ticker, and once at each spoken answer. */
     val lockChecks = AtomicInteger()
 
+    /** Whether the call runs the own-voice gate: then each stretch he says is reported as his. */
+    private var checksVoice = false
+
     lateinit var voice: FakeCallVoice
         private set
     lateinit var runtime: CallRuntime
@@ -53,26 +58,34 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        /** A voice print: a hands-free call then runs the own-voice gate, so a line can be taken back (T-354). */
+        ownVoice: OwnVoiceProfile? = null,
+        dryRun: Boolean = false,
     ): CallRuntime {
+        checksVoice = ownVoice != null && settings.handsFree
         runtime = CallRuntime(
             app, backend, bot, onEnded = {},
             settings = settings,
             judge = judge,
+            ownVoice = ownVoice,
+            dryRun = dryRun,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
             voiceFront = { listener -> FakeCallVoice(listener, app.getSystemService(AudioManager::class.java)).also { voice = it } },
         )
         runtime.start()
+        if (dryRun) {
+            // A hands-free dry run opens the microphone without ever opening a bot stream.
+            waitFor("the dry run is listening") { voice.isListening }
+            return runtime
+        }
         // Hands-free waits in Listening with the microphone's gate open; push-to-talk waits in Ready.
         waitFor("the call is up") {
             val phase = runtime.state.value.phase
             if (settings.handsFree) phase == CallPhase.Listening && voice.isListening else phase == CallPhase.Ready
         }
         // The bot's stream is open, so what the test publishes next reaches the call live rather than by replay.
-        // shortcut: a 200 ms pause covers FakeBackend.events' gap between its replay and its live feed, where an event
-        // published in that instant is lost; close the gap in FakeBackend if a harness test ever flakes on it.
-        waitFor("the bot's stream is open") { backend.streamRequests.toList().isNotEmpty() }
-        Thread.sleep(200)
+        waitFor("the bot's stream is open") { backend.liveSubscriptions.get() > 0 }
         return runtime
     }
 
@@ -88,7 +101,8 @@ class CallRuntimeHarness(
         val from = elapsed()
         voice.heard.onSpeechStarted(from)
         advance(600)
-        voice.heard.onSegment(from, from + 500, text)
+        if (checksVoice) voice.heard.onSegment(from, from + 500, text, OwnVoice.Burooj)
+        else voice.heard.onSegment(from, from + 500, text)
         voice.heard.onTurnModel(from + 500, 0.99f)
     }
 

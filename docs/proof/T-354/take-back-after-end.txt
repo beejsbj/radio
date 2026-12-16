@@ -1,0 +1,87 @@
+# T-354: a take-back stop and a pending verdict outlive the call (bounded, 60 s)
+# Command: radio-mac-gradle <worktree> :call:test --tests dev.burooj.cockpitradio.call.TakeBackAfterEndTimelineTest
+
+## Red against its base 548e520 (the new action types added, no behavior): 5 tests, 3 failed
+a stop waiting for its turn's id is sent when the turn starts after the call has ended FAILED
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+5 tests completed, 3 failed
+
+## With the watch (merged with #53 round 1 at 9878d28 and main): :call:test 488 tests, 0 failed; :app:testDebugUnitTest 1302 tests, 0 failed
+
+## Switch-off, each removed alone
+== hand-off
+a stop waiting for its turn's id is sent when the turn starts after the call has ended FAILED
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+5 tests completed, 3 failed
+== limit
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+5 tests completed, 1 failed
+== re-ask
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+5 tests completed, 1 failed
+
+# Round 1 (Opus 6351213970 and Sonnet 6351207986 at eefc2d3)
+## Red on eefc2d3 (new tests, AfterEndFollow stubbed with no cancel and no limit): call 8 tests, 3 failed; BotStreamFollowerTest 6 tests, 2 failed
+two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first FAILED
+a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end FAILED
+a send that never reached the backend leaves nothing to watch FAILED
+a follow after the end gives up at its limit even if the watch never closes it FAILED
+a follow after the end stops when the watch closes it, though the stream stays open FAILED
+## With the fixes, merged with main c5cc30d1 and #53's branch 9878d28: :call:test 491 tests, 0 failed; :app:testDebugUnitTest 1309 tests, 0 failed
+## Switch-off, each alone
+-- no-close
+a follow after the end stops when the watch closes it, though the stream stays open FAILED
+6 tests completed, 1 failed
+-- no-backstop
+a follow after the end gives up at its limit even if the watch never closes it FAILED
+6 tests completed, 1 failed
+-- arrival-order
+two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first FAILED
+8 tests completed, 1 failed
+-- one-map
+a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end FAILED
+8 tests completed, 1 failed
+-- watch-forgotten
+a send that never reached the backend leaves nothing to watch FAILED
+8 tests completed, 1 failed
+-- no-hand-off
+a stop waiting for its turn's id is sent when the turn starts after the call has ended FAILED
+two verdicts pending at the end are applied in the order the lines were said, whichever the judge answers first FAILED
+a verdict that says the line was for Otto stops nothing FAILED
+the watch gives up at its limit, says so once, and stops nothing after it FAILED
+a turn whose id the call kept after forgetting it is stopped by a verdict that comes after the end FAILED
+a verdict still pending at the end is asked again, and a room verdict stops the run FAILED
+8 tests completed, 6 failed
+
+# Round 2 (Sonnet 6358916226 and Opus 6358939880 at d60982a4), merged with main 777a6156
+## Red on d60982a4's engine (new tests only): call 12 tests, 4 failed
+the room line's verdict applied at the end does not stop Otto's earlier line (sent and watched) FAILED
+the room line's verdict applied at the end does not stop Otto's earlier line (second case, a slower verdict) FAILED
+the room line's verdict applied at the end does not stop Otto's earlier line (the room line held) FAILED
+an id that arrives at the limit, before the watch's own tick, stops nothing and gives up FAILED
+## With the fixes (2098dac9, merged with main 777a6156): :call:test 502 tests, 0 failed; :app:testDebugUnitTest 1334 tests, 0 failed
+## Switch-off, each alone (all red)
+-- old-order (the live gate as the end left it, handed to the watch): 3 of 12 red, the three repros
+-- no-deadline-check (only a tick gives up): 1 of 12 red, the limit test
+-- no-job-cancel (the watch's timer and questions left running): 3 of 3 runtime tests red
+-- no-close-on-done (the `ended && !engine.watching` line removed): 3 of 3 red
+-- no-sends-routing (events after the end on the call's own scope): 3 of 3 red
+-- no-sends-for-jobs (timer and questions on the call's own scope after the end): 2 of 3 red
+
+# Round 3 (Opus 6359932968 and Sonnet 6359977997 at 7746b15)
+# Synthetic calls only. Count fresh Gradle XML after each invocation with --no-build-cache.
+# On the resource runner use app/build.sh :call:test --tests '*TakeBackAfterEndTimelineTest'
+# and app/build.sh :app:testDebugUnitTest --tests '*CallRuntimeTakeBackAfterEndTest'.
+
+## Red on 7746b15 with the new cases and serial observation of runtime work
+Timeline 3 of 15 failed. With End at 5.6 s (Opus) or 5.2 s (Sonnet), turns 1 and 3 stopped.
+The controls (no End and End at 9.5 s) stopped only turn 1.
+In reverse order, only turn 2 stopped at End. The control stopped turns 2 and 3.
+Runtime 1 of 4 failed. A dry run left two jobs after End.
+
+## Intervening answer switched off at 2567e161
+Replacing watch.settled(answer) with Unit reproduced the same 3 failures in 15 timelines.
+Restoring it passed all 15, including the checks for one send per line and only two pending questions retried.
+See the Round 3 comment on #54 for the runtime switch-offs and full suite counts on the published head.

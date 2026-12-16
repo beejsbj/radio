@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
@@ -202,6 +203,13 @@ class CallRuntime(
     private var gateWanted = false
     // The bots whose streams this call follows: its own, and each one it has moved to.
     private val followed = mutableSetOf<String>()
+    // Those follows, for the cursor a take-back's follow after the end resumes from (T-354).
+    private val followers = java.util.concurrent.ConcurrentHashMap<String, BotStreamFollower>()
+    // The follows that outlive the call for a take-back's watch (T-354). Serial queue only.
+    private val afterEndFollows = mutableListOf<AfterEndFollow>()
+    /** The watch's own timer and its re-asked questions, launched after the end: they hold this runtime until they finish,
+     *  so they are cancelled with the follows once the watch is done ([closeAfterEndFollows]; Sonnet and Opus on #54, round 2). */
+    private val afterEndJobs = mutableListOf<Job>()
     // The live voice, while the call is in live mode (T-225).
     private var live: LiveSession? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
@@ -484,7 +492,8 @@ class CallRuntime(
 
     /** Run [block] on the serial queue, then refresh the screen from the engine. */
     private fun serially(block: () -> Unit) {
-        scope.launch(serial) {
+        // Past the end, only a take-back's watch still hears events (T-354): on the scope that outlives the call.
+        (if (ended && !dryRun && engine.watching) sends else scope).launch(serial) {
             block()
             refresh()
         }
@@ -501,6 +510,7 @@ class CallRuntime(
 
     private fun handle(event: CallEvent?) {
         if (event != null) for (action in engine.handle(event)) perform(action)
+        if (ended && !engine.watching) closeAfterEndFollows()
     }
 
     private fun perform(action: CallAction) {
@@ -521,13 +531,13 @@ class CallRuntime(
                 voice.closeGate()
             }
             is CallAction.SendVoiceTurn -> sendVoiceTurn(action)
-            is CallAction.ScheduleTick -> scope.launch {
+            is CallAction.ScheduleTick -> launchPastTheEnd {
                 val wait = action.at - now()
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
             is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
-            is CallAction.AskJudge -> scope.launch {
+            is CallAction.AskJudge -> launchPastTheEnd {
                 val answer = try {
                     judge.answer(action.question)
                 } catch (e: CancellationException) {
@@ -592,6 +602,9 @@ class CallRuntime(
                 feel.timing(it, playbackPlace(context))
             }
             is CallAction.EndCall -> finish()
+            is CallAction.FollowAfterEnd -> if (!dryRun) followAfterEnd(action.bots)
+            // One line, no words: the turn and its words stay out of it (T-354).
+            is CallAction.GaveUpStopping -> Log.i(TAG, "take-back: gave up stopping ${action.count} turn(s) after the call ended")
             // A card's spoken answer, and the lock check at that moment (T-218; tested through CardAnswers, T-345).
             is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> cardAnswers.handle(action)
             // Not emitted by any rule yet (see CallAction).
@@ -632,9 +645,7 @@ class CallRuntime(
         // The end of the turn, for the Feel page's timings (T-214) and T-213's proof.
         Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length}")
         voice.turnEnded(at, action.text)
-        // shortcut: no test drives this return; it is read, not run (PR #50). A dry run's turn reaches no bot only
-        // because of it. Upgrade to a test that sends a turn through a dry-run call when a CallRuntime harness exists.
-        // A dry run still asks the judge (AskJudge above), which sends the heard text when the judge chain is on.
+        // A dry run still asks the judge during the call, sending the heard text when the judge chain is on.
         if (dryRun) {
             Log.i(TAG, "dry run: not sending the turn to ${action.bot.id}")
             proofReply?.let { reply ->
@@ -694,14 +705,63 @@ class CallRuntime(
     }
 
     /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot(botId: String) = BotStreamFollower(
+    private suspend fun followBot(botId: String) = followerFor(botId).run()
+
+    private fun followerFor(botId: String): BotStreamFollower = BotStreamFollower(
         backend, botId,
         isDone = { !scope.isActive || ended },
         onOpened = { serially { streamOpen = true } },
         onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
         onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
         log = { Log.w(TAG, it) },
-    ).run()
+    ).also { followers[botId] = it }
+
+    /**
+     * The call has ended with a stop still waiting for its turn's id (T-354): follow these bots' streams on from where the
+     * call's own follows left off, for as long as the engine's watch needs them, on the scope that outlives the call. No
+     * call, no audio, no transcript: events only reach the engine's [TakeBackWatch]. Serial queue only.
+     */
+    private fun followAfterEnd(bots: List<CallBot>) {
+        for (bot in bots) {
+            val follow = AfterEndFollow(
+                BotStreamFollower(
+                    backend, bot.id,
+                    isDone = { !engine.watching },
+                    onOpened = {},
+                    onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
+                    onUnauthorized = { Log.w(TAG, "take-back: the stream is not allowed") },
+                    log = { Log.w(TAG, it) },
+                    startAt = followers[bot.id]?.cursor,
+                ),
+                // The watch's own limit and a little more: the backstop if the watch never says it is done.
+                maxMs = CallEngine.TAKE_BACK_WATCH_LIMIT_MS + AFTER_END_SLACK_MS,
+            )
+            afterEndFollows += follow
+            follow.start(sends)
+        }
+    }
+
+    /** Only the watch's questions and timer outlive the call on [sends]. A dry run sent no turns to
+     *  stop, so it needs neither an extra judge request nor a timer after End. Serial queue only. */
+    private fun launchPastTheEnd(block: suspend CoroutineScope.() -> Unit) {
+        if (!ended) scope.launch(block = block)
+        else if (!dryRun) afterEndJobs += sends.launch(block = block)
+    }
+
+    /** The watch is done (a stop sent, nothing pending, or its limit): its follows, timer and questions end now, whatever
+     *  the stream or the judge is doing, so nothing keeps this runtime or its transcript. */
+    private fun closeAfterEndFollows() {
+        afterEndFollows.forEach { it.close() }
+        afterEndJobs.forEach { it.cancel() }
+        // Only what has stopped is let go of: one that did not stop stays counted by [afterEndWork].
+        afterEndFollows.removeAll { !it.active }
+        afterEndJobs.removeAll { !it.isActive }
+    }
+
+    /** What still runs for the watch after the end: follows and jobs. Zero once it is done (a test reads it). */
+    internal suspend fun afterEndWork(): Int = withContext(serial) {
+        afterEndFollows.count { it.active } + afterEndJobs.count { it.isActive }
+    }
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
      *  or its bot's stream never opened and no turn was sent. */
@@ -726,6 +786,7 @@ class CallRuntime(
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
         private const val ROSTER_TIMEOUT_MS = 10_000L
+        private const val AFTER_END_SLACK_MS = 5_000L
 
         /** Why the backend had no live voice, as the engine hears it: each means direct mode. */
         fun liveRefusal(reason: LiveUnavailableReason): LiveRefusal = when (reason) {
