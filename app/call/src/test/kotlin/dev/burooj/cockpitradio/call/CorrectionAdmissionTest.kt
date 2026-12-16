@@ -236,30 +236,31 @@ class CorrectionAdmissionTest {
     }
 
     private val revised = "Otto, actually, email Lee instead"
-    private val stale = "That request already changed. I didn't apply the next change. Please say what you want now."
+    private val stale = "I didn't apply that second change to the earlier request. Please say what you want now."
 
     /** Both changes are spoken before the first verdict at 11.15 s. The next verdict follows the stop. */
-    private fun queued(next: String, reject: String? = null) = CallTimeline(CallEngine("queue")).apply {
-        judge = FallbackJudge(Judge { q ->
-            if (q is JudgeQuestion.Addressed && q.transcript == reject) JudgeAnswer.Addressed(null, toABot = false)
-            else throw IllegalStateException("no_judge")
-        })
-        judgeLatencyMs = 100
-        judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript in listOf(changed, next)) 3_800L else null }
-        burooj.handsFree = true
-        burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
-            roster = listOf(otto), ownVoice = true, startedLocked = true) }
-        ticks(untilMs = 55_000)
-        backend.works("otto", "timer", effectAfterMs = 30_000)
-        backend.works("otto", "original", effectAfterMs = 35_000)
-        backend.works("otto", "email", effectAfterMs = 16_000)
-        backend.works("otto", "email", effectAfterMs = 10_000)
-        burooj.says(timer, 1_000, 1_800)
-        burooj.says(original, 3_500, 4_300)
-        burooj.says(changed, 6_000, 6_800)
-        burooj.says(next, 8_000, 8_800)
-    }
+    private fun queued(next: String, reject: String? = null, initial: String = changed, fourth: String = "email") =
+        CallTimeline(CallEngine("queue")).apply {
+            judge = FallbackJudge(Judge { q ->
+                if (q is JudgeQuestion.Addressed && q.transcript == reject) JudgeAnswer.Addressed(null, toABot = false)
+                else throw IllegalStateException("no_judge")
+            })
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript in listOf(initial, next)) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto), ownVoice = true, startedLocked = true) }
+            ticks(untilMs = 55_000)
+            backend.works("otto", "timer", effectAfterMs = 30_000)
+            backend.works("otto", "original", effectAfterMs = 35_000)
+            backend.works("otto", "email", effectAfterMs = 16_000)
+            backend.works("otto", fourth, effectAfterMs = 10_000)
+            burooj.says(timer, 1_000, 1_800)
+            burooj.says(original, 3_500, 4_300)
+            burooj.says(initial, 6_000, 6_800)
+            burooj.says(next, 8_000, 8_800)
+        }
 
     private fun checkQueued(next: String) {
         val call = queued(next)
@@ -274,12 +275,24 @@ class CorrectionAdmissionTest {
         assertEquals(sends.map { it.text }, call.backend.received.map { it.text })
         assertEquals(11_150L + STOP_ANSWER_MS, call.backend.received.last().at)
         assertEquals(mapOf("timer" to 1, "email" to 1), call.backend.effects)
+        assertEquals(listOf(timer, original, changed), call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
         assertEquals(1, call.speaker.spoken.count { it.text == stale })
+        assertTrue(call.speaker.spoken.single { it.text == stale }.at >= 14_950L)
     }
 
     @Test fun `queued retry cannot repeat the email after the first stop settles`() = checkQueued(changed)
     @Test fun `queued cancel cannot become a new job after the first stop settles`() = checkQueued("Otto, cancel that")
     @Test fun `queued revision cannot switch to the replacement after the first stop settles`() = checkQueued(revised)
+
+    @Test fun `a queued change after a cancellation cannot revive the job or stop the timer`() {
+        val cancel = "Otto, cancel that"
+        val call = queued(revised, initial = cancel)
+        call.run(untilMs = 50_000)
+        assertEquals(listOf(timer, original), call.backend.received.map { it.text })
+        assertEquals(listOf("queue-turn-2"), call.backend.stopped.map { it.second })
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+        assertEquals(1, call.speaker.spoken.count { it.text == stale })
+    }
 
     @Test fun `rejecting either correction leaves the other eligible without a stale warning`() {
         for (rejected in listOf(changed, revised)) {
@@ -294,14 +307,14 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun `a queued change to another job and a fresh change to the replacement still work`() {
-        val other = "Otto, actually, set the timer for fifteen instead"
-        val call = queued(other)
+        val other = "Otto, actually, set the timer for fifteen"
+        val call = queued(other, fourth = "new timer")
         call.backend.works("otto", "revised")
         call.burooj.says(revised, 22_000, 22_800)
         call.run(untilMs = 50_000)
         assertEquals(listOf(timer, original, changed, other, revised), call.backend.received.map { it.text })
         assertEquals(listOf("queue-turn-2", "queue-turn-1", "queue-turn-3"), call.backend.stopped.map { it.second })
-        assertEquals(mapOf("email" to 1, "revised" to 1), call.backend.effects)
+        assertEquals(mapOf("new timer" to 1, "revised" to 1), call.backend.effects)
         assertTrue(call.speaker.spoken.none { it.text == stale })
     }
 }
