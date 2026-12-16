@@ -1,6 +1,6 @@
 # T-273: a Radio call is a real call to Android
 
-Burooj: "When I call Duet or OpenBot, the phone knows it's in call mode. When I leave the app it shows that hanging notification with hang up." The decision and its sources are in `docs/research/2026-12-14-real-call-mode.md`: the call is made a call by Radio itself now, and registering it with Telecom (`core-telecom`) is a follow-up.
+T-273 requires a Radio call to behave like an Android phone or VoIP call. When the user leaves Radio, the call stays active and Android provides a status-bar chip and a Hang up action. The decision and its sources are in `docs/research/2026-12-14-real-call-mode.md`: the call is made a call by Radio itself now, and registering it with Telecom (`core-telecom`) is a follow-up.
 
 ## What changed
 
