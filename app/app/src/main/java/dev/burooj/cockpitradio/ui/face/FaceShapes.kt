@@ -142,11 +142,29 @@ private fun stroke(r: Float, vararg points: Float): Part {
 /** A polygon through [points] (x, y, x, y, …), grown by [r] so its corners round: a pointed ear, a petal. */
 private fun corners(r: Float, vararg points: Float): Part {
     val n = points.size / 2
+    var minX = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (i in 0 until n) {
+        minX = min(minX, points[i * 2])
+        maxX = max(maxX, points[i * 2])
+        minY = min(minY, points[i * 2 + 1])
+        maxY = max(maxY, points[i * 2 + 1])
+    }
+    // Include the rounded border and leave room for rounding in the edge intersection.
+    val coordinate = maxOf(abs(minX), abs(maxX), abs(minY), abs(maxY))
+    val padding = r + 4f * Math.ulp(coordinate)
+    val left = minX - padding
+    val right = maxX + padding
+    val top = minY - padding
+    val bottom = maxY + padding
     val segments = Array(if (r > 0f) n else 0) { i ->
         val next = (i + 1) % n
         RoundedSegment(points[i * 2], points[i * 2 + 1], points[next * 2], points[next * 2 + 1], r)
     }
     return Part { x, y ->
+        if (x < left || x > right || y < top || y > bottom) return@Part false
         var inside = false
         var j = n - 1
         for (i in 0 until n) {
