@@ -2,7 +2,7 @@
 # T-219 criterion 2 (device half): time from each cue's event to its cue starting, on the S23+,
 # measured from the app's own timestamps in logcat, with media volume at 0.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/cue-latency-proof.sh APK OUTDIR [RUNS]
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/cue-latency-proof.sh APK OUTDIR [RUNS]
 #
 # Run on bjslab under the phone lock, as one script so no other worker interleaves. It never wakes
 # or unlocks the phone, and stops (changing nothing) unless the phone is locked and the speech

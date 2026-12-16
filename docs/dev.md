@@ -2,7 +2,7 @@
 
 There are two parts: the `cockpit` platform plugin for Hermes Agent (`plugin/`), and the Android app (`app/`). They meet at contract v0 ([docs/contract/v0.md](contract/v0.md)). The plugin tests write the scripted fixtures in `contract/fixtures/v0/`, beside streams captured from the live plugin, and the app tests read both (see that folder's README).
 
-On bjslab, heavy commands go through the job queue (`cockpit resources run`), and every phone step holds the phone lock. Each section below gives the command as CI or an agent runs it.
+On bjslab, heavy commands go through the job queue (`cockpit resources run`), and every phone step holds the phone lock, taken with `flock -o` so that nothing a step leaves running (an adb server it started, say) goes on holding it. Each section below gives the command as CI or an agent runs it.
 
 ## Plugin tests
 
@@ -191,7 +191,7 @@ Revocation takes effect on the next request, with no restart.
 From bjslab, under the phone lock:
 
 ```sh
-flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
   app/install-on-phone.sh app/app/build/outputs/apk/debug/app-debug.apk /home/admin/.cache/cockpit-radio/radio-s23.key
 rm /home/admin/.cache/cockpit-radio/radio-s23.key
 ```
@@ -227,7 +227,7 @@ A call is push-to-talk in direct mode: tap **Talk**, speak, tap **Send**. The ph
 - **The locked-phone proof** runs all of that on bjslab under the phone lock, refusing to run unless the phone is locked and on Wi-Fi:
 
   ```sh
-  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+  flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
     app/proof/call-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
   ```
 
@@ -255,7 +255,7 @@ In direct mode the phone speaks each bot's reply in that bot's own voice, so Ott
 
   ```sh
   python3 app/proof/make-sample-spec.py > /tmp/samples.json
-  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+  flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
     app/proof/bakeoff-locked-proof.sh app/app/build/outputs/apk/debug/app-debug.apk /tmp/samples.json out-dir
   ```
 
@@ -277,7 +277,7 @@ How it behaves:
 Phone proof, with the phone locked (debug builds have a receiver that queues a message from a shell, because there is no screen to type on):
 
 ```sh
-flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
   app/proof/background-send-proof.sh app/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -295,7 +295,7 @@ Calls are hands-free by default: the microphone stays on for the whole call and 
 
   ```sh
   app/models/kws/build-bundle.sh /tmp/radio-kws
-  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh /tmp/radio-kws models_kws
+  flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh /tmp/radio-kws models_kws
   ```
 
   The bundle is about 14 MB on the phone. With Smart Turn (11.1 MB), T-213 adds about 25 MB to the speech models.
@@ -303,7 +303,7 @@ Calls are hands-free by default: the microphone stays on for the whole call and 
 
   ```sh
   uv run --with kokoro-onnx --with scipy python -I app/proof/turn-latency/make_utterances.py kokoro-v1.0.onnx voices-v1.0.bin /tmp/utterances
-  flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+  flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
     app/proof/turn-latency/turn-latency-proof.sh app/app/build/outputs/apk/debug/app-debug.apk /tmp/utterances /tmp/radio-kws > proof.log
   python3 -I app/proof/turn-latency/summarise.py proof.log /tmp/utterances/utterances.tsv
   ```
@@ -450,9 +450,9 @@ The timer needs the engine's ticks, which the runtime sends every second.
 
 ```sh
 app/models/kws/build-bundle.sh /tmp/radio-kws      # downloads and checks the sherpa-onnx model, adds wake-phrases.json
-flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh /tmp/radio-kws models_kws
+flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh /tmp/radio-kws models_kws
 # WakeService reads the bundle once, when it starts: start it again so it hears the new phrases (T-293).
-flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock sh -c 'adb shell am force-stop dev.burooj.cockpitradio && adb shell am start -n dev.burooj.cockpitradio/.MainActivity'
+flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock sh -c 'adb shell am force-stop dev.burooj.cockpitradio && adb shell am start -n dev.burooj.cockpitradio/.MainActivity'
 ```
 
 Without that restart a running wake service keeps the bundle it started with until Radio's process ends. The build is reproducible (the model's SHA-256 is pinned in the script) and `check_bundle.py` runs on the result. A bundle built before T-220 has no wake phrases: wake listening then never opens the microphone (the log says `wake phrases off`), and the call's own spotter is unaffected. The spotter's threshold (`WakeSpotter`, 0.3) is provisional and untuned: only a headset hour of normal talk will say how often it wakes by mistake.

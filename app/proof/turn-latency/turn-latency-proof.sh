@@ -3,7 +3,7 @@
 # measured through the real on-device pipeline (Silero VAD, Parakeet-EOU, Smart Turn v3.2, the
 # keyword spotter and the call engine) with synthetic speech played in place of the microphone.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
 #     app/proof/turn-latency/turn-latency-proof.sh APK UTTERANCES_DIR KWS_BUNDLE_DIR
 #
 # UTTERANCES_DIR is make_utterances.py's output (latency/ and keywords/); KWS_BUNDLE_DIR is
