@@ -103,8 +103,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** Cards answered by voice, waiting for the stream to say they closed: what the call answered. */
     private val sent = mutableMapOf<String, Sent>()
 
-    /** Bots whose cards wait unread and unanswered ([hold]). */
-    private val heldBots = mutableSetOf<String>()
+    /** Bots awaiting correction admission and the card last asked, even if it closes meanwhile. */
+    private val heldBots = mutableMapOf<String, Card?>()
     private var judgeCount = 0
 
     /** [bot] asks for an approval or asks a question ([run]). */
@@ -479,11 +479,6 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return next(at)
     }
 
-    /** A correction awaiting the gate makes a yes still with the judge unsafe to apply. */
-    internal fun cancelPendingAnswer(botId: String) {
-        asking?.takeIf { it.card.bot.id == botId }?.judging = null
-    }
-
     /** The run that replaced [botId]'s request ended: a yes or no from now on is the bot's again. */
     internal fun replacementDone(botId: String) {
         replaced.remove(botId)
@@ -507,14 +502,32 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         lines.addLast(Line(bot, text))
     }
 
-    /**
-     * Hold [botId]'s cards: none is read out or answered until [release]. For T-298, whose judge may still be deciding
-     * the turn the card's run belongs to: a card from a turn that may yet be withdrawn waits for its verdict.
-     * Nothing calls this yet; T-298 does once it lands.
-     */
+    /** Retire the reading and any answer still with the judge. On rejection only a fresh
+     *  reading of a still-open card can take an answer. On acceptance [replaced] removes it. */
     internal fun hold(botId: String) {
-        heldBots += botId
+        if (botId in heldBots) return
+        val prior = asking?.takeIf { it.card.bot.id == botId }
+        heldBots[botId] = prior?.card
+        if (prior != null) {
+            asking = null
+            lines.removeAll { it.reading === prior }
+            waiting.addFirst(prior.card)
+        }
     }
+
+    /** A stale answer is neither a card action nor a new turn. An open question accepts
+     *  arbitrary words, so only an explicit address distinguishes a new request there. */
+    internal fun suspendedAnswer(text: String, named: String?): Boolean {
+        if (heldBots.isEmpty() || (named != null && named !in heldBots)) return false
+        if (asking != null && named == null) return false // another bot's active card
+        if (YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return true
+        return heldBots.values.filterNotNull().any { card ->
+            readsAsAnswer(card, text) || (card is Question && card.choices.isEmpty() && named == null)
+        }
+    }
+
+    internal fun resumeSettled(at: Long, pending: (String) -> Boolean): List<CallAction> =
+        heldBots.keys.filterNot(pending).flatMap { release(at, it) }
 
     internal fun release(at: Long, botId: String): List<CallAction> {
         heldBots -= botId

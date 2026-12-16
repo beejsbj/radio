@@ -357,7 +357,9 @@ class CallEngine(private val callId: String) {
                 corrections.byTurn(event.botId, event.turnId)?.takeIf { it.outcome == null }?.let { resolve(event.at, it, event.outcome) }.orEmpty()
             is CallEvent.LiveVoice -> liveVoice(event)
         }
-        return actions + whenQuiet(event.at)
+        if (ended) return actions
+        val resumed = cards.resumeSettled(event.at) { id -> verdicts.all.any { it.correctionBotId == id } }
+        return actions + resumed + whenQuiet(event.at)
     }
 
     /**
@@ -464,6 +466,9 @@ class CallEngine(private val callId: String) {
             else -> emptyList()
         }
     }
+
+    private fun apply(at: Long, steps: List<HandsFreeTurns.Step>): List<CallAction> =
+        steps.flatMap { if (ended) emptyList() else apply(at, it) }
 
     private fun apply(at: Long, step: HandsFreeTurns.Step): List<CallAction> {
         val actions = mutableListOf<CallAction>()
@@ -780,20 +785,17 @@ class CallEngine(private val callId: String) {
         val owner = roster.firstOrNull { it.id == named } ?: to
         val target = if (mode == CallMode.Direct) correctionTarget(text, owner) else null
         if (target != null) {
-            cards.cancelPendingAnswer(owner.id)
+            cards.hold(owner.id)
         } else {
-            // No yes/no can jump a correction still awaiting its addressing verdict. It belongs to
-            // neither version, even if it would beat the gate to the old card.
-            if (verdicts.all.any { it.correction != null } && YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) {
-                return emptyList()
-            }
+            if (cards.suspendedAnswer(text, named)) return emptyList()
             (cards.lateAnswer(at, to, text) ?: cards.heard(at, text, spokenFrom))?.let { answered ->
                 lastActiveAt = at
                 return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
             }
         }
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
-        val line = JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet, correction = target)
+        val line = JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet,
+            correction = target, correctionBotId = target?.let { owner.id })
         if (!verdicts.holding && !waitsForJudge(line, to)) {
             val actions = dispatch(at, to, line, watch = gate != null)
             if (line.sent != null) verdicts.add(line)

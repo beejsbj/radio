@@ -24,6 +24,8 @@ internal class JudgeQueue {
         val farewell: Boolean = false,
         /** The request this line would change, fixed when spoken, before a later reply can move it. */
         val correction: String? = null,
+        /** Keep its owner even if the request finishes before the addressing verdict. */
+        val correctionBotId: String? = null,
     ) {
         /** Set while the judge is deciding about it, since [askedAt]. */
         var questionId: String? = null

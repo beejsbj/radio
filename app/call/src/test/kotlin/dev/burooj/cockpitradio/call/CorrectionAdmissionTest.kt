@@ -13,7 +13,7 @@ class CorrectionAdmissionTest {
 
     private fun call(
         reject: Boolean = false, choices: List<String> = listOf("Sam", "Alex"),
-        cardBot: CallBot = otto, locked: Boolean = false, approval: Boolean = false,
+        locked: Boolean = false, approval: Boolean = false,
     ) = CallTimeline(CallEngine("admission")).apply {
         judge = FallbackJudge(Judge { question ->
             if (question is JudgeQuestion.Addressed && question.transcript == correction && reject)
@@ -31,8 +31,8 @@ class CorrectionAdmissionTest {
         backend.answers("otto", "Rescheduled.")
         burooj.says(original, 1_000, 1_800)
         at(3_000) {
-            CallEvent.Run(it, if (approval) RunEvent.ApprovalRequested(cardBot.id, "old", "send the email", turnId = "t_1")
-                else RunEvent.QuestionAsked(cardBot.id, "old", "Which recipient?", choices, turnId = "t_1"))
+            CallEvent.Run(it, if (approval) RunEvent.ApprovalRequested(otto.id, "old", "send the email", turnId = "t_1")
+                else RunEvent.QuestionAsked(otto.id, "old", "Which recipient?", choices, turnId = "t_1"))
         }
         burooj.says(correction, 9_000, 9_800)
     }
@@ -76,11 +76,27 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun `a different bot keeps its answer while Otto waits for a verdict`() {
-        val call = call(cardBot = rose, approval = true)
+        val call = CallTimeline(CallEngine("different")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript.endsWith(correction)) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto, rose), ownVoice = true, startedLocked = false) }
+            ticks(untilMs = 30_000)
+            backend.works("otto", "email", effectAfterMs = 25_000)
+            backend.works("rose", "timer", asks = "set a timer")
+            backend.answers("otto", "Rescheduled.")
+            burooj.says(original, 1_000, 1_800)
+            burooj.says("Rose, set a timer", 3_000, 3_800)
+            burooj.says("Otto, $correction", 9_000, 9_800)
+        }
         call.burooj.says("yes", 11_000, 11_800)
         call.run(untilMs = 30_000)
-        assertEquals(listOf(CallAction.AnswerApproval("rose", "old", true)), call.backend.cardAnswers)
-        assertEquals(listOf(original, correction), call.backend.received.map { it.text })
+        assertEquals(listOf(CallAction.AnswerApproval("rose", "a_t_2", true)), call.backend.cardAnswers)
+        assertEquals(listOf(original, "Rose, set a timer", "Otto, $correction"), call.backend.received.map { it.text })
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
     }
 
     @Test fun `a rejected correction never enables a locked start question`() {
