@@ -746,6 +746,8 @@ class LiveHandOffTimelineTest {
         call.liveVoice.answers("Otto couldn't finish.")
         call.at(10_000) { CallEvent.TalkPressed(it) }
         call.at(12_000) { CallEvent.TalkReleased(it) }
+        // Give the queue a chance to drain while the released turn is still being recognised.
+        call.at(12_000 + call.burooj.sttMs / 2) { CallEvent.Tick(it) }
         call.run(untilMs = 30_000)
 
         assertTrue(call.events.any { it is CallEvent.Playback && it.at == 10_000L && it.state == PlaybackState.Stopped })
