@@ -60,6 +60,53 @@ can discard a line instead of holding it for a name.
 
 ## Reproducing the checks
 
+[Current synthetic Direct settings](https://github.com/beejsbj/radio/blob/0c4765d6e31a1a2f4716c5632619791f42bf62d9/docs/proof/T-350/strict.png)
+show the strict pair, the Fast cutoff and the Live timeout warning. The render uses
+synthetic settings at 400 dp, 1× text in light mode. Fast is disabled under **Always ask**.
+
+On [`fa081414`](https://github.com/beejsbj/radio/commit/fa0814146b8018abebabcfa5aa8be284b6b5dde6), all 46 checks passed
+without skips. Run from the repository root on the approved Gradle runner.
+
+```sh
+app/build.sh --continue :app:testDebugUnitTest --tests '*FeelAdmissionTest' --tests '*LargeTextTest' \
+  --tests '*FeelLayoutTest' --tests '*FeelScreenTest' --tests '*FeelSurfacesScreenshotTest.strictAdmission'
+```
+
+The selection covers 18 admission, 11 large-text, six layout and ten settings screen
+checks, plus the synthetic render at `app/app/build/screenshots/T-292/strict-1x-light.png`.
+At 360 × 640 dp and 2×, `fastRiskIsInViewBeforeItsEnabledButtonAtDoubleText` scrolls
+to the enabled Fast button. The cutoff, completed actions and history warning must
+all be visible above it.
+
+To reproduce the two failures, start with [`54cf573f`](https://github.com/beejsbj/radio/commit/54cf573fdd169a3a57cd25863291ac0a20cc1694)
+and copy only the following two methods from [`FeelAdmissionTest.kt` on `fa081414`](https://github.com/beejsbj/radio/blob/fa0814146b8018abebabcfa5aa8be284b6b5dde6/app/app/src/test/java/dev/burooj/cockpitradio/ui/FeelAdmissionTest.kt).
+Leave the existing assertion about Live wording unchanged. With this test-only change,
+`app/build.sh --continue :app:testDebugUnitTest --tests '*FeelAdmissionTest'` failed
+two of 18 checks.
+
+* `fastExplainsWhenARejectionCanNoLongerStopWork` lacked the four-second and End
+  warning. It checks the text before and after Fast is selected.
+* `liveWarnsAboutTheFirstMissEvenWithStrictDirectSaved` lacked the risk of a first
+  missed verdict. It saves **Always ask**, switches to Live and Auto, and checks
+  the warning and saved pair.
+
+These checks prove what the screen says. No physical voice, live provider or locked
+Bluetooth call was used. This screen proof predates the separate #48 fixes for
+delayed recognition near the claim deadline and older unsent speech after Stop.
+
+## Earlier regression controls
+
+The [previous warning checks](https://github.com/beejsbj/radio/blob/54cf573fdd169a3a57cd25863291ac0a20cc1694/docs/proof/T-350/README.md#current-guard-and-warning-checks)
+caught a missing first-wait warning and 704 px of offscreen Fast help. All 44 passed
+on `0fc77621`. For the [single and overlapping claim checks](../T-312/README.md#direct-admission-after-the-mixed-turn-replay),
+use `:call:test --tests '*MixedClaimTimelineTest' --tests '*DirectAdmissionBoundaryTest'`.
+
+The Direct fallback tests failed five of 21 checks on the prior wording and engine.
+A name could reach the bot without the held line, the delayed verdict could send
+both separately, and a Live refusal could activate Fast. The checks also cover the
+call-start snapshot, locked approval rules, held speech, the saved feedback fields
+and a genuine Direct start. All 141 passed on `5a1bd202`.
+
 Run from the repository root on the approved Gradle runner.
 
 ```sh
@@ -74,83 +121,5 @@ The command above reproduces the earlier 141 checks on `5a1bd202`. For the 123 c
 on `f8802418` (88 call, 35 app), omit only the
 `*LiveDirectSplitTimelineTest` and `*LargeTextTest` selectors.
 
-* The Compose tests tap each choice, reopen the store and verify what the engine sends or holds.
-  They also check the feedback keys, the 10-second expiry and the handling of conflicting saved choices.
-* The service test delays a fake voice lookup, changes Feel and inspects the runtime at the start
-  boundary. It must receive the original strict snapshot. No models or network start.
-* The separate locked runtime test passes saved settings directly to a harness with synthetic voice
-  checks, a fake audio front and a backend with no judge. It checks zero bot turns before a name,
-  one after a verified name, and phone-only approval. It does not check backend transcript privacy.
-* The call timelines use a scripted live voice and Direct bot. They check pending audio, playback,
-  delayed recognition and verdicts, interruptions, fallback, End, named requests and idle speech.
-* The strict synthetic render writes `app/app/build/screenshots/T-292/strict-1x-light.png`.
-  It shows the disabled Fast option. The enabled control has its own 2× check below.
-
-## Guard and warning checks
-
-Run the UI checks on the approved Gradle runner.
-
-```sh
-app/build.sh --continue :app:testDebugUnitTest --tests '*FeelAdmissionTest' --tests '*LargeTextTest' \
-  --tests '*FeelLayoutTest' --tests '*FeelScreenTest' --tests '*FeelSurfacesScreenshotTest.strictAdmission'
-```
-
-* `fastExplainsWhenARejectionCanNoLongerStopWork` checks the enabled Fast option before
-  and after selection. A timely rejection requests a stop. A rejection after timeout or End
-  cannot stop the work. `fastRiskIsInViewBeforeItsEnabledButtonAtDoubleText` scrolls to
-  that button at 360 × 640 dp and 2× text. The cutoff, completed actions and history
-  warning must all fit above the button.
-* `liveWarnsAboutTheFirstMissEvenWithStrictDirectSaved` saves **Always ask**, then selects
-  Live and Auto. Both must explain the first timeout or connection failure and the risk
-  of replay on fallback. The settings must still be **Wait for the judge** and **Always ask**.
-* To check sensitivity, run the two new admission tests against the wording in
-  [`54cf573f`](https://github.com/beejsbj/radio/commit/54cf573fdd169a3a57cd25863291ac0a20cc1694).
-  The missing cutoff and Live warnings should fail separately. The
-  [earlier strict render](https://github.com/beejsbj/radio/blob/f077b6d51c63b51078989813ea573720cad79ef2/docs/proof/T-350/strict.png)
-  predates these changes.
-* Earlier, two of 27 checks failed when the first-wait warning was missing and the entire
-  704 px Fast warning was offscreen. At `0fc77621`, 44 checks passed without skips.
-  The single-hold and overlap controls also run under `:call:test --tests '*MixedClaimTimelineTest' --tests '*DirectAdmissionBoundaryTest'`.
-  See [the guard proof](../T-312/README.md#direct-admission-after-the-mixed-turn-replay).
-
-## Earlier Direct scope review
-
-Adding the five regressions to `f8802418` failed five of 21 checks. One timeline sent only
-“Otto” and the delayed verdict sent the request and “Otto” separately. The other failures
-caught an immediate send after refusal and missing warnings. On `5a1bd202`, all 141 focused
-checks passed (94 call, 47 app, no skips), including both timelines and the 2× layout.
-
-The engine uses the actual start mode. A saved Fast choice cannot take effect during fallback,
-including on the tick that switches mode, or when a later cue change restores the saved settings.
-`DirectFeelScopeTimelineTest` checks a name after a failed Live verdict and a name queued behind
-that verdict. Each sends just the held request once. `LiveDirectSplitTimelineTest` keeps the
-Direct take-back control and requires zero dispatch for a rejected line after a Live refusal.
-`BusyAdmissionTimelineTest` checks the Live wait and follows speech into Direct when a verdict
-arrives after playback. No Direct name requirement applies to speech settled entirely in Live.
-`FeelAdmissionTest` checks the warning before selection, the hidden controls in Live and the two
-startup outcomes. The call-start snapshot still records the saved choices.
-
-## Earlier results on b2c28dd5
-
-Daytona ran the eight new cases against the pre-change app from #48.
-All eight failed. The controls were absent, a saved name requirement reopened as Open,
-and the locked runtime sent the unnamed line to the fake backend.
-With the change, all 46 focused tests passed, including the 1× and 1.3× layout checks.
-
-Each switch-off below ran the eight new cases with a single change in the disposable sandbox.
-The source was restored between runs.
-
-| Change | Tests that failed | Example |
-| --- | ---: | --- |
-| Force Open in call settings | 6 | The locked runtime sent before a name. |
-| Force NameWhileBusy | 5 | Reopening Open recorded the busy setting instead. |
-| Force Isolated | 2 | Choosing Fast recorded Isolated. |
-| Force Fast | 7 | The first unnamed line went before a verdict. |
-| Enable incompatible buttons | 3 | Fast remained available alongside Always ask. |
-| Skip the judge-off preference write | 3 | Always ask reopened as Open. |
-| Disable release by name | 2 | The backend received the name instead of the held request. |
-
-After restoration, `app/build.sh --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest`
-is the equivalent project command. The Daytona run used Gradle with a temporary mirror of the
-pinned Kotlin DSL plugin and a larger build heap. All 1,344 app, 592 call and 32 speech tests passed
-with no skips. [The earlier synthetic Feel screen](https://github.com/beejsbj/radio/blob/a79965996cb2cee782ef04e8a325eed4c55aeb8d/docs/proof/T-350/strict.png) shows the strict selection.
+[Earlier switch and mutation checks](https://github.com/beejsbj/radio/blob/54cf573fdd169a3a57cd25863291ac0a20cc1694/docs/proof/T-350/README.md#earlier-results-on-b2c28dd5)
+record the original controls and the effects of disabling each one.
