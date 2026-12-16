@@ -32,6 +32,9 @@ internal class JudgeQueue {
         var askedAt: Long = 0
         var answer: JudgeAnswer.Addressed? = null
 
+        /** An earlier admitted change took this line's target. Remember only while the line waits. */
+        var correctionSuperseded = false
+
         /** Set once it was sent while still judged: a watched line (T-298). */
         var sent: Sent? = null
     }

@@ -1015,6 +1015,9 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
         val runId = backendTurns.entries.firstOrNull { it.value == target }?.key
+        // Only admission takes the job. Later lines already waiting on this same job
+        // must not become independent requests when its stop settles before their verdicts.
+        for (line in verdicts.all) if (line.correction == target) line.correctionSuperseded = true
         actions += cards.replaced(at, to.id, runId)
         val correction = corrections.start(target, to, turn.takeUnless { CorrectionRules.cancelOnly(it.text, botNames()) }, at)
         sentTurns[target]?.silentOutcome?.takeUnless { it == "success" }?.let {
@@ -1154,6 +1157,10 @@ class CallEngine(private val callId: String) {
             // A retry is not an independent job. This gateway can interrupt an active run even
             // for an ordinary voice turn, so never dispatch another one to this bot in the gap.
             cards.tell(to, "I'm still waiting on that stop. I didn't send another request.")
+            return emptyList()
+        }
+        if (turn.correctionSuperseded) {
+            cards.tell(to, "I didn't apply that second change to the earlier request. Please say what you want now.")
             return emptyList()
         }
         if (correcting && !watch) {
