@@ -2,7 +2,7 @@
 # T-231: run the adapter A/B on the phone, with the original put back whatever happens. Run it on bjslab, under the phone lock,
 # after 2 am, as the README says. This is the only supported way to run the plan.
 #
-#   flock -w 1800 $HOME/.cache/cockpit-radio/phone.lock docs/proof/T-231/adapter-ab/ab-run.sh OUT_DIR
+#   flock -o -w 1800 $HOME/.cache/cockpit-radio/phone.lock docs/proof/T-231/adapter-ab/ab-run.sh OUT_DIR
 #   docs/proof/T-231/adapter-ab/ab-run.sh --restore        # after a killed run; safe to run last, every time (see below)
 #
 # What it does, in order, stopping with a message the moment a check fails:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Put Radio's speech models on the phone so the first call downloads nothing (T-211).
-#   flock -w 3600 /home/admin/.cache/cockpit-radio/phone.lock bash push-models.sh MODELS_DIR
+#   flock -o -w 3600 /home/admin/.cache/cockpit-radio/phone.lock bash push-models.sh MODELS_DIR
 # Never wakes or unlocks the phone; changes no setting; plays nothing. Stops, changing nothing,
 # unless the phone is locked and no call is running.
 set -uo pipefail

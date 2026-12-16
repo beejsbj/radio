@@ -2,7 +2,7 @@
 # T-207's phone proofs: a screenshot of the bot list, and a 30-second screen recording of
 # sending "say hi in five words" to Otto while the reply streams in.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/phone-proof.sh OUT_DIR [TEXT [NAME]]
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/phone-proof.sh OUT_DIR [TEXT [NAME]]
 #
 # TEXT defaults to "say hi in five words" and NAME, the recording's file name, to otto-reply-streams.
 #
