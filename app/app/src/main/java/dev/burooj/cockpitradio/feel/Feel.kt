@@ -2,10 +2,12 @@ package dev.burooj.cockpitradio.feel
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.burooj.cockpitradio.call.Admission
 import dev.burooj.cockpitradio.call.BargeInStyle
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.EndOfTurnMethod
 import dev.burooj.cockpitradio.call.WakeListening
+import dev.burooj.cockpitradio.call.WithoutJudge
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,9 +33,20 @@ data class FeelSettings(
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
     /** Live or direct (T-225). Direct until a live credential works and live mode has been tried on the phone. */
     val mode: ModeChoice = ModeChoice.Direct,
+    val admission: Admission = Admission.Isolated,
+    val withoutJudge: WithoutJudge = WithoutJudge.Open,
 ) {
     /** What the call engine runs with. */
-    fun callSettings(): CallSettings = CallSettings(handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn)
+    fun callSettings(): CallSettings = CallSettings(
+        handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn,
+        // Preserve the saved pair. The engine knows whether Auto actually started in Direct.
+        admission = admission, withoutJudge = withoutJudge,
+    )
+
+    // Fast can dispatch the very first line before Radio learns that the judge is off.
+    // A conflicting stored pair must keep the name requirement, even across an upgrade.
+    internal fun compatibleAdmission(): FeelSettings =
+        if (admission == Admission.Fast && withoutJudge != WithoutJudge.Open) copy(admission = Admission.Isolated) else this
 }
 
 /**
@@ -58,6 +71,15 @@ fun feelSettingsForFeedback(call: CallSettings, engine: VoiceEngine): Map<String
         BargeInStyle.StopAtOnce -> "stop_at_once"
         BargeInStyle.Off -> "off"
     },
+    "admission" to when (call.admission) {
+        Admission.Isolated -> "isolated"
+        Admission.Fast -> "fast"
+    },
+    "without_judge" to when (call.withoutJudge) {
+        WithoutJudge.Open -> "open"
+        WithoutJudge.NameOnly -> "name_only"
+        WithoutJudge.NameWhileBusy -> "name_while_busy"
+    },
 )
 
 /**
@@ -71,7 +93,7 @@ class FeelStore(private val prefs: SharedPreferences) {
     val current: FeelSettings get() = _settings.value
 
     fun update(change: (FeelSettings) -> FeelSettings) = synchronized(this) {
-        val next = change(_settings.value)
+        val next = change(_settings.value).compatibleAdmission()
         prefs.edit()
             .putBoolean(HANDS_FREE, next.handsFree)
             .putString(END_OF_TURN, next.endOfTurn.name)
@@ -80,6 +102,8 @@ class FeelStore(private val prefs: SharedPreferences) {
             .putString(WAKE_LISTENING, next.wakeListening.name)
             .putString(BARGE_IN, next.bargeIn.name)
             .putString(MODE, next.mode.name)
+            .putString(ADMISSION, next.admission.name)
+            .putString(WITHOUT_JUDGE, next.withoutJudge.name)
             .apply()
         _settings.value = next
     }
@@ -94,7 +118,9 @@ class FeelStore(private val prefs: SharedPreferences) {
             wakeListening = WakeListening.entries.firstOrNull { it.name == prefs.getString(WAKE_LISTENING, null) } ?: defaults.wakeListening,
             bargeIn = BargeInStyle.entries.firstOrNull { it.name == prefs.getString(BARGE_IN, null) } ?: defaults.bargeIn,
             mode = ModeChoice.entries.firstOrNull { it.name == prefs.getString(MODE, null) } ?: defaults.mode,
-        )
+            admission = Admission.entries.firstOrNull { it.name == prefs.getString(ADMISSION, null) } ?: defaults.admission,
+            withoutJudge = WithoutJudge.entries.firstOrNull { it.name == prefs.getString(WITHOUT_JUDGE, null) } ?: defaults.withoutJudge,
+        ).compatibleAdmission()
     }
 
     companion object {
@@ -106,6 +132,8 @@ class FeelStore(private val prefs: SharedPreferences) {
         private const val WAKE_LISTENING = "wake_listening"
         private const val BARGE_IN = "barge_in"
         private const val MODE = "mode"
+        private const val ADMISSION = "admission"
+        private const val WITHOUT_JUDGE = "without_judge"
 
         @Volatile private var instance: FeelStore? = null
 
@@ -133,6 +161,10 @@ class FeelChoice<T>(
     val read: (FeelSettings) -> T,
     val write: (FeelSettings, T) -> FeelSettings,
     override val shown: (FeelSettings) -> Boolean = { true },
+    val cost: (FeelSettings, T) -> String? = { _, _ -> null },
+    val enabled: (FeelSettings, T) -> Boolean = { _, _ -> true },
+    /** Essential risk to read before the buttons, including on a narrow screen at large text. */
+    val warning: (FeelSettings) -> String? = { null },
 ) : FeelSwitch
 
 /** A length of time in [rangeMs], in steps of [stepMs]. */
@@ -155,6 +187,10 @@ data class FeelSection(val title: String, val switches: List<FeelSwitch>)
  */
 object FeelPage {
     val PAUSE_RANGE_MS = 600L..3_000L
+
+    private const val FIRST_WAIT = "With Send without asking or Ask while busy when idle, the first unnamed line can go through " +
+        "before Radio knows if the judge is on. This can happen on connection failure, timeout or End while waiting, " +
+        "even after fallback. Work can outlive the call."
 
     val sections: List<FeelSection> = listOf(
         FeelSection(
@@ -205,6 +241,57 @@ object FeelPage {
             ),
         ),
         FeelSection(
+            "Lines that name no bot",
+            listOf(
+                FeelChoice(
+                    key = "admission",
+                    title = "Before sending in Direct",
+                    help = "Auto can start in Direct and use Send at once. " +
+                        "These choices don’t turn the judge on or off. Enrol your voice first. Without a voice print, anyone’s words can go through.",
+                    options = listOf(Admission.Isolated to "Wait for the judge", Admission.Fast to "Send at once"),
+                    read = { it.admission },
+                    write = { s, v -> s.copy(admission = v) },
+                    shown = { it.handsFree && it.mode != ModeChoice.Live },
+                    enabled = { s, v -> v == Admission.Isolated || s.withoutJudge == WithoutJudge.Open },
+                    warning = {
+                        "Send at once can start work. After a 4 s timeout or End, a late rejection won’t stop it. " +
+                            "Take-back can’t undo completed actions. " +
+                            "Accepted lines can stay in Radio history after take-back."
+                    },
+                    cost = { _, choice ->
+                        when (choice) {
+                            Admission.Isolated -> "Adds a pause to check who you meant. $FIRST_WAIT"
+                            Admission.Fast -> "The first unnamed line can start work before the judge replies, even if the judge is off. " +
+                                "A rejection in time asks the bot to stop. Requires “Send without asking”."
+                        }
+                    },
+                ),
+                FeelChoice(
+                    key = "without_judge",
+                    title = "In Direct with the judge off",
+                    help = "For the strictest check, choose “Wait for the judge” and “Always ask”. " +
+                        "In Direct, say “Otto” within 10 seconds to send one held request. If several are waiting, repeat the whole request with the name. " +
+                        "Turn on Spoken cues to hear “Who was that for?”",
+                    options = listOf(
+                        WithoutJudge.Open to "Send without asking",
+                        WithoutJudge.NameWhileBusy to "Ask while busy",
+                        WithoutJudge.NameOnly to "Always ask",
+                    ),
+                    read = { it.withoutJudge },
+                    write = { s, v -> s.copy(withoutJudge = v) },
+                    shown = { it.handsFree && it.mode != ModeChoice.Live },
+                    enabled = { s, v -> v == WithoutJudge.Open || s.admission == Admission.Isolated },
+                    cost = { _, choice ->
+                        when (choice) {
+                            WithoutJudge.Open -> "No pause for a name. Asides can reach the bot."
+                            WithoutJudge.NameWhileBusy -> "Needs a name while the bot works or speaks. Asides can get through when idle."
+                            WithoutJudge.NameOnly -> "Name the bot every time or the held words expire."
+                        }
+                    },
+                ),
+            ),
+        ),
+        FeelSection(
             "Starting calls",
             listOf(
                 FeelChoice(
@@ -230,12 +317,17 @@ object FeelPage {
                 FeelChoice(
                     key = "mode",
                     title = "Mode",
-                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
-                        "It can't pass anything on to the bot yet: for that, use Direct. " +
-                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
-                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
-                        "between turns, with a cue. Applies from the next call.",
+                    help = "Direct uses the bot’s own voice for free. Live uses prepaid credit to talk with Hermes, who can’t hand work to a bot yet. " +
+                        "Auto tries Live first. With a voice print, Live waits up to 4 s for the judge. " +
+                        "With the judge off, Live can send unnamed lines without asking. " +
+                        "Even with Always ask saved for Direct, the first unnamed line can reach Live on timeout or connection failure. " +
+                        "Unanswered Live turns can go to the bot on fallback. Direct then waits for the judge and keeps your judge-off choice, " +
+                        "even if Live is refused.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
+                    // In Live the Direct controls are hidden, but a refusal can still switch modes.
+                    warning = { s ->
+                        FIRST_WAIT.takeIf { s.handsFree && s.mode == ModeChoice.Live && s.withoutJudge != WithoutJudge.NameOnly }
+                    },
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },
                 ),

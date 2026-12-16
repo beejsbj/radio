@@ -1,5 +1,9 @@
 package dev.burooj.cockpitradio.calling
 
+import android.content.Context
+import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.feel.FeelStore
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +33,40 @@ class CallRuntimeWiringTest {
 
     private fun approvalAsked() = call.backend.approvalRequested("otto", "a1", "rm -r /tmp/x")
     private fun reading() = call.saidLine("Otto wants to")
+
+    @Test fun savedStrictAdmissionHoldsSilentlyAndReleasesOnce() {
+        val prefs = call.app.getSharedPreferences("strict-call", Context.MODE_PRIVATE)
+        prefs.edit().putString("without_judge", "NameOnly").apply()
+        call.locked.set(true)
+        val runtime = call.start(
+            settings = FeelStore(prefs).current.callSettings(),
+            judge = callJudge(call.backend),
+            ownVoice = OwnVoiceProfile("synthetic", 1, listOf(1f), 0, 30f),
+        )
+        call.says("read the list", OwnVoice.Burooj)
+        call.waitFor("the gate closes without sending") {
+            runtime.state.value.phase == CallPhase.GateClosed || call.backend.voiceTurns.isNotEmpty()
+        }
+        assertTrue(call.backend.voiceTurns.isEmpty())
+        for (voice in listOf(OwnVoice.SomeoneElse, OwnVoice.Unjudged)) {
+            call.says("Otto", voice)
+            // The probe runs on the same serial queue after the segment and turn verdict.
+            // Check dispatch too, so a slow backend cannot hide a premature release.
+            val marker = "processed-$voice"
+            runtime.speakForProbe(marker, marker)
+            call.saidLine(marker)
+            assertTrue("$voice released the hold", call.voice.turns.isEmpty())
+            assertTrue(call.backend.voiceTurns.isEmpty())
+            assertEquals(CallPhase.GateClosed, runtime.state.value.phase)
+        }
+        call.says("Otto", OwnVoice.Burooj)
+        call.waitFor("Otto receives the held turn") { call.backend.voiceTurns.isNotEmpty() }
+        approvalAsked()
+        assertTrue(reading().text.endsWith("on the phone."))
+        assertEquals(listOf("read the list"), call.voice.turns.toList())
+        assertEquals(listOf("otto" to "read the list"), call.backend.voiceTurns.map { it.first to it.second })
+        assertTrue(call.backend.answers.isEmpty())
+    }
 
     @Test fun `a call started unlocked asks for a yes or no`() {
         call.start(startedLocked = false)

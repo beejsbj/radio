@@ -45,12 +45,17 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
      *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214).
      *  [quiet]: the turn was made only of what a cue's echo can be, so it is sent without cues (T-219). */
-    data class Step(val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null, val quiet: Boolean = false)
+    data class Step(
+        val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null, val quiet: Boolean = false,
+        val speechStartedAt: Long? = null,
+    )
 
     private val heard = mutableListOf<String>()
 
     /** When the last stretch that added words to [heard] ended (T-214's timings). */
     private var heardEndedAt: Long? = null
+    // Only stretches that add words count for admission. An ignored echo can't date the next turn.
+    private var heardStartedAt: Long? = null
     private var speaking = false
     private var stretchStartedAt = 0L
     private var ignoringStretch = false
@@ -152,6 +157,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
         holding = false
         pausedAt = event.endedAt
+        if (heard.isEmpty()) heardStartedAt = event.startedAt
         val text = event.transcript.trim()
         val alone = phraseAlone(text)
         val trailing = trailingPhrase(text)
@@ -317,6 +323,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     fun reset() {
         heard.clear()
+        heardStartedAt = null
         heardEndedAt = null
         speaking = false
         stretchStartedAt = 0L
@@ -383,13 +390,14 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private fun finish(): Step {
         val text = heard.joinToString(" ")
         val quiet = !ownSpeech
+        val beganAt = heardStartedAt
         val endedAt = heardEndedAt
         // A stretch begun over a reply and still under way stays ignored: its ignore is its own, not the turn's
         // (T-355: a stop's words sent as a turn mustn't make the next reply's backchannel a turn).
         val ignoring = ignoringStretch
         reset()
         ignoringStretch = ignoring
-        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
+        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet, speechStartedAt = beganAt)
     }
 
     companion object {

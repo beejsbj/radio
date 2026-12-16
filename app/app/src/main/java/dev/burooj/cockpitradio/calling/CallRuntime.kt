@@ -137,7 +137,7 @@ class CallRuntime(
     private val bot: CallBot,
     private val onEnded: () -> Unit,
     private val voiceEngine: VoiceEngine = VoiceEngine.Default,
-    private val settings: CallSettings = CallSettings(handsFree = true),
+    private val settings: CallSettings,
     input: ((clock: () -> Long, endCall: () -> Unit) -> AudioInput)? = null,
     private val dryRun: Boolean = false,
     private val judge: Judge = callJudge(backend) { Log.i(TAG, it) },

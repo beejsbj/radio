@@ -8,8 +8,10 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.cues.CuePlayer
 import dev.burooj.cockpitradio.voice.CallVoice
+import dev.burooj.cockpitradio.voice.OwnVoiceProfile
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
 import dev.burooj.cockpitradio.voice.VoiceFront
@@ -53,11 +55,13 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        ownVoice: OwnVoiceProfile? = null,
     ): CallRuntime {
         runtime = CallRuntime(
             app, backend, bot, onEnded = {},
             settings = settings,
             judge = judge,
+            ownVoice = ownVoice,
             startedLocked = startedLocked,
             lockedNow = { lockChecks.incrementAndGet(); locked.get() },
             voiceFront = { listener -> FakeCallVoice(listener, app.getSystemService(AudioManager::class.java)).also { voice = it } },
@@ -83,12 +87,13 @@ class CallRuntimeHarness(
     }
 
     /** Burooj says [text] after a second's pause, as the microphone and the turn model report it. */
-    fun says(text: String) {
+    fun says(text: String, voiceCheck: OwnVoice? = null) {
         advance(1_000)
         val from = elapsed()
         voice.heard.onSpeechStarted(from)
         advance(600)
-        voice.heard.onSegment(from, from + 500, text)
+        if (voiceCheck == null) voice.heard.onSegment(from, from + 500, text)
+        else voice.heard.onSegment(from, from + 500, text, voiceCheck)
         voice.heard.onTurnModel(from + 500, 0.99f)
     }
 
@@ -147,7 +152,9 @@ class FakeCallVoice(
     override suspend fun prepare() = heard.onReady()
     override fun openGate(): Boolean = true.also { gateOpen = true }
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
-    override fun turnEnded(at: Long, text: String) {}
+    // Recorded synchronously, before CallRuntime launches the backend send on its IO dispatcher.
+    val turns = CopyOnWriteArrayList<String>()
+    override fun turnEnded(at: Long, text: String) { turns += text }
 
     override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
         said += Said(utteranceId, text, voice, cutIfDucked)

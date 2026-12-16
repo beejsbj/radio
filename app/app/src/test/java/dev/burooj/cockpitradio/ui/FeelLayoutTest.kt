@@ -39,7 +39,8 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w400dp-h3200dp-xhdpi")
+// Keep the whole page in view at 1.3× with the admission choices (T-350).
+@Config(sdk = [34], qualifiers = "w400dp-h4400dp-xhdpi")
 class FeelLayoutTest {
     @get:Rule val compose = createComposeRule()
 

@@ -77,7 +77,8 @@ class CallFeedbackTest {
         assertEquals("2026-12-20T20:53:31.750Z", sent.at)
         assertEquals(
             mapOf("hands_free" to true, "end_of_turn" to "pause", "pause_ms" to 900L, "turn_model_max_pause_ms" to 3000L,
-                "hold_on_max_ms" to 30000L, "voice_engine" to "supertonic", "barge_in" to "duck_then_judge"),
+                "hold_on_max_ms" to 30000L, "voice_engine" to "supertonic", "barge_in" to "duck_then_judge",
+                "admission" to "isolated", "without_judge" to "open"),
             sent.settings,
         )
         assertEquals(listOf("burooj" to "what's the weather", "bot" to "Sunny all day."), sent.transcript.map { it.speaker to it.text })

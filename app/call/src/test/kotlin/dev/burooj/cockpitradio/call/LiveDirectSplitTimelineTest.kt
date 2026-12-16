@@ -9,7 +9,7 @@ import org.junit.Test
  *
  * T-298 sends a line that names no bot at once and takes it back if the judge says it was meant for the room. That
  * only means something where the line goes to the bot: a run can be stopped, a live voice's words can't. So the
- * send-at-once and the take-back apply in direct mode, a call that fell back to it included. In a live call every
+ * send-at-once and the take-back require a Direct start. A fallback keeps the wait (T-350). In a live call every
  * line with the own-voice gate waits for the judge before it reaches the live voice, as T-225 has it, and the bot is
  * sent nothing.
  *
@@ -100,7 +100,7 @@ class LiveDirectSplitTimelineTest {
     }
 
     @Test
-    fun `after a fallback to direct mode, a line is sent at once and taken back as in direct mode`() {
+    fun `after a Live refusal, a line for the room never goes to the bot even with Fast saved`() {
         val call = call(CallMode.Live, LineJudge(mapOf(roomLine to toTheRoom)))
         // The provider refuses as the call starts: the call is in direct mode before Burooj speaks.
         call.at(1) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Key)) }
@@ -110,8 +110,10 @@ class LiveDirectSplitTimelineTest {
         call.run(untilMs = 20_000)
 
         assertEquals(CallAction.SwitchMode(CallMode.Direct), call.actions.single { it.value is CallAction.SwitchMode }.value)
-        assertEquals("sent at once", listOf(endsAt), call.botSends())
-        assertEquals("and taken back", listOf(endsAt + JUDGE_MS), call.backend.stopped.map { it.first })
+        assertEquals(1, call.actions.count { it.value is CallAction.AskJudge })
+        assertTrue(call.botSends().isEmpty() && call.backend.received.isEmpty())
+        assertTrue(call.takeBacks().isEmpty() && call.backend.stopped.isEmpty())
+        assertTrue(call.transcript.none { it.text == roomLine })
         assertTrue(call.liveVoice.received.isEmpty())
         assertEquals(emptyList<SpokenLine>(), call.speaker.spoken)
     }

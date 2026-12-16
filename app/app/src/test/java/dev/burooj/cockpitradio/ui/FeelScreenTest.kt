@@ -64,7 +64,8 @@ class FeelScreenTest {
         val reopened = store().current
 
         assertEquals(FeelSettings(false, EndOfTurnMethod.Pause, 1_800, VoiceEngine.Supertonic), reopened)
-        assertEquals(CallSettings(handsFree = false, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 1_800), reopened.callSettings())
+        assertEquals(CallSettings(handsFree = false, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 1_800),
+            reopened.callSettings())
     }
 
     @Test
@@ -203,7 +204,8 @@ class FeelScreenTest {
     fun `the settings a record carries name the engine and how turns end`() {
         val wire = feelSettingsForFeedback(CallSettings(handsFree = true, endOfTurn = EndOfTurnMethod.TurnModel), VoiceEngine.Kokoro)
         assertEquals(
-            listOf("hands_free", "end_of_turn", "pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms", "voice_engine", "barge_in"),
+            listOf("hands_free", "end_of_turn", "pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms", "voice_engine", "barge_in",
+                "admission", "without_judge"),
             wire.keys.toList(),
         )
         assertEquals("T-217", "duck_then_judge", wire["barge_in"])

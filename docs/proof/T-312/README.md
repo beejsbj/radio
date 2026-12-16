@@ -5,7 +5,7 @@ the ask-back and the timelines below; lane B built the settings, the judge's pro
 - **Judge on:** `Admission.Isolated`, the default, waits for the verdict; `Admission.Fast` is T-298's take-back.
 - **Judge failed or too slow.** Under `Isolated`, an unnamed line is held once the chain is known on. With `NameOnly` this protection starts at the first line.
 - **Judge off (the default):** `WithoutJudge.Open`, the default, is today's behaviour, with no hold. The ask-back is
-  the behaviour of the stricter settings, which the app can't select yet (T-350): `NameOnly` always, `NameWhileBusy`
+  the behaviour of the stricter settings in Feel (T-350): `NameOnly` always, `NameWhileBusy`
   while the bot works.
 
 Where this README says "the guard", read: `Isolated` with the chain on, and `NameOnly` with it off. Where it says
