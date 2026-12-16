@@ -819,6 +819,75 @@ def test_the_purge_leaves_a_file_whose_name_only_looks_like_an_attachment_with_a
     assert (root / "a_00000000dead\n").exists()
 
 
+def test_cleanup_preserves_foreign_names_but_expires_valid_pairs_and_orphans(tmp_path):
+    root = tmp_path / "uploads"
+    store = AttachmentStore(root, new_id=lambda: "a_000000000001")
+    upload = Upload("synthetic.txt", "text/plain", b"synthetic attachment")
+    [expired] = store.save("otto", [upload], ["text/plain"])
+    now = time.time() + 31 * 86400
+    expired_note = json.dumps({"at": now - 31 * 86400}).encode()
+    foreign = {
+        "a_notes": b"unrelated bytes",
+        "a_notes.json": expired_note,
+        "a_00000000dead\n": b"unrelated bytes",
+        "a_00000000dead\n.json": expired_note,
+        "a_00000000feed.receipt": b"unrelated receipt",
+        "unrelated.json": expired_note,
+    }
+    for name, data in foreign.items():
+        (root / name).write_bytes(data)
+    (root / "a_000000000002").write_bytes(b"orphan bytes")
+    (root / "a_000000000003.json").write_bytes(b"{}")
+
+    removed = store.purge(now=now)
+
+    assert not expired.path.exists()
+    assert {path.name: path.read_bytes() for path in root.iterdir()} == foreign
+    assert removed == 3
+
+
+def test_cleanup_leaves_attachment_named_symlinks(tmp_path):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    store = AttachmentStore(root)
+    target = tmp_path / "synthetic.json"
+    target.write_text('{"at": 1}')
+    _age(target, 2 * 3600)
+    note_link = root / "a_000000000001.json"
+    note_link.symlink_to(target)
+    companion = root / "a_000000000001"
+    companion.write_bytes(b"leave this pair alone")
+    orphan_link = root / "a_000000000002"
+    orphan_link.symlink_to(target)
+
+    assert store.purge() == 0
+    assert note_link.is_symlink()
+    assert orphan_link.is_symlink()
+    assert companion.read_bytes() == b"leave this pair alone"
+    assert target.read_text() == '{"at": 1}'
+
+
+@pytest.mark.parametrize("foreign_name", ["a_memo", "a_memo.json", "a_00000000dead\n.json", "unrelated.txt"])
+def test_retained_foreign_bytes_count_toward_the_cap(tmp_path, foreign_name):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    store = AttachmentStore(root, max_disk_bytes=8)
+    foreign = root / foreign_name
+    foreign.write_bytes(b"12345678")
+    # The metadata exemption applies to a valid note, even if its companion has already gone.
+    note = root / "a_000000000001.json"
+    note.write_text('{"at": 1}')
+    upload = Upload("synthetic.txt", "text/plain", b"x")
+
+    with pytest.raises(attachments.StorageFull):
+        store.save("otto", [upload], ["text/plain"])
+    assert foreign.read_bytes() == b"12345678"
+
+    foreign.unlink()
+    [saved] = store.save("otto", [upload], ["text/plain"])
+    assert saved.path.read_bytes() == b"x"
+
+
 def test_the_uploads_folder_has_a_total_cap_and_an_upload_over_it_gets_a_plain_error(tmp_path):
     app, key, hub, bridge, store = _setup(tmp_path)
     store.max_disk_bytes = 3 * len(PDF) + 10
