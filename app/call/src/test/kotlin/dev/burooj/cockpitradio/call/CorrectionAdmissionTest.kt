@@ -50,6 +50,18 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun `an old answer started before admission cannot become a turn when its transcript is late`() {
+        for (choices in listOf(listOf("Sam", "Alex"), emptyList())) {
+            val call = call(choices = choices)
+            // The verdict arrives at 14.15 s, between the start and the transcript of this answer.
+            call.burooj.says("Sam", 13_500, 14_300)
+            call.run(untilMs = 30_000)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+            assertEquals(listOf(original, correction), call.backend.received.map { it.text })
+            assertTrue(call.transcript.none { it.speaker == Speaker.Burooj && it.text == "Sam" })
+        }
+    }
+
     @Test fun `a rejected correction needs a fresh reading and a fresh answer`() {
         for (approval in listOf(false, true)) {
             val call = call(reject = true, approval = approval)

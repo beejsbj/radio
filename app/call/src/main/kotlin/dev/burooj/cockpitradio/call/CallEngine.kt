@@ -357,9 +357,7 @@ class CallEngine(private val callId: String) {
                 corrections.byTurn(event.botId, event.turnId)?.takeIf { it.outcome == null }?.let { resolve(event.at, it, event.outcome) }.orEmpty()
             is CallEvent.LiveVoice -> liveVoice(event)
         }
-        if (ended) return actions
-        val resumed = cards.resumeSettled(event.at) { id -> verdicts.all.any { it.correctionBotId == id } }
-        return actions + resumed + whenQuiet(event.at)
+        return actions + whenQuiet(event.at)
     }
 
     /**
@@ -373,7 +371,10 @@ class CallEngine(private val callId: String) {
             if (handsFree.inProgress) return emptyList()
             if (handsFree.pending().isEmpty()) turnFrom = null
         } else if (gateOpen || windowOpenedAt != null) return emptyList()
-        return cards.quiet(at)
+        // A stale answer can start before the addressing verdict and finish after it.
+        // Keep its card suspended until that speech has also passed through sendTurn.
+        val resumed = cards.resumeSettled(at) { id -> verdicts.all.any { it.correctionBotId == id } }
+        return resumed + cards.quiet(at)
     }
 
     /** A cue that sounded (or sounds now): what it said, and when it started and stopped. */
