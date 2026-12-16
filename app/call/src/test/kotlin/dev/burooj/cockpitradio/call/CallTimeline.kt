@@ -295,7 +295,7 @@ class ScriptedBackend {
         /** The turn runs a job (T-313): see [works]. */
         data class Job(
             val name: String, val asks: String?, val effectAfterMs: Long, val reply: String, val replyAfterMs: Long,
-            val streamLagMs: Long, val finishesAnyway: Boolean,
+            val streamLagMs: Long, val finishesAnyway: Boolean, val startAfterMs: Long,
         ) : Answer
     }
 
@@ -335,9 +335,9 @@ class ScriptedBackend {
      */
     fun works(
         botId: String, name: String, reply: String = "Done.", effectAfterMs: Long = 6_000, replyAfterMs: Long = 1_000,
-        asks: String? = null, streamLagMs: Long = 0, finishesAnyway: Boolean = false,
+        asks: String? = null, streamLagMs: Long = 0, finishesAnyway: Boolean = false, startAfterMs: Long = 80,
     ) {
-        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway)
+        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway, startAfterMs)
     }
 
     private val answers = mutableMapOf<String, ArrayDeque<Answer>>()
@@ -467,7 +467,7 @@ class ScriptedBackend {
         clientOf[turnId] = clientTurnId
         botOf[turnId] = botId
         val messageId = "m_$turns"
-        val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
+        val started = now + ((answer as? Answer.Job)?.startAfterMs ?: 80L) to RunEvent.TurnStarted(botId, turnId, clientTurnId)
         return when (answer) {
             is Answer.Reply -> {
                 val half = RunEvent.BotMessage(botId, turnId, messageId, answer.text.take(answer.text.length / 2), complete = false)

@@ -119,4 +119,93 @@ class CorrectionAdmissionTest {
         assertTrue(call.speaker.spoken.any { "Answer it on the phone" in it.text })
         assertTrue(call.backend.cardAnswers.isEmpty())
     }
+
+    private val changed = "Otto, $correction"
+    private val timer = "Otto, set a timer"
+    private val first = "deadline-turn-1"
+
+    /** Sent at 2.35 s, no start by 22.35 s. Correction waits from 21.35 to 25.15 s. */
+    private fun deadline(start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false, changeAt: Long = 20_000, reply: String = "Done.") =
+        CallTimeline(CallEngine("deadline")).apply {
+            judge = FallbackJudge(Judge { q ->
+                if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
+                else throw IllegalStateException("no_judge")
+            })
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto, rose), ownVoice = true, startedLocked = true) }
+            ticks(untilMs = 225_000)
+            backend.works("otto", "old", reply = reply, effectAfterMs = effect, startAfterMs = start, replyAfterMs = 300)
+            backend.works("otto", "timer", effectAfterMs = 29_000)
+            backend.works("otto", "replacement")
+            burooj.says(original, 1_000, 1_800)
+            burooj.says(timer, 3_500, 4_300)
+            burooj.says(changed, changeAt, changeAt + 800)
+        }
+
+    @Test fun `start timeout during admission cannot release a second job or lose the target`() {
+        for (delay in listOf(21_000L, 24_000L)) {
+            val call = deadline(start = delay)
+            call.at(26_400) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", first)) }
+            call.at(27_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, "success")) }
+            call.at(27_100) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.Stopping) }
+            call.run(untilMs = 45_000)
+            val stopAt = maxOf(25_150L, 2_350L + delay)
+            assertEquals(listOf(stopAt to first), call.backend.stopped)
+            assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
+            assertEquals(stopAt + STOP_ANSWER_MS, call.backend.received.last().at)
+            assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+            assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
+        }
+    }
+
+    @Test fun `a real completion during admission reports finished before one replacement`() {
+        val call = deadline(start = 21_000, effect = 21_500)
+        call.run(untilMs = 45_000)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertTrue(call.speaker.spoken.any { it.text == Corrections.FINISHED })
+        assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
+        assertEquals(25_150L, call.backend.received.last().at)
+        assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun `completion without a spoken reply is still proof the admitted target finished`() {
+        val call = deadline(start = 21_000, effect = 21_500, reply = "")
+        call.run(untilMs = 45_000)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertTrue(call.speaker.spoken.any { it.text == Corrections.FINISHED })
+        assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
+        assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun `wrong starts and a local failure cannot steal the run during admission`() {
+        val call = deadline()
+        call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_2", first)) }
+        call.at(21_700) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", first)) }
+        call.at(21_750) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_2", first, "success")) }
+        call.at(21_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
+        call.run(untilMs = 45_000)
+        assertEquals(listOf(26_350L to first), call.backend.stopped)
+        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun `rejection releases the start timeout without stopping the late run`() {
+        val call = deadline(reject = true)
+        call.run(untilMs = 45_000)
+        val missed = call.actions.single { it.value == CallAction.NoAnswer(otto, first) }
+        assertTrue(missed.at in 25_150L..26_150L)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(listOf(original, timer), call.backend.received.map { it.text })
+        assertEquals(mapOf("timer" to 1, "old" to 1), call.backend.effects)
+    }
+
+    @Test fun `quiet timeout during admission also preserves the original run`() {
+        val call = deadline(start = 80, effect = 210_000, changeAt = 180_000)
+        call.run(untilMs = 220_000)
+        assertEquals(listOf(185_150L to first), call.backend.stopped)
+        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+    }
 }
