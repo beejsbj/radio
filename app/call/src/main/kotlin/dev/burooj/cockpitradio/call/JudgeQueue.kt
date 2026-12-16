@@ -22,6 +22,8 @@ internal class JudgeQueue {
         val quiet: Boolean = false,
         /** A "bye": with the own-voice gate it waits for the gate like any turn, then ends the call (T-220). */
         val farewell: Boolean = false,
+        /** First words of the turn, before recognition or a delayed interruption verdict (T-350). */
+        val beganAt: Long = speechEndedAt ?: endedAt,
     ) {
         /** Set while the judge is deciding about it, since [askedAt]. */
         var questionId: String? = null

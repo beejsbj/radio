@@ -160,7 +160,7 @@ class FeelChoice<T>(
     val read: (FeelSettings) -> T,
     val write: (FeelSettings, T) -> FeelSettings,
     override val shown: (FeelSettings) -> Boolean = { true },
-    val costs: Map<T, String> = emptyMap(),
+    val cost: (FeelSettings, T) -> String? = { _, _ -> null },
     val enabled: (FeelSettings, T) -> Boolean = { _, _ -> true },
 ) : FeelSwitch
 
@@ -246,10 +246,16 @@ object FeelPage {
                     write = { s, v -> s.copy(admission = v) },
                     shown = { it.handsFree },
                     enabled = { s, v -> v == Admission.Isolated || s.withoutJudge == WithoutJudge.Open },
-                    costs = mapOf(
-                        Admission.Isolated to "Adds a pause to check who you meant.",
-                        Admission.Fast to "Faster, but taking back an aside can’t undo completed actions. Requires “Send without asking”.",
-                    ),
+                    cost = { s, choice ->
+                        when (choice) {
+                            Admission.Isolated -> "Adds a pause to check who you meant."
+                            Admission.Fast -> {
+                                val warning = "can’t undo completed actions. Requires “Send without asking”."
+                                if (s.mode == ModeChoice.Direct) "Faster, but taking back an aside $warning"
+                                else "Direct only. With a voice print, Live always waits for the judge, even in Auto. Taking back an aside $warning"
+                            }
+                        }
+                    },
                 ),
                 FeelChoice(
                     key = "without_judge",
@@ -266,11 +272,17 @@ object FeelPage {
                     write = { s, v -> s.copy(withoutJudge = v) },
                     shown = { it.handsFree },
                     enabled = { s, v -> v == WithoutJudge.Open || s.admission == Admission.Isolated },
-                    costs = mapOf(
-                        WithoutJudge.Open to "No pause for a name. Asides can reach the bot.",
-                        WithoutJudge.NameWhileBusy to "Needs a name while the bot works or speaks. Asides can get through when idle.",
-                        WithoutJudge.NameOnly to "Name the bot every time or the held words expire.",
-                    ),
+                    cost = { s, choice ->
+                        when (choice) {
+                            WithoutJudge.Open -> "No pause for a name. Asides can reach the bot."
+                            WithoutJudge.NameWhileBusy -> {
+                                val busy = if (s.mode == ModeChoice.Direct) "the bot works or speaks"
+                                    else "waiting for or hearing a reply, including in Live"
+                                "Needs a name while $busy. Asides can get through when idle."
+                            }
+                            WithoutJudge.NameOnly -> "Name the bot every time or the held words expire."
+                        }
+                    },
                 ),
             ),
         ),

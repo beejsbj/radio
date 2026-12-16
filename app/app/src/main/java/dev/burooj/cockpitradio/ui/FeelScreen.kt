@@ -271,7 +271,7 @@ private fun <T> Choice(choice: FeelChoice<T>, settings: FeelSettings, onChange: 
         }
     }
     for ((value, label) in options) {
-        val cost = choice.costs[value] ?: continue
+        val cost = choice.cost(settings, value) ?: continue
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)) { append(label) }

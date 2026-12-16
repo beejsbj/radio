@@ -8,7 +8,11 @@ import android.media.AudioManager.MODE_IN_COMMUNICATION
 import android.media.AudioManager.MODE_NORMAL
 import android.media.AudioManager.MODE_RINGTONE
 import android.os.Looper
+import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.WithoutJudge
+import dev.burooj.cockpitradio.feel.FeelStore
 import kotlinx.coroutines.CompletableDeferred
+import org.robolectric.util.ReflectionHelpers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,6 +66,7 @@ class CallServiceCallAudioTest {
         built.forEach { runCatching { it.destroy() } }
         built.clear()
         lookup.cancel()
+        CallService.startRuntime = { it.start() }
         CallService.callAudioDevices = ::PlatformCallAudio
         CallService.voiceLookup = ::lookupVoice
         CallService.afterPhoneCall = { Calls.current.value?.resumeAfterHold() }
@@ -83,6 +88,29 @@ class CallServiceCallAudioTest {
                     .joinToString(" | ") { "${it.tag}: ${it.msg} ${it.throwable?.let { t -> t.javaClass.simpleName + ": " + t.message }.orEmpty()}" }
                 assertEquals("a starting call is already in communication mode [stoppedBySelf=${shadowOf(it.get()).isStoppedBySelf} callsCurrent=${Calls.current.value != null} radioRequest=${audio.radioRequest} logs=$why]", MODE_IN_COMMUNICATION, audio.mode)
             }
+
+    @Test fun servicePassesTheSavedAdmissionAtStartToTheRuntime() {
+        val store = FeelStore.get(context)
+        val previous = store.current
+        var started: CallRuntime? = null
+        CallService.startRuntime = { started = it } // stop before speech models or network
+        try {
+            store.update { it.copy(withoutJudge = WithoutJudge.NameOnly) }
+            val expected = store.current.callSettings()
+            assertEquals(WithoutJudge.NameOnly, expected.withoutJudge)
+            starting()
+            store.update { it.copy(withoutJudge = WithoutJudge.Open) }
+            lookup.complete("v")
+            val deadline = System.currentTimeMillis() + 5_000
+            while (started == null && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertEquals(expected, ReflectionHelpers.getField<CallSettings>(checkNotNull(started), "settings"))
+        } finally {
+            store.update { previous }
+        }
+    }
 
     private fun assertAudioGivenBack() {
         assertEquals("Radio's mode request withdrawn", MODE_NORMAL, audio.radioRequest)

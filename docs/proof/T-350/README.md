@@ -13,14 +13,21 @@ A call started locked never approves by voice.
 
 ## Safety and integration
 
-Only the pair above protects the first unnamed line even if the first judge request fails.
+Only the pair above keeps the first unnamed line out of the bot even when idle and the first
+judge request fails. This is a bot admission rule. The app sends the transcript to the backend
+on the first addressing request. With the chain off, the backend returns `no_judge` before
+bot or provider work, and the app remembers that answer for this call.
 Without a usable voice print there is no own-voice gate. Push-to-talk uses the Talk press.
 The old defaults remain **Wait for the judge** and **Send without asking**.
 
-* **Send at once** can start work before the call knows whether the judge is on. A later
-  rejection can stop a run but cannot undo an action. This option requires **Send without asking**.
+* **Send at once** applies only in Direct, including after Auto falls back to Direct. It can start
+  work before the call knows whether the judge is on. A later rejection can stop a run but cannot
+  undo an action. This option requires **Send without asking**. With the own-voice gate, Live
+  always waits for the judge step, which uses the phone's rules when the judge is off.
 * **Send without asking** admits asides while the gate is open and the judge is off.
-* **Ask while busy** can send an aside while idle or on a failure before the judge's state is known.
+* **Ask while busy** needs a name if the call is waiting for a reply or playing one at any point
+  from the first words through the decision. That includes Live. An interruption or delayed verdict
+  cannot make those words idle. An idle aside can still go through, including on an initial failure.
 
 PR #48 supplies admission. PR #59 controls how long the gate stays open.
 When integrating both, keep the conversation gate for this exercise. A per-turn gate
@@ -31,18 +38,41 @@ can discard a line instead of holding it for a name.
 On the approved Gradle runner, run the following from the repository root.
 
 ```sh
-app/build.sh :app:testDebugUnitTest --tests '*FeelAdmissionTest' \
-  --tests '*CallRuntimeWiringTest.savedStrict*' --tests '*FeelSurfacesScreenshotTest.strictAdmission'
+app/build.sh :call:test --tests '*BusyAdmissionTimelineTest' --tests '*LiveDirectSplitTimelineTest' \
+  --tests '*AsidesTimelineTest' :app:testDebugUnitTest --tests '*FeelAdmissionTest' \
+  --tests '*CallRuntimeWiringTest.savedStrict*' --tests '*CallServiceCallAudioTest.servicePasses*' \
+  --tests '*FeelSurfacesScreenshotTest.strictAdmission'
 ```
 
 * The Compose tests tap each choice, reopen the store and verify what the engine sends or holds.
   They also check the feedback keys, the 10-second expiry and the handling of conflicting saved choices.
-* The runtime test injects a synthetic voice print, a fake audio front and a backend with no judge.
-  The gate must close with no delivery and release one turn on a verified name. The approval stays on the phone.
+* The service test delays a fake voice lookup, changes Feel and inspects the runtime at the start
+  boundary. It must receive the original strict snapshot. No models or network start.
+* The separate locked runtime test passes saved settings directly to a harness with synthetic voice
+  checks, a fake audio front and a backend with no judge. It checks zero bot turns before a name,
+  one after a verified name, and phone-only approval. It does not check backend transcript privacy.
+* The call timelines use a scripted live voice and Direct bot. They check pending audio, playback,
+  delayed recognition and verdicts, interruptions, fallback, End, named requests and idle speech.
 * The headless render writes `app/app/build/screenshots/T-292/strict-1x-light.png`.
   This is PR evidence only. No pixel comparison, real calls, voice samples or phone captures.
 
-## Results on b2c28dd5
+## Live admission review
+
+On `d8ad8866`, ten of the thirteen new call timelines failed, and Compose lacked the Live warning.
+The scripted voice received an unnamed line at 5,250 ms while playing a reply until 5,850 ms.
+With a delayed verdict it received the line at 7,150 ms. The three controls passed, as did the
+service snapshot test. With the fix, all 59 focused call checks and three app checks passed.
+
+In the disposable runner, omitting pending Live turns or ignoring Live playback each broke a
+different test. Forgetting prior activity broke six. Removing the Live wait broke two. Passing
+defaults from the service and removing the Live warning each broke its corresponding app test.
+
+After restoration, 605 call and 32 speech tests passed. One of 1,347 app tests initially failed.
+An unchanged `VoiceFrontOwnVoiceTest` measured 300 ms after a simulated 1,200 ms wait.
+Without edits, all 18 tests in that class and then all 1,347 app tests passed on a fresh runner.
+No tests were skipped. The headless Direct render matched the pinned image byte for byte.
+
+## Earlier results on b2c28dd5
 
 Daytona ran the eight new cases against the pre-change app from #48.
 All eight failed. The controls were absent, a saved name requirement reopened as Open,

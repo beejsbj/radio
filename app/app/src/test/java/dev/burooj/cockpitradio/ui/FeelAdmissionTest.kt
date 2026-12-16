@@ -70,6 +70,19 @@ class FeelAdmissionTest {
         }
     }
 
+    @Test fun explainsFastInLiveAndAuto() {
+        show()
+        choose("Send at once")
+        for (mode in listOf("Live", "Auto")) {
+            choose(mode)
+            compose.onNodeWithText("Live always waits for the judge", substring = true).assertExists()
+            compose.onNodeWithText("including in Live", substring = true).assertExists()
+            val saved = FeelStore(prefs).current
+            assertEquals(mode, saved.mode.name)
+            assertEquals(Admission.Fast, saved.admission)
+        }
+    }
+
     private fun start() {
         val saved = FeelStore(prefs).current
         assertEquals(ModeChoice.Direct, saved.mode)
