@@ -29,7 +29,19 @@ when explicitly chosen Live is refused immediately. This protects a pending name
 queued verdicts. The saved judge-off choice applies as soon as Direct begins. While still in
 Live, the judge-off rule is **Send without asking**, so the live voice can hear unnamed speech.
 Already admitted, unanswered Live turns can reach the bot on fallback. Choose Direct to apply
-the strict pair from the start. Feedback records the saved choices.
+the strict pair from the start. Feedback records the saved pair. A saved `fast` value can
+therefore accompany a fallback call that waited for the judge.
+
+**Wait for the judge** can still send the first unnamed line before the call knows whether
+the judge is on. With **Send without asking**, or **Ask while busy** when idle, a connection
+failure, a four-second timeout or pressing End before the first answer can release that line.
+This also applies after fallback. Work can outlive the call. **Always ask** with the wait
+keeps an unnamed line out of the bot on that first failure, timeout or End when the
+own-voice gate is in use. This still requires an enrolled voice.
+
+The service takes the snapshot at call start. A change during voice lookup applies next time.
+Push-to-talk hides the controls. A later hands-free start, including a hands-free override,
+uses the saved choices. Feel does not report whether the backend judge is available.
 
 * **Send at once** requires **Send without asking**. The first unnamed line can start work
   before the judge replies. A later rejection removes the line from the call screen and requests
@@ -55,7 +67,8 @@ app/build.sh --continue :call:test --tests '*DirectFeelScopeTimelineTest' --test
   --tests '*FeelSurfacesScreenshotTest.strictAdmission' --tests '*LargeTextTest'
 ```
 
-For the earlier 123 checks on `f8802418` (88 call, 35 app), omit only the
+The command above reproduces the earlier 141 checks on `5a1bd202`. For the 123 checks
+on `f8802418` (88 call, 35 app), omit only the
 `*LiveDirectSplitTimelineTest` and `*LargeTextTest` selectors.
 
 * The Compose tests tap each choice, reopen the store and verify what the engine sends or holds.
@@ -67,10 +80,32 @@ For the earlier 123 checks on `f8802418` (88 call, 35 app), omit only the
   one after a verified name, and phone-only approval. It does not check backend transcript privacy.
 * The call timelines use a scripted live voice and Direct bot. They check pending audio, playback,
   delayed recognition and verdicts, interruptions, fallback, End, named requests and idle speech.
-* [Strict Direct settings on `5a1bd202`](https://github.com/beejsbj/radio/blob/37989d0f51c3f9b6853f5b76a834bb52ea1480b1/docs/proof/T-350/strict.png) show the disabled Fast choice and the history and fallback warnings. The hold instructions changed here to cover overlapping turns.
+* [Strict Direct settings on `0fc77621`](https://github.com/beejsbj/radio/blob/f077b6d51c63b51078989813ea573720cad79ef2/docs/proof/T-350/strict.png) show the first-wait cost, the disabled Fast choice, the warning above the buttons and the single-hold rule.
   The synthetic render writes `app/app/build/screenshots/T-292/strict-1x-light.png`. No phone or real speech.
 
-## Direct scope review
+## Current guard and warning checks
+
+With the new tests and the old wording, two of 27 checks failed. The first-wait warning
+was missing. None of the 704 px warning about completed work and retained history was
+visible when the enabled Fast button first scrolled into view at 2×. With the revised
+wording and placement on `0fc77621`, all 44 checks passed without skips. That includes
+16 admission, 11 large-text, six layout, ten settings screen and one synthetic render check.
+
+Reproduce the 44 checks on the approved Gradle runner.
+
+```sh
+app/build.sh --continue :app:testDebugUnitTest --tests '*FeelAdmissionTest' --tests '*LargeTextTest' \
+  --tests '*FeelLayoutTest' --tests '*FeelScreenTest' --tests '*FeelSurfacesScreenshotTest.strictAdmission'
+```
+
+`LargeTextTest` scrolls to the enabled Fast button at 360 × 640 dp and 2× text. The whole
+warning about completed actions and retained history must fit above it. `FeelAdmissionTest`
+checks the first-wait warning in Direct, Auto and explicitly selected Live. The strict settings
+show the difference between a single held request and overlapping turns. For the engine side,
+run `:call:test --tests '*MixedClaimTimelineTest' --tests '*DirectAdmissionBoundaryTest'` on the
+approved Gradle runner. See [the guard proof](../T-312/README.md#direct-admission-after-the-mixed-turn-replay).
+
+## Earlier Direct scope review
 
 Adding the five regressions to `f8802418` failed five of 21 checks. One timeline sent only
 “Otto” and the delayed verdict sent the request and “Otto” separately. The other failures
