@@ -309,7 +309,7 @@ class AttachmentStore:
 
     def find(self, bot: str, attachment_id: str) -> Optional[tuple[Path, dict[str, Any]]]:
         """The bytes and note of ``attachment_id`` when it was sent to ``bot`` and is still kept."""
-        if not ID_PATTERN.match(attachment_id or ""):
+        if not ID_PATTERN.fullmatch(attachment_id or ""):
             return None
         try:
             note = json.loads(self._note(attachment_id).read_text("utf-8"))
@@ -356,7 +356,7 @@ class AttachmentStore:
         for path in self.root.glob("a_*"):
             stem = path.stem if path.suffix == ".json" else path.name
             partner = (self.root / stem) if path.suffix == ".json" else self._note(stem)
-            if not ID_PATTERN.match(stem) or partner.exists():
+            if not ID_PATTERN.fullmatch(stem) or partner.exists():
                 continue
             try:
                 if now - path.stat().st_mtime < ORPHAN_GRACE_SECONDS:

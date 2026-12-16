@@ -1,0 +1,34 @@
+# T-355: mutations
+
+One guard removed at a time, in one Mac lock with the green run and the full suites, at fcb82ec3; then :call:test for BargeInTimelineTest, InterruptionRulesTest and BargeInCardsTimelineTest. Each source was put back after its run. 9 of 9 caught.
+
+mut-M1: BUILD FAILED in 16s, 2 failing
+    InterruptionRulesTest > a second stop verb that starts his request keeps it FAILED
+  ^ M1 a second stop phrase stripped anywhere (item 1)
+mut-M2: BUILD FAILED in 14s, 2 failing
+    BargeInTimelineTest > a stop's words decided while a newer line is under way join it, and wait for its end FAILED
+  ^ M2 the stop words take over a newer stretch (item 2)
+mut-M3: BUILD FAILED in 12s, 2 failing
+    BargeInTimelineTest > a stop's words survive a newer stretch over the next reply FAILED
+  ^ M3 the stop words go through a newer stretch's ignore (item 3)
+mut-M4a: BUILD FAILED in 14s, 2 failing
+    BargeInCardsTimelineTest > a turn that crosses the hold's end renews it FAILED
+  ^ M4a the hold renewed only by turns that end inside it (item 4)
+mut-M4b: BUILD FAILED in 14s, 3 failing
+    BargeInCardsTimelineTest > a stopped card that is only told holds the next one too FAILED
+    BargeInCardsTimelineTest > a turn that crosses the hold's end renews it FAILED
+  ^ M4b a reading already queued plays through the hold (item 4)
+mut-M5: BUILD FAILED in 13s, 2 failing
+    BargeInCardsTimelineTest > a stopped card that is only told holds the next one too FAILED
+  ^ M5 no hold after a card only told (item 5)
+mut-M6: BUILD FAILED in 12s, 3 failing
+    BargeInCardsTimelineTest > a talkative call still reads the card a minute after the stop FAILED
+    BargeInTimelineTest > after a stop, the queued reply waits past his turns, but not past a minute FAILED
+  ^ M6 no cap on the hold (item 6)
+mut-M3b: BUILD FAILED in 12s, 2 failing
+    BargeInTimelineTest > a stop's words survive a newer stretch over the next reply FAILED
+  ^ M3b the turn of the stop words ends the ignore of a newer stretch (item 3)
+mut-M7: BUILD FAILED in 17s, 3 failing
+    BargeInTimelineTest > after a stop, the next queued reply waits for a gap FAILED
+    BargeInTimelineTest > after a stop, the queued reply waits past his turns, but not past a minute FAILED
+  ^ M7 queued replies not held after a stop (item 7)

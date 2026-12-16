@@ -133,7 +133,7 @@ class DeviceKeyStore:
 
     def issue(self, device_id: str) -> str:
         """Create a key for ``device_id`` and return it. A device's earlier key is revoked."""
-        if not _DEVICE_ID_RE.match(device_id):
+        if not _DEVICE_ID_RE.fullmatch(device_id):
             raise ValueError("device id must be lowercase letters, digits and dashes")
         key = new_key()
         stamp = now_iso()
