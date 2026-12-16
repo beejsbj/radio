@@ -1,7 +1,6 @@
 """The spoken style note keeps the spoken form and has no length cap (T-360).
 
-Burooj: "I don't want artificial limits on length. What if I start a long philosophical convo with Rose?"
-So the note says what a spoken reply sounds like (plain words, no lists, headings, markdown, links, code or
+The note says what a spoken reply sounds like (plain words, no lists, headings, markdown, links, code or
 emoji, conversational) and asks the bot to match the length to the conversation: brief for a quick ask,
 longer when he goes deep or asks for more. Hermes-free: it reads the note itself."""
 
