@@ -34,7 +34,9 @@
 # folder stays unmarked and is kept by the next run. After done, wait briefly for the marker. After a stop, wait up to
 # BAKEOFF_STOP_WAIT_S (30 s) before fetching because the worker can still be writing. After three consecutive polls
 # with adb unavailable, cleanup checks the connection once more. If it is still gone, it reports the volume to
-# restore and leaves the folder on the phone. The next run keeps every folder not marked fetched, moved aside to
+# restore and leaves the folder on the phone. On reconnection, cleanup checks the worker before sending a stop.
+# Copies are eligible to be marked fetched only with evidence of completion, failure or a stop by this script.
+# The next run keeps every folder not marked fetched, moved aside to
 # files/bench-kept-<time>, and gives the command again; when
 # it can't move one aside, it stops before the benchmark starts (exit 1). Kept folders stay until someone removes them.
 # A closed terminal or SSH session doesn't stop the cleanup: the run ignores SIGPIPE, keeps the log file whole, and a
@@ -128,13 +130,37 @@ stop_work() {
 say() { echo "$*"; if (( in_cleanup )); then (exec >&3; echo "$*") 2>/dev/null; fi; }
 # shellcheck disable=SC2329
 benchmark_listed() { [[ $("${adb[@]}" shell dumpsys activity services "$package" | grep -c VoiceBenchmarkService) != 0 ]]; }
+# exec-out and tar can both return zero after a cut stream. Verify the phone's receipt, printed only after tar
+# finishes. Keep extracting as the stream arrives so a cut can still bring back some samples.
 # shellcheck disable=SC2329
-bring_back() { "${adb_long[@]}" exec-out run-as "$package" tar cf - -C files/bench . | tar xf - -C "$out"; }
+bring_back() {
+  local receipt="RADIO_BENCH_END_${BOUNDED_DIR##*.}" pipe="$BOUNDED_DIR/pull.pipe" tail_file="$BOUNDED_DIR/pull.tail"
+  local reader transfer=0 unpack=0
+  mkfifo "$pipe" || return 1
+  tail -c "$(( ${#receipt} + 1 ))" <"$pipe" >"$tail_file" &
+  reader=$!
+  "${adb_long[@]}" exec-out run-as "$package" sh -c "tar cf - -C files/bench . && printf '%s\\n' '$receipt'" |
+    tee "$pipe" | {
+      tar xf - -C "$out" || unpack=$?
+      # tar can stop reading at its end blocks, before the phone sends the receipt.
+      cat >/dev/null
+      (( unpack == 0 ))
+    } || transfer=$?
+  wait "$reader" || return 1
+  (( transfer == 0 )) && printf '%s\n' "$receipt" | cmp -s - "$tail_file"
+}
 # The command that fetches a folder of Radio's on the phone into OUT_DIR, for the log.
 fetch_command() { echo "adb -s $serial exec-out run-as $package tar cf - -C $1 . | tar xf - -C $out"; }
 device_connected() {
   local state
   state=$("${adb[@]}" get-state 2>/dev/null) && [[ $state == device ]]
+}
+# Read ended first: if present, done or failed must already be visible when either was written.
+worker_report() {
+  "${adb[@]}" shell "run-as $package sh -c '[ -r files/bench ] && [ -x files/bench ] || exit 1
+    state=running; for marker in ended failed done; do
+      [ ! -e files/bench/\$marker ] || state=\$marker
+    done; echo \$state; cat files/bench/status.txt 2>/dev/null || :'" | tr -d '\r'
 }
 # Gone from the phone's list of services within 5 s of the stop.
 # shellcheck disable=SC2329
@@ -162,13 +188,12 @@ fetch_results() {
     elif (( worker_stopped )); then
       say "interrupted results brought back to $out; the next run also keeps their folder on the phone"
     else
-      say "results brought back to $out, but not marked fetched on the phone (the benchmark's worker may still have" \
-        "been writing): the next run keeps them aside too"
+      say "results brought back to $out, but not marked fetched on the phone: the next run keeps them aside too"
     fi
   else
     pull_open=0
-    echo "this pull was cut off at $pull_cap s; the whole results are on the phone in files/bench" >"$out/PULL-CUT-OFF"
-    say "could not bring the results back over adb within $pull_cap s: they stay on the phone in files/bench until the" \
+    echo "could not verify a complete pull; the whole results are on the phone in files/bench" >"$out/PULL-CUT-OFF"
+    say "could not verify a complete pull over adb (limit $pull_cap s): they stay on the phone in files/bench until the" \
       "next run, which moves them aside and says where. To fetch them: $(fetch_command files/bench)"
     return 1
   fi
@@ -181,6 +206,7 @@ restore_volume() {
 }
 # shellcheck disable=SC2329
 finish_phone() {
+  local now="" volume_again=0 ended=0 can_mark_fetched=1 active_on_reconnect=0
   if (( transport_lost )); then
     if ! device_connected; then
       say "adb is still unavailable: could not confirm that the benchmark service stopped"
@@ -191,12 +217,25 @@ finish_phone() {
       return
     fi
     say "adb reconnected: stopping the benchmark, restoring media volume and fetching its results"
+    # An ended marker alone can't distinguish a stop during the disconnect from our own stop.
+    can_mark_fetched=0
+    if now=$(worker_report); then
+      case ${now%%$'\n'*} in
+        done|failed) can_mark_fetched=1 ;;
+        ended) worker_stopped=1 ;;
+        running)
+          now=${now#*$'\n'}
+          case ${now#* } in starting:*|round\ *|samples:*) active_on_reconnect=1 ;; esac
+          ;;
+      esac
+    fi
   fi
   if (( bench_started )); then
-    if "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1; then say "benchmark service stopped"
+    if "${adb[@]}" shell am stopservice -n "$service" >/dev/null 2>&1; then
+      say "benchmark service stopped"
+      if (( active_on_reconnect )); then can_mark_fetched=1; fi
     else say "could not stop the benchmark service over adb: check the phone"; fi
   fi
-  local now="" volume_again=0 ended=0
   # A stop in the middle of the run's own pull: what arrived is marked as cut (fetch_results), and here is where the
   # rest is. The cleanup doesn't pull again: a stop asked for an end.
   (( pull_open )) && say "the pull was cut by the stop: the results stay on the phone in files/bench until the next" \
@@ -212,7 +251,7 @@ finish_phone() {
       *) say "the benchmark service is still listed on the phone 5 s after the stop: check it" ;;
     esac
     if (( ! fetch_tried && ! worker_stopped )); then
-      bounded $((stop_wait + adb_cap)) wait_worker "$stop_wait" && ended=1
+      if bounded $((stop_wait + adb_cap)) wait_worker "$stop_wait" && (( can_mark_fetched )); then ended=1; fi
     fi
   fi
   (( bench_started && ! fetch_tried )) && fetch_results "$ended"
@@ -314,9 +353,7 @@ gave_up=0
 lost_polls=0
 waited_from=$SECONDS
 while :; do
-  # Check ended first: it is written last, so done or failed are already visible if either exists.
-  if now=$("${adb[@]}" shell "run-as $package sh -c 'state=running; for marker in ended failed done; do
-    [ ! -e files/bench/\$marker ] || state=\$marker; done; echo \$state; cat files/bench/status.txt 2>/dev/null || :'" | tr -d '\r'); then
+  if now=$(worker_report); then
     lost_polls=0
     status=${now#*$'\n'}
     status=${status#* }

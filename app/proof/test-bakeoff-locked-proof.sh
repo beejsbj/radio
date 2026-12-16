@@ -56,6 +56,13 @@ fi
 # Link changes begin only once synthesis has written its first sample. At tick 5 the test phone comes back and
 # reports a terminal state so a runner without the disconnect limit still exits and the assertions can fail.
 if [ -n "${FAKE_LINK:-}" ] && [ -s "$bench/samples.jsonl" ] && (( ticks < 5 )); then
+  if [[ $* == get-state && $ticks -eq 1 && -n ${FAKE_OFFLINE_END:-} ]]; then
+    # The worker finishes writing while ADB is still offline, before the third failed poll.
+    printf '{"sample": 2}\n' >>"$bench/samples.jsonl"
+    printf '12345 %s\n' "$FAKE_OFFLINE_END" >"$bench/status.txt"
+    case $FAKE_OFFLINE_END in done|failed) : >"$bench/$FAKE_OFFLINE_END" ;; esac
+    : >"$bench/ended"
+  fi
   if [[ $FAKE_LINK == cleanup && $* == get-state ]] && (( $(grep -c '^get-state$' "$FAKE_DIR/calls") >= 5 )); then
     : >"$FAKE_DIR/reconnected"
   fi
@@ -78,16 +85,20 @@ case "$*" in
     else echo "${@: -1}" >"$FAKE_DIR/volume"; fi ;;
   *"logcat -d"*) stand_in_phone "$@" ;;
   *"files/bench/status.txt"*)
-    status=${FAKE_BENCH_STATUS:-running round 1}
+    if [[ -e $FAKE_DIR/reconnected ]]; then
+      case ${FAKE_RECONNECT_READ:-} in
+        lost) printf 'done\n12345 done\n'; exit 1 ;;
+        missing) exit 0 ;;
+      esac
+    fi
     if [ -n "${FAKE_LINK:-}" ] && (( ticks >= 5 )); then
-      status=done
+      printf '12345 done\n' >"$bench/status.txt"
       : >"$bench/done"; : >"$bench/ended"
-    elif [[ $status == stopped ]] && (( ticks >= 5 )); then
+    elif [[ ${FAKE_BENCH_STATUS:-} == stopped ]] && (( ticks >= 5 )); then
       # An exit for runners that never look at ended. There is no failed marker during the actual test window.
-      status=failed
+      printf '12345 failed\n' >"$bench/status.txt"
       : >"$bench/failed"
     fi
-    printf '12345 %s\n' "$status" >"$bench/status.txt"
     (cd "$FAKE_DIR/app" && eval "${2#run-as $pkg }") ;;
   *"test -e files/bench/ended"*)
     if [ "${FAKE_DELAY_ENDED:-}" = 1 ] && [ -e "$FAKE_DIR/ended_checked" ]; then
@@ -99,11 +110,16 @@ case "$*" in
   "shell run-as $pkg cp /data/"*) : ;;
   "shell run-as $pkg "*) (cd "$FAKE_DIR/app" && eval "${2#run-as $pkg }") ;;
   "exec-out run-as $pkg "*)
+    if [ -n "${FAKE_PULL_TRUNCATED:-}" ]; then
+      (cd "$FAKE_DIR/app" && tar cf - -C files/bench . | dd bs=512 count=1 2>/dev/null)
+      exit 0
+    fi
     (cd "$FAKE_DIR/app" && "${@:4}") || exit $?
     # Even an extractable tar stream can come from a failed transfer. The sender must succeed too.
     [ -z "${FAKE_PULL_FAIL:-}" ] ;;
   *"am start-foreground-service"*)
     mkdir -p "$FAKE_DIR/app/files/bench" && echo '{"sample": 1}' >"$FAKE_DIR/app/files/bench/samples.jsonl"
+    printf '12345 %s\n' "${FAKE_BENCH_STATUS:-round 1/5 fake: reply 1/10}" >"$bench/status.txt"
     case ${FAKE_BENCH_STATUS:-} in
       done)
         echo '{"rounds": 1}' >"$bench/results.json"
@@ -113,7 +129,9 @@ case "$*" in
     esac ;;
   # The stop ends the benchmark's worker, which then writes files/bench/ended; with FAKE_WORKER_LINGERS=1 it goes on
   # writing (blocking synthesis that a cancelled scope doesn't interrupt).
-  *"am stopservice"*) [ -n "${FAKE_WORKER_LINGERS:-}" ] || { [ -d "$FAKE_DIR/app/files/bench" ] && : >"$FAKE_DIR/app/files/bench/ended"; } ;;
+  *"am stopservice"*)
+    [ -z "${FAKE_OFFLINE_END:-}" ] || exit 1 # the service already ended while disconnected
+    [ -n "${FAKE_WORKER_LINGERS:-}" ] || { [ -d "$bench" ] && : >"$bench/ended"; } ;;
   # The benchmark's service is listed until it is stopped.
   *"dumpsys activity services"*) grep -q 'am stopservice' "$FAKE_DIR/calls" || echo "  * ServiceRecord{1 u0 dev.burooj.cockpitradio/.voice.VoiceBenchmarkService}" ;;
   *) : ;;
@@ -207,13 +225,70 @@ nothing_left() { # name
   check "$1: nothing holds the phone lock" "" "$hung_lock"
 }
 caps=(BAKEOFF_ADB_CAP_S=2 BAKEOFF_PULL_CAP_S=3)
+clock=("PATH=$work/clock-bin:$PATH" FAKE_POLL_CLOCK=1 BAKEOFF_POLL_S=41 BAKEOFF_MAX_WAIT_S=3600)
+
+keeps_on_next_run() {
+  local name=$1 dir=$2
+  cp "$FAKE_DIR/app/files/bench/samples.jsonl" "$dir/expected-samples"
+  : >"$FAKE_DIR/calls"
+  hung_run 60 "$dir-next" "${caps[@]}" "${clock[@]}" FAKE_BENCH_STATUS=done
+  check "$name: next run exits 0" 0 "$hung_status"
+  set -- "$FAKE_DIR/app/files"/bench-kept-*/samples.jsonl
+  check "$name: next run keeps the original samples whole" yes "$(cmp -s "$1" "$dir/expected-samples" && echo yes || echo no)"
+  check "$name: next complete copy is marked fetched" yes "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+}
+
+reconnect_cases() {
+  local state dir name fixture
+  for state in stopped lost missing "done" failed; do
+    fresh
+    name="offline $state"; dir="$work/reconnect-$state"
+    fixture=(FAKE_OFFLINE_END="$state")
+    case $state in lost|missing) fixture=(FAKE_RECONNECT_READ="$state") ;; esac
+    hung_run 60 "$dir" "${caps[@]}" "${clock[@]}" FAKE_LINK=cleanup "${fixture[@]}"
+    check "$name: exit 9" 9 "$hung_status"
+    check "$name: waits two poll intervals" 2 "$(wc -l <"$FAKE_DIR/poll-ticks" | tr -d ' ')"
+    left_quiet "$name"
+    check "$name: copied the available samples whole" yes "$(cmp -s "$dir/samples.jsonl" "$FAKE_DIR/app/files/bench/samples.jsonl" && echo yes || echo no)"
+    check "$name: no incomplete transfer marker" no "$([ -e "$dir/PULL-CUT-OFF" ] && echo yes || echo no)"
+    nothing_left "$name"
+    case $state in
+      stopped|lost|missing)
+        check "$name: leaves the interrupted folder unmarked" no "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+        check "$name: reports the folder will be kept" yes "$(grep -q 'the next run .*keeps' "$dir/bakeoff-proof.log" && echo yes || echo no)"
+        keeps_on_next_run "$name" "$dir"
+        ;;
+      done|failed)
+        check "$name: marks the terminal snapshot fetched" yes "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+        ;;
+    esac
+  done
+}
+
+truncated_pull_cases() {
+  local path dir name exit_code fixture
+  for path in cleanup main; do
+    fresh
+    name="zero-exit truncated $path pull"; dir="$work/truncated-$path"
+    case $path in
+      cleanup) fixture=(FAKE_LINK=cleanup); exit_code=9 ;;
+      main) fixture=(FAKE_BENCH_STATUS=done); exit_code=8 ;;
+    esac
+    hung_run 60 "$dir" "${caps[@]}" "${clock[@]}" "${fixture[@]}" FAKE_PULL_TRUNCATED=1
+    check "$name: exit $exit_code" "$exit_code" "$hung_status"
+    left_quiet "$name"
+    check "$name: still marked cut off" yes "$([ -s "$dir/PULL-CUT-OFF" ] && echo yes || echo no)"
+    check "$name: the phone folder is unmarked" no "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
+    check "$name: reports how to retry the pull" yes "$(grep -q 'To fetch them: adb -s fake exec-out run-as' "$dir/bakeoff-proof.log" && echo yes || echo no)"
+    nothing_left "$name"
+    keeps_on_next_run "$name" "$dir"
+  done
+}
 
 # T-372 counts polls and elapsed poll intervals with a synthetic clock, independently of host load. Exit codes and
 # marker assertions also cover cleanup. The outer watchdog stays on real time so a broken test still terminates.
 polling_cases() {
   local name dir
-  local clock=("PATH=$work/clock-bin:$PATH" FAKE_POLL_CLOCK=1 BAKEOFF_POLL_S=41 BAKEOFF_MAX_WAIT_S=3600)
-
   fresh
   name="persistent disconnect"; dir="$work/out26"
   hung_run 60 "$dir" "${caps[@]}" "${clock[@]}" FAKE_LINK=offline
@@ -277,9 +352,11 @@ polling_cases() {
   check "$name: only the four pre-pull checks" 4 "$(grep -c 'test -e files/bench/ended' "$FAKE_DIR/calls")"
 }
 
-if [[ ${1:-} == --polling ]]; then
+if [[ ${1:-} == --polling || ${1:-} == --reconnect ]]; then
   set -m
-  polling_cases
+  if [[ $1 == --polling ]]; then polling_cases; fi
+  reconnect_cases
+  truncated_pull_cases
   report
   exit
 fi
@@ -574,4 +651,6 @@ check "done just before ended: the worker ended before the pull" yes \
 check "done just before ended: results marked fetched" yes "$([ -e "$FAKE_DIR/app/files/bench/.pulled" ] && echo yes || echo no)"
 
 polling_cases
+reconnect_cases
+truncated_pull_cases
 report
