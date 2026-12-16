@@ -19,6 +19,7 @@ import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.RunEvent
@@ -84,7 +85,7 @@ class FeelAdmissionTest {
                 compose.onNodeWithText("Ask while busy").assertDoesNotExist()
                 compose.onNodeWithText("Send at once").assertDoesNotExist()
             } else {
-                compose.onNodeWithText("only in Direct, including after a switch from Live", substring = true).assertExists()
+                compose.onNodeWithText("Auto can start in Direct and use Send at once", substring = true).assertExists()
             }
             val saved = FeelStore(prefs).current
             assertEquals(mode, saved.mode.name)
@@ -96,6 +97,43 @@ class FeelAdmissionTest {
         show()
         compose.onNodeWithText("Send at once · The first unnamed line can start work before the judge replies, " +
             "even if the judge is off. Taking it back can’t undo completed actions", substring = true).assertExists()
+    }
+
+    @Test fun liveRefusalNeverStartsTheSavedFastPolicy() = runTest {
+        show()
+        choose("Send at once")
+        choose("Live")
+        val saved = FeelStore(prefs).current
+        assertEquals(ModeChoice.Live, saved.mode)
+        val settings = CallRuntime.startingSettings(saved.callSettings(), radio)
+        engine.handle(CallRuntime.callStarted(0, otto, CallMode.Live, settings, ownVoice = true, startedLocked = true))
+        val switch = engine.handle(CallEvent.LiveVoice(1, LiveVoiceEvent.Refused(LiveRefusal.Key)))
+        assertTrue(CallAction.SwitchMode(CallMode.Direct) in switch)
+        val first = say(1000)
+        assertTrue(first.sent().isEmpty())
+        val rejected = first.answered(2200, Judge { JudgeAnswer.Addressed(null, toABot = false) })
+        assertTrue(rejected.none { it is CallAction.SendVoiceTurn || it is CallAction.TakeBackTurn })
+        assertEquals(Admission.Fast, FeelStore(prefs).current.admission)
+    }
+
+    @Test fun autoStartingDirectCanStillUseVisibleFast() {
+        show()
+        choose("Send at once")
+        choose("Auto")
+        val saved = FeelStore(prefs).current
+        assertEquals(ModeChoice.Auto, saved.mode)
+        val settings = CallRuntime.startingSettings(saved.callSettings(), radio)
+        engine.handle(CallRuntime.callStarted(0, otto, CallMode.Direct, settings, ownVoice = true, startedLocked = true))
+        assertEquals(listOf(line), say(1000).sent())
+        compose.onNodeWithText("Auto can start in Direct and use Send at once", substring = true).assertExists()
+    }
+
+    @Test fun fallbackAndHistoryCostsAreVisibleBeforeChoosingFast() {
+        show()
+        compose.onNodeWithText("Accepted lines can stay in Radio history after take-back", substring = true).assertExists()
+        choose("Live")
+        compose.onNodeWithText("even if Live is refused", substring = true).assertExists()
+        compose.onNodeWithText("keeps your judge-off choice", substring = true).assertExists()
     }
 
     @Test fun savedStrictAppliesToNewDirectLinesAfterAutoFallsBack() = runTest {

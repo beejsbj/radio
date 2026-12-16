@@ -39,8 +39,8 @@ data class FeelSettings(
     /** What the call engine runs with. */
     fun callSettings(): CallSettings = CallSettings(
         handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn,
-        // Keep both choices through Auto and fallback. Only the engine knows when Direct begins.
-        admission = admission, withoutJudge = withoutJudge, directAdmissionOnly = true,
+        // Preserve the saved pair. The engine knows whether Auto actually started in Direct.
+        admission = admission, withoutJudge = withoutJudge,
     )
 
     // Fast can dispatch the very first line before Radio learns that the judge is off.
@@ -240,8 +240,8 @@ object FeelPage {
                 FeelChoice(
                     key = "admission",
                     title = "Before sending in Direct",
-                    help = "These choices apply only in Direct, including after a switch from Live. " +
-                        "They don’t turn the judge on or off. Enrol your voice first. Without a voice print, anyone’s words can go through.",
+                    help = "Auto can start in Direct and use Send at once. " +
+                        "These choices don’t turn the judge on or off. Enrol your voice first. Without a voice print, anyone’s words can go through.",
                     options = listOf(Admission.Isolated to "Wait for the judge", Admission.Fast to "Send at once"),
                     read = { it.admission },
                     write = { s, v -> s.copy(admission = v) },
@@ -251,7 +251,8 @@ object FeelPage {
                         when (choice) {
                             Admission.Isolated -> "Adds a pause to check who you meant."
                             Admission.Fast -> "The first unnamed line can start work before the judge replies, even if the judge is off. " +
-                                "Taking it back can’t undo completed actions. Requires “Send without asking”."
+                                "Taking it back can’t undo completed actions. Accepted lines can stay in Radio history after take-back. " +
+                                "Requires “Send without asking”."
                         }
                     },
                 ),
@@ -307,10 +308,10 @@ object FeelPage {
                     key = "mode",
                     title = "Mode",
                     help = "Direct uses the bot’s own voice for free. Live uses prepaid credit to talk with Hermes, who can’t hand work to a bot yet. " +
-                        "Auto tries Live first. If Live becomes unavailable, the call switches to Direct between turns. " +
-                        "With a voice print, Live always waits for the judge step. With the judge off, Live can send unnamed lines without asking. " +
-                        "Unanswered Live turns can go to the bot on fallback. Your Direct choices apply to new lines after the switch. " +
-                        "Choose Direct to use them from the start.",
+                        "Auto tries Live first. With a voice print, Live always waits for the judge. " +
+                        "With the judge off, Live can send unnamed lines without asking. " +
+                        "Unanswered Live turns can go to the bot on fallback. Direct then waits for the judge and keeps your judge-off choice, " +
+                        "even if Live is refused.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },

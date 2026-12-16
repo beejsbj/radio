@@ -260,13 +260,11 @@ data class CallSettings(
     val turnModelMaxPauseMs: Long = 3_000,
     val holdOnMaxMs: Long = 30_000,
     val gateQuietMs: Long = 60_000,
-    /** How the gate admits a line that names no bot while the judge is on (T-312). */
+    /** How the gate admits an unnamed line with the judge on. Only a Direct start can use Fast (T-350). */
     val admission: Admission = Admission.Isolated,
     /** What the gate does with a line that names no bot when the call has no judge (T-312). */
     val withoutJudge: WithoutJudge = WithoutJudge.Open,
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
-    /** These Feel admission choices apply in Direct, including after a fallback (T-350). */
-    val directAdmissionOnly: Boolean = false,
 )
 
 /**

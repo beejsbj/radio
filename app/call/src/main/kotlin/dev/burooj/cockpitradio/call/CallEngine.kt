@@ -120,11 +120,12 @@ class CallEngine(private val callId: String) {
     private var mode = CallMode.Direct
     private var settings = CallSettings()
 
-    // Feel's two admission choices apply as soon as Direct begins, even within the event that
-    // switches mode. Keep the saved settings for cues and marks. Live keeps its earlier defaults.
-    private val useDefaults: Boolean get() = settings.directAdmissionOnly && mode != CallMode.Direct
-    private val admission: Admission get() = if (useDefaults) Admission.Isolated else settings.admission
-    private val withoutJudge: WithoutJudge get() = if (useDefaults) WithoutJudge.Open else settings.withoutJudge
+    // Only a call that starts in Direct can send at once. A Live refusal or later fallback
+    // keeps the wait for the whole call, including pending claims and verdicts. Keep the saved
+    // choices for marks. The judge-off choice takes effect on the switch to Direct itself.
+    private var startedDirect = false
+    private val admission: Admission get() = if (startedDirect) settings.admission else Admission.Isolated
+    private val withoutJudge: WithoutJudge get() = if (mode == CallMode.Direct) settings.withoutJudge else WithoutJudge.Open
 
     /** The network is down and Burooj has been told so; reset when it comes back. */
     private var offline = false
@@ -449,6 +450,7 @@ class CallEngine(private val callId: String) {
         lastActiveAt = event.at
         bot = event.bot
         mode = event.mode
+        startedDirect = mode == CallMode.Direct
         settings = event.settings
         roster = event.roster
         handsFree.settings = settings

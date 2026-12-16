@@ -7,7 +7,7 @@ import org.junit.Test
 /** Feel supplies the admission choices for Direct, including fallback. All voices here are scripted. */
 class DirectFeelScopeTimelineTest {
     private val otto = CallBot("otto", "Otto", "synthetic")
-    private val strict = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly, directAdmissionOnly = true)
+    private val strict = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
     private val first = "Otto, read the list"
     private val aside = "send the list"
 
@@ -48,6 +48,31 @@ class DirectFeelScopeTimelineTest {
         assertTrue(call.liveVoice.received.isEmpty() && call.backend.received.isEmpty())
         assertEquals(1, call.prompts())
     }
+
+    private fun claimAcrossFallback(delay: Long) {
+        val fast = strict.copy(admission = Admission.Fast, withoutJudge = WithoutJudge.Open)
+        val call = call(fast)
+        call.judgeLatencyMs = delay
+        call.judge = Judge {
+            val q = it as JudgeQuestion.Addressed
+            if (q.transcript == aside) JudgeAnswer.Addressed(null, fallback = Fallback.ChainFailed)
+            else AddressingRules.addressed(q.transcript, q.currentBotId, q.bots)
+        }
+        call.burooj.says(aside, 1_000, 2_000)
+        call.at(3_000) { CallEvent.Credit(it, liveAvailable = false) }
+        call.at(3_100) { CallEvent.SettingsChanged(it, fast.copy(cues = false)) }
+        call.burooj.says("Otto", 3_500, 4_000)
+        call.run(untilMs = 9_000)
+        assertEquals(1, call.actions.count { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        assertTrue(call.liveVoice.received.isEmpty())
+        assertEquals(listOf(aside), call.backend.received.map { it.text })
+        assertEquals(1, call.actions.count { it.value is CallAction.AskJudge })
+        assertEquals(if (delay == 100L) 1 else 0, call.prompts())
+    }
+
+    @Test fun livePromptStillTakesANameAfterFallbackWithFastSaved() = claimAcrossFallback(100)
+
+    @Test fun nameQueuedBehindALiveVerdictStillClaimsOnlyThatRequest() = claimAcrossFallback(2_500)
 
     @Test fun `a busy line still needs a name if its verdict falls after the switch`() {
         val call = call(strict.copy(withoutJudge = WithoutJudge.NameWhileBusy))

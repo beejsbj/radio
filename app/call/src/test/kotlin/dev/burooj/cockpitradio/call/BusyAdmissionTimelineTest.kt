@@ -27,34 +27,41 @@ class BusyAdmissionTimelineTest {
 
     // Speech starts before playback (so it isn't ignored as echo). Said at 4,151 clears the pending
     // turn, but the voice still plays until 5,850. The aside reaches the judge at 5,150.
-    private fun held(audioAfter: Long = 1_500, reply: String = "Here is the list.", delay: Long = 100,
-                     fallback: Boolean = false, end: Boolean = false, offline: Boolean = false) {
+    private fun busy(audioAfter: Long = 1_500, reply: String = "Here is the list.", delay: Long = 100,
+                     loseLiveAt: Long? = null, end: Boolean = false, offline: Boolean = false) {
         val call = call()
         if (offline) call.judge = FallbackJudge(Judge { error("offline") })
         call.liveVoice.firstAudioMs = audioAfter
         call.liveVoice.answers(reply)
         call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == aside) delay else null }
         call.burooj.says(aside, fromMs = 3_200, toMs = 4_600)
-        if (fallback) call.at(5_400) { CallEvent.Credit(it, liveAvailable = false) }
+        if (loseLiveAt != null) call.at(loseLiveAt) { CallEvent.Credit(it, liveAvailable = false) }
         if (end) call.at(6_100) { CallEvent.EndRequested(it) }
         call.run(untilMs = 9_000)
 
-        assertEquals(listOf(2_650L to first), call.liveVoice.received)
         assertTrue(call.backend.received.isEmpty())
-        assertTrue(call.transcript.none { it.text == aside })
         assertEquals(2, call.actions.count { it.value is CallAction.AskJudge })
-        if (fallback) assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
-        if (!end) assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
+        val prompts = call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) }
+        if (loseLiveAt == null) {
+            // Live still waits for the verdict, but the Direct name requirement is inactive.
+            assertEquals(listOf(2_650L to first, 5_250L to aside), call.liveVoice.received)
+            assertEquals(0, prompts)
+        } else {
+            assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertEquals(listOf(2_650L to first), call.liveVoice.received)
+            assertTrue(call.transcript.none { it.text == aside })
+            if (!end) assertEquals(1, prompts)
+        }
     }
 
-    @Test fun duringPlayback() = held()
-    @Test fun awaitingFirstAudio() = held(audioAfter = 5_000)
-    @Test fun quietBeforeSpeechEnds() = held(reply = "OK.")
-    @Test fun missingVerdictWhileBusy() = held(offline = true)
-    @Test fun quietBeforeRecognition() = held(reply = "Ready.")
-    @Test fun quietBeforeVerdict() = held(delay = 2_000)
-    @Test fun switchedToDirectBeforeVerdict() = held(delay = 2_000, fallback = true)
-    @Test fun endedBeforeVerdict() = held(delay = 2_000, end = true)
+    @Test fun duringPlayback() = busy()
+    @Test fun awaitingFirstAudio() = busy(audioAfter = 5_000)
+    @Test fun quietBeforeSpeechEnds() = busy(reply = "OK.", loseLiveAt = 4_300)
+    @Test fun missingVerdictWhileBusy() = busy(offline = true, delay = 2_000, loseLiveAt = 5_400)
+    @Test fun quietBeforeRecognition() = busy(reply = "Ready.", loseLiveAt = 4_300)
+    @Test fun quietBeforeVerdict() = busy(delay = 2_000, loseLiveAt = 4_300)
+    @Test fun switchedToDirectBeforeVerdict() = busy(delay = 2_000, loseLiveAt = 5_400)
+    @Test fun endedBeforeVerdict() = busy(delay = 2_000, loseLiveAt = 5_400, end = true)
 
     @Test fun namedDuringPlaybackAndUnnamedAfterwardsStillGoAfterTheirVerdicts() {
         val call = call()
@@ -71,9 +78,12 @@ class BusyAdmissionTimelineTest {
         call.at(3_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Here is the list.")) }
         call.burooj.says(aside, fromMs = 3_200, toMs = 4_600)
         call.at(4_150) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+        call.judgeLatencyFor = { if ((it as? JudgeQuestion.Addressed)?.transcript == aside) 2_000L else null }
+        call.at(5_400) { CallEvent.Credit(it, liveAvailable = false) }
         call.at(5_850) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
         call.run(untilMs = 9_000)
         assertEquals(listOf(first), call.liveVoice.received.map { it.second })
+        assertTrue(call.backend.received.isEmpty() && call.transcript.none { it.text == aside })
         assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
     }
 
