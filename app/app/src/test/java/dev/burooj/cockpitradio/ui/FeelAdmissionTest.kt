@@ -19,6 +19,7 @@ import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.WithoutJudge
@@ -36,7 +37,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Synthetic Direct calls through the saved Feel settings, runtime start event and real engine. */
+/** Synthetic calls through the saved Feel settings, runtime start event and real engine. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class FeelAdmissionTest {
@@ -76,11 +77,70 @@ class FeelAdmissionTest {
         for (mode in listOf("Live", "Auto")) {
             choose(mode)
             compose.onNodeWithText("Live always waits for the judge", substring = true).assertExists()
-            compose.onNodeWithText("including in Live", substring = true).assertExists()
+            compose.onNodeWithText("Live can send unnamed lines without asking", substring = true).assertExists()
+            compose.onNodeWithText("Unanswered Live turns can go to the bot on fallback", substring = true).assertExists()
+            if (mode == "Live") {
+                compose.onNodeWithText("Always ask").assertDoesNotExist()
+                compose.onNodeWithText("Ask while busy").assertDoesNotExist()
+                compose.onNodeWithText("Send at once").assertDoesNotExist()
+            } else {
+                compose.onNodeWithText("only in Direct, including after a switch from Live", substring = true).assertExists()
+            }
             val saved = FeelStore(prefs).current
             assertEquals(mode, saved.mode.name)
             assertEquals(Admission.Fast, saved.admission)
         }
+    }
+
+    @Test fun fastWarnsAboutTheFirstLineBeforeSelection() {
+        show()
+        compose.onNodeWithText("Send at once · The first unnamed line can start work before the judge replies, " +
+            "even if the judge is off. Taking it back can’t undo completed actions", substring = true).assertExists()
+    }
+
+    @Test fun savedStrictAppliesToNewDirectLinesAfterAutoFallsBack() = runTest {
+        show()
+        choose("Always ask")
+        choose("Live")
+        choose("Auto")
+        val saved = FeelStore(prefs).current
+        assertEquals(ModeChoice.Auto, saved.mode)
+        assertEquals(WithoutJudge.NameOnly, saved.withoutJudge)
+        radio.setCuesEnabled(true)
+        val settings = CallRuntime.startingSettings(saved.callSettings(), radio)
+        engine.handle(CallRuntime.callStarted(0, otto, CallMode.Live, settings, ownVoice = true, startedLocked = true))
+        val off = FallbackJudge(null)
+        val live = say(1000).answered(2200, off)
+        assertEquals(listOf(line), live.filterIsInstance<CallAction.SendToLiveVoice>().map { it.text })
+        assertTrue(CallAction.PlayCue(Cue.WhoFor) !in live)
+        engine.handle(CallEvent.LiveVoice(2500, LiveVoiceEvent.Said("Done.")))
+        val switch = engine.handle(CallEvent.Credit(3000, liveAvailable = false))
+        assertTrue(CallAction.SwitchMode(CallMode.Direct) in switch)
+        assertTrue(switch.sent().isEmpty())
+        val first = say(4000, "read the next item")
+        assertTrue(first.sent().isEmpty())
+        val held = first.answered(5200, off)
+        assertTrue(held.sent().isEmpty())
+        assertTrue(CallAction.PlayCue(Cue.WhoFor) in held)
+        assertEquals(listOf("read the next item"), say(6000, "for Otto").sent())
+    }
+
+    @Test fun busyChoiceDoesNotAskForANameDuringLivePlayback() = runTest {
+        show()
+        choose("Ask while busy")
+        choose("Auto")
+        radio.setCuesEnabled(true)
+        val settings = CallRuntime.startingSettings(FeelStore(prefs).current.callSettings(), radio)
+        engine.handle(CallRuntime.callStarted(0, otto, CallMode.Live, settings, ownVoice = true, startedLocked = true))
+        val off = FallbackJudge(null)
+        val first = say(1000).answered(2200, off)
+        assertEquals(listOf(line), first.filterIsInstance<CallAction.SendToLiveVoice>().map { it.text })
+        val next = say(3000, "next item")
+        engine.handle(CallEvent.LiveVoice(4100, LiveVoiceEvent.Speaking(true)))
+        engine.handle(CallEvent.LiveVoice(4150, LiveVoiceEvent.Said("Here is the list.")))
+        val duringReply = next.answered(4250, off)
+        assertTrue(CallAction.PlayCue(Cue.WhoFor) !in duringReply)
+        assertEquals(listOf("next item"), duringReply.filterIsInstance<CallAction.SendToLiveVoice>().map { it.text })
     }
 
     private fun start() {

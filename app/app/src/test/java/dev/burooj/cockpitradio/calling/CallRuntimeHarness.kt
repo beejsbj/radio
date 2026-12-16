@@ -152,7 +152,9 @@ class FakeCallVoice(
     override suspend fun prepare() = heard.onReady()
     override fun openGate(): Boolean = true.also { gateOpen = true }
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
-    override fun turnEnded(at: Long, text: String) {}
+    // Recorded synchronously, before CallRuntime launches the backend send on its IO dispatcher.
+    val turns = CopyOnWriteArrayList<String>()
+    override fun turnEnded(at: Long, text: String) { turns += text }
 
     override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
         said += Said(utteranceId, text, voice, cutIfDucked)

@@ -265,6 +265,8 @@ data class CallSettings(
     /** What the gate does with a line that names no bot when the call has no judge (T-312). */
     val withoutJudge: WithoutJudge = WithoutJudge.Open,
     val bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge,
+    /** These Feel admission choices apply in Direct, including after a fallback (T-350). */
+    val directAdmissionOnly: Boolean = false,
 )
 
 /**

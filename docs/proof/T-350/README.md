@@ -20,13 +20,19 @@ bot or provider work, and the app remembers that answer for this call.
 Without a usable voice print there is no own-voice gate. Push-to-talk uses the Talk press.
 The old defaults remain **Wait for the judge** and **Send without asking**.
 
-* **Send at once** applies only in Direct, including after Auto falls back to Direct. It can start
+These two choices apply in **Direct**. Feel hides them in Live. In Auto they apply after the
+switch to Direct. With a voice print, Live keeps its previous choices, **Wait for the judge**
+and **Send without asking**. With the judge off it can send an unnamed line to the live voice.
+Already admitted, unanswered Live turns can reach the bot on fallback. Choose Direct before
+starting the call to apply the stricter check from the first line.
+
+* **Send at once** can start
   work before the call knows whether the judge is on. A later rejection can stop a run but cannot
   undo an action. This option requires **Send without asking**. With the own-voice gate, Live
   always waits for the judge step, which uses the phone's rules when the judge is off.
 * **Send without asking** admits asides while the gate is open and the judge is off.
 * **Ask while busy** needs a name if the call is waiting for a reply or playing one at any point
-  from the first words through the decision. That includes Live. An interruption or delayed verdict
+  from the first words through the Direct decision. An interruption or delayed verdict
   cannot make those words idle. An idle aside can still go through, including on an initial failure.
 
 PR #48 supplies admission. PR #59 controls how long the gate stays open.
@@ -38,7 +44,7 @@ can discard a line instead of holding it for a name.
 On the approved Gradle runner, run the following from the repository root.
 
 ```sh
-app/build.sh :call:test --tests '*BusyAdmissionTimelineTest' --tests '*LiveDirectSplitTimelineTest' \
+app/build.sh :call:test --tests '*DirectFeelScopeTimelineTest' --tests '*BusyAdmissionTimelineTest' --tests '*LiveDirectSplitTimelineTest' \
   --tests '*AsidesTimelineTest' :app:testDebugUnitTest --tests '*FeelAdmissionTest' \
   --tests '*CallRuntimeWiringTest.savedStrict*' --tests '*CallServiceCallAudioTest.servicePasses*' \
   --tests '*FeelSurfacesScreenshotTest.strictAdmission'
@@ -56,7 +62,16 @@ app/build.sh :call:test --tests '*BusyAdmissionTimelineTest' --tests '*LiveDirec
 * The headless render writes `app/app/build/screenshots/T-292/strict-1x-light.png`.
   This is PR evidence only. No pixel comparison, real calls, voice samples or phone captures.
 
-## Live admission review
+## Direct scope review
+
+`DirectFeelScopeTimelineTest` covers the app’s mode policy with a scripted voice. It checks the
+historical choices in Live, activity before fallback, a turn ending on the fallback tick and
+strict admission through a cue change. The saved snapshot still records the selected choices.
+`FeelAdmissionTest` checks that the controls disappear in Live and that a saved selection
+survives Auto fallback. `CallRuntimeWiringTest` waits for each voice verdict on the runtime
+queue and checks for premature dispatch before the verified claim.
+
+## Earlier Live admission review before the Direct restriction
 
 On `d8ad8866`, ten of the thirteen new call timelines failed, and Compose lacked the Live warning.
 The scripted voice received an unnamed line at 5,250 ms while playing a reply until 5,850 ms.
@@ -95,4 +110,4 @@ The source was restored between runs.
 After restoration, `app/build.sh --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest`
 is the equivalent project command. The Daytona run used Gradle with a temporary mirror of the
 pinned Kotlin DSL plugin and a larger build heap. All 1,344 app, 592 call and 32 speech tests passed
-with no skips. [The synthetic Feel screen](https://github.com/beejsbj/radio/blob/a79965996cb2cee782ef04e8a325eed4c55aeb8d/docs/proof/T-350/strict.png) shows the strict selection.
+with no skips. [The earlier synthetic Feel screen](https://github.com/beejsbj/radio/blob/a79965996cb2cee782ef04e8a325eed4c55aeb8d/docs/proof/T-350/strict.png) shows the strict selection.

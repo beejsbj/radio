@@ -39,7 +39,8 @@ data class FeelSettings(
     /** What the call engine runs with. */
     fun callSettings(): CallSettings = CallSettings(
         handsFree = handsFree, endOfTurn = endOfTurn, pauseMs = pauseMs, bargeIn = bargeIn,
-        admission = admission, withoutJudge = withoutJudge,
+        // Keep both choices through Auto and fallback. Only the engine knows when Direct begins.
+        admission = admission, withoutJudge = withoutJudge, directAdmissionOnly = true,
     )
 
     // Fast can dispatch the very first line before Radio learns that the judge is off.
@@ -238,28 +239,25 @@ object FeelPage {
             listOf(
                 FeelChoice(
                     key = "admission",
-                    title = "When the judge is on",
-                    help = "Enrol your voice for these checks. Without a voice print, hands-free calls can send anyone’s words. " +
-                        "These choices don’t turn the judge on or off.",
+                    title = "Before sending in Direct",
+                    help = "These choices apply only in Direct, including after a switch from Live. " +
+                        "They don’t turn the judge on or off. Enrol your voice first. Without a voice print, anyone’s words can go through.",
                     options = listOf(Admission.Isolated to "Wait for the judge", Admission.Fast to "Send at once"),
                     read = { it.admission },
                     write = { s, v -> s.copy(admission = v) },
-                    shown = { it.handsFree },
+                    shown = { it.handsFree && it.mode != ModeChoice.Live },
                     enabled = { s, v -> v == Admission.Isolated || s.withoutJudge == WithoutJudge.Open },
-                    cost = { s, choice ->
+                    cost = { _, choice ->
                         when (choice) {
                             Admission.Isolated -> "Adds a pause to check who you meant."
-                            Admission.Fast -> {
-                                val warning = "can’t undo completed actions. Requires “Send without asking”."
-                                if (s.mode == ModeChoice.Direct) "Faster, but taking back an aside $warning"
-                                else "Direct only. With a voice print, Live always waits for the judge, even in Auto. Taking back an aside $warning"
-                            }
+                            Admission.Fast -> "The first unnamed line can start work before the judge replies, even if the judge is off. " +
+                                "Taking it back can’t undo completed actions. Requires “Send without asking”."
                         }
                     },
                 ),
                 FeelChoice(
                     key = "without_judge",
-                    title = "When the judge is off",
+                    title = "In Direct with the judge off",
                     help = "For the strictest check, choose “Wait for the judge” and “Always ask”. " +
                         "Say “Otto” or “for Otto” within 10 seconds to send the lines still held. " +
                         "Turn on Spoken cues to hear “Who was that for?”",
@@ -270,16 +268,12 @@ object FeelPage {
                     ),
                     read = { it.withoutJudge },
                     write = { s, v -> s.copy(withoutJudge = v) },
-                    shown = { it.handsFree },
+                    shown = { it.handsFree && it.mode != ModeChoice.Live },
                     enabled = { s, v -> v == WithoutJudge.Open || s.admission == Admission.Isolated },
-                    cost = { s, choice ->
+                    cost = { _, choice ->
                         when (choice) {
                             WithoutJudge.Open -> "No pause for a name. Asides can reach the bot."
-                            WithoutJudge.NameWhileBusy -> {
-                                val busy = if (s.mode == ModeChoice.Direct) "the bot works or speaks"
-                                    else "waiting for or hearing a reply, including in Live"
-                                "Needs a name while $busy. Asides can get through when idle."
-                            }
+                            WithoutJudge.NameWhileBusy -> "Needs a name while the bot works or speaks. Asides can get through when idle."
                             WithoutJudge.NameOnly -> "Name the bot every time or the held words expire."
                         }
                     },
@@ -312,11 +306,11 @@ object FeelPage {
                 FeelChoice(
                     key = "mode",
                     title = "Mode",
-                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
-                        "It can't pass anything on to the bot yet: for that, use Direct. " +
-                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
-                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
-                        "between turns, with a cue. Applies from the next call.",
+                    help = "Direct uses the bot’s own voice for free. Live uses prepaid credit to talk with Hermes, who can’t hand work to a bot yet. " +
+                        "Auto tries Live first. If Live becomes unavailable, the call switches to Direct between turns. " +
+                        "With a voice print, Live always waits for the judge step. With the judge off, Live can send unnamed lines without asking. " +
+                        "Unanswered Live turns can go to the bot on fallback. Your Direct choices apply to new lines after the switch. " +
+                        "Choose Direct to use them from the start.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },

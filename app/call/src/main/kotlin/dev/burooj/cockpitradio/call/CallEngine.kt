@@ -120,6 +120,12 @@ class CallEngine(private val callId: String) {
     private var mode = CallMode.Direct
     private var settings = CallSettings()
 
+    // Feel's two admission choices apply as soon as Direct begins, even within the event that
+    // switches mode. Keep the saved settings for cues and marks. Live keeps its earlier defaults.
+    private val useDefaults: Boolean get() = settings.directAdmissionOnly && mode != CallMode.Direct
+    private val admission: Admission get() = if (useDefaults) Admission.Isolated else settings.admission
+    private val withoutJudge: WithoutJudge get() = if (useDefaults) WithoutJudge.Open else settings.withoutJudge
+
     /** The network is down and Burooj has been told so; reset when it comes back. */
     private var offline = false
 
@@ -141,7 +147,7 @@ class CallEngine(private val callId: String) {
      *  [Admission.Isolated], or the judge off and [CallSettings.withoutJudge] stricter than [WithoutJudge.Open]. Then
      *  a named line goes unwatched, a spoken card answer must pass the gate, and a mark keeps unplaced lines out. */
     private val guarded: Boolean get() = gate != null &&
-        (if (judgeOff) settings.withoutJudge != WithoutJudge.Open else settings.admission == Admission.Isolated)
+        (if (judgeOff) withoutJudge != WithoutJudge.Open else admission == Admission.Isolated)
 
     /** The bots the call can move to (T-215). */
     private var roster = emptyList<CallBot>()
@@ -315,6 +321,7 @@ class CallEngine(private val callId: String) {
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
         // Count the event that ends work or playback too, before it clears the busy state.
+        // A line can start during Live playback and need a decision after fallback to Direct.
         if (settings.withoutJudge == WithoutJudge.NameWhileBusy && bot?.let(::busy) == true) {
             lastBusyAt = maxOf(lastBusyAt, event.at)
         }
@@ -918,7 +925,7 @@ class CallEngine(private val callId: String) {
      */
     private fun mustBePlaced(line: JudgeQueue.Line, current: CallBot): Boolean {
         if (gate == null || callsByName(line.text, current)) return false
-        if (!judgeOff) return settings.admission == Admission.Isolated
+        if (!judgeOff) return admission == Admission.Isolated
         return needsName(line, current)
     }
 
@@ -927,7 +934,7 @@ class CallEngine(private val callId: String) {
     private var lastBusyAt = Long.MIN_VALUE
     private fun busy(bot: CallBot): Boolean = speaking || liveTurns.isNotEmpty() || working(bot)
 
-    private fun needsName(line: JudgeQueue.Line, current: CallBot): Boolean = when (settings.withoutJudge) {
+    private fun needsName(line: JudgeQueue.Line, current: CallBot): Boolean = when (withoutJudge) {
         WithoutJudge.Open -> false
         WithoutJudge.NameOnly -> true
         WithoutJudge.NameWhileBusy -> busy(current) || line.beganAt <= lastBusyAt
@@ -942,10 +949,10 @@ class CallEngine(private val callId: String) {
         return when (answer.fallback) {
             null -> false
             // Honour a required name even before the first no_judge, including at End (T-314).
-            Fallback.Failed -> settings.admission == Admission.Isolated &&
+            Fallback.Failed -> admission == Admission.Isolated &&
                 (judgeHeard || needsName(line, current))
             // judge_failed comes only from a chain that is on (#48 round 2): hold, as for a failure once it is known on.
-            Fallback.ChainFailed -> settings.admission == Admission.Isolated
+            Fallback.ChainFailed -> admission == Admission.Isolated
             Fallback.NoJudge -> needsName(line, current)
         }
     }

@@ -53,7 +53,7 @@ class FeelScreenTest {
     fun `a call starts hands-free, with the turn model and the default voice engine`() {
         val settings = store().current
         assertEquals(FeelSettings(), settings)
-        assertEquals(CallSettings(handsFree = true), settings.callSettings())
+        assertEquals(CallSettings(handsFree = true, directAdmissionOnly = true), settings.callSettings())
         assertEquals(VoiceEngine.Default, settings.voiceEngine)
     }
 
@@ -64,7 +64,8 @@ class FeelScreenTest {
         val reopened = store().current
 
         assertEquals(FeelSettings(false, EndOfTurnMethod.Pause, 1_800, VoiceEngine.Supertonic), reopened)
-        assertEquals(CallSettings(handsFree = false, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 1_800), reopened.callSettings())
+        assertEquals(CallSettings(handsFree = false, endOfTurn = EndOfTurnMethod.Pause, pauseMs = 1_800, directAdmissionOnly = true),
+            reopened.callSettings())
     }
 
     @Test
