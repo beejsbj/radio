@@ -260,7 +260,7 @@ object FeelPage {
                     key = "without_judge",
                     title = "In Direct with the judge off",
                     help = "For the strictest check, choose “Wait for the judge” and “Always ask”. " +
-                        "Say “Otto” or “for Otto” within 10 seconds to send the lines still held. " +
+                        "In Direct, say “Otto” within 10 seconds to send one held request. If several are waiting, repeat the whole request with the name. " +
                         "Turn on Spoken cues to hear “Who was that for?”",
                     options = listOf(
                         WithoutJudge.Open to "Send without asking",

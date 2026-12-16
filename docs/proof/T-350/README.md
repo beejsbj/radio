@@ -7,8 +7,9 @@ choose **Wait for the judge** and **Always ask**. Enable **Spoken cues** to hear
 
 With the gate open, start a request with “Otto, …” to send it directly.
 Otherwise say “Otto” or “for Otto” within 10 seconds of the hold to send the held words.
-One name sends **all** lines still in their own 10-second windows together.
-For an aside, let it expire or give a new, fully addressed request.
+In Direct, only a single held turn can be sent this way. If several overlap, give a fresh
+request with the bot’s name. A bare name cannot select one of those turns, even after partial expiry.
+A new, fully addressed request also clears a single aside.
 A call started locked never approves by voice.
 
 ## Safety and integration
@@ -66,7 +67,7 @@ For the earlier 123 checks on `f8802418` (88 call, 35 app), omit only the
   one after a verified name, and phone-only approval. It does not check backend transcript privacy.
 * The call timelines use a scripted live voice and Direct bot. They check pending audio, playback,
   delayed recognition and verdicts, interruptions, fallback, End, named requests and idle speech.
-* [Strict Direct settings on `5a1bd202`](https://github.com/beejsbj/radio/blob/37989d0f51c3f9b6853f5b76a834bb52ea1480b1/docs/proof/T-350/strict.png) show the disabled Fast choice and the history and fallback warnings.
+* [Strict Direct settings on `5a1bd202`](https://github.com/beejsbj/radio/blob/37989d0f51c3f9b6853f5b76a834bb52ea1480b1/docs/proof/T-350/strict.png) show the disabled Fast choice and the history and fallback warnings. The hold instructions changed here to cover overlapping turns.
   The synthetic render writes `app/app/build/screenshots/T-292/strict-1x-light.png`. No phone or real speech.
 
 ## Direct scope review

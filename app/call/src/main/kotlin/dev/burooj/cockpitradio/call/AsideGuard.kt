@@ -8,10 +8,9 @@ package dev.burooj.cockpitradio.call
  *  - **a clear address**: it calls a bot by name ("Otto, …"), which the phone hears by itself; or
  *  - **the judge chain's verdict** that it was for a bot.
  *
- * The phone's rules answering for a missing, failed or slow chain give a line with no name none: it is [held] here,
- * not sent, Radio asks who it was for, and the gate closes. Saying a bot's name as a claim ([bareName]) sends the
- * held lines to that bot as one turn, in the order said: each line only within [CLAIM_MS] of its own hold, counted to
- * when the name was said. Otherwise they are let go ([expired]), never having left the phone, the transcript or a mark.
+ * The phone's rules answering for a missing, failed or slow chain give a line with no name none. It is [held] here
+ * until Radio hears a name ([bareName]) or [CLAIM_MS] elapses. In Direct, only a single completed turn
+ * can be claimed. Two overlapping holds could be a request and a private aside, in either order.
  */
 internal class AsideGuard {
     private class Held(val line: JudgeQueue.Line, val at: Long)
@@ -19,10 +18,14 @@ internal class AsideGuard {
     private val waiting = mutableListOf<Held>()
     private var lastStop = Long.MIN_VALUE
 
+    /** Expiry cannot turn part of an ambiguous request into a safe one. */
+    var ambiguous = false
+        private set
+
     /** Stop retires earlier holds, including lines whose verdict has yet to arrive. A late stop leaves newer lines alone. */
     fun stopped(at: Long) {
         lastStop = maxOf(lastStop, at)
-        waiting.removeAll { it.line.endedAt <= lastStop }
+        if (waiting.removeAll { it.line.endedAt <= lastStop }) ambiguous = waiting.size > 1
     }
 
     /** Lines held back, waiting for a name. */
@@ -32,25 +35,28 @@ internal class AsideGuard {
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
         if (line.endedAt <= lastStop) return false
         val first = waiting.isEmpty()
+        if (!first) ambiguous = true
         waiting += Held(line, at)
         return first
     }
 
-    /** The held lines still inside their own time at [at], when the name was said (#48 round 3, Opus B), in order,
-     *  every one of them: the windows bound the run, and a request without its head is worse than none (#48 round 2).
-     *  All are released either way. */
+    /** Check each deadline against the time the name was said. Release all the holds either way. */
     fun claimed(at: Long): List<JudgeQueue.Line> {
         val lines = waiting.filter { at - it.at <= CLAIM_MS }.map { it.line }
-        waiting.clear()
+        clear()
         return lines
     }
 
     /** Let go of each held line whose own time has passed by [at]. */
     fun expired(at: Long) {
         waiting.removeAll { at - it.at > CLAIM_MS }
+        if (waiting.isEmpty()) ambiguous = false
     }
 
-    fun clear() = waiting.clear()
+    fun clear() {
+        waiting.clear()
+        ambiguous = false
+    }
 
     companion object {
         /** How long a held line waits for a bot's name, counted from its own hold. Chosen, not measured. */

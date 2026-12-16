@@ -217,6 +217,7 @@ class CallFeedback(
             Cue.SwitchedToDirect -> "switched_to_direct"
             Cue.NoSignal -> "no_signal"
             Cue.WhoFor -> "who_for"
+            Cue.RepeatRequest -> "repeat_request"
         }
 
         internal fun measureName(measure: Measure): String = when (measure) {
