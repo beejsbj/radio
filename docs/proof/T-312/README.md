@@ -23,12 +23,13 @@ With a voice enrolled, a line reaches a bot only with **authority**:
 Under the guard, the phone's rules answering alone (the chain off with `NameOnly`, or a chain known to be on that fails
 or is slower than 4 s) give an unnamed line none. With the default `WithoutJudge.Open`, the chain off holds nothing; and
 before the call knows whether the chain is on, an unreachable plugin or a timeout holds nothing either (#48 round 1); a
-`judge_failed` says the chain is on, so it holds (#48 round 2). A held line stays on the
-phone, Radio asks "Who was that for?" once, and the gate closes. A bot's name, alone, after "for", or first with a fixed
-tail ("Otto, go ahead"), said within 10 s of a line's own hold sends it to that bot as one turn, joined in order with every
-other line still inside its own window. A new named request, a line the judge places for a bot, a "stop" over a reply, or
-the 10 s, lets them go. Hermes Agent
-can't run a turn on trial, so admission is deferred (T-309: "If the backend cannot isolate speculative work, defer its
+`judge_failed` says the chain is on, so it holds (#48 round 2). Radio asks "Who was that for?" once
+and closes the gate. A name alone, "for Otto" or a short fixed tail like "Otto, go ahead" within 10 seconds
+can release one completed Direct turn. Two overlapping holds could include a private aside. A name then
+releases neither, even if the first has since expired. With spoken cues on, Radio asks for the full
+request with the bot’s name. An unfinished thought can still span several stretches of speech.
+A fresh named request, a line the judge places for a bot, a stop over a reply or expiry clears the old words.
+Hermes Agent can't run a turn on trial, so admission is deferred (T-309: "If the backend cannot isolate speculative work, defer its
 admission"). T-298's fast send of an unnamed line while the judge watches is off under the guard.
 
 A spoken answer to a card (T-218) counts only while the gate is open (T-309: "A spoken answer must pass the gate").
@@ -44,7 +45,7 @@ A spoken answer to a card (T-218) counts only while the gate is open (T-309: "A 
 | A timeout, an uncertain result or an unavailable judge grants no authority; a clear address still works | `the phone's rules, a slow chain or a chain that is down never grant authority`; `End before the chain's verdict sends nothing that had no authority` | passed |
 | Latency cost for an ordinary admitted turn | `measured - what the guard costs an ordinary admitted turn` | named line: **0 ms** guard on and off. Unnamed line, chain on (2.5 s): **2,500 ms** on, 0 ms off. Unnamed line, chain off: **not sent until named** under `NameOnly`; under the default `Open`, **150 ms** for the first line only (one round trip learns the chain is off; `AsidesTimelineTest`), then 0 ms |
 | A rejected aside closes the gate and leaves no speech, history, memory, retry or feedback excerpt; other voices never leave | `an actionable aside never reaches Otto…` (no turn, transcript line, speech or mark carries it; the gate closed); `a mark keeps an aside out of its excerpt`; `a mark while an aside still waits for the chain keeps it out of the excerpt`; `another voice saying the same words never leaves the phone, even to the judge`; `AsideBoundaryTest` checks the fake plugin, not only the screen | passed |
-| Addressing Otto again: the earlier topic and work survive, in order | `the earlier topic and its work survive the aside, in order`; `naming Otto after "who was that for" sends the held lines to him, once, in order`; `naming Rose claims the held line for her, and the call moves` | passed |
+| Addressing Otto again: the earlier topic and work survive, in order | `the earlier topic and its work survive the aside, in order`; `naming Rose claims the held line for her, and the call moves` | passed |
 | A late verdict for an older turn | `a late verdict for an older line grants nothing, and the named line after it still goes` | passed |
 | A bot switch | `an aside that mentions Rose doesn't move the call, and calling Rose leaves it behind` | passed |
 | A stale yes while an approval is pending | `a "yes" said to the room after turning away doesn't answer the approval Otto waits on`; control: `with the gate open, a spoken yes still answers the approval` | passed |
@@ -91,6 +92,22 @@ settings. An app running the current `Open` default cannot prove the strict beha
   Only the original request may reach the fake backend. Run `:call:test :app:testDebugUnitTest` on the Gradle lane
   and `plugin/test.sh` on the test lane. The PR records results and switch-off checks against the published head.
 
+## Direct admission after the mixed-turn replay
+
+`MixedClaimTimelineTest` puts a customer aside, an amendment and a name inside ten seconds.
+The prior combined code sent both instructions to the fake tools at 11,150 ms. Require no
+dispatch or transcript append, no tool call, stop or card answer, and a clean Feel mark.
+The fully addressed recovery and the single held line each reach their tool exactly once.
+`AsidesTimelineTest` also covers a pending verdict, partial expiry and a single turn split by
+an incomplete pause. These Direct checks supersede rounds 2 and 3's multi-turn join expectations.
+The combined pre-fix replay also sent the remaining fragment after expiry, forwarded a request
+for a bot that had left the roster to the current bot, and sent a queued name on End.
+`DirectAdmissionBoundaryTest` requires zero dispatches, tool calls, stops, card answers, switches or
+transcript appends for each case. `DirectDepthTimelineTest` checks ordinary and long answers,
+including time from speech end to first audio, with a scripted backend and speaker.
+`CuesTimelineTest` exercises the restatement cue and its echo. Run these on the queued Gradle runner
+and check the app’s `CueCacheTest`, `DebugCueEventsTest` and `CallFeedbackTest` for the new clip.
+
 ## Changed on purpose
 
 - T-216's and T-298's timelines (`OwnVoiceGateTimelineTest`, `FlowingTurns*`) describe the unguarded call, so they run
@@ -104,8 +121,9 @@ settings. An app running the current `Open` default cannot prove the strict beha
 - **The plugin side.** The plugin acts only on what reaches it, and `AsideBoundaryTest` shows the aside never does, through
   `FakeBackend`, the plugin's stand-in in the app's tests. No Hermes Agent gateway test was added: nothing new crosses the
   boundary.
-- **The judge question.** With the chain on, the aside's words still go to the plugin's judge (as since T-215), and
-  nowhere else.
+- **The judge question.** The first addressing question carries the transcript to the plugin even when
+  the chain is off. The plugin replies `no_judge` and the app then uses its local rules for the call.
+  The guard protects admission to bots, their tools, history and feedback.
 - **A card's answer after turning away.** Once the gate is closed, "yes" answers nothing. To answer by voice, name the
   bot first ("Otto"), then answer when the card is read again. Otherwise answer on the phone.
 - **Not yet seen on the phone.** The recipe below is for the device runner.

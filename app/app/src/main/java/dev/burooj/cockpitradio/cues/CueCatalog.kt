@@ -27,6 +27,7 @@ object CueCatalog {
         Cue.SwitchedToDirect -> "switched-to-direct"
         Cue.NoSignal -> "no-signal"
         Cue.WhoFor -> "who-for"
+        Cue.RepeatRequest -> "repeat-request"
     }
 
     fun text(cue: Cue, botName: String? = null): String = cue.phrase(botName)

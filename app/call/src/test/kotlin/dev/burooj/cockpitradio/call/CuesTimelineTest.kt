@@ -77,7 +77,7 @@ class CuesTimelineTest {
 
     /** T-312: a voice enrolled and the judge's chain off, so a line that calls no bot by name has no authority. It is
      *  held on the phone, and Radio asks who it was for. */
-    private fun whoFor() = CallTimeline(CallEngine("call-1")).apply {
+    private fun whoFor(several: Boolean = false) = CallTimeline(CallEngine("call-1")).apply {
         // The judge off and WithoutJudge.NameOnly: a line that calls no bot by name is held, and Radio asks.
         judge = FallbackJudge(null)
         burooj.handsFree = true
@@ -87,6 +87,12 @@ class CuesTimelineTest {
                 roster = listOf(otto, rose), ownVoice = true)
         }
         burooj.says("what time is it", fromMs = 1_000, toMs = 2_000)
+        if (several) {
+            burooj.says("check tomorrow", fromMs = 4_000, toMs = 5_000)
+            burooj.says("Rose", fromMs = 7_000, toMs = 7_400)
+            // The new cue begins at 7.99 s. Its own words must not become a turn or another cue.
+            burooj.says(Cue.RepeatRequest.phrase(), fromMs = 8_150, toMs = 8_800)
+        }
         ticks(untilMs = 20_000)
         run(untilMs = 20_000)
     }
@@ -99,7 +105,8 @@ class CuesTimelineTest {
         Cue.NeedsYesOrNo to ::needsYesOrNo,
         Cue.SwitchedToDirect to ::switchedToDirect,
         Cue.NoSignal to ::noSignal,
-        Cue.WhoFor to ::whoFor,
+        Cue.WhoFor to { whoFor() },
+        Cue.RepeatRequest to { whoFor(several = true) },
     )
 
     @Test
@@ -108,6 +115,16 @@ class CuesTimelineTest {
         for ((cue, scenario) in scenarios) {
             assertTrue("$cue plays in its scenario", cue in scenario().cueNames())
         }
+    }
+
+    @Test
+    fun `asking for a named restatement cannot echo or switch the call`() {
+        val call = whoFor(several = true)
+        assertEquals(listOf(Cue.WhoFor, Cue.RepeatRequest), call.cueNames())
+        assertTrue(call.backend.received.isEmpty())
+        assertTrue(call.actions.none { it.value is CallAction.SwitchBot || it.value is CallAction.AppendTranscript })
+        val questions = call.actions.mapNotNull { (it.value as? CallAction.AskJudge)?.question }
+        assertTrue(questions.none { it.toString().contains(Cue.RepeatRequest.phrase()) })
     }
 
     // -- what each event plays, and when -------------------------------------------------------

@@ -442,7 +442,7 @@ class AsidesTimelineTest {
     }
 
     @Test
-    fun `B2 - each held line waits 10 s for a name by its own clock, so a later hold doesn't stretch an earlier one`() {
+    fun `a later hold cannot extend an earlier deadline or become claimable alone`() {
         val call = call(chain = null, judgeMs = 150, settings = nameOnly)
         call.burooj.says("book a table for two", fromMs = 1_000, toMs = 2_500) // held at about 3.2 s
         call.burooj.says("and order the flowers", fromMs = 10_500, toMs = 11_800) // held at about 12.5 s
@@ -450,11 +450,12 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
-        assertEquals("only the line still inside its own 10 s", listOf("and order the flowers"), call.sent())
+        assertTrue("expiry cannot select a fragment", call.sent().isEmpty())
+        assertTrue(call.actions.any { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
     }
 
     @Test
-    fun `round 2 - a claim sends every held line still inside its own 10 s, in order, however many`() {
+    fun `four separate turns require the complete request again`() {
         val call = call(chain = null, judgeMs = 150, settings = nameOnly)
         call.burooj.says("book a table", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("for two", fromMs = 3_500, toMs = 4_300)
@@ -464,9 +465,8 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
-        // One turn since round 3 (Codex P2), so the order can't change on the way.
-        assertEquals("the head of the request is never dropped",
-            listOf("book a table for two at eight tomorrow"), call.sent())
+        assertTrue("neither the group nor a fragment goes", call.sent().isEmpty())
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
         assertEquals("asked once", 1, call.whoFor())
     }
 
@@ -522,7 +522,7 @@ class AsidesTimelineTest {
 
     // #48 round 2, Sonnet N3.
     @Test
-    fun `round 2 - a name said while a held run waits on another line's verdict sends them all, and Radio asks once`() {
+    fun `a name queued behind a second failed verdict cannot release both lines`() {
         val call = call(chain = downFor("delete"), judgeMs = 200)
         call.judgeLatencyFor = { q -> if ("backups" in (q as? JudgeQuestion.Addressed)?.transcript.orEmpty()) 3_000L else null }
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
@@ -533,8 +533,9 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
-        // One turn since round 3 (Codex P2).
-        assertEquals(listOf("what's on today", "delete the old ones and delete the backups"), call.sent())
+        assertEquals(listOf("what's on today"), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
         assertEquals("never asked again after the name", 1, call.whoFor())
     }
 
@@ -657,7 +658,7 @@ class AsidesTimelineTest {
 
     // Item 3 (Opus B, probe P5): a name queued behind a pending verdict claims by the time it was said.
     @Test
-    fun `round 3 - a name said in time claims the held line even when it is applied after the line's 10 s`() {
+    fun `a name said in time cannot release two turns even after the first deadline passes`() {
         val call = call(chain = upForTheFirst, judgeMs = 200)
         call.judgeLatencyFor = { q -> if ("backups" in (q as? JudgeQuestion.Addressed)?.transcript.orEmpty()) 3_500L else null }
         call.backend.answers("otto", "Two meetings.", afterMs = 1_000)
@@ -668,16 +669,17 @@ class AsidesTimelineTest {
 
         call.run(untilMs = 40_000)
 
-        assertEquals("Burooj answered in time: his request goes, and the name is no turn",
-            listOf("what's on today", "delete the old ones and the backups"), call.sent())
+        assertEquals("neither turn nor the name is sent", listOf("what's on today"), call.sent())
+        assertTrue(call.backend.toolCalls.isEmpty())
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.RepeatRequest) })
         assertEquals("asked once", 1, call.whoFor())
     }
 
-    // Item 4 (Codex P2): claimed lines reach the bot in the order they were said, as one turn.
+    // A thinking pause within one turn must preserve the original word order.
     @Test
-    fun `round 3 - a claim sends the held lines as one turn, in the order they were said`() {
+    fun `a claim sends an unfinished thought and its continuation as one turn in order`() {
         val call = call(chain = null, judgeMs = 150, settings = nameOnly)
-        call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500, turnModel = TurnModelSays.Incomplete)
         call.burooj.says("and call it pasta", fromMs = 4_000, toMs = 5_000)
         call.burooj.says("otto", fromMs = 7_000, toMs = 7_400)
 

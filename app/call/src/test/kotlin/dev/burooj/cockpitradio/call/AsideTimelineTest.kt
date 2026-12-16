@@ -264,7 +264,7 @@ class AsideTimelineTest {
     }
 
     @Test
-    fun `naming Otto after "who was that for" sends the held lines to him, once, in order`() {
+    fun `a name cannot release two completed turns, even a plausible continuation`() {
         val call = call()
         call.backend.answers("otto", "Ten minutes, named pasta.", afterMs = 1_200)
         call.burooj.says("set a timer for ten minutes", fromMs = 1_000, toMs = 2_500)
@@ -274,12 +274,10 @@ class AsideTimelineTest {
 
         call.run(untilMs = 30_000)
 
-        // One turn, joined in order, since #48 round 3 (Codex P2): two sends could reach the backend in either order.
-        assertEquals(listOf("otto" to "set a timer for ten minutes and call it pasta"), call.sent())
-        assertEquals("when he names Otto", listOf(7_550L), call.backend.received.map { it.at })
-        assertEquals("the name itself is not a turn", 1, call.backend.received.size)
-        assertEquals(1, call.cueNames().count { it == Cue.WhoFor })
-        assertEquals(CallStatus(talking = true), call.engine.status)
+        assertTrue(call.sent().isEmpty())
+        assertTrue(call.transcript.isEmpty())
+        assertEquals(listOf(Cue.WhoFor, Cue.RepeatRequest), call.cueNames())
+        assertEquals(CallStatus(gateClosed = true), call.engine.status)
     }
 
     @Test

@@ -24,7 +24,7 @@ object DebugCueEvents {
     /** [measured] is the cue the event is for: the event may bring others (the judge's answer also sends the turn, so "heard you"). */
     class Script(val before: List<CallEvent>, val event: CallEvent, val measured: Cue)
 
-    val names = listOf("heard_you", "working", "done", "switching", "needs_yes_or_no", "switched_to_direct", "no_signal", "who_for")
+    val names = listOf("heard_you", "working", "done", "switching", "needs_yes_or_no", "switched_to_direct", "no_signal", "who_for", "repeat_request")
 
     fun script(name: String, current: CallBot, to: CallBot, settings: CallSettings): Script? {
         val start = CallEvent.CallStarted(0, current, CallMode.Direct, settings, roster = listOf(current, to))
@@ -73,6 +73,21 @@ object DebugCueEvents {
                 CallEvent.JudgeAnswered(1_600, "dbg-judge-1", JudgeAnswer.Addressed(null, fallback = Fallback.NoJudge)),
                 Cue.WhoFor,
             )
+            "repeat_request" -> {
+                val held = script("who_for", current, to, settings)!!
+                Script(
+                    held.before + held.event + listOf(
+                        CallEvent.SpeechStarted(2_000),
+                        CallEvent.TurnModelVerdict(3_100, pausedAt = 2_700, complete = true),
+                        CallEvent.SpeechSegment(3_250, 2_000, 2_700, "another line", OwnVoice.Burooj),
+                        CallEvent.JudgeAnswered(3_400, "dbg-judge-2", JudgeAnswer.Addressed(null, fallback = Fallback.NoJudge)),
+                        CallEvent.SpeechStarted(4_000),
+                        CallEvent.TurnModelVerdict(5_000, pausedAt = 4_600, complete = true),
+                    ),
+                    CallEvent.SpeechSegment(5_150, 4_000, 4_600, current.name, OwnVoice.Burooj),
+                    Cue.RepeatRequest,
+                )
+            }
             else -> null
         }
     }
