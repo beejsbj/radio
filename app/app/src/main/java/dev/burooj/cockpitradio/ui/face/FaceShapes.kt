@@ -108,30 +108,44 @@ private fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float, degrees: Float =
     }
 }
 
-private fun segmentDistance(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
-    val dx = bx - ax
-    val dy = by - ay
-    val t = (((x - ax) * dx + (y - ay) * dy) / max(dx * dx + dy * dy, 1e-9f)).coerceIn(0f, 1f)
-    val offsetX = (x - (ax + t * dx)).toDouble()
-    val offsetY = (y - (ay + t * dy)).toDouble()
-    // These offsets are in body radii. Squaring in Double needs no overflow handling from hypot.
-    return sqrt(offsetX * offsetX + offsetY * offsetY).toFloat()
+/** A rounded segment rejects points outside its bounds before projecting them onto its centre line. */
+private class RoundedSegment(private val ax: Float, private val ay: Float, bx: Float, by: Float, private val r: Float) {
+    private val dx = bx - ax
+    private val dy = by - ay
+    private val lengthSquared = max(dx * dx + dy * dy, 1e-9f)
+
+    // Use the projected endpoints and round the bounds outward to allow for Float rounding at the edge.
+    private val boundsRadius = Math.nextUp(r)
+    private val left = Math.nextDown(min(ax, ax + dx) - boundsRadius)
+    private val right = Math.nextUp(max(ax, ax + dx) + boundsRadius)
+    private val top = Math.nextDown(min(ay, ay + dy) - boundsRadius)
+    private val bottom = Math.nextUp(max(ay, ay + dy) + boundsRadius)
+
+    fun contains(x: Float, y: Float): Boolean {
+        if (x < left || x > right || y < top || y > bottom) return false
+        val t = (((x - ax) * dx + (y - ay) * dy) / lengthSquared).coerceIn(0f, 1f)
+        val offsetX = (x - (ax + t * dx)).toDouble()
+        val offsetY = (y - (ay + t * dy)).toDouble()
+        // The offsets are in body radii, so the sum of their squares is safe in Double.
+        return sqrt(offsetX * offsetX + offsetY * offsetY).toFloat() <= r
+    }
 }
 
 /** A rounded stroke [r] thick on each side, through [points] (x, y, x, y, …): an ear, a tentacle, a pincer. */
-private fun stroke(r: Float, vararg points: Float) = Part { x, y ->
-    var hit = false
-    var i = 0
-    while (!hit && i < points.size / 2 - 1) {
-        hit = segmentDistance(x, y, points[i * 2], points[i * 2 + 1], points[i * 2 + 2], points[i * 2 + 3]) <= r
-        i++
+private fun stroke(r: Float, vararg points: Float): Part {
+    val segments = Array((points.size / 2 - 1).coerceAtLeast(0)) { i ->
+        RoundedSegment(points[i * 2], points[i * 2 + 1], points[i * 2 + 2], points[i * 2 + 3], r)
     }
-    hit
+    return Part { x, y -> segments.any { it.contains(x, y) } }
 }
 
 /** A polygon through [points] (x, y, x, y, …), grown by [r] so its corners round: a pointed ear, a petal. */
 private fun corners(r: Float, vararg points: Float): Part {
     val n = points.size / 2
+    val segments = Array(if (r > 0f) n else 0) { i ->
+        val next = (i + 1) % n
+        RoundedSegment(points[i * 2], points[i * 2 + 1], points[next * 2], points[next * 2 + 1], r)
+    }
     return Part { x, y ->
         var inside = false
         var j = n - 1
@@ -141,12 +155,7 @@ private fun corners(r: Float, vararg points: Float): Part {
             if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
             j = i
         }
-        var i = 0
-        while (!inside && r > 0f && i < n) {
-            inside = segmentDistance(x, y, points[i * 2], points[i * 2 + 1], points[((i + 1) % n) * 2], points[((i + 1) % n) * 2 + 1]) <= r
-            i++
-        }
-        inside
+        inside || segments.any { it.contains(x, y) }
     }
 }
 
@@ -177,7 +186,9 @@ private fun reach(parts: List<Part>): FloatArray = FloatArray(BINS) { i ->
     val ca = cos(a)
     val sa = sin(a)
     fun hit(r: Float): Boolean {
-        for (k in parts.indices) if (parts[k].contains(r * ca, r * sa)) return true
+        val x = r * ca
+        val y = r * sa
+        for (k in parts.indices) if (parts[k].contains(x, y)) return true
         return false
     }
     var r = 1.3f
