@@ -4,21 +4,16 @@ The synthetic examples use stand-in bots and effects. No recording, device, live
 
 ## Unattended checks
 
-On the Radio Mac build lane, from the repository root with the Mac build lock supplied by the wrapper (T-206 decision 23), run
+On bjslab, run from the repository root in a full Git checkout with Android SDK 37.1 and Hermes Agent importable.
 
 ```sh
-COCKPIT_RADIO_CONFIG=/nonexistent radio-mac-gradle "$PWD" --continue \
+cockpit resources run --profile local-small --wait 5400 -- env COCKPIT_RADIO_CONFIG=/nonexistent app/build.sh --continue \
   :call:test --tests '*Correction*' --tests '*BargeIn*' --tests '*HandsFree*' \
   --tests '*OwnVoice*' --tests '*QueuedReplies*' \
   :app:testDebugUnitTest --tests '*CorrectionRoutesTest' --tests '*SpokenAnswersTest' \
   --tests '*StopOutcomeTest' --tests '*TakeBackTurnTest'
-COCKPIT_RADIO_CONFIG=/nonexistent radio-mac-gradle "$PWD" --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest
-```
-
-On bjslab, in a clean copy of the same revision with Hermes Agent importable, run
-
-```sh
-cockpit resources run --profile local-small -- plugin/test.sh -rs
+cockpit resources run --profile local-small --wait 5400 -- env COCKPIT_RADIO_CONFIG=/nonexistent app/build.sh --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest
+cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
 ```
 
 All three commands must exit 0. The plugin run must include all three cases in `test_correction_stop_hermes.py`. A run that skips the Hermes Agent adapter tests cannot establish the stop outcomes.
@@ -49,6 +44,12 @@ In an isolated copy of the old plugin fixture, delaying the synthetic HTTP stop 
 ### A correction already waiting when the original times out
 
 On `430c0921`, six checks failed in `CorrectionAdmissionTest`. The original sent at 2.35 s lost its identity at the 20 s start deadline while its correction waited from 21.35 to 25.15 s. Removing the timeout guard reproduces the missing stop. The test checks starts on both sides of admission, including replay, and one replacement only after the targeted stop response. An actual completion instead reports that the run finished, even without a spoken reply. A conflicting run, wrong bot, restart or local send error cannot settle the stop. Rejection releases the original deadline. A judge timeout uses the phone rules once. A separate case crosses the three-minute quiet limit.
+
+### Two changes that name the same original job
+
+Run `CorrectionAdmissionTest` with the first command above. An enrolled speaker finishes two changes before the first addressing verdict at 11.15 s. The stop response arrives at 11.25 s and the second verdict at 14.95 s. On `7ebb9f09` a retry, a cancellation and a different revision each reached the backend as a fourth job. With the guard, only the first admitted change may act on that original. A later admitted change to the same job prompts for fresh instructions. Check the sends, stop identity, history, spoken response and one effect each for the email and the untouched timer.
+
+In a disposable copy, remove the mark on queued lines, broaden it to every queued target, then suppress the spoken explanation, one change at a time. The stale-send, different-job and explanation checks must respectively fail. Restore the original files and run again. The fresh correction control names the email explicitly. Its timer request omits “instead”, a word shared by both replacements in the first version of this fixture.
 
 ## Outside this proof
 
