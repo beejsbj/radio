@@ -58,4 +58,14 @@ class CorrectionRulesTest {
         assertFalse(CorrectionRules.cancelOnly("scratch that, send it to Alex", names))
         assertFalse(CorrectionRules.cancelOnly("actually, send it to Alex instead", names))
     }
+
+    @Test fun `the longest complete bot name before the marker applies to targeting and cancellation`() {
+        val bots = listOf("Test", "Test Bot", "North Star")
+        assertEquals(0, CorrectionRules.target("hey Test Bot, actually use Alex for the report", two, bots))
+        assertTrue(CorrectionRules.cancelOnly("Okay, TEST BOT, cancel that", bots))
+        assertEquals(1, CorrectionRules.target("North Star, scratch that", two, bots))
+        assertFalse(CorrectionRules.cancelOnly("North, scratch that", bots))
+        assertEquals(null, CorrectionRules.target("Star, cancel that", two, bots))
+        assertFalse(CorrectionRules.cancelOnly("Test Bot, cancel that and start again", bots))
+    }
 }

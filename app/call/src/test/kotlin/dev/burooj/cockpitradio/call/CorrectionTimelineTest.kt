@@ -167,4 +167,53 @@ class CorrectionTimelineTest {
         assertEquals(listOf("what's the weather this week", "don't send that email"), call.sent())
         assertTrue(call.actions.none { "private words" in it.value.toString() })
     }
+
+    @Test fun `every continuation pending at Stop keeps its order and passes its own voice check`() {
+        for (other in listOf("neither", "first", "last")) {
+            val call = call()
+            call.judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 1_350L else null }
+            call.burooj.says("stop, don't", fromMs = 6_000, toMs = 6_600)
+            // Both stretches start before the verdict at 8.5 s. Neither transcript is in yet.
+            if (other == "first") call.burooj.someoneElseSays("private", 7_300, 8_150)
+            else call.burooj.says("send", 7_300, 8_150)
+            if (other == "last") call.burooj.someoneElseSays("private", 8_400, 9_300)
+            else call.burooj.says("that email", 8_400, 9_300)
+            call.run(untilMs = 30_000)
+
+            val words = when (other) {
+                "first" -> "don't that email"
+                "last" -> "don't send"
+                else -> "don't send that email"
+            }
+            assertEquals(other, listOf("what's the weather this week", words), call.sent())
+            assertEquals(listOf(8_500L), call.speaker.stoppedAt)
+            assertTrue(call.actions.none { "private" in it.value.toString() })
+        }
+    }
+
+    @Test fun `PlaysOn never promotes stretches that overlapped the same reply`() {
+        val call = call()
+        call.judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 1_350L else null }
+        call.burooj.says("mm-hm", 6_000, 6_600)
+        call.burooj.says("still", 7_300, 8_150)
+        call.burooj.says("listening", 8_400, 9_300)
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week"), call.sent())
+        assertTrue(call.speaker.stoppedAt.isEmpty())
+    }
+
+    @Test fun `a standalone send now in replay splits turns without losing the next pause`() {
+        for (reply in listOf(long, "Sunny all week, with a light wind.")) {
+            val call = call(reply = reply)
+            call.judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 3_900L else null }
+            call.burooj.says("stop, what about Friday", 4_800, 5_800)
+            call.burooj.says("send now", 7_000, 7_500)
+            call.burooj.says("and Saturday", 8_200, 9_000)
+            call.run(untilMs = 30_000)
+
+            assertEquals(listOf("what's the weather this week", "what about Friday", "and Saturday"), call.sent())
+            assertEquals(10_250L, call.backend.received[1].at)
+        }
+    }
 }
