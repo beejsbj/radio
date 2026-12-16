@@ -55,7 +55,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     private var stretchStartedAt = 0L
     // A missing transcript must not discard the next line. Keep the duck's identity, too: speech
     // over reply B is never part of a correction to A (T-355). Only enrolled calls supply a reply id.
-    private data class OverReply(val at: Long, val reply: String?)
+    private class OverReply(val at: Long, val reply: String?, var continued: Boolean = false)
     private val overlaps = ArrayDeque<OverReply>()
 
     // From asking about a duck until the verdict (at most JUDGE_TIMEOUT_MS). Only segments already
@@ -118,6 +118,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
         val overlap = overlap(event.startedAt)
         if (overlap != null) {
+            if (overlap.continued && !echo && event.ownVoice == OwnVoice.Burooj) {
+                return admit(event.at, event.startedAt, event.endedAt, event.transcript)
+            }
+            if (overlap.continued) return ignored(event.at, event.endedAt)
             if (deciding != null && overlap.reply == deciding && !echo && event.ownVoice == OwnVoice.Burooj) {
                 later += Later(event, overReply = true, duringCue, command = null)
             }
@@ -150,34 +154,45 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     /** On Stop, join speech that continued over this same reply. On PlaysOn, keep only the words
      *  said after it ended. A still-speaking continuation must pass its own voice check as usual. */
-    fun interruptionDecided(at: Long, stop: CallEvent.SpeechSegment? = null, rest: String = ""): Step {
+    fun interruptionDecided(at: Long, stop: CallEvent.SpeechSegment? = null, rest: String = ""): List<Step> {
         val reply = deciding
         deciding = null
         if (stop != null && reply != null) {
-            val continuation = overlaps.lastOrNull { it.reply == reply && it.at > stop.endedAt }
-            if (continuation != null && !speaking) {
-                overlaps.remove(continuation)
-                speechStarted(continuation.at, replyPlaying = false)
-            }
+            // Each pending transcript keeps its own check. Only the latest start holds
+            // the turn open while the earlier words arrive.
+            val pending = overlaps.filter { it.reply == reply && it.at > stop.endedAt }
+            pending.forEach { it.continued = true }
+            if (!speaking && pending.isNotEmpty()) speechStarted(pending.last().at, replyPlaying = false)
         }
         val following = later.filter { !it.overReply || stop != null }
         later.clear()
         if (following.isEmpty()) {
-            return if (stop != null && rest.isNotBlank()) admit(at, stop.startedAt, stop.endedAt, rest) else decide(at)
+            return listOf(if (stop != null && rest.isNotBlank()) admit(at, stop.startedAt, stop.endedAt, rest) else decide(at))
         }
         val newer = stretchSince
         val command = spotted
         spotted = null
         if (stop != null && rest.isNotBlank()) absorb(stop.copy(transcript = rest), duringCue = false)
+        val steps = mutableListOf<Step>()
+        fun finishCommand() {
+            if (!sendNow) return
+            // The next turn's pause verdict may have arrived while playback was ducked.
+            val through = pausedAt ?: at
+            val future = completePauses.filter { it > through }
+            steps += finish()
+            completePauses += future
+        }
+        finishCommand()
         for (part in following) {
             spotted = part.command
             absorb(part.segment, part.duringCue)
+            finishCommand()
         }
         if (newer != null) {
             speechStarted(newer, replyPlaying = false)
             spotted = command
         }
-        return decide(at)
+        return steps + decide(at)
     }
 
     /**
@@ -256,7 +271,11 @@ internal class HandsFreeTurns(var settings: CallSettings) {
      * its pause is not Burooj's, and a command the spotter heard in it is dropped.
      */
     fun otherVoice(at: Long, endedAt: Long, startedAt: Long = endedAt): Step {
-        if (overlap(startedAt) != null) return Step()
+        if (overlap(startedAt)?.continued == false) return Step()
+        return ignored(at, endedAt)
+    }
+
+    private fun ignored(at: Long, endedAt: Long): Step {
         if (!speaking) return decide(at)
         // A newer stretch began after this one ended, and is still under way: what is being said
         // now, and any command heard in it, waits for its own verdict (PR #45 round 3, Sonnet 1,

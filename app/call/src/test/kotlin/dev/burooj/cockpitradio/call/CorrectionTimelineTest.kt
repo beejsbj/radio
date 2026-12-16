@@ -216,4 +216,30 @@ class CorrectionTimelineTest {
             assertEquals(10_250L, call.backend.received[1].at)
         }
     }
+
+    @Test fun `send now ends replay before a continuation still awaiting its transcript`() {
+        val call = call()
+        call.judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 3_900L else null }
+        call.burooj.says("stop, what about Friday", 4_800, 5_800)
+        call.burooj.says("send now", 7_000, 7_500)
+        call.burooj.says("and Saturday", 8_200, 10_100)
+        call.run(untilMs = 30_000)
+
+        assertEquals(listOf("what's the weather this week", "what about Friday", "and Saturday"), call.sent())
+        assertEquals(10_250L, call.backend.received[1].at)
+        assertTrue(call.backend.received.last().at >= 10_650L)
+    }
+
+    @Test fun `a pending overlap on another reply stays ignored after Stop`() {
+        val turns = HandsFreeTurns(CallSettings(handsFree = true))
+        turns.awaitingInterruption("reply-a")
+        turns.speechStarted(7_300, replyPlaying = true, reply = "reply-a")
+        turns.speechStarted(8_400, replyPlaying = true, reply = "reply-b")
+        val stopped = CallEvent.SpeechSegment(7_150, 6_000, 6_600, "stop, don't", OwnVoice.Burooj)
+        val steps = turns.interruptionDecided(8_500, stopped, "don't") +
+            turns.segment(CallEvent.SpeechSegment(8_700, 7_300, 8_150, "send", OwnVoice.Burooj)) +
+            turns.segment(CallEvent.SpeechSegment(9_850, 8_400, 9_300, "private", OwnVoice.Burooj)) +
+            turns.tick(15_000)
+        assertEquals(listOf("don't send"), steps.mapNotNull { it.turn })
+    }
 }

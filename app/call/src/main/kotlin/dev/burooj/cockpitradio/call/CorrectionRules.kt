@@ -36,8 +36,17 @@ object CorrectionRules {
 
     /** [text]'s words without the lead-ins and bot names before them. */
     private fun said(text: String, names: List<String>): List<String> {
-        val own = names.map { it.lowercase() }.toSet()
-        return tokens(text).dropWhile { it in LEAD_INS || it in own }
+        val own = names.map(::tokens).filter { it.isNotEmpty() }.sortedByDescending { it.size }
+        var words = tokens(text)
+        while (words.isNotEmpty()) {
+            val name = own.firstOrNull { words.startsWith(it) }
+            words = when {
+                name != null -> words.drop(name.size)
+                words.first() in LEAD_INS -> words.drop(1)
+                else -> break
+            }
+        }
+        return words
     }
 
     /** The marker [words] start with, and the words after it (lead-ins dropped), or null if none. */
