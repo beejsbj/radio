@@ -20,16 +20,19 @@ bot or provider work, and the app remembers that answer for this call.
 Without a usable voice print there is no own-voice gate. Push-to-talk uses the Talk press.
 The old defaults remain **Wait for the judge** and **Send without asking**.
 
-These two choices apply in **Direct**. Feel hides them in Live. In Auto they apply after the
-switch to Direct. With a voice print, Live keeps its previous choices, **Wait for the judge**
-and **Send without asking**. With the judge off it can send an unnamed line to the live voice.
-Already admitted, unanswered Live turns can reach the bot on fallback. Choose Direct before
-starting the call to apply the stricter check from the first line.
+Feel shows the two choices in **Direct** and **Auto**. Auto can start directly if it cannot
+get a Live credential. That uses both saved choices, including **Send at once** if selected.
 
-* **Send at once** can start
-  work before the call knows whether the judge is on. A later rejection can stop a run but cannot
-  undo an action. This option requires **Send without asking**. With the own-voice gate, Live
-  always waits for the judge step, which uses the phone's rules when the judge is off.
+A call that starts in Live keeps **Wait for the judge** through a switch to Direct, even
+when explicitly chosen Live is refused immediately. This protects a pending name prompt and
+queued verdicts. The saved judge-off choice applies as soon as Direct begins. While still in
+Live, the judge-off rule is **Send without asking**, so the live voice can hear unnamed speech.
+Already admitted, unanswered Live turns can reach the bot on fallback. Choose Direct to apply
+the strict pair from the start. Feedback records the saved choices.
+
+* **Send at once** requires **Send without asking**. The first unnamed line can start work
+  before the judge replies. A later rejection removes the line from the call screen and requests
+  a stop. Completed actions cannot be undone and accepted speech can remain in Radio history.
 * **Send without asking** admits asides while the gate is open and the judge is off.
 * **Ask while busy** needs a name if the call is waiting for a reply or playing one at any point
   from the first words through the Direct decision. An interruption or delayed verdict
@@ -41,14 +44,18 @@ can discard a line instead of holding it for a name.
 
 ## Reproducing the checks
 
-On the approved Gradle runner, run the following from the repository root.
+Run from the repository root on the approved Gradle runner.
 
 ```sh
-app/build.sh :call:test --tests '*DirectFeelScopeTimelineTest' --tests '*BusyAdmissionTimelineTest' --tests '*LiveDirectSplitTimelineTest' \
-  --tests '*AsidesTimelineTest' :app:testDebugUnitTest --tests '*FeelAdmissionTest' \
-  --tests '*CallRuntimeWiringTest.savedStrict*' --tests '*CallServiceCallAudioTest.servicePasses*' \
-  --tests '*FeelSurfacesScreenshotTest.strictAdmission'
+app/build.sh --continue :call:test --tests '*DirectFeelScopeTimelineTest' --tests '*BusyAdmissionTimelineTest' \
+  --tests '*LiveDirectSplitTimelineTest' --tests '*AsideTimelineTest' --tests '*AsidesTimelineTest' \
+  :app:testDebugUnitTest --tests '*FeelAdmissionTest' --tests '*FeelLayoutTest' --tests '*FeelScreenTest' \
+  --tests '*CallRuntimeWiringTest' --tests '*CallServiceCallAudioTest.servicePasses*' \
+  --tests '*FeelSurfacesScreenshotTest.strictAdmission' --tests '*LargeTextTest'
 ```
+
+For the earlier 123 checks on `f8802418` (88 call, 35 app), omit only the
+`*LiveDirectSplitTimelineTest` and `*LargeTextTest` selectors.
 
 * The Compose tests tap each choice, reopen the store and verify what the engine sends or holds.
   They also check the feedback keys, the 10-second expiry and the handling of conflicting saved choices.
@@ -59,17 +66,25 @@ app/build.sh :call:test --tests '*DirectFeelScopeTimelineTest' --tests '*BusyAdm
   one after a verified name, and phone-only approval. It does not check backend transcript privacy.
 * The call timelines use a scripted live voice and Direct bot. They check pending audio, playback,
   delayed recognition and verdicts, interruptions, fallback, End, named requests and idle speech.
-* The headless render writes `app/app/build/screenshots/T-292/strict-1x-light.png`.
-  This is PR evidence only. No pixel comparison, real calls, voice samples or phone captures.
+* [Strict Direct settings on `5a1bd202`](https://github.com/beejsbj/radio/blob/37989d0f51c3f9b6853f5b76a834bb52ea1480b1/docs/proof/T-350/strict.png) show the disabled Fast choice and the history and fallback warnings.
+  The synthetic render writes `app/app/build/screenshots/T-292/strict-1x-light.png`. No phone or real speech.
 
 ## Direct scope review
 
-`DirectFeelScopeTimelineTest` covers the app’s mode policy with a scripted voice. It checks the
-historical choices in Live, activity before fallback, a turn ending on the fallback tick and
-strict admission through a cue change. The saved snapshot still records the selected choices.
-`FeelAdmissionTest` checks that the controls disappear in Live and that a saved selection
-survives Auto fallback. `CallRuntimeWiringTest` waits for each voice verdict on the runtime
-queue and checks for premature dispatch before the verified claim.
+Adding the five regressions to `f8802418` failed five of 21 checks. One timeline sent only
+“Otto” and the delayed verdict sent the request and “Otto” separately. The other failures
+caught an immediate send after refusal and missing warnings. On `5a1bd202`, all 141 focused
+checks passed (94 call, 47 app, no skips), including both timelines and the 2× layout.
+
+The engine uses the actual start mode. A saved Fast choice cannot take effect during fallback,
+including on the tick that switches mode, or when a later cue change restores the saved settings.
+`DirectFeelScopeTimelineTest` checks a name after a failed Live verdict and a name queued behind
+that verdict. Each sends just the held request once. `LiveDirectSplitTimelineTest` keeps the
+Direct take-back control and requires zero dispatch for a rejected line after a Live refusal.
+`BusyAdmissionTimelineTest` checks the Live wait and follows speech into Direct when a verdict
+arrives after playback. No Direct name requirement applies to speech settled entirely in Live.
+`FeelAdmissionTest` checks the warning before selection, the hidden controls in Live and the two
+startup outcomes. The call-start snapshot still records the saved choices.
 
 ## Earlier Live admission review before the Direct restriction
 
