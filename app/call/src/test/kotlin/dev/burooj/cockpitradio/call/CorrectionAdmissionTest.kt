@@ -183,7 +183,7 @@ class CorrectionAdmissionTest {
 
     @Test fun `wrong starts and a local failure cannot steal the run during admission`() {
         val call = deadline()
-        call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_2", first)) }
+        call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_1", first)) }
         call.at(21_700) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", first)) }
         call.at(21_750) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_2", first, "success")) }
         call.at(21_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
@@ -200,6 +200,32 @@ class CorrectionAdmissionTest {
         assertTrue(call.backend.stopped.isEmpty())
         assertEquals(listOf(original, timer), call.backend.received.map { it.text })
         assertEquals(mapOf("timer" to 1, "old" to 1), call.backend.effects)
+    }
+
+    @Test fun `a restart during admission does not turn a correction into new work`() {
+        val call = deadline()
+        call.at(21_600) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+        call.run(untilMs = 45_000)
+        assertEquals(listOf(26_350L to first), call.backend.stopped)
+        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun `an expired judge uses the named correction once and ignores a late rejection`() {
+        val call = deadline(reject = true)
+        call.judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 6_000L else null }
+        call.run(untilMs = 45_000)
+        assertEquals(listOf(26_350L to first), call.backend.stopped)
+        assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
+        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun `a rejected correction releases a silent completion once`() {
+        val call = deadline(start = 21_000, effect = 21_500, reply = "", reject = true)
+        call.run(untilMs = 45_000)
+        // The next tick after the rejection is the scheduled judge timeout.
+        assertEquals(25_350L, call.actions.single { it.value == CallAction.NoAnswer(otto, first) }.at)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(listOf(original, timer), call.backend.received.map { it.text })
     }
 
     @Test fun `quiet timeout during admission also preserves the original run`() {

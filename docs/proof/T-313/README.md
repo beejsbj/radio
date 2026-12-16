@@ -46,6 +46,10 @@ Run the focused command above. In `CorrectionTimelineTest` both stretches start 
 
 In an isolated copy of the old plugin fixture, delaying the synthetic HTTP stop by 500 ms failed two of three tests. The 300 ms effect ran before the request. The fixture now gates the effect with an event. Release it after the interrupted run ends, before the already-finished check, or after the unavailable response. To check sensitivity, release and await the effect before all three requests in a disposable copy. Both the timely and unavailable cases must fail.
 
+### A correction already waiting when the original times out
+
+On `430c0921`, six checks failed in `CorrectionAdmissionTest`. The original sent at 2.35 s lost its identity at the 20 s start deadline while its correction waited from 21.35 to 25.15 s. Removing the timeout guard reproduces the missing stop. The test checks starts on both sides of admission, including replay, and one replacement only after the targeted stop response. An actual completion instead reports that the run finished, even without a spoken reply. A conflicting run, wrong bot, restart or local send error cannot settle the stop. Rejection releases the original deadline. A judge timeout uses the phone rules once. A separate case crosses the three-minute quiet limit.
+
 ## Outside this proof
 
 The two routes use synthetic inputs. Physical duck latency, acoustic echo, voice-print accuracy and locked S23+ Bluetooth behaviour remain unmeasured. T-314 owns the human call. The tests do not exercise a paid judge or send a real request to a bot. The provisional marker rules and limits are in [the development guide](../../dev.md#corrections-t-313).
