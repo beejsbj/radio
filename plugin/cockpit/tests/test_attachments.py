@@ -837,7 +837,10 @@ def test_cleanup_preserves_foreign_names_but_expires_valid_pairs_and_orphans(tmp
     for name, data in foreign.items():
         (root / name).write_bytes(data)
     (root / "a_000000000002").write_bytes(b"orphan bytes")
-    (root / "a_000000000003.json").write_bytes(b"{}")
+    orphan_note = root / "a_000000000003.json"
+    orphan_note.write_bytes(b"{}")
+    orphan_time = now - 2 * 3600
+    os.utime(orphan_note, (orphan_time, orphan_time))
 
     removed = store.purge(now=now)
 
@@ -859,10 +862,25 @@ def test_cleanup_leaves_attachment_named_symlinks(tmp_path):
     companion.write_bytes(b"leave this pair alone")
     orphan_link = root / "a_000000000002"
     orphan_link.symlink_to(target)
+    old = time.time() - 2 * 3600
+    os.utime(orphan_link, (old, old), follow_symlinks=False)
+    expired_note = root / "a_000000000003.json"
+    expired_note.write_text('{"at": 1}')
+    companion_link = root / "a_000000000003"
+    companion_link.symlink_to(target)
+    dangling_link = root / "a_000000000004"
+    dangling_link.symlink_to(tmp_path / "missing")
+    live_note = root / "a_000000000004.json"
+    live_note.write_text(json.dumps({"at": time.time()}))
+    _age(live_note, 2 * 3600)
 
-    assert store.purge() == 0
+    assert store.purge() == 1
     assert note_link.is_symlink()
     assert orphan_link.is_symlink()
+    assert companion_link.is_symlink()
+    assert dangling_link.is_symlink()
+    assert live_note.is_file()
+    assert not expired_note.exists()
     assert companion.read_bytes() == b"leave this pair alone"
     assert target.read_text() == '{"at": 1}'
 
