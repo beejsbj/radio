@@ -61,7 +61,8 @@ object CorrectionRules {
         val (marker, rest) = marked(said(text, names)) ?: return null
         val strong = marker in STRONG
         if (!strong && rest.isEmpty()) return null
-        val content = rest.filter { it.length >= 3 && it !in SMALL }.toSet()
+        // “Instead” points back, but two replacements can both contain it. It cannot name a job.
+        val content = rest.filter { it.length >= 3 && it !in SMALL && it != "instead" }.toSet()
         val named = outstanding.indices.filter { i -> tokens(outstanding[i]).any { it in content } }
         if (named.isNotEmpty()) return named.last()
         val pointsBack = "instead" in rest || rest.windowed(2).any { it == listOf("the", "other") }

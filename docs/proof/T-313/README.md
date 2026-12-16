@@ -49,7 +49,7 @@ On `430c0921`, six checks failed in `CorrectionAdmissionTest`. The original sent
 
 Run `CorrectionAdmissionTest` with the first command above. An enrolled speaker finishes two changes before the first addressing verdict at 11.15 s. The stop response arrives at 11.25 s and the second verdict at 14.95 s. On `7ebb9f09` a retry, a cancellation and a different revision each reached the backend as a fourth job. With the guard, only the first admitted change may act on that original. A later admitted change to the same job prompts for fresh instructions. Check the sends, stop identity, history, spoken response and one effect each for the email and the untouched timer.
 
-In a disposable copy, remove the mark on queued lines, broaden it to every queued target, then suppress the spoken explanation, one change at a time. The stale-send, different-job and explanation checks must respectively fail. Restore the original files and run again. The fresh correction control names the email explicitly. Its timer request omits “instead”, a word shared by both replacements in the first version of this fixture.
+In a disposable copy, remove the mark on queued lines, broaden it to every queued target, then suppress the spoken explanation, one change at a time. The stale-send, different-job and explanation checks must respectively fail. Restore the original files and run again. The fresh correction control names the email explicitly. The original test stopped the replacement timer because both requests contained “instead”. Keep both timer phrasings. Counting “instead” as a job name must fail the shared-word control. It can still point back to the latest request when no job is named.
 
 ## Outside this proof
 
