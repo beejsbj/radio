@@ -201,6 +201,9 @@ private fun FeelSwitchRow(switch: FeelSwitch, settings: FeelSettings, onChange: 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(switch.title, style = MaterialTheme.typography.titleSmall)
         Text(switch.help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (switch is FeelChoice<*>) switch.warning(settings)?.let { warning ->
+            Text(warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+        }
         Spacer(Modifier.height(12.dp))
         when (switch) {
             is FeelChoice<*> -> Choice(switch, settings, onChange)

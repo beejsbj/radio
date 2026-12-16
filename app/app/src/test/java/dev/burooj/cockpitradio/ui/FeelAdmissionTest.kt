@@ -96,7 +96,26 @@ class FeelAdmissionTest {
     @Test fun fastWarnsAboutTheFirstLineBeforeSelection() {
         show()
         compose.onNodeWithText("Send at once · The first unnamed line can start work before the judge replies, " +
-            "even if the judge is off. Taking it back can’t undo completed actions", substring = true).assertExists()
+            "even if the judge is off.", substring = true).assertExists()
+        compose.onNodeWithText("Take-back can’t undo completed actions", substring = true).assertExists()
+    }
+
+    @Test fun firstWaitWarningAlsoCoversAnExplicitLiveRefusal() {
+        show()
+        for (mode in listOf("Direct", "Auto", "Live")) {
+            choose(mode)
+            compose.onNodeWithText("Send without asking or Ask while busy when idle", substring = true).assertExists()
+            compose.onNodeWithText("the first unnamed line can go through", substring = true).assertExists()
+            compose.onNodeWithText("timeout or End while waiting", substring = true).assertExists()
+            compose.onNodeWithText("even after fallback. Work can outlive the call", substring = true).assertExists()
+        }
+    }
+
+    @Test fun alwaysAskDistinguishesOneHoldFromSeveral() {
+        show()
+        choose("Always ask")
+        compose.onNodeWithText("within 10 seconds to send one held request", substring = true).assertExists()
+        compose.onNodeWithText("If several are waiting, repeat the whole request with the name", substring = true).assertExists()
     }
 
     @Test fun liveRefusalNeverStartsTheSavedFastPolicy() = runTest {

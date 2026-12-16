@@ -163,6 +163,8 @@ class FeelChoice<T>(
     override val shown: (FeelSettings) -> Boolean = { true },
     val cost: (FeelSettings, T) -> String? = { _, _ -> null },
     val enabled: (FeelSettings, T) -> Boolean = { _, _ -> true },
+    /** Essential risk to read before the buttons, including on a narrow screen at large text. */
+    val warning: (FeelSettings) -> String? = { null },
 ) : FeelSwitch
 
 /** A length of time in [rangeMs], in steps of [stepMs]. */
@@ -185,6 +187,10 @@ data class FeelSection(val title: String, val switches: List<FeelSwitch>)
  */
 object FeelPage {
     val PAUSE_RANGE_MS = 600L..3_000L
+
+    private const val FIRST_WAIT = "With Send without asking or Ask while busy when idle, the first unnamed line can go through " +
+        "before Radio knows if the judge is on. This can happen on connection failure, timeout or End while waiting, " +
+        "even after fallback. Work can outlive the call."
 
     val sections: List<FeelSection> = listOf(
         FeelSection(
@@ -247,11 +253,14 @@ object FeelPage {
                     write = { s, v -> s.copy(admission = v) },
                     shown = { it.handsFree && it.mode != ModeChoice.Live },
                     enabled = { s, v -> v == Admission.Isolated || s.withoutJudge == WithoutJudge.Open },
+                    warning = {
+                        "Send at once can start work early. Take-back can’t undo completed actions. " +
+                            "Accepted lines can stay in Radio history after take-back."
+                    },
                     cost = { _, choice ->
                         when (choice) {
-                            Admission.Isolated -> "Adds a pause to check who you meant."
+                            Admission.Isolated -> "Adds a pause to check who you meant. $FIRST_WAIT"
                             Admission.Fast -> "The first unnamed line can start work before the judge replies, even if the judge is off. " +
-                                "Taking it back can’t undo completed actions. Accepted lines can stay in Radio history after take-back. " +
                                 "Requires “Send without asking”."
                         }
                     },
@@ -313,6 +322,10 @@ object FeelPage {
                         "Unanswered Live turns can go to the bot on fallback. Direct then waits for the judge and keeps your judge-off choice, " +
                         "even if Live is refused.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
+                    // In Live the Direct controls are hidden, but a refusal can still switch modes.
+                    warning = { s ->
+                        FIRST_WAIT.takeIf { s.handsFree && s.mode == ModeChoice.Live && s.withoutJudge != WithoutJudge.NameOnly }
+                    },
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },
                 ),

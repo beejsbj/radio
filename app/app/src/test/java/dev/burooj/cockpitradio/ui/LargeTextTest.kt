@@ -12,7 +12,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
@@ -178,8 +181,7 @@ class LargeTextTest {
     @Config(sdk = [34], qualifiers = "w360dp-h360dp-port-xhdpi")
     @Test fun `a 360 by 360 window at 2x text`() = callAtLargeText(2f, roomy = false)
 
-    /** The Feel page's choices on a 360 dp phone: each label whole (the row-or-stack rule), and no glyph cut anywhere. */
-    private fun feelAtLargeText(font: Float) {
+    private fun showFeel(font: Float) {
         val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("t296-feel", Context.MODE_PRIVATE)
         show(font) {
             FeelScreen(
@@ -187,21 +189,49 @@ class LargeTextTest {
                 onChange = {}, onBack = {}, assistantHeld = false, cues = { CuesSwitch(RadioSettings(prefs)) },
             )
         }
+    }
+
+    /** The Feel page's choices on a 360 dp phone: each label whole (the row-or-stack rule), and no glyph cut anywhere. */
+    private fun feelAtLargeText(font: Float) {
+        showFeel(font)
         assertNothingCut("Feel at $font×")
         val labels = listOf("Hands-free", "Push-to-talk", "Turn model", "Pause", "Kokoro 82M", "Supertonic 3", "With a headset or the car", "Always on", "Off")
-        for (shown in drawn().filter { it.text in labels }) {
+        val texts = drawn()
+        val missing = labels - texts.map { it.text }.toSet()
+        assertTrue("Feel at $font×: missing labels $missing", missing.isEmpty())
+        for (shown in texts.filter { it.text in labels }) {
             assertTrue("Feel at $font×: \"${shown.text}\" is shown whole: $shown", shown.whole)
             assertTrue("Feel at $font×: \"${shown.text}\" is not split mid-word: $shown", !shown.brokenWord)
         }
     }
 
-    // A window tall enough to hold the whole page, so every text is measured where it is drawn, not where the
-    // window ends. 8000 dp since the barge-in (T-217) and mode (T-225) switches both joined the page.
+    // Measure the full scrollable page. With gate and admission choices together, the Voice engine
+    // section falls below 8000 dp at 2×. Check scrolling separately in a phone-sized window.
     @Config(sdk = [34], qualifiers = "w360dp-h8000dp-xhdpi")
     @Test fun `the Feel page at 360 dp and 1_3x text`() = feelAtLargeText(1.3f)
 
-    @Config(sdk = [34], qualifiers = "w360dp-h8000dp-xhdpi")
+    @Config(sdk = [34], qualifiers = "w360dp-h10000dp-xhdpi")
     @Test fun `the Feel page at 360 dp and 2x text`() = feelAtLargeText(2f)
+
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-port-xhdpi")
+    @Test fun fastRiskIsInViewBeforeItsEnabledButtonAtDoubleText() {
+        showFeel(2f)
+        val button = compose.onNodeWithText("Send at once").assertIsEnabled().performScrollTo()
+        val words = "Accepted lines can stay in Radio history after take-back"
+        val warning = drawn().single { words in it.text }
+        assertTrue("The warning is shown whole when Fast first scrolls into view: $warning", warning.whole)
+        assertTrue("The warning includes completed work", "can’t undo completed actions" in warning.text)
+        val bottom = compose.onNodeWithText(words, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue("Read the warning before the button", bottom <= button.fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-port-xhdpi")
+    @Test fun `the last Feel choice scrolls fully into view at 2x text`() {
+        showFeel(2f)
+        compose.onNodeWithText("Supertonic 3").performScrollTo()
+        val last = drawn().single { it.text == "Supertonic 3" }
+        assertTrue("The final Voice engine label is shown whole after scrolling: $last", last.whole)
+    }
 
     private companion object {
         const val PROBLEM = "Not sent: the connection dropped"
