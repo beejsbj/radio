@@ -54,9 +54,8 @@ footer{justify-content:space-between;border-top:1px solid #ffffff1c;flex-wrap:wr
 #seed{width:125px}
 #variant{background:#ffffff0e;font-size:13px}
 
-#grid.revised:not(.single) .sprite{grid-column:span 8}
-#grid.revised:not(.single) .sprite:nth-child(-n+2){grid-column:span 12}
-#grid.revised:not(.single) .sprite:nth-child(-n+2) svg{max-width:295px}
+#grid.revised:not(.single) .sprite{grid-column:span 12}
+#grid.revised:not(.single) .sprite svg{max-width:295px}
 @media(max-width:630px){
   section{padding:12px}
   header{gap:6px}
@@ -116,10 +115,10 @@ const $=id=>document.getElementById(id);
 const finishes=['Light','Matte','Flat','Ink'];
 const modes=['Ready','Listening','Thinking','Working','Replying','Speaking','Waiting for you','Last turn failed','Offline','Curious','Delighted','Tender'];
 const names=['Otto','Rose','Klaw','Cook','Librarian','Scholar','Coach','Hermes','Accountant','Burooj Inc'];
-const updates=[0,6,5,7,9];
-const species=['Crown','Petals','Cuts','Soufflé','Folio','Owl','Skip','Serpents','Balance','Citadel','Hearth','Leaves','Prism','Stride','Dawn','Tide','Drift','Silk'];
+const updates=[5,9];
+const species=['Crown','Petals','Cuts','Soufflé','Folio','Spectacles','Skip','Serpents','Balance','B inc','Hearth','Leaves','Prism','Stride','Dawn','Tide','Drift','Silk'];
 const palette=[0,1,2,6,4,2,5,3,2,4,6,4,3,5,1,7,4,3];
-const finish=[0,1,0,2,1,1,2,0,0,1,0,1,2,0,1,3,0,2];
+const finish=[0,1,0,2,1,1,2,0,0,2,0,1,2,0,1,3,0,2];
 const bot=(i)=>({kind:i,tint:palette[i],finish:finish[i],size:55});
 const makeBots=()=>species.map((_,i)=>bot(i));
 const states=Array.from({length:12},(_,n)=>({
@@ -361,38 +360,19 @@ function construct(cfg,id){
     add(fill('M-9 0L9 0L11 54L0 44L-11 54Z',ink?'none':leaf),g=>[0,63,12*sin(g.t*2)],.14);
   }
   if(kind===5){
-    // An owl folded from an old star chart. The ruffs frame empty air.
-    const turn=g=>-9+6*sin(g.t*2)+g.ask*36+g.listen*19+g.think*12*sin(g.t*3)+g.joy*24*sin(g.t*4);
-    const head=(g,x,y)=>{
-      const a=turn(g)*rad;
-      return [x*cos(a)-y*sin(a),x*sin(a)+y*cos(a)-22-10*g.say*gesture(g.t,5,0,1).voice,turn(g)];
-    };
+    // The two rims hinge on a low bridge. The upper edges sweep into owl brows.
+    add(stroke('M-13 4Q0 -9 13 4',9,ink?pale:mid),()=>[0,0],0);
     for(const d of [-1,1]){
-      add(fill('M4 -44C82 -65 97 34 37 116L27 84L17 103L11 71L-4 86Z',shade)+
-        fill('M13 -36Q71 -36 37 88Q38 23 13 -36Z')+stroke('M42 70Q69 -1 23 -28',1.7),
-        g=>[d*13,0,-d*(9+g.listen*11+g.lift*30+g.joy*(35+30*sin(g.t*5))),d,1],0);
-    }
-    for(let i=0;i<3;i++)add(fill('M-31 0L0 14L31 0L0 37Z',i===1?shade:lit),
-      g=>[0,78-i*19,6*sin(g.t*3+i),.66+i*.13,.79+.24*g.lift],0);
-    for(const d of [-1,1]){
-      const ruff=fill('M-45 -22Q-14 -63 27 -46L62 -79L52 -30Q72 28 23 55L19 47L1 61L-7 50L-25 54Q-52 23 -45 -22Z')+
-        shape('M-39 -16Q-19 -41 17 -35Q54 -28 43 9Q35 43 0 44Q-43 41 -39 -16Z',dark)+
-        stroke('M-28 -9C-27 33 14 40 29 14Q36 0 25 -17',2.8,pale)+
-        stroke('M-36 1Q-23 52 22 33',1.5,leaf)+
-        times(7,j=>stroke('M0 32v5',1.8,leaf).replace('<path ','<path transform="rotate('+(j*20-60)+')" '));
-      add(ruff,g=>{
-        const [x,y,a]=head(g,d*45,0);
-        return [x,y,a+d*(8*g.listen+g.say*g.voice*6),d,1];
+      const rim=fill('M6 1C10 -35 36 -50 73 -50Q107 -50 134 -71Q132 -43 112 -26C136 17 106 61 63 61C30 61 5 35 6 1ZM19 5C19 31 39 50 63 50C91 50 109 30 109 6C109 -20 91 -37 64 -37C38 -37 19 -18 19 5Z')+
+        fill('M2 3Q14 -48 67 -49Q111 -51 134 -71Q122 -38 74 -34Q29 -33 2 3Z',ink?'none':pale)+
+        stroke('M31 13Q38 36 61 37',3,edge);
+      add(rim,g=>{
+        const wink=pow(max(0,cos(g.t*3+d)),12);
+        const tilt=3*sin(g.t*2)-d*(g.listen*9+g.lift*12+g.joy*15*sin(g.t*4)-g.fail*14);
+        const open=1+.1*g.listen+.16*g.lift-.23*g.think-.4*g.off-.2*g.soft;
+        return [0,0,tilt,d,open-wink*(.58*g.joy+.24*g.work)-.31*g.ask*(d===1)];
       },0);
-      add(fill('M-2 2Q19 -59 74 -55L113 -83Q96 -39 66 -33Q30 -31 -2 2Z',ink?'none':leaf)+
-        stroke('M7 -9Q27 -43 64 -44',2,white),g=>{
-          const [x,y,a]=head(g,0,4);
-          return [x,y,a-d*(11*g.lift+6*sin(g.t*3)),d,.93];
-        },0);
     }
-    add(fill('M-12 -3L0 -16L12 -3L0 26Z')+shape('M0 -16L12 -3L0 26Z',mid),
-      g=>[...head(g,0,10),1,.92+.45*g.say*g.voice],0);
-    add(star(14),g=>[...head(g,0,-50),1+.34*g.lift],0);
   }
   if(kind===6){
     // Skip rope. Leave the ground just before the cord passes underneath.
@@ -495,42 +475,20 @@ function construct(cfg,id){
     }
   }
   if(kind===9){
-    // A pocket skyline held aloft by a constellation. Windows light in sequence.
-    const gold='#ffcc73',sun='#fff1b2';
-    const towers=[[-78,29,49,15],[-43,24,88,19],[70,31,69,19],[37,47,60,14],[0,41,121,23]];
-    const place=(g,i)=>{
-      const [x,y]=towers[i],a=g.t*2+i*1.7;
-      const {lift,voice}=gesture(g.t,g.state,i,towers.length);
-      const u=x*(1+.23*g.joy-.2*g.think)+7*sin(a);
-      const v=y+9*cos(a)+g.joy*22*cos(3*g.t+i)-lift*16;
-      const stretch=1+.12*sin(a)+.2*g.listen+.14*g.say*voice-.21*g.wait;
-      return [u,v,g.joy*11*cos(a)+3*sin(a),1,stretch];
-    };
-    add(shape('M-104 16Q28 101 98 7L78 52L34 74L-15 101L-63 65Z',dark)+
-      fill('M-104 16L-14 62L-15 101L-63 65Z',shade)+
-      fill('M-14 62L98 7L34 74L-15 101Z')+fill('M36 38L34 74L-15 101Z',shade)+
-      stroke('M-99 20L-14 62L89 12',2.3,gold),g=>[0,9+8*cos(g.t*2),5*sin(g.t*2),1-.09*g.think,1+.13*g.lift],0);
-    towers.forEach(([x,y,h,w],i)=>{
-      const body=fill(`M${-w} 0V-${h}L0 -${h+12}L${w} -${h}V0L0 13Z`)+
-        shape(`M0 13V-${h-9}L${w} -${h}V0Z`,dark)+
-        shape(`M${-w-3} -${h}L0 -${h+23}L${w+3} -${h}L0 -${h-9}Z`,gold)+
-        shape(`M0 -${h+23}L${w+3} -${h}L0 -${h-9}Z`,'#cb623c')+
-        stroke(`M0 -${h+17}v-15`,1.6,gold)+stroke(`M-${w} -7l${w} 10l${w} -10`,1.7,pale);
-      add(body,g=>place(g,i),0);
-      const windows=times(Math.floor((h-12)/21),j=>shape(`M4 -${j*21+9}v-9l4 -6l4 3v9Z`,sun)+
-        shape(`M-7 -${j*21+12}v-8l-4 -5v11Z`,white));
-      add(windows,g=>[...place(g,i),.54+.35*sin(g.t*4+i)+.1*g.lift],0);
-    });
-    const nodes=[[-111,-19],[-85,-85],[-50,-73],[24,-119],[95,-76],[119,-20]];
-    const point=(g,i)=>{
-      const [x,y]=nodes[i],p=g.t+i*1.6;
-      return [x+9*cos(p*2),y+sin(p)*(8+13*g.joy)];
-    };
-    add('<path fill="none" stroke="'+gold+'" stroke-width="1.5"/>',g=>
-      [0,0,0,1,1,.65,...nodes.flatMap((_,i)=>point(g,i))],0,p=>'M'+p.join(' '));
-    nodes.forEach((_,i)=>add('<g fill="'+gold+'">'+sparkle(0,0,i%2?11:7)+'</g>',g=>
-      [...point(g,i),g.t/rad,1+g.lift*.7],0));
-    for(let i=0;i<4;i++)add(gem(i%2?9:14),g=>[(i-1.5)*34+6*sin(g.phase),99+19*cos(g.phase*2),13*sin(g.phase),.91,1,.84],.21);
+    // Draw the wordmark as paths so the silhouette survives a standalone export.
+    const letters=[
+      'M-125 -57H-73C-33 -57 -27 -15 -50 -3C-20 8 -30 57 -71 57H-125ZM-96 -33V-12H-77C-60 -12 -60 -33 -77 -33ZM-96 10V33H-75C-56 33 -56 10 -75 10Z',
+      'M-20 -7H-1V57H-20Z',
+      'M12 -7H31V1C44 -17 70 -10 70 15V57H51V21C51 4 31 6 31 22V57H12Z',
+      'M137 5L124 17C115 2 97 9 97 25C97 41 115 48 125 33L138 45C120 71 77 60 77 25C77 -10 119 -22 137 5Z'
+    ];
+    const baseline=(g,i)=>-g.lift*8-g.joy*10*sin(g.t*4-i*.8);
+    letters.forEach((letter,i)=>add(fill(letter),g=>{
+      const size=i===0?1:.86;
+      return [i===0?-3:10,57*(1-size)+baseline(g,i),0,size,size];
+    },0));
+    add(orb(9,lit),g=>[1,-16+baseline(gesture(g.t,g.state,1,g.n),1)
+      -g.lift*12-g.listen*8-g.joy*18*abs(sin(g.t*3))],0);
   }
   if(kind===10){
     for(let i=0;i<4;i++)add(fill('M0 0C-89 -66 51 -113 -14 -196C75 -127 -48 -67 0 0')+stroke('M-5 -4C-86 -88 56 -100 -14 -196',1),
@@ -573,12 +531,12 @@ function construct(cfg,id){
   const scope=str=>str.replace(/(id="|url\(#|href="#)/g,'$1'+id);
   const shell=(body)=>scope(`<defs>${defs}</defs><g transform="translate(160 160)"><g id="body">${body}</g>${light?'<use href="#body" opacity=".52" filter="url(#bloom)"/>':''}</g>`);
   // Keep connected pieces on one spring so their joints stay together.
-  if(updates.includes(kind))for(const p of parts)p.linked=true;
+  if([0,5,6,7,9].includes(kind))for(const p of parts)p.linked=true;
   return {parts,shell,kind};
 }
 const framing={
   2:{4:.88,5:.93,10:.87},4:{10:.92},7:{1:.86,5:.94},
-  0:{0:.91,1:.91,3:.87,10:.90},6:{10:.9},9:{1:.88},10:{5:.84,10:.74},13:{0:.97,2:.97,3:.88,4:.9,5:.9,6:.97,10:.83},
+  0:{0:.91,1:.91,3:.87,10:.90},6:{10:.9},10:{5:.84,10:.74},13:{0:.97,2:.97,3:.88,4:.9,5:.9,6:.97,10:.83},
   15:{10:.90},16:{7:.96}
 };
 function goal(r,i,t,s){
@@ -746,7 +704,7 @@ function show(){
   $('note').textContent=focus!==-1?'Finish applies to this form. Save exports the current expression.':
     generic?'Choose a form to tune it. You can assign it to any bot in Bots.':
     'Tap a bot to change its form or finish. Peach buttons try optional gestures.';
-  $('reset').textContent=focus===-1?(revised?'Reset five':'Reset all'):'Reset '+labels[focus];
+  $('reset').textContent=focus===-1?(revised?'Reset both':'Reset all'):'Reset '+labels[focus];
 }
 function edit(fn){
   selectItems().forEach(i=>fn(configs[i],i));
