@@ -1514,9 +1514,9 @@ class CallEngine(private val callId: String) {
         val quiet = sentTurns[client]?.quiet == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
-        // Held while he talks, as a hand-off's result is: the live voice says nothing over his push-to-talk turn
-        // (Opus's merge check). [nextReply] tells it once he is done.
-        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && talking() }
+        // A card can be playing while Talk is idle. Queue the failure with the other results until
+        // both the direct speaker and Talk are free, then nextReply relays it in order.
+        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && (playing != null || talking()) }
         if (held != null) {
             held.failed = true
             held.parked = true
