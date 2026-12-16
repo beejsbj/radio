@@ -69,7 +69,7 @@ A bot's answer to a voice message, marked as such by the plugin. It is text on t
 _Avoid_: voice message (that is Burooj's side)
 
 **Gate**:
-The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
+The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else. That is "open for a conversation"; the Feel page can set it "per turn" instead, where it opens for one turn only and each turn must call a bot by name or follow a Talk press.
 _Avoid_: filter, wake check
 
 **Own-voice check**:

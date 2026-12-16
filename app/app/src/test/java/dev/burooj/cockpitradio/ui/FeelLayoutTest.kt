@@ -39,7 +39,8 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w400dp-h3200dp-xhdpi")
+// T-299: 4000 dp, since its new section made the page at 1.3× taller than the old 3200 dp viewport.
+@Config(sdk = [34], qualifiers = "w400dp-h4000dp-xhdpi")
 class FeelLayoutTest {
     @get:Rule val compose = createComposeRule()
 

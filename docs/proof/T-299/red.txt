@@ -1,0 +1,23 @@
+T-299 red run, before the implementation (engine and Feel stubs only: GateScope, FeelSettings.gate, FeelChoice.costs, no behaviour).
+Run on the Mac through radio-mac-gradle; results from this run's XMLs only.
+
+pass PerTurnGateTimelineTest the switch applies from the next call, not the one running
+pass PerTurnGateTimelineTest open for a conversation is the default, and lets the same unnamed line through
+FAIL PerTurnGateTimelineTest per turn, a Talk press lets the next line through without a name
+     java.lang.AssertionError: the press addressed one turn; the line after it is dropped again expected:<[Otto, what's the weather, and tomorrow]> but was:<[Otto, what's the weather, and tomorrow, and the day after]>
+FAIL PerTurnGateTimelineTest per turn, the first line after the call starts needs no name
+     java.lang.AssertionError: starting the call addressed Otto for one turn, and only one expected:<[what's the weather]> but was:<[what's the weather, and tomorrow]>
+FAIL PerTurnGateTimelineTest per turn, a line that names no bot reaches none, and one that calls Otto reaches him
+     java.lang.AssertionError: after a turn, the next must address a bot again expected:<CallStatus(talking=false, recognising=false, speaking=false, asking=false, unanswered=null, gateClosed=true)> but was:<CallStatus(talking=true, recognising=false, speaking=fals
+== :call:test tests 5 failed 3 rc 1 secs 28
+FAIL FeelGateTest tapping one turn on the page is carried by the next call and named in its feedback
+     java.lang.AssertionError: Action performScrollTo() failed.
+Reason: Expected exactly '1' node but could not find any node that satisfies: (Text + InputText + EditableText contains 'Gate stays open' (ignoreCase: false))
+
+FAIL FeelGateTest its section is about lines that name no bot, so later switches for them can join it
+     java.util.NoSuchElementException: Collection contains no element matching the predicate.
+FAIL FeelGateTest a call is open for a conversation until the switch is set, and a record says so
+     java.lang.AssertionError: expected:<conversation> but was:<null>
+FAIL FeelGateTest each choice shows its cost in one line, and the switch shows only hands-free
+     java.util.NoSuchElementException: Collection contains no element matching the predicate.
+== :app:testDebugUnitTest tests 4 failed 4 rc 1 secs 69

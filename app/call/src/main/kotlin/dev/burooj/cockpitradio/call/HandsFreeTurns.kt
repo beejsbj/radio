@@ -45,9 +45,18 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
      *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214).
      *  [quiet]: the turn was made only of what a cue's echo can be, so it is sent without cues (T-219). */
-    data class Step(val tickAt: Long? = null, val turn: String? = null, val speechEndedAt: Long? = null, val quiet: Boolean = false)
+    data class Step(
+        val tickAt: Long? = null,
+        val turn: String? = null,
+        val speechEndedAt: Long? = null,
+        val quiet: Boolean = false,
+        /** The judge also hears the bot name when it was part of a stripped stop phrase (T-299). */
+        val addressingText: String? = null,
+    )
 
-    private val heard = mutableListOf<String>()
+    private data class Words(val text: String, val stoppedBotName: String?)
+
+    private val heard = mutableListOf<Words>()
 
     /** When the last stretch that added words to [heard] ended (T-214's timings). */
     private var heardEndedAt: Long? = null
@@ -126,13 +135,13 @@ internal class HandsFreeTurns(var settings: CallSettings) {
      * newer stretch keeps its own start, its speaking state, its command heard so far, and whether it is ignored for
      * having begun over a reply. If he is still speaking, the turn waits for that stretch's end.
      */
-    fun admit(at: Long, startedAt: Long, endedAt: Long, text: String): Step {
+    fun admit(at: Long, startedAt: Long, endedAt: Long, text: String, stoppedBotName: String? = null): Step {
         val newer = stretchStartedAt.takeIf { speaking && it > endedAt }
         val spottedNewer = spotted.takeIf { newer != null }
         // The newer stretch's command is its own: it doesn't act on the stop's words too (PR #56 round 1, Opus 4).
         if (newer != null) spotted = null
         if (!speaking) holdingBefore = holding
-        absorb(CallEvent.SpeechSegment(at, startedAt, endedAt, text), duringCue = false)
+        absorb(CallEvent.SpeechSegment(at, startedAt, endedAt, text), duringCue = false, stoppedBotName = stoppedBotName)
         // A command in the stop's words acts on the words before the newer stretch only: "send now" sends them now, and
         // the newer stretch keeps its own pause and command rules (PR #56 round 2, CodeRabbit).
         val sent = if (newer != null && sendNow) finish() else null
@@ -146,7 +155,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
 
     /** [event]'s words join the turn being said, and its pause is the turn's latest. Never touches the ignore of a
      *  stretch begun over a reply: that is [segment]'s, for that stretch's own words. */
-    private fun absorb(event: CallEvent.SpeechSegment, duringCue: Boolean) {
+    private fun absorb(event: CallEvent.SpeechSegment, duringCue: Boolean, stoppedBotName: String? = null) {
         if (event.transcript.isNotBlank() && !duringCue) ownSpeech = true
         speaking = false
         // Burooj carries on after "hold on": the usual rules apply from the next pause.
@@ -169,13 +178,13 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             // The spotter heard this stretch's phrase before its transcript came in.
             trailing != null && trailing == spottedHere -> {
                 strip(text, trailing).takeIf { it.isNotEmpty() }?.let {
-                    heard += it
+                    heard += Words(it, stoppedBotName)
                     heardEndedAt = event.endedAt
                 }
                 act(trailing)
             }
             trailing != null -> {
-                heard += text
+                heard += Words(text, stoppedBotName)
                 heardEndedAt = event.endedAt
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
@@ -183,7 +192,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
                 unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
-                heard += text
+                heard += Words(text, stoppedBotName)
                 heardEndedAt = event.endedAt
             }
         }
@@ -242,8 +251,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             // (Up to the same limit as [decide]'s, so a hit at the very end of the wait is not confirmed
             // or missed according to whether it or the tick is handled first.)
             unconfirmed == keyword && at - unconfirmedSince < KEYWORD_WAIT_MS -> {
-                val stripped = strip(heard[unconfirmedIndex], keyword)
-                if (stripped.isEmpty()) heard.removeAt(unconfirmedIndex) else heard[unconfirmedIndex] = stripped
+                stripAt(unconfirmedIndex, keyword)
                 unconfirmed = null
                 act(keyword)
             }
@@ -253,7 +261,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
             // which case the phrase the transcript did have comes off the text like a confirmed one's (T-259).
             else -> {
                 // Only a hit soon after the transcript is that phrase's: a later one can't be told from another's.
-                if (lapsed == keyword && at - lapsedSince < LATE_HIT_MS) stripAt(lapsedIndex)
+                if (lapsed == keyword && at - lapsedSince < LATE_HIT_MS) stripAt(lapsedIndex, keyword)
                 lapsed = null
                 act(keyword)
             }
@@ -261,12 +269,12 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         return decide(at)
     }
 
-    /** Take the phrase that lapsed off the end of [heard]'s entry [i]; an entry left empty goes. */
-    private fun stripAt(i: Int) {
-        val phrase = lapsed ?: return
+    /** Take the confirmed phrase off the end of [heard]'s entry [i]; an entry left empty goes. */
+    private fun stripAt(i: Int, phrase: Keyword) {
         if (i !in heard.indices) return
-        val stripped = strip(heard[i], phrase)
-        if (stripped.isEmpty()) heard.removeAt(i) else heard[i] = stripped
+        val words = heard[i]
+        val stripped = strip(words.text, phrase)
+        if (stripped.isEmpty()) heard.removeAt(i) else heard[i] = words.copy(text = stripped)
     }
 
     /** The talk control, in a hands-free call: send the turn now. Nothing was said aloud. */
@@ -290,17 +298,18 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     val wordsPending: Boolean get() = heard.isNotEmpty() || unconfirmed != null
 
     /** The words of the turn so far, not yet sent (T-214: a mark keeps them). */
-    fun pending(): String = heard.joinToString(" ")
+    fun pending(): String = heard.joinToString(" ") { it.text }
 
     /** Rewrite the last stretch of the turn not yet sent (T-214: the start of a marker split by a
      *  pause comes off it). A stretch left empty is dropped. */
     fun editLast(edit: (String) -> String) {
         val i = heard.lastIndex
         if (i < 0) return
-        val edited = edit(heard[i])
-        if (edited == heard[i]) return
+        val words = heard[i]
+        val edited = edit(words.text)
+        if (edited == words.text) return
         if (edited.isNotBlank()) {
-            heard[i] = edited
+            heard[i] = words.copy(text = edited)
             return
         }
         heard.removeAt(i)
@@ -381,7 +390,10 @@ internal class HandsFreeTurns(var settings: CallSettings) {
     }
 
     private fun finish(): Step {
-        val text = heard.joinToString(" ")
+        val text = pending()
+        val addressingText = if (heard.any { it.stoppedBotName != null }) {
+            heard.joinToString(" ") { words -> words.stoppedBotName?.let { "$it, ${words.text}" } ?: words.text }
+        } else null
         val quiet = !ownSpeech
         val endedAt = heardEndedAt
         // A stretch begun over a reply and still under way stays ignored: its ignore is its own, not the turn's
@@ -389,7 +401,7 @@ internal class HandsFreeTurns(var settings: CallSettings) {
         val ignoring = ignoringStretch
         reset()
         ignoringStretch = ignoring
-        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet)
+        return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet, addressingText = addressingText)
     }
 
     companion object {

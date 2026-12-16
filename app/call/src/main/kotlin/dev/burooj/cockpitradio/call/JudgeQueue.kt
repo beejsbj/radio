@@ -22,6 +22,10 @@ internal class JudgeQueue {
         val quiet: Boolean = false,
         /** A "bye": with the own-voice gate it waits for the gate like any turn, then ends the call (T-220). */
         val farewell: Boolean = false,
+        /** The call start or a Talk press scoped to this line when it finished (T-299). */
+        val addressedByStartOrTalk: Boolean = false,
+        /** The spoken address for the judge, with any bot name stripped along with a stop phrase restored. */
+        val addressingText: String = text,
     ) {
         /** Set while the judge is deciding about it, since [askedAt]. */
         var questionId: String? = null

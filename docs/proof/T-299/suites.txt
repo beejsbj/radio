@@ -1,0 +1,7 @@
+T-299 final suites.
+
+- :call:test, in the mutation batch's FINAL step on the tree now committed (engine unchanged since): 476 tests, 0 failed.
+- :app:testDebugUnitTest, rerun after the gate key reached the feedback checks and FeelLayoutTest's viewport: 1314 tests, 0 failed.
+- plugin/test.sh, after its timings fixture check gained `gate`: 696 passed, 1 skipped.
+
+Gradle runs through radio-mac-gradle in the Mac lock; counts from each run's own result XMLs.
