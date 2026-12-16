@@ -65,4 +65,4 @@ The source was restored between runs.
 After restoration, `app/build.sh --continue :call:test :app:testDebugUnitTest :speech:testDebugUnitTest`
 is the equivalent project command. The Daytona run used Gradle with a temporary mirror of the
 pinned Kotlin DSL plugin and a larger build heap. All 1,344 app, 592 call and 32 speech tests passed
-with no skips. [The synthetic Feel screen](strict.png) shows the strict selection.
+with no skips. [The synthetic Feel screen](https://github.com/beejsbj/radio/blob/a79965996cb2cee782ef04e8a325eed4c55aeb8d/docs/proof/T-350/strict.png) shows the strict selection.
