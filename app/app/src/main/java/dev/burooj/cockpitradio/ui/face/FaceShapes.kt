@@ -17,6 +17,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /*
  * The library of faces a bot can wear (T-269): the basic shapes, characters (a chef's hat, an octopus, a
@@ -111,7 +112,10 @@ private fun segmentDistance(x: Float, y: Float, ax: Float, ay: Float, bx: Float,
     val dx = bx - ax
     val dy = by - ay
     val t = (((x - ax) * dx + (y - ay) * dy) / max(dx * dx + dy * dy, 1e-9f)).coerceIn(0f, 1f)
-    return hypot(x - (ax + t * dx), y - (ay + t * dy))
+    val offsetX = (x - (ax + t * dx)).toDouble()
+    val offsetY = (y - (ay + t * dy)).toDouble()
+    // These offsets are in body radii. Squaring in Double needs no overflow handling from hypot.
+    return sqrt(offsetX * offsetX + offsetY * offsetY).toFloat()
 }
 
 /** A rounded stroke [r] thick on each side, through [points] (x, y, x, y, …): an ear, a tentacle, a pincer. */
