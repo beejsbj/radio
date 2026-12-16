@@ -24,28 +24,31 @@ The old defaults remain **Wait for the judge** and **Send without asking**.
 Feel shows the two choices in **Direct** and **Auto**. Auto can start directly if it cannot
 get a Live credential. That uses both saved choices, including **Send at once** if selected.
 
-A call that starts in Live keeps **Wait for the judge** through a switch to Direct, even
-when explicitly chosen Live is refused immediately. This protects a pending name prompt and
-queued verdicts. The saved judge-off choice applies as soon as Direct begins. While still in
-Live, the judge-off rule is **Send without asking**, so the live voice can hear unnamed speech.
-Already admitted, unanswered Live turns can reach the bot on fallback. Choose Direct to apply
-the strict pair from the start. Feedback records the saved pair. A saved `fast` value can
-therefore accompany a fallback call that waited for the judge.
+With a voice print, **Live** waits up to four seconds for the judge. Live uses
+**Send without asking** regardless of the saved Direct choice. The live voice can receive
+the first unnamed line if the judge is off, the connection fails or the first verdict
+times out, even with **Always ask** saved. On fallback, an unanswered Live turn can go
+to the bot. Choosing Direct from the start avoids this path.
 
-**Wait for the judge** can still send the first unnamed line before the call knows whether
-the judge is on. With **Send without asking**, or **Ask while busy** when idle, a connection
-failure, a four-second timeout or pressing End before the first answer can release that line.
-This also applies after fallback. Work can outlive the call. **Always ask** with the wait
-keeps an unnamed line out of the bot on that first failure, timeout or End when the
-own-voice gate is in use. This still requires an enrolled voice.
+After switching from Live, Direct waits for the judge and uses the saved judge-off choice,
+even when explicitly selected Live was refused immediately. Feedback records the saved
+settings, so a saved `fast` can accompany a fallback call that waited for the judge.
+
+In Direct, **Wait for the judge** can still release a first unnamed line on connection
+failure, a four-second timeout or End while waiting. This applies with **Send without asking**
+or **Ask while busy** when idle, including after fallback. Work can outlive the call.
+With an enrolled voice and **Always ask**, that first miss, timeout or End keeps a new
+unnamed Direct line out of the bot.
 
 The service takes the snapshot at call start. A change during voice lookup applies next time.
 Push-to-talk hides the controls. A later hands-free start, including a hands-free override,
 uses the saved choices. Feel does not report whether the backend judge is available.
 
 * **Send at once** requires **Send without asking**. The first unnamed line can start work
-  before the judge replies. A later rejection removes the line from the call screen and requests
-  a stop. Completed actions cannot be undone and accepted speech can remain in Radio history.
+  before a verdict, even with the judge off. If the judge rejects a watched line in time,
+  Radio removes it from the call screen and requests a stop. After a four-second timeout
+  or End while waiting, a late rejection triggers no stop. Unfinished work can continue.
+  Take-back cannot undo completed actions. Accepted lines can stay in Radio history.
 * **Send without asking** admits asides while the gate is open and the judge is off.
 * **Ask while busy** needs a name if the call is waiting for a reply or playing one at any point
   from the first words through the Direct decision. An interruption or delayed verdict
@@ -80,30 +83,35 @@ on `f8802418` (88 call, 35 app), omit only the
   one after a verified name, and phone-only approval. It does not check backend transcript privacy.
 * The call timelines use a scripted live voice and Direct bot. They check pending audio, playback,
   delayed recognition and verdicts, interruptions, fallback, End, named requests and idle speech.
-* [Strict Direct settings on `0fc77621`](https://github.com/beejsbj/radio/blob/f077b6d51c63b51078989813ea573720cad79ef2/docs/proof/T-350/strict.png) show the first-wait cost, the disabled Fast choice, the warning above the buttons and the single-hold rule.
-  The synthetic render writes `app/app/build/screenshots/T-292/strict-1x-light.png`. No phone or real speech.
+* The strict synthetic render writes `app/app/build/screenshots/T-292/strict-1x-light.png`.
+  It shows the disabled Fast option. The enabled control has its own 2× check below.
 
-## Current guard and warning checks
+## Guard and warning checks
 
-With the new tests and the old wording, two of 27 checks failed. The first-wait warning
-was missing. None of the 704 px warning about completed work and retained history was
-visible when the enabled Fast button first scrolled into view at 2×. With the revised
-wording and placement on `0fc77621`, all 44 checks passed without skips. That includes
-16 admission, 11 large-text, six layout, ten settings screen and one synthetic render check.
-
-Reproduce the 44 checks on the approved Gradle runner.
+Run the UI checks on the approved Gradle runner.
 
 ```sh
 app/build.sh --continue :app:testDebugUnitTest --tests '*FeelAdmissionTest' --tests '*LargeTextTest' \
   --tests '*FeelLayoutTest' --tests '*FeelScreenTest' --tests '*FeelSurfacesScreenshotTest.strictAdmission'
 ```
 
-`LargeTextTest` scrolls to the enabled Fast button at 360 × 640 dp and 2× text. The whole
-warning about completed actions and retained history must fit above it. `FeelAdmissionTest`
-checks the first-wait warning in Direct, Auto and explicitly selected Live. The strict settings
-show the difference between a single held request and overlapping turns. For the engine side,
-run `:call:test --tests '*MixedClaimTimelineTest' --tests '*DirectAdmissionBoundaryTest'` on the
-approved Gradle runner. See [the guard proof](../T-312/README.md#direct-admission-after-the-mixed-turn-replay).
+* `fastExplainsWhenARejectionCanNoLongerStopWork` checks the enabled Fast option before
+  and after selection. A timely rejection requests a stop. A rejection after timeout or End
+  cannot stop the work. `fastRiskIsInViewBeforeItsEnabledButtonAtDoubleText` scrolls to
+  that button at 360 × 640 dp and 2× text. The cutoff, completed actions and history
+  warning must all fit above the button.
+* `liveWarnsAboutTheFirstMissEvenWithStrictDirectSaved` saves **Always ask**, then selects
+  Live and Auto. Both must explain the first timeout or connection failure and the risk
+  of replay on fallback. The settings must still be **Wait for the judge** and **Always ask**.
+* To check sensitivity, run the two new admission tests against the wording in
+  [`54cf573f`](https://github.com/beejsbj/radio/commit/54cf573fdd169a3a57cd25863291ac0a20cc1694).
+  The missing cutoff and Live warnings should fail separately. The
+  [earlier strict render](https://github.com/beejsbj/radio/blob/f077b6d51c63b51078989813ea573720cad79ef2/docs/proof/T-350/strict.png)
+  predates these changes.
+* Earlier, two of 27 checks failed when the first-wait warning was missing and the entire
+  704 px Fast warning was offscreen. At `0fc77621`, 44 checks passed without skips.
+  The single-hold and overlap controls also run under `:call:test --tests '*MixedClaimTimelineTest' --tests '*DirectAdmissionBoundaryTest'`.
+  See [the guard proof](../T-312/README.md#direct-admission-after-the-mixed-turn-replay).
 
 ## Earlier Direct scope review
 
@@ -121,22 +129,6 @@ Direct take-back control and requires zero dispatch for a rejected line after a 
 arrives after playback. No Direct name requirement applies to speech settled entirely in Live.
 `FeelAdmissionTest` checks the warning before selection, the hidden controls in Live and the two
 startup outcomes. The call-start snapshot still records the saved choices.
-
-## Earlier Live admission review before the Direct restriction
-
-On `d8ad8866`, ten of the thirteen new call timelines failed, and Compose lacked the Live warning.
-The scripted voice received an unnamed line at 5,250 ms while playing a reply until 5,850 ms.
-With a delayed verdict it received the line at 7,150 ms. The three controls passed, as did the
-service snapshot test. With the fix, all 59 focused call checks and three app checks passed.
-
-In the disposable runner, omitting pending Live turns or ignoring Live playback each broke a
-different test. Forgetting prior activity broke six. Removing the Live wait broke two. Passing
-defaults from the service and removing the Live warning each broke its corresponding app test.
-
-After restoration, 605 call and 32 speech tests passed. One of 1,347 app tests initially failed.
-An unchanged `VoiceFrontOwnVoiceTest` measured 300 ms after a simulated 1,200 ms wait.
-Without edits, all 18 tests in that class and then all 1,347 app tests passed on a fresh runner.
-No tests were skipped. The headless Direct render matched the pinned image byte for byte.
 
 ## Earlier results on b2c28dd5
 
