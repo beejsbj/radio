@@ -2,7 +2,7 @@
 # T-211 criterion 3, the half an agent can run: with the phone locked, start a call with an `am`
 # intent and show Radio's foreground service running, then end the call.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/call-locked-proof.sh APK [HOLD_SECONDS]
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/call-locked-proof.sh APK [HOLD_SECONDS]
 #
 # Run it on bjslab under the phone lock, as one script so no other worker interleaves. It never
 # wakes or unlocks the phone, and keeps media volume at 0 before anything starts. Nothing plays:

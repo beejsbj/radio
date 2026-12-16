@@ -110,7 +110,7 @@ on, and the swap needs no offline mode: the padded adapter passes `isValidModel`
 One command runs it, and puts the phone back:
 
 ```
-flock -w 1800 $HOME/.cache/cockpit-radio/phone.lock docs/proof/T-231/adapter-ab/ab-run.sh OUT_DIR
+flock -o -w 1800 $HOME/.cache/cockpit-radio/phone.lock docs/proof/T-231/adapter-ab/ab-run.sh OUT_DIR
 ```
 
 `ab-run.sh` (read its header; every check stops it with a message and an exit code):

@@ -511,8 +511,14 @@ class CockpitAdapter(BasePlatformAdapter):
         # acted on, though: while the gateway drains for a restart, interrupt mode drops the message with a
         # "restarting" notice after admitting it. That one is not taken: a 503 is a few notices while Radio
         # retries until the restart is over, and "accepted" would lose the message for good.
+        # A message the drain kept (queued for after the restart, which marks it accepted) is taken (T-276).
         # Known and left alone: a full busy queue (32 waiting) also drops an admitted message; a muted bot
         # drops one on purpose, and is answered accepted.
+        # T-276 accepts this unresolved delivery risk for this slice (T-382, ADR 0004). If a drain
+        # starts after the busy handler redirects a turn but before handle_message returns, the flag
+        # below can yield a 503 even after redirection. A retry can deliver the message to the bot
+        # again, while Radio records only the accepted send in history. A message the drain actually
+        # drops has the same markers and needs the 503 so Radio retries it.
         # shortcut: reads two private markers of Hermes Agent's event; a test pins that the busy handler
         # still sets the second, and the day Hermes Agent marks redirects accepted this can go.
         draining = getattr(self.gateway_runner, "_draining", False) is True
