@@ -21,20 +21,19 @@ from .test_turn_stop_hermes import _start, _wait, live  # noqa: F401  (``live`` 
 
 pytestmark = requires_hermes
 
-EFFECT_AFTER_S = 0.3
-
 
 def _job(adapter, bot, effects):
-    """The running turn of [bot] does its effect [EFFECT_AFTER_S] in, unless interrupted first, then ends."""
+    """The test chooses when the effect may run, independent of HTTP startup time."""
     turn = adapter.turns_by_bot[bot]
+    release = asyncio.Event()
 
     async def work():
-        await asyncio.sleep(EFFECT_AFTER_S)
+        await release.wait()
         if not turn.interrupted and not adapter.has_pending_interrupt(turn.key):
             effects[bot] = effects.get(bot, 0) + 1
             turn.release.set()
 
-    return turn, asyncio.create_task(work())
+    return turn, release, asyncio.create_task(work())
 
 
 async def _stop(adapter, bot, turn_id):
@@ -60,9 +59,10 @@ def test_a_stop_before_the_effect_stops_it_and_the_effect_never_happens(live):  
 
     async def go():
         turn_id = await _start(live, "otto", "c1")
-        turn, work = _job(live, "otto", effects)
+        turn, release, work = _job(live, "otto", effects)
         answer = await _stop(live, "otto", turn_id)
         await _wait(lambda: turn.ended, "the run did not end")
+        release.set()
         await work
         _one_run_only(live, turn)
         return answer, turn_id, turn
@@ -78,7 +78,8 @@ def test_a_stop_after_the_run_finished_is_already_finished_and_changes_nothing(l
 
     async def go():
         turn_id = await _start(live, "otto", "c2")
-        turn, work = _job(live, "otto", effects)
+        turn, release, work = _job(live, "otto", effects)
+        release.set()
         await work
         await _wait(lambda: not live._turn_ids.get("otto"), "the run did not finish")
         answer = await _stop(live, "otto", turn_id)
@@ -96,9 +97,10 @@ def test_a_stop_that_cannot_be_signalled_is_unknown_and_the_run_goes_on(live):  
 
     async def go():
         turn_id = await _start(live, "otto", "c3")
-        turn, work = _job(live, "otto", effects)
+        turn, release, work = _job(live, "otto", effects)
         live._active_sessions.clear()  # the gateway holds no guard for it: nothing to signal
         answer = await _stop(live, "otto", turn_id)
+        release.set()
         await work
         await _wait(lambda: turn.ended, "the run did not end")
         _one_run_only(live, turn)

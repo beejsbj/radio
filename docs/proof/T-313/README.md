@@ -38,6 +38,14 @@ Lane A’s initial red runs are in `red-criterion-1.txt` and `red-criteria-2-4.t
 
 The first integration probe failed 6 of 83 call checks and 2 of 10 app checks. It sent only “don’t”, reversed Friday and Saturday, lost a later line, repeated a replacement and approved an obsolete card. The recorded streams lost both card run ids. The expanded work probe failed 6 of 21, including a yes reaching the old card before the addressing verdict, a lost unrelated approval, and a replacement released at 5.30 s instead of 9.27 s by either the wrong bot or a local send failure.
 
+## Review regressions
+
+The first review probe on `de0d1252` failed 6 of 51 checks. The call lost “send” from a correction, joined two turns across “send now”, missed a multiword address, accepted an old question answer and skipped a fresh reading. The initial two-bot fixture also asked Rose before switching to her. The corrected control first switches to Rose, has her ask, then addresses the correction to Otto. It checks her own timer effect. Two further failing cases put the next transcript after the command verdict and the old answer’s transcript after admission.
+
+Run the focused command above. In `CorrectionTimelineTest` both stretches start before the Stop verdict and each voice check still applies. PlaysOn and a different reply leave them ignored. A replayed command ends its own turn even if the next transcript is still pending. In `CorrectionAdmissionTest`, choices and free text reach neither the old card nor the next request while admission waits. Rejection requires a new reading and a fresh answer. A closed card never returns. `CorrectionRulesTest` checks complete, overlapping and partial bot names in both targeting and cancellation.
+
+In an isolated copy of the old plugin fixture, delaying the synthetic HTTP stop by 500 ms failed two of three tests. The 300 ms effect ran before the request. The fixture now gates the effect with an event. Release it after the interrupted run ends, before the already-finished check, or after the unavailable response. To check sensitivity, release and await the effect before all three requests in a disposable copy. Both the timely and unavailable cases must fail.
+
 ## Outside this proof
 
 The two routes use synthetic inputs. Physical duck latency, acoustic echo, voice-print accuracy and locked S23+ Bluetooth behaviour remain unmeasured. T-314 owns the human call. The tests do not exercise a paid judge or send a real request to a bot. The provisional marker rules and limits are in [the development guide](../../dev.md#corrections-t-313).
