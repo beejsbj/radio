@@ -91,17 +91,49 @@ private val BASIC_LABELS = listOf(
     "flower" to "Flower", "clover" to "Clover", "spark" to "Spark", "dome" to "Dome",
 )
 
-/** A part of a character's body, in body radii from its centre, y down. */
-private fun interface Part {
+private fun interface ContainsPoint {
     fun contains(x: Float, y: Float): Boolean
 }
 
-private fun circle(cx: Float, cy: Float, r: Float) = Part { x, y -> (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r }
+/** A part of a character's body, in body radii from its centre, y down. */
+private class Part(
+    left: Float, right: Float, top: Float, bottom: Float,
+    private val containsPoint: ContainsPoint,
+) {
+    private val left = left - TRACE_ROUNDING
+    private val right = right + TRACE_ROUNDING
+    private val top = top - TRACE_ROUNDING
+    private val bottom = bottom + TRACE_ROUNDING
+
+    fun contains(x: Float, y: Float): Boolean {
+        if (x < left || x > right || y < top || y > bottom) return false
+        return containsPoint.contains(x, y)
+    }
+
+    fun canMeetRay(cosine: Float, sine: Float): Boolean {
+        // A point on the ray has x * sine == y * cosine. Check the ranges over the box.
+        val a = left * sine
+        val b = right * sine
+        val c = top * cosine
+        val d = bottom * cosine
+        if (min(a, b) > max(c, d) + TRACE_ROUNDING || min(c, d) > max(a, b) + TRACE_ROUNDING) return false
+
+        // A part can lie on the line but behind the ray. The last radial step can cross zero.
+        val furthest = max(left * cosine, right * cosine) + max(top * sine, bottom * sine)
+        return furthest >= -TRACE_STEP - TRACE_ROUNDING
+    }
+}
+
+private fun circle(cx: Float, cy: Float, r: Float) = Part(cx - abs(r), cx + abs(r), cy - abs(r), cy + abs(r)) { x, y ->
+    (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r
+}
 
 private fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float, degrees: Float = 0f): Part {
     val c = cos(degrees * PI.toFloat() / 180)
     val s = sin(degrees * PI.toFloat() / 180)
-    return Part { x, y ->
+    val halfWidth = abs(rx * c) + abs(ry * s)
+    val halfHeight = abs(rx * s) + abs(ry * c)
+    return Part(cx - halfWidth, cx + halfWidth, cy - halfHeight, cy + halfHeight) { x, y ->
         val u = ((x - cx) * c + (y - cy) * s) / rx
         val v = (-(x - cx) * s + (y - cy) * c) / ry
         u * u + v * v <= 1
@@ -136,35 +168,32 @@ private fun stroke(r: Float, vararg points: Float): Part {
     val segments = Array((points.size / 2 - 1).coerceAtLeast(0)) { i ->
         RoundedSegment(points[i * 2], points[i * 2 + 1], points[i * 2 + 2], points[i * 2 + 3], r)
     }
-    return Part { x, y -> segments.any { it.contains(x, y) } }
+    return partAround(points, r) { x, y -> segments.any { it.contains(x, y) } }
 }
 
-/** A polygon through [points] (x, y, x, y, …), grown by [r] so its corners round: a pointed ear, a petal. */
-private fun corners(r: Float, vararg points: Float): Part {
-    val n = points.size / 2
+private fun partAround(points: FloatArray, r: Float, contains: ContainsPoint): Part {
     var minX = Float.POSITIVE_INFINITY
     var maxX = Float.NEGATIVE_INFINITY
     var minY = Float.POSITIVE_INFINITY
     var maxY = Float.NEGATIVE_INFINITY
-    for (i in 0 until n) {
+    for (i in 0 until points.size / 2) {
         minX = min(minX, points[i * 2])
         maxX = max(maxX, points[i * 2])
         minY = min(minY, points[i * 2 + 1])
         maxY = max(maxY, points[i * 2 + 1])
     }
-    // Include the rounded border and leave room for rounding in the edge intersection.
-    val coordinate = maxOf(abs(minX), abs(maxX), abs(minY), abs(maxY))
-    val padding = r + 4f * Math.ulp(coordinate)
-    val left = minX - padding
-    val right = maxX + padding
-    val top = minY - padding
-    val bottom = maxY + padding
+    val border = r.coerceAtLeast(0f)
+    return Part(minX - border, maxX + border, minY - border, maxY + border, contains)
+}
+
+/** A polygon through [points] (x, y, …), grown by [r] so its corners round: a pointed ear, a petal. */
+private fun corners(r: Float, vararg points: Float): Part {
+    val n = points.size / 2
     val segments = Array(if (r > 0f) n else 0) { i ->
         val next = (i + 1) % n
         RoundedSegment(points[i * 2], points[i * 2 + 1], points[next * 2], points[next * 2 + 1], r)
     }
-    return Part { x, y ->
-        if (x < left || x > right || y < top || y > bottom) return@Part false
+    return partAround(points, r) { x, y ->
         var inside = false
         var j = n - 1
         for (i in 0 until n) {
@@ -178,16 +207,20 @@ private fun corners(r: Float, vararg points: Float): Part {
 }
 
 /** A rectangle [halfWidth] by [halfHeight] about ([cx], [cy]), its corners rounded by [corner]. */
-private fun box(cx: Float, cy: Float, halfWidth: Float, halfHeight: Float, corner: Float) = Part { x, y ->
-    val dx = abs(x - cx)
-    val dy = abs(y - cy)
-    if (dx > halfWidth || dy > halfHeight) return@Part false
-    val ox = max(dx - (halfWidth - corner), 0f)
-    val oy = max(dy - (halfHeight - corner), 0f)
-    ox * ox + oy * oy <= corner * corner
-}
+private fun box(cx: Float, cy: Float, halfWidth: Float, halfHeight: Float, corner: Float) =
+    Part(cx - halfWidth, cx + halfWidth, cy - halfHeight, cy + halfHeight) { x, y ->
+        val dx = abs(x - cx)
+        val dy = abs(y - cy)
+        if (dx > halfWidth || dy > halfHeight) return@Part false
+        val ox = max(dx - (halfWidth - corner), 0f)
+        val oy = max(dy - (halfHeight - corner), 0f)
+        ox * ox + oy * oy <= corner * corner
+    }
 
 private const val BINS = 360
+private const val TRACE_STEP = 0.01f
+// Allow for Float rounding in part bounds and ray projection, in body radii.
+private const val TRACE_ROUNDING = 0.00001f
 
 /** A still outline from a table of radii, one per degree, read between them. */
 private class TableOutline(private val table: FloatArray) : Outline {
@@ -203,16 +236,17 @@ private fun reach(parts: List<Part>): FloatArray = FloatArray(BINS) { i ->
     val a = i.toFloat() / BINS * TAU
     val ca = cos(a)
     val sa = sin(a)
+    val candidates = parts.filter { it.canMeetRay(ca, sa) }
     fun hit(r: Float): Boolean {
         val x = r * ca
         val y = r * sa
-        for (k in parts.indices) if (parts[k].contains(x, y)) return true
+        for (k in candidates.indices) if (candidates[k].contains(x, y)) return true
         return false
     }
     var r = 1.3f
-    while (r > 0 && !hit(r)) r -= 0.01f
+    while (r > 0 && !hit(r)) r -= TRACE_STEP
     var lo = r
-    var hi = r + 0.01f
+    var hi = r + TRACE_STEP
     repeat(8) {
         val mid = (lo + hi) / 2
         if (hit(mid)) lo = mid else hi = mid
