@@ -2,7 +2,7 @@
 # T-228 on the phone: with Radio closed and the phone locked, a queued message is delivered by the
 # background worker, and the plugin's history shows it exactly once.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/background-send-proof.sh APK
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/background-send-proof.sh APK
 #
 # Run it on bjslab under the phone lock, as one script. It never wakes or unlocks the phone and
 # keeps media volume at 0. It stops, changing nothing, when the phone is not locked. The message is
