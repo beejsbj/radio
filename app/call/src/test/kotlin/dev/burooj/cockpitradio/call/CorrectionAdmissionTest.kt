@@ -307,7 +307,14 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun `a queued change to another job and a fresh change to the replacement still work`() {
-        val other = "Otto, actually, set the timer for fifteen"
+        checkSeparateJobs("Otto, actually, set the timer for fifteen")
+    }
+
+    @Test fun `instead shared by two replacements cannot make an email correction stop a timer`() {
+        checkSeparateJobs("Otto, actually, set the timer for fifteen instead")
+    }
+
+    private fun checkSeparateJobs(other: String) {
         val call = queued(other, fourth = "new timer")
         call.backend.works("otto", "revised")
         call.burooj.says(revised, 22_000, 22_800)
