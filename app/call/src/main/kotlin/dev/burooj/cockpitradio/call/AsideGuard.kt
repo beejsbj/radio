@@ -17,23 +17,30 @@ internal class AsideGuard {
 
     private val waiting = mutableListOf<Held>()
     private var lastStop = Long.MIN_VALUE
+    private var bySpeech = true
 
     /** Expiry cannot turn part of an ambiguous request into a safe one. */
     var ambiguous = false
         private set
 
     /** Stop retires earlier holds, including lines whose verdict has yet to arrive. A late stop leaves newer lines alone. */
-    fun stopped(at: Long) {
-        lastStop = maxOf(lastStop, at)
-        if (waiting.removeAll { it.line.endedAt <= lastStop }) ambiguous = waiting.size > 1
+    fun stopped(at: Long, direct: Boolean = true) {
+        if (at < lastStop) return
+        lastStop = at
+        // A local card can also be stopped during Live. Leave its old cutoff unchanged.
+        bySpeech = direct
+        if (waiting.removeAll { retired(it.line.spokenAt, it.line.endedAt) }) ambiguous = waiting.size > 1
     }
+
+    /** A delayed transcript or verdict must not revive a line the stop retired. */
+    fun retired(spokenAt: Long, endedAt: Long): Boolean = (if (bySpeech) spokenAt else endedAt) <= lastStop
 
     /** Lines held back, waiting for a name. */
     val holding: Boolean get() = waiting.isNotEmpty()
 
     /** Hold [line] at [at]; true when it is the first of a run, so Radio asks once. */
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
-        if (line.endedAt <= lastStop) return false
+        if (retired(line.spokenAt, line.endedAt)) return false
         val first = waiting.isEmpty()
         if (!first) ambiguous = true
         waiting += Held(line, at)

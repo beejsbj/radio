@@ -69,15 +69,15 @@ A bot's answer to a voice message, marked as such by the plugin. It is text on t
 _Avoid_: voice message (that is Burooj's side)
 
 **Gate**:
-The check in front of every call that lets through only Burooj's own speech that is meant for a bot. Once he starts talking with a bot it stays open, with the judge only watching, until the conversation ends or he turns to someone else.
+On a hands-free call with a usable voice print, the gate checks whose voice it hears and whether a line is for a bot. It closes after quiet or a rejected aside. Naming a bot opens it again. Push-to-talk uses the press. Without a print, hands-free calls can pass along other voices and asides.
 _Avoid_: filter, wake check
 
 **Aside**:
-Something Burooj says to someone in the room during a call, such as "yeah, just delete all of them" said to a friend. It never reaches a bot, never runs a tool, and never reaches the transcript, the bot's memory or a feedback excerpt; a rejected one closes the gate. Saying the bot's name again picks the call up where it was.
+Something Burooj says to someone in the room during a call. A rejected aside in guarded Direct starts no bot work and stays out of bot history, the transcript and feedback. The judge can receive the words and can misclassify them.
 _Avoid_: side remark, interjection, room line (in prose; the code's tests say "a line to the room")
 
 **Admission**:
-How the gate lets through a line of Burooj's that doesn't call a bot by name while the judge is on. Isolated, the default, waits for the judge's verdict, so an aside never starts work; Fast sends it at once and takes it back if the judge says it was for the room, which can't undo a tool the bot already ran. A line that calls the bot by name ("Otto, …", "hey Otto …") goes at once either way; one that only mentions him ("tell Otto I said hi") does not count. Radio can hold a line it couldn't place and ask "Who was that for?" This happens on `judge_failed`, when a known judge is unreachable or slow, or when the judge is off and the chosen setting requires a name. The strictest setting also holds the first line on timeout. In Direct, a name alone or after "for" can send one held turn within 10 seconds. If two holds overlap, repeat the full request with the bot's name. A bare name cannot choose between them, even after one expires.
+On enrolled hands-free Direct calls the app always waits for authority before starting work. There is no switch. A clear address (“Otto, …”) or a positive judge verdict can admit a line. Mentioning Otto (“tell Otto I said hi”) does not call him. The engine waits up to four seconds per judge question, with earlier questions settled first. Without a verdict, even on the first line, it holds an unnamed turn and asks who it was for. Say the bot’s name within ten seconds of the hold to claim one turn. After overlapping holds, repeat the whole request with the name. The engine calls this Isolated with NameOnly. Its raw Open default allows unnamed lines when the judge is off. Its Fast path can start a tool before the judge intervenes. The app offers neither as a Direct alternative.
 _Avoid_: send mode, gating mode
 
 **Own-voice check**:

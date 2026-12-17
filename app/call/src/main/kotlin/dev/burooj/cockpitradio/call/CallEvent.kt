@@ -28,6 +28,8 @@ sealed interface CallEvent {
         val roster: List<CallBot> = emptyList(),
         val ownVoice: Boolean = false,
         val startedLocked: Boolean = true,
+        /** Enforce the app's enrolled hands-free policy in Direct, including after a Live refusal. */
+        val protectDirect: Boolean = false,
     ) : CallEvent
 
     /** The backend's bot list arrived: [bots] are the bots the call can move to from now on, each

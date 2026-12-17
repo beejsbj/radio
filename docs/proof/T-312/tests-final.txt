@@ -1,3 +1,0 @@
-# T-312 handover branch (lane A), both suites at this commit
-:call:test 400 tests, 0 failures
-:app:testDebugUnitTest 1225 tests, 0 failures
