@@ -88,7 +88,7 @@ class LiveSession(
         synchronized(lock) {
             val last = progressNs ?: return
             if (!finished && nowNs - last >= TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS)) {
-                refuse(LiveRefusal.Network, words = false)
+                refuse(LiveRefusal.Network)
             }
         }
     }
@@ -276,18 +276,14 @@ class LiveSession(
         }
     }
 
-    /** [words] false: the reply was cut short, so what it said so far is not its answer, and its turn goes to the bot. */
-    private fun refuse(reason: LiveRefusal, words: Boolean = true) {
-        // A reply still waiting on its tools has said only its preamble ("Let me check."): not its answer, so its turn
-        // goes to the bot at the fallback (PR #45 round 3, N4).
-        // So has one whose tool outputs went back, cut before it carried on to its end (Codex on #45).
-        val midTools = synchronized(lock) { toolCalls.isNotEmpty() || reply == Reply.Continuing }
+    /** Only a completed response queues an end that can report words. An unfinished
+     *  prefix or tool preamble must leave the original turn or result for Direct. */
+    private fun refuse(reason: LiveRefusal) {
         if (!stopTaking(reason)) return
-        // The refusal is reported first, then the reply's end: what was already said plays out, its words if they came,
-        // then the voice's stop. So the engine knows live mode is lost before the reply ends, and a turn whose reply
-        // was cut before its words goes to the bot instead of counting as answered (PR #36 round 3).
+        // A completed reply already draining has its own End ahead of these two events.
+        // Otherwise report loss before quiet, so the engine keeps the unfinished turn.
         queue.trySend(Op.Refused(generation.get(), reason))
-        queue.trySend(Op.End(generation.get(), words && !midTools))
+        queue.trySend(Op.End(generation.get(), words = false))
     }
 
     /** Take nothing more from the provider. False if that was already so. */
@@ -394,7 +390,7 @@ class LiveSession(
             when (val event = LiveProtocol.read(text)) {
                 LiveServerEvent.Damaged -> receiveOutput {
                     // A later transcript cannot restore a missing part of a spoken question.
-                    refuse(LiveRefusal.Network, words = false)
+                    refuse(LiveRefusal.Network)
                 }
                 is LiveServerEvent.Audio -> receiveOutput {
                     hasAudio = true
@@ -419,7 +415,7 @@ class LiveSession(
                     if (event.refused != null) {
                         // The refusal, then the reply's end (see [refuse]). A reply the provider cut short answered nothing.
                         event.cut?.let { log("live: reply cut by the provider reason=$it") }
-                        refuse(event.refused, words = event.cut == null)
+                        refuse(event.refused)
                     } else {
                         // A reply that called tools carries on once their output is back, as the same reply: its audio
                         // and words go on, and it ends (for the engine) only when the whole answer has. Otherwise it
@@ -431,14 +427,14 @@ class LiveSession(
                                 reply = Reply.Idle
                             } else if (event.clientCancelled) {
                                 // A provider cannot acknowledge a stop the app never requested.
-                                refuse(LiveRefusal.Network, words = false)
+                                refuse(LiveRefusal.Network)
                                 return
                             } else if (hasAudio != hasWords || (!hasAudio && toolCalls.isEmpty())) {
                                 // Each spoken response needs its own audio and words, in either
                                 // order. Otherwise a later response could borrow a preamble's
                                 // question or audio. Only a tool call can be wholly silent.
                                 log("live: incomplete response audio=$hasAudio words=$hasWords")
-                                refuse(LiveRefusal.Network, words = false)
+                                refuse(LiveRefusal.Network)
                                 return
                             } else if (toolCalls.isEmpty()) {
                                 progressNs = null
