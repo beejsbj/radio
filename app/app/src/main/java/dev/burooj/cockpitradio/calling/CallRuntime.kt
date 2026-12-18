@@ -204,6 +204,8 @@ class CallRuntime(
     private var gateWanted = false
     // The bots whose streams this call follows: its own, and each one it has moved to.
     private val followed = mutableMapOf<String, BotStreamFollower>()
+    // End and the IO sender compete for each id. Only admitted POSTs can outlive the call.
+    private val waitingForStream = mutableSetOf<String>()
     // The live voice, while the call is in live mode (T-225).
     @Volatile private var live: LiveSession? = null
     // Only the serial queue touches a switch. Identity also distinguishes Rose -> Otto -> Rose.
@@ -685,7 +687,9 @@ class CallRuntime(
                 feel.timing(it, playbackPlace(context))
             }
             is CallAction.EndCall -> {
-                val count = action.unsentHandOffs
+                val count = action.unsentHandOffs + synchronized(waitingForStream) {
+                    waitingForStream.size.also { waitingForStream.clear() }
+                }
                 if (count > 0) context.mainExecutor.execute {
                     val unsent = if (count == 1) "1 queued job was" else "$count queued jobs were"
                     Toast.makeText(context, "Call ended. $unsent not sent.", Toast.LENGTH_LONG).show()
@@ -736,9 +740,16 @@ class CallRuntime(
             return
         }
         val stream = follow(bot.id)
+        val id = action.clientTurnId
+        synchronized(waitingForStream) { waitingForStream.add(id) }
         sends.launch {
-            stream.sendHandOff(action)?.let { run ->
-                post { CallEvent.Run(now(), run) }
+            val run = stream.sendHandOff(action) {
+                synchronized(waitingForStream) { waitingForStream.remove(id) }
+            }
+            if (run != null) post {
+                // A subscription timeout never reached the POST.
+                synchronized(waitingForStream) { waitingForStream.remove(id) }
+                CallEvent.Run(now(), run)
             }
         }
     }

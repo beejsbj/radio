@@ -43,11 +43,12 @@ internal class BotStreamFollower(
 
     /** Subscribe before the one-shot POST. A timeout here is a definite non-send.
      * Never time out the POST itself as a refusal: the bot may already have acted. */
-    suspend fun sendHandOff(action: CallAction.StartHandOff): RunEvent? {
+    suspend fun sendHandOff(action: CallAction.StartHandOff, admit: () -> Boolean = { true }): RunEvent? {
         require(action.bot.id == botId)
         if (withTimeoutOrNull(5_000L) { subscribed.first { it } } == null) {
             return RunEvent.TurnCompleted(botId, null, action.clientTurnId, "failure")
         }
+        if (!admit()) return null // End already counted the unsent job.
         return CallRuntime.sendHandOff(backend, action, log)
     }
 

@@ -109,7 +109,7 @@ package dev.burooj.cockpitradio.call
  *
  * Hand-offs (T-226; ADR 0002): before a turn reaches the live voice, the phone's rules ([AskOrChangeRules]) decide
  * whether it is an ask or a change, just talk, or unsure, and the turn goes with a silent note saying which
- * ([CallAction.SendToLiveVoice]'s note), so the voice claims a hand-off only when one started (PR #45 round 2). An ask
+ * ([CallAction.SendToLiveVoice]'s note), which describes an attempt until a matching result arrives. An ask
  * starts one run of the bot the turn was for ([CallAction.StartHandOff]); only a line that names a bot is an ask
  * (PR #45 round 4). When the rules are unsure, the live voice asks whether to pass it on; once it has asked
  * ([AskOrChangeRules.asksToPass]), Burooj's plain yes on his next turn ([AskOrChangeRules.confirmation]) makes the
@@ -787,7 +787,7 @@ class CallEngine(private val callId: String) {
      * Live mode: give [turn] to the live voice, as text, instead of to [to] (T-225). Before it goes, the engine decides
      * whether it is work for [to] (T-226, ADR 0002): an ask starts the run now; when the rules are unsure, the live voice
      * asks, and a clear yes on Burooj's next turn starts it. The turn goes with a silent note of what was decided, so the
-     * live voice says it is passing something on only when a run has started (PR #45 round 2). A quiet turn (likely a
+     * live voice knows a send attempt does not establish delivery. A quiet turn (likely a
      * cue's echo) is never taken for work: it must not start a run.
      */
     private fun liveDispatch(at: Long, to: CallBot, turn: JudgeQueue.Line, claimed: Boolean? = null): List<CallAction> {
@@ -943,7 +943,8 @@ class CallEngine(private val callId: String) {
 
     private fun jobNotice(to: CallBot, queued: Boolean, which: String, also: Boolean): String {
         val job = if (also) "a second job" else "a job"
-        if (!queued) return "The app has passed $which to ${to.name} as $job, and is waiting for ${to.name} to confirm. "
+        if (!queued) return "The app is trying to pass $which to ${to.name} as $job. " +
+            "Say only that you're trying. Delivery and work have not been confirmed. "
         val why = if (sentTurns.values.any { it.bot.id == to.id && it.warned }) {
             "The app is still waiting for confirmation of the earlier job. "
         } else "It can start once the job before it is done. "
