@@ -488,6 +488,14 @@ class CallEngine(private val callId: String) {
             is CallEvent.Roster -> {
                 knownRoster = event.bots
                 question?.let { if (!availableForLive(it.line.bot)) it.retire() }
+                // An accepted job can still be waiting on the phone. Rejoining
+                // must not revive it. Keep tracking the job that actually went out.
+                val removed = queuedHandOffs.filterNot { availableForLive(it.bot) }
+                queuedHandOffs.removeAll(removed.toSet())
+                for (target in removed.map { it.bot }.distinct()) {
+                    lostResults.addLast(LostResult(target,
+                        "I didn't send the work waiting for ${target.name}. That bot was missing from the list.", event.at))
+                }
                 emptyList()
             }
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
@@ -2198,7 +2206,7 @@ class CallEngine(private val callId: String) {
     private fun nextReply(at: Long): List<CallAction> {
         // A result can be withdrawn before the switch or during another reading or a stop hold.
         lostResults.removeAll { it.messageId != null && (it.bot.id to it.messageId) in withdrawn }
-        if (!holdHandOff()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
+        if (!holdHandOff() && liveTurns.isEmpty()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
             lostResults.remove(result)
             return readResult(at, result)
         }
