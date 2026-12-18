@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot faces · Cockpit Radio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:760px;font:14px/1.35 var(--font-sans,system-ui)}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button{background:none;border:0;padding:0}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--primary,#9684df);outline-offset:2px}
+#plate{
+  color-scheme:dark;background:#090911;color:#faf6eb;border-radius:var(--radius,14px);
+  position:relative;padding:16px;
+}
+#gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:relative}
+#gallery:before,#gallery:after{content:"";position:absolute;background:#e1ddff20;pointer-events:none}
+#gallery:before{width:1px;top:0;bottom:0;left:50%}
+#gallery:after{height:1px;left:0;right:0;top:50%}
+.bot{
+  position:relative;display:grid;justify-items:center;align-content:start;
+  background:radial-gradient(ellipse at 50% 48%,var(--aura),transparent 68%);
+  padding:6px 0 14px;isolation:isolate;-webkit-tap-highlight-color:transparent;
+}
+.bot[aria-pressed=true]:before{
+  content:"";position:absolute;inset:3px;border:1px solid var(--rim);border-radius:8px;
+}
+.bot:hover{background-color:#ffffff04}
+.bot svg{display:block;width:min(97%,235px);aspect-ratio:1;overflow:visible;pointer-events:none}
+.name{font:normal 21px Georgia,serif;letter-spacing:-.4px;position:relative}
+[aria-pressed=true] .name{color:var(--light)}
+[aria-pressed=true] .name:before{content:"";position:absolute;width:6px;height:6px;background:currentColor;transform:rotate(45deg);left:-14px;top:47%}
+.index,.kind{font:11px/1.3 var(--font-mono,monospace);letter-spacing:.14em;text-transform:uppercase}
+.index{position:absolute;top:14px;left:15px;color:#9b9aae}
+.kind{margin:5px 0 0;color:var(--light)}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#presence{margin-top:12px}
+.bar button{min-height:40px;border-radius:24px;padding:0 14px;font-size:13px}
+.bar button[aria-pressed=true]{background:#e7e4f4;color:#171529}
+.bar button:hover{box-shadow:inset 0 0 0 1px currentColor}
+#motion{margin-left:auto;color:#c8c5d6;display:flex;gap:7px;align-items:center}
+#motion svg{width:14px;height:14px;fill:currentColor}
+#edit{color:var(--foreground,#262637);padding:14px 2px 4px}
+#edit strong{font-size:16px}
+#reset{margin-left:auto;padding:0 8px;color:inherit;text-decoration:underline;text-underline-offset:4px}
+#note{margin:1px 0 14px;min-height:2.7em;font:italic 16px/1.35 Georgia,serif}
+#settings{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:14px 24px}
+#settings label{font-weight:500;font-size:13px;display:block}
+select{margin-top:6px;display:block;width:100%;background:var(--secondary,#f4f3f8);border-radius:8px;padding:0 8px;height:40px;border:1px solid var(--border,#ccc)}
+#tones{display:flex;justify-content:space-between;padding:0;margin-top:6px}
+#tones button{flex:1;display:grid;place-items:center;height:40px;position:relative}
+#tones button:before{content:"";width:min(25px,75%);aspect-ratio:1;border-radius:50%;background:var(--tone)}
+#tones [aria-pressed=true]:before{outline:1.5px solid currentColor;outline-offset:3px}
+input{display:block;accent-color:var(--primary,#6048ba);margin:2px 0;width:100%;height:32px}
+#sizes{display:flex;gap:22px;align-items:center;background:#090911;color:#dad6e6;padding:16px;border-radius:var(--radius,14px)}
+#sizes div{display:grid;justify-items:center;gap:5px;font-size:11px}
+#sizes svg{display:block}
+#sizes span{display:flex;align-items:center;height:54px}
+#sizes div:last-child{margin-left:auto}
+@media(max-width:510px){
+  #plate{padding:10px}
+  .index{font-size:9px;top:10px;left:9px}
+  .bot{padding:8px 0 12px}
+  .name{font-size:18px}
+  .kind{font-size:10px}
+  .bar{gap:1px;justify-content:space-between}
+  .bar button{padding:0 8px;font-size:12px}
+  #motion{margin-left:0}
+  #motion span{display:none}
+  #settings{gap:8px 14px}
+  #sizes{gap:8px;justify-content:space-between;flex-wrap:wrap}
+  #sizes div:last-child{margin-left:0}
+  #sizes div{font-size:10px}
+  #sizes span{height:54px}
+}
+@media(max-width:460px){
+  #sizes{display:grid;grid-template-columns:1fr 152px}
+  #sizes div:not(:last-child){grid-template-columns:54px 1fr;gap:0;align-items:center;justify-items:center}
+  #sizes div:last-child{grid-column:2;grid-row:1/4}
+}
+@media(max-width:325px){#sizes{display:flex;justify-content:center}}
+@media(max-width:340px){#settings{grid-template-columns:1fr}.bar button{padding:0 5px}}
+/* Each joint has a local pivot, so its movement leaves the root attached. */
+.joint{transform-origin:var(--at);transition:transform .65s cubic-bezier(.22,.7,.15,1);transform:rotate(var(--turn,0deg)) scale(var(--size,1))}
+.breathe{animation:sway var(--period,6s) ease-in-out infinite alternate;transform-origin:var(--at,120px 120px)}
+@keyframes sway{from{transform:translateY(1px) rotate(var(--from,-2deg))}to{transform:translateY(var(--rise,-3px)) rotate(var(--to,2deg))}}
+.shine{animation:glimmer var(--period,4s) ease-in-out infinite alternate;animation-delay:var(--delay,0s)}
+@keyframes glimmer{from{opacity:.32}to{opacity:1}}
+body[data-state=speaking] .voice{animation:pulse 1.55s ease-in-out infinite;transform-origin:var(--at,120px 120px)}
+@keyframes pulse{0%,45%,100%{transform:scale(1)}16%,63%,81%{transform:scale(1.12)}70%{transform:scale(1.03)}}
+body[data-state=listening] .joint{--turn:var(--listen);--size:var(--open,1)}
+body[data-state=speaking] .joint{--turn:var(--speak);--size:var(--open,1)}
+.echo{display:none}
+body[data-state=speaking] .echo{display:block}
+.echo circle{transform-origin:120px 120px;animation:outward 1.53s ease-out infinite var(--wait)}
+@keyframes outward{from{transform:scale(.48) rotate(0deg);opacity:.95}to{transform:scale(1.18) rotate(24deg);opacity:0}}
+.pant{opacity:0;transition:opacity .2s}
+body[data-state=speaking] .pant{opacity:1}
+.blink{transform-origin:120px 120px;animation:blink 7s linear infinite}
+@keyframes blink{0%,67%,71%,100%{transform:scaleY(1)}69%{transform:scaleY(.08)}}
+.gaze{transition:transform .24s ease-out;transform:translate(var(--x,0px),var(--y,0px))}
+body.paused .gaze{transform:none}
+body[data-state=listening] .blink{animation:none}
+body.paused *{animation-play-state:paused!important;transition:none}
+</style>
+<body data-state="idle">
+<section id="plate" aria-label="Choose a bot to customize">
+  <div id="gallery"></div>
+  <div id="presence" class="bar" aria-label="Simulate a call" role="group">
+    <button data-state="idle" aria-pressed="true">Idle</button>
+    <button data-state="listening" aria-pressed="false">Listening</button>
+    <button data-state="speaking" aria-pressed="false">Speaking</button>
+    <button id="motion"></button>
+  </div>
+</section>
+<section id="edit" aria-label="Customize the selected bot">
+  <div class="bar"><strong id="selected"></strong><button id="reset">Reset this bot</button></div>
+  <p id="note" aria-live="polite"></p>
+  <div id="settings">
+    <label>Form<select id="form"></select></label>
+    <div><span id="tint">Colour</span><div role="group" aria-labelledby="tint" id="tones"></div></div>
+    <label><span id="trait"></span><input id="shape" type="range" min="0" max="100"></label>
+    <label>Markings<input id="marks" type="range" min="0" max="100"></label>
+  </div>
+</section>
+<div id="sizes" aria-label="Face at conversation, top bar, bot list and call sizes"></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const tones = [
+  ['Jade','#53e4c1','#16736d','#ceffdb'], ['Iris','#a19bff','#5146b7','#e3edff'],
+  ['Peony','#ff698c','#a22355','#ffdfc6'], ['Honey','#ffbb52','#bd5b22','#fff2bc'],
+  ['Glacier','#64c1ff','#2b609e','#dcfffe'], ['Pearl','#d5d6e3','#6c718a','#ffffef']
+];
+const forms = [
+  ['Track','Hound to cat','It follows a scent with its nose low. At the sound of your voice, the ears prick up and the nose lifts.', track],
+  ['Undertow','Reach','Eight currents share one eye. When it listens, the pupil widens and the water winds tighter.', undertow],
+  ['Briar','Bloom','It keeps a tiny ember folded inside its petals. Speak and the thorns part around it.', briar],
+  ['Relay','Wingspan','A message in flight. Its wings cup a little piece of light, then fan out to catch the next word.', relay]
+];
+const defaults = [
+  {name:'Cat-dog',form:0,tone:0,shape:36,marks:76},
+  {name:'Otto',form:1,tone:1,shape:65,marks:70},
+  {name:'Rose',form:2,tone:2,shape:58,marks:80},
+  {name:'Hermes',form:3,tone:3,shape:64,marks:60}
+];
+const repeat = (n,fn) => Array.from({length:n},(_,i)=>fn(i)).join('');
+const ink = '#0a0a15';
+const star = (x,y,r) => `<path transform="translate(${x} ${y}) scale(${r})" d="M0 -1Q.07 -.1 .8 0Q.07 .07 0 1Q-.07 .07 -.8 0Q-.07 -.1 0 -1"/>`;
+// At message size, give the identifying features the whole square.
+function chatFace(form,{t,bright,light,shade,paint}){
+  switch(form){
+    case 0: return `
+      <path fill="${paint}" d="M${6+54*t} 138L60 105L62 34L113 70L${222-40*t} 12L188 99L228 96L184 152L204 156L100 225L85 180L${15+54*t} 173Z"/>
+      <path fill="${ink}" d="M63 130Q83 88 151 90Q113 141 63 130M${12+54*t} 142l28 -4l-18 26Z"/>
+      <path fill="${light}" d="M79 120L116 104L100 122Z M26 192L101 149L84 169Z"/>`;
+    case 1: return `
+      ${repeat(4,i=>`<path transform="rotate(${i*90} 120 120)" fill="${bright}" d="M40 125Q8 ${-26*t} 142 16Q200 34 156 61Q153 30 99 58L133 82Z"/>`)}
+      <circle cx="120" cy="120" r="72" fill="${ink}"/>
+      <path fill="${light}" d="M50 121Q121 36 190 116Q119 206 50 121Z"/>
+      <circle cx="120" cy="120" r="27" fill="${ink}"/>`;
+    case 2: return `
+      ${repeat(6,i=>`<path transform="rotate(${60*i} 120 120)" fill="${paint}" d="M58 103L50 53L83 61L${107+40*t} 6Q126 50 168 68L133 110Z"/>`)}
+      <circle cx="120" cy="120" r="51" fill="${ink}"/>
+      <g fill="${light}">${star(120,120,36)}</g>`;
+    case 3: return `
+      <g transform="rotate(18 120 120)">
+      <path fill="${shade}" d="M106 123Q25 205 109 240Q80 205 153 127Z"/>
+      ${[-1,1].map(s=>`<path transform="translate(120 120) scale(${s} 1)" fill="${paint}" d="M0 22Q-3 -28 ${48+25*t} -103L65 -55L103 -80L80 -25L118 -41Q99 40 0 22Z"/>`).join('')}
+      <g fill="${ink}">${star(120,116,91)}</g><g fill="${light}">${star(120,116,40)}</g></g>`;
+  }
+}
+function portrait(bot,id,px=0){
+  const [,bright,shade,light] = tones[bot.tone];
+  const style = {bright,shade,light,paint:`url(#${id})`,small:px>0&&px<=52,
+    t:bot.shape/100, m:bot.marks/100};
+  return `<svg viewBox="0 0 240 240" aria-hidden="true" ${px?`width="${px}" height="${px}"`:''}>
+    <defs><linearGradient id="${id}" x1="25%" y1="5%" x2="68%" y2="95%">
+      <stop stop-color="${light}"/><stop offset=".4" stop-color="${bright}"/><stop offset="1" stop-color="${shade}"/>
+    </linearGradient></defs>
+    ${!px?`<g fill="${light}">${repeat(27,i=>{
+      const a=i*2.4, r=86+i%5*6;
+      return `<circle class="shine" style="--delay:-${i%9*.57}s" cx="${120+Math.cos(a)*r}" cy="${120+Math.sin(a)*r}" r="${i%4===0?1.1:.56}"/>`;
+    })}</g>`:''}
+    <g class="${px?'':'breathe'}" style="--period:${5+bot.form*.6}s">
+    ${px?'':`<g class="echo" stroke="${bright}" stroke-width="1.6" fill="none">
+      ${repeat(3,i=>`<circle style="--wait:-${i*.51}s" r="100" cx="120" cy="120" stroke-dasharray="53 10 3 5"/>`)}
+    </g>`}
+    ${px===24?chatFace(bot.form,style):forms[bot.form][3](style)}</g>
+  </svg>`;
+}
+
+// One continuous sweep through the shoulder, tucked belly and hind leg.
+// The jaw shortens as the haunch rises and the brush turns into a fine hook.
+function track({t,m,paint,shade,bright,light,small}){
+  const nose=5+32*t, back=117-25*t, brush=28-21*t;
+  return `
+  <g class="joint" style="--at:174px 123px;--listen:-11deg;--speak:6deg">
+    <g class="breathe" style="--at:174px 123px;--from:-5deg;--to:6deg;--rise:0px">
+      <path fill="${paint}" d="M169 117C219 119 221 26 168 33C127 39 143 82 168 70Q181 64 169 53C191 60 171 92 142 76C105 55 141 5 185 21C241 39 226 111 182 139Z"/>
+      <path fill="${shade}" d="M176 117Q222 77 195 46C217 63 214 93 198 107L${201+brush} 75Q221 122 177 137Z"/>
+      <path fill="${light}" d="M158 34C184 18 211 39 210 61Q197 23 158 34"/>
+      <path fill="none" stroke="${bright}" d="M122 60C109 20 175 -1 209 36M163 61Q166 45 182 54"/>
+    </g>
+  </g>
+  <path fill="${shade}" d="M95 130Q122 144 93 179L73 197Q62 204 64 192L79 178Q87 169 80 142ZM151 125Q144 157 166 164L181 166L170 190Q170 201 184 187L199 158Q174 153 184 131Z"/>
+  <path fill="${paint}" d="M61 107C77 71 103 116 130 ${back+5}C167 ${back-23} 202 ${back-1} 192 135Q190 146 216 148L226 175L217 172L208 157Q169 159 159 134Q141 150 116 147Q86 143 80 169Q74 184 50 187L28 201Q11 206 23 194L41 178Q66 173 64 148Z"/>
+  <path fill="${light}" d="M92 103Q110 117 135 ${back+3}Q178 ${back-22} 188 117Q171 ${back-11} 135 ${back+10}Q115 126 92 103"/>
+  <path fill="${shade}" d="M78 137Q101 117 132 131Q152 142 168 119Q159 145 128 142Q90 135 70 173Z"/>
+  <g opacity="${m}" fill="${ink}">
+    ${repeat(small?2:5,i=>`<path transform="translate(${149+i*7} ${back-3+(i-2)**2})" d="M0 0Q7 4 -3 ${18-i*1.5}Q2 7 -6 2Z"/>`)}
+  </g>
+  <g class="joint" style="--at:85px 117px;--listen:14deg;--speak:6deg">
+    <path fill="${shade}" d="M43 79L42 ${53-17*t}L79 65Z"/>
+    <path fill="${paint}" d="M${nose} 108L41 90Q48 61 76 61L${116-14*t} ${48-33*t}Q112 65 98 79L120 77L103 92Q124 99 137 95L107 112L126 113Q109 135 79 143L85 157L63 141L53 155L49 123Q${nose} 130 ${nose} 108Z"/>
+    <path fill="${light}" d="M${nose} 109L41 90Q51 59 76 62L${116-14*t} ${48-33*t}L78 68Q55 68 45 94Z"/>
+    <g class="joint" style="--at:84px 72px;--listen:-9deg;--speak:4deg">
+      <path fill="${ink}" d="M77 75L${108-10*t} ${58-27*t}Q100 75 77 75Z"/>
+    </g>
+    <path fill="${shade}" d="M41 99Q72 93 101 74L83 95L106 89Q92 105 68 108L99 105Q77 128 54 117Z"/>
+    <path fill="${light}" d="M${nose+3} 108Q47 102 78 98L56 111L82 111L57 124L68 136L48 124Q${nose+4} ${153-27*t} ${nose+3} 108Z"/>
+    <path fill="${ink}" stroke="${bright}" stroke-width="1.7" d="M${nose+1} 104q${28-11*t} -5 ${16-6*t} 7l-7 7q-12 -5 -9 -14Z"/>
+    <path fill="${ink}" d="M${nose+6} 119Q42 125 56 110Q49 132 ${nose+9} 124Z"/>
+    <path fill="${light}" d="M${nose+8} 124Q48 127 56 110Q53 139 ${nose+14} 131Z"/>
+    <path class="pant" fill="${bright}" stroke="${ink}" stroke-width="1" d="M${nose+5} 122Q${nose-5} ${158-t*30} ${nose+10} ${146-t*20}L${nose+18} 124Z"/>
+    <path fill="${ink}" opacity="${m}" d="M42 110a1.3 1.3 0 1 0 .1 0 M45 114a1.5 1.5 0 1 0 .1 0 M39 115a1 1 0 1 0 .1 0"/>
+    <path fill="${ink}" d="M44 91Q49 75 82 78Q63 100 44 91Z"/>
+    <g class="voice" style="--at:58px 87px"><path fill="${light}" d="M48 89Q54 80 70 82Q58 93 48 89Z"/>
+    <ellipse fill="${ink}" cx="56" cy="86" rx="${3.6-2.5*t}" ry="5"/></g>
+    <g opacity="${m}" fill="${ink}"><path d="M47 81L58 63L63 63Z M58 76L69 61L75 62Z M78 99L95 91L89 99Z M71 104L92 101L81 107Z"/></g>
+    ${small?'':`<g stroke="${light}" stroke-width="1.2" fill="none">
+      <path d="M${nose+16} 110Q${nose-5} 104 7 91M${nose+21} 112Q21 124 8 145M${nose+25} 114Q28 134 27 155M67 127Q96 125 110 111"/>
+      <path d="M50 71Q60 55 78 54M22 182Q52 173 53 158"/>
+    </g><g fill="${light}">${star(130,78,7)}${star(102,169,5)}${star(37,63,3)}</g>`}
+  </g>`;
+}
+
+// Eight separate arms curl back around a common pupil. Their tips drift out of phase.
+function undertow({t,m,paint,bright,shade,light,small}){
+  return `
+  ${repeat(8,i=>{
+    const length=.71+t*.29+.08*Math.cos(3*i);
+    return `<g transform="rotate(${i*45} 120 120) translate(120 120) scale(${length}) translate(-120 -120)">
+      <g class="joint" style="--at:108px 82px;--listen:-13deg;--speak:9deg">
+        <g class="breathe" style="--at:108px 82px;--period:${4+(i%3)*.9}s;--from:-4deg;--to:4deg;--rise:0px;animation-delay:-${i}s">
+          <path fill="${i%2?bright:paint}" d="M85 112C55 58 91 16 136 22C174 27 171 56 154 55C143 54 142 44 149 41C143 55 165 49 149 37C123 20 87 51 124 91Z"/>
+          <path fill="${shade}" d="M76 90Q66 38 116 27Q80 40 103 85Z"/>
+          <path fill="${light}" d="M89 61Q101 17 146 35Q107 26 102 64L101 48Z"/>
+          ${small?'':`<path fill="none" stroke="${bright}" d="M81 32Q122 -1 159 27"/>
+          <g opacity="${m}" fill="${light}">${repeat(6,j=>`<circle cx="${82+j*j*1.2}" cy="${70-j*6}" r="${2.5-j*.25}"/>`)}</g>`}
+        </g>
+      </g>
+    </g>`;
+  })}
+  <circle cx="120" cy="120" r="52" fill="${ink}"/>
+  <g class="voice">
+    <circle cx="120" cy="120" r="48" fill="${paint}"/>
+    <path fill="${shade}" d="M75 113Q127 44 165 118Q115 86 75 113M79 137Q138 175 161 132Q123 193 79 137"/>
+    <g class="blink">
+    <path fill="${ink}" d="M65 126Q122 59 175 113Q119 185 65 126Z"/>
+    <path fill="${light}" d="M79 124Q120 77 160 115Q117 165 79 124Z"/>
+    <g class="joint" style="--at:120px 120px;--open:1.3;--listen:0deg;--speak:0deg">
+      <g class="gaze"><circle cx="120" cy="120" r="19" fill="${ink}"/>
+      <circle cx="120" cy="120" r="12" fill="none" stroke="${bright}" stroke-width="1.5"/>
+      <g fill="${light}">${star(115,115,8)}<circle cx="129" cy="127" r="2"/></g></g></g>
+    </g>
+    <g fill="${ink}" opacity="${m}">${repeat(19,i=>`<path transform="rotate(${i*360/19} 120 120)" d="M118 73L121 82L123 73Z"/>`)}</g>
+  </g>`;
+}
+
+// Staggered whorls open at different angles, leaving a slit into the flower.
+function briar({t,m,paint,bright,shade,light,small}){
+  return `
+  <path fill="${shade}" d="M104 123Q73 154 60 140Q18 109 28 162Q29 131 53 149L44 157L61 154Q83 162 113 135"/>
+  <path fill="${paint}" d="M126 119C123 163 69 180 93 214Q88 199 100 196L109 200L105 188L128 168L143 169L136 159L151 133Z"/>
+  <path fill="${bright}" d="M143 130C141 177 213 151 204 108Q227 145 184 164L191 177L173 167Q146 178 132 193L136 207L126 201L114 230Q110 191 155 165Q128 161 127 141Z"/>
+  <path fill="${light}" d="M122 180Q164 148 183 158Q159 156 122 180M98 214Q92 193 120 176Q102 193 98 214"/>
+  <g transform="translate(120 105)">
+    ${repeat(2,k=>repeat(k?6:9,i=>{
+      const angle=360*i/(k?6:9)+k*17;
+      const width=(k ? .75 : 1)*(.68+.48*t);
+      const length=(k ? .72 : 1)*(.69+.35*t+.1*Math.sin(i*5));
+      return `<g transform="rotate(${angle}) scale(${width} ${length})">
+        <g class="joint" style="--at:0px -18px;--listen:${k?-18:11}deg;--speak:${k?8:-7}deg;--open:1.1">
+          <path fill="${k?paint:shade}" stroke="${ink}" stroke-width="2" d="M-12 -9Q-49 -48 -24 -75L-22 -62Q-7 -69 9 -100Q5 -76 22 -65L30 -76Q38 -19 -12 -9Z"/>
+          <path fill="${k?light:bright}" d="M-22 -62Q-6 -71 9 -100Q4 -87 8 -71Q-13 -74 -17 -38L-33 -58L-24 -75Z"/>
+          <path fill="${k?shade:ink}" opacity=".56" d="M-2 -18Q28 -52 15 -76L22 -65L30 -76Q34 -41 -2 -18"/>
+          ${small?'':`<g opacity="${m}" fill="${light}">
+            <path d="M-9 -39Q-14 -62 5 -76Q-9 -56 -9 -39"/>${star(11,-55,5)}
+            <circle cx="9" cy="-46" r="1.4"/>
+          </g>`}
+        </g>
+      </g>`;
+    }))}
+    <g class="voice" style="--at:0px 0px">
+      <path fill="${ink}" d="M-43 -5Q-14 -59 36 -26Q59 4 19 42Q-24 53 -43 -5Z"/>
+      ${repeat(3,i=>`<g transform="rotate(${i*120})">
+        <g class="joint" style="--at:0px 0px;--listen:32deg;--speak:17deg;--open:1.28">
+          <path fill="${paint}" d="M-40 4Q-42 -29 -8 -39Q14 -41 28 -21Q4 -35 -17 -9L-24 6Q-29 -3 -23 -16Z"/>
+          <path fill="${light}" d="M-32 -8Q-13 -41 17 -27Q-14 -33 -32 -8"/>
+        </g>
+      </g>`)}
+      <g fill="${light}" class="joint" style="--at:0px 0px;--listen:45deg;--speak:90deg;--open:1.55">
+        <g>${star(0,0,15)}${star(10,-7,4)}${star(-11,7,3)}</g>
+      </g>
+    </g>
+  </g>
+  <g fill="${light}">${star(55,174,7)}${star(172,28,5)}${star(124,212,3)}</g>`;
+}
+
+// A space between two flights of feathers carries the signal.
+function relay({t,m,paint,bright,shade,light,small}){
+  return `
+  <g transform="translate(0 5) translate(120 120) scale(.92) translate(-120 -120) rotate(18 120 120)">
+    <g class="breathe" style="--at:120px 132px;--from:-7deg;--to:6deg;--rise:0px">
+      <path fill="${paint}" d="M116 119C141 169 30 178 83 237C57 174 177 188 126 123Z"/>
+      <path fill="${bright}" d="M124 147C152 166 78 202 122 226Q107 203 140 176Q157 154 124 147"/>
+      <path stroke="${light}" fill="none" d="M114 141C124 171 21 188 77 239M131 187Q112 213 141 225"/>
+    </g>
+    ${[-1,1].map(side=>`
+      <g transform="translate(120 121) scale(${side} 1)">
+        <g class="joint" style="--at:0px 0px;--listen:13deg;--speak:-12deg">
+          <g class="breathe" style="--at:0px 0px;--from:-4deg;--to:5deg;--rise:0px;--period:3.8s">
+            ${repeat(5,i=>`<g transform="rotate(${i*(10+t*7)-12+t*14}) scale(${1-i*.105})">
+              <path fill="${paint}" stroke="${ink}" stroke-width="2" d="M0 18Q-15 -22 32 -46Q67 -63 76 -97Q85 -45 43 -18L55 -20L11 14Z"/>
+              <path fill="${light}" d="M0 -3Q5 -36 45 -51Q64 -65 76 -97Q69 -57 37 -42Q15 -34 0 -3"/>
+              <path fill="${shade}" d="M4 9Q20 -22 46 -35L37 -24Q60 -38 65 -51Q60 -14 4 9"/>
+              ${small?'':`<g fill="${ink}" opacity="${m}">${star(42,-40,7)}${star(54,-51,4)}<circle cx="61" cy="-60" r="1.7"/></g>`}
+            </g>`)}
+          </g>
+        </g>
+      </g>`).join('')}
+    <path fill="${paint}" d="M77 119Q111 113 114 84L109 64L120 76L129 37L132 81L146 74Q122 105 165 121L136 136L120 175L103 137Z"/>
+    <path fill="${ink}" d="M66 118Q116 118 120 75Q120 117 173 118Q123 121 120 161Q118 122 66 118"/>
+    <g class="voice" fill="${light}">${star(120,118,25)}</g>
+    <path fill="${light}" d="M124 80L129 37L131 75Z"/>
+    <g fill="${bright}">${star(92,60,8)}${star(149,47,4)}${star(158,177,6)}${star(60,166,4)}</g>
+  </g>`;
+}
+
+const key='radio-face-study-v1';
+let bots=defaults.map(b=>({...b})), active=0;
+try{
+  const saved=JSON.parse(localStorage.getItem(key));
+  bots.forEach((b,i)=>{
+    const s=saved?.[i];
+    if(s && [s.form,s.tone,s.shape,s.marks].every((v,j)=>Number.isInteger(v)&&v>=0&&v<[forms.length,tones.length,101,101][j]))
+      Object.assign(b,{form:s.form,tone:s.tone,shape:s.shape,marks:s.marks});
+  });
+}catch{} // Inline previews can disable storage. Keep the current edits in memory.
+function draw(i){
+  const b=bots[i], tile=$('gallery').children[i], [,colour,,light]=tones[b.tone];
+  tile.style.setProperty('--aura',colour+'1a');
+  tile.style.setProperty('--rim',colour+'66');
+  tile.style.setProperty('--light',light);
+  tile.innerHTML=`<span class="index">0${i+1}</span>${portrait(b,'bot'+i)}
+    <span class="name">${b.name}</span><span class="kind">${forms[b.form][0]}</span>`;
+}
+function selectBot(i){
+  active=i;
+  const b=bots[i], [,trait,note]=forms[b.form];
+  Array.from($('gallery').children).forEach((el,j)=>el.setAttribute('aria-pressed',i===j));
+  Array.from($('tones').children).forEach((el,j)=>el.setAttribute('aria-pressed',b.tone===j));
+  $('selected').textContent=b.name;
+  $('note').textContent=note;
+  $('trait').textContent=trait;
+  $('form').value=b.form;
+  $('shape').value=b.shape;
+  $('marks').value=b.marks;
+  $('sizes').innerHTML=[24,40,52,152].map((n,j)=>`<div><span style="height:${n>52?n:54}px">${portrait(b,'size'+n,n)}</span>${['Chat','Top bar','List','Call'][j]} · ${n}</div>`).join('');
+}
+function edit(change){
+  Object.assign(bots[active],change);
+  draw(active);
+  selectBot(active);
+  try{localStorage.setItem(key,JSON.stringify(bots))}catch{}
+}
+forms.forEach(([name],i)=>$('form').add(new Option(name,i)));
+tones.forEach(([name,tone],i)=>{
+  const btn=document.createElement('button');
+  btn.title=name;
+  btn.setAttribute('aria-label',name);
+  btn.style.setProperty('--tone',tone);
+  btn.onclick=()=>edit({tone:i});
+  $('tones').append(btn);
+});
+bots.forEach((b,i)=>{
+  const btn=document.createElement('button');
+  btn.className='bot';
+  btn.onclick=()=>selectBot(i);
+  btn.onpointermove=e=>{
+    if(b.form!==1)return;
+    const area=btn.getBoundingClientRect();
+    btn.style.setProperty('--x',12*((e.clientX-area.left)/area.width-.5)+'px');
+    btn.style.setProperty('--y',7*((e.clientY-area.top)/area.height-.5)+'px');
+  };
+  btn.onpointerleave=()=>{
+    btn.style.removeProperty('--x');
+    btn.style.removeProperty('--y');
+  };
+  $('gallery').append(btn);
+  draw(i);
+});
+selectBot(active);
+for(const field of ['form','shape','marks']){
+  $(field).oninput=e=>edit({[field]:Number(e.target.value)});
+}
+$('reset').onclick=()=>edit(defaults[active]);
+const states=document.querySelectorAll('button[data-state]');
+states.forEach(btn=>btn.onclick=()=>{
+  document.body.dataset.state=btn.dataset.state;
+  states.forEach(el=>el.setAttribute('aria-pressed',el===btn));
+});
+function pause(stopped){
+  document.body.classList.toggle('paused',stopped);
+  const label=stopped?'Play':'Pause';
+  $('motion').setAttribute('aria-label',label+' animation');
+  $('motion').innerHTML=`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${stopped?'M3 1L15 8L3 15Z':'M3 2H6V14H3ZM10 2H13V14H10Z'}"/></svg><span>${label}</span>`;
+}
+pause(matchMedia('(prefers-reduced-motion: reduce)').matches);
+$('motion').onclick=()=>pause(!document.body.classList.contains('paused'));
+</script>
+</body>
+</html>

@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cockpit Radio · Physical Realm</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:960px;font:14px/1.4 var(--font-sans,system-ui);color:var(--foreground,#252331)}
+button,input,a{cursor:pointer;font:inherit;color:inherit;touch-action:manipulation}
+button,a{border:0;background:none;padding:0;-webkit-tap-highlight-color:transparent}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #9c97ff;outline-offset:2px}
+button:focus:not(:focus-visible){outline:none}
+#night{position:relative;isolation:isolate;overflow:hidden;border-radius:var(--radius,14px);color:#eeeefa;background:#080a13;padding:16px}
+#night:before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse 34% 62% at 15% 40%,#25355977,transparent),radial-gradient(ellipse 30% 65% at 49% 37%,#57333550,transparent),radial-gradient(ellipse 31% 62% at 86% 40%,#5e402055,transparent),linear-gradient(#0c0e1a,#10121d 62%,#090b14 88%)}
+#night.solo:before{background:radial-gradient(ellipse 50% 54% at 50% 46%,var(--haze),transparent),linear-gradient(#0f1220,#0b0b14)}
+nav,#playbar,#poses{display:flex;align-items:center}
+nav{gap:4px;justify-content:center}
+nav button,#playbar button{font-size:13px;border-radius:22px;min-height:38px;padding:0 15px;color:#bbbccc}
+nav button[aria-pressed=true]{color:white;background:#ffffff14}
+nav button:hover,#playbar button:hover{background-color:#ffffff15;color:white}
+#stage{display:flex;justify-content:center;margin:4px -12px 10px;align-items:center;min-height:236px}
+.figure{min-width:0;flex:1;position:relative;display:grid;justify-items:center}
+.figure:before{content:"";position:absolute;bottom:12%;width:65%;height:10%;background:radial-gradient(ellipse,var(--mist),transparent 66%);opacity:.4;pointer-events:none}
+.figure svg{display:block;width:100%;height:auto;pointer-events:none}
+.figure .who{font:20px Georgia,serif;color:var(--pale);letter-spacing:-.35px}
+.figure:hover .who{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:1px}
+.solo .figure{max-width:370px}
+.solo .who{display:none}
+.solo .figure:before{bottom:3%}
+#poses{gap:2px}
+#playbar{justify-content:space-between;border-top:1px solid #ffffff1c;padding-top:12px}
+#playbar button[aria-pressed=true]{background:#e4e5fb;color:#171727}
+#motion{display:flex;gap:7px;align-items:center}
+#motion svg,a svg{height:16px;width:16px}
+#tune{padding:4px 1px}
+.row{display:grid;grid-template-columns:115px 1fr 110px 42px;align-items:center;gap:18px;padding:10px 0;border-bottom:1px solid var(--border,#d7d6df)}
+.row[hidden]{display:none}
+.name{font-size:14px;display:flex;gap:10px;align-items:center}
+.name svg{display:block;width:40px;height:40px;flex:none;background:#101322;border-radius:50%;padding:1px}
+label{display:flex;gap:12px;align-items:center;font-size:13px}
+label span{width:90px}
+input[type=range]{min-width:0;width:100%;margin:0;flex:1;height:36px;accent-color:var(--primary,#7063ba)}
+.inks{display:flex;align-items:center}
+.inks button{height:38px;width:100%;display:grid;place-items:center}
+.inks button:after{content:"";width:17px;height:17px;border-radius:50%;background:var(--tone);box-shadow:inset 0 0 0 1px #5554}
+.inks [aria-pressed=true]:after{outline:1px solid currentColor;outline-offset:3px}
+.row a{height:40px;display:flex;align-items:center;justify-content:center;border-radius:8px}
+.row a:hover{background:var(--secondary,#8882)}
+footer{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted-foreground,#696577)}
+footer button{min-height:40px;flex:none;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:640px){
+  .row{grid-template-columns:1fr 115px 38px;gap:0 8px;padding:5px 0}
+  label{grid-column:1/-1;grid-row:2;gap:4px}
+  .name{gap:7px}
+  #stage{min-height:0;margin:8px -14px 16px}
+  #playbar button,nav button{font-size:12px;padding:0 10px}
+  #motion span{display:none}
+  .figure .who{font-size:17px}
+  #night{padding:12px}
+  .figure:before{bottom:15%}
+}
+@media(max-width:350px){#playbar button,nav button{padding:0 7px}.row{grid-template-columns:1fr 100px 32px}.name svg{width:32px;height:32px}}
+</style>
+<body>
+<section id="night" aria-label="Physical manifestations">
+  <nav aria-label="Focus on a bot"></nav>
+  <div id="stage"></div>
+  <div id="playbar">
+    <div id="poses" role="group" aria-label="Call state"></div>
+    <button id="motion"></button>
+  </div>
+</section>
+<section id="tune" aria-label="Adjust a form or download its SVG"></section>
+<footer><span>Tap a form to look closer. Each download keeps its motion.</span><button id="reset">Reset all</button></footer>
+<script id="drawing">
+// All artwork lives in this block. Each result is a self-contained SVG without scripts.
+const forms = [
+  {name:'Otto',trait:'Reach',value:64,tint:0,draw:crown},
+  {name:'Rose',trait:'Drift',value:54,tint:1,draw:petals},
+  {name:'Klaw',trait:'Spacing',value:55,tint:2,draw:cuts}
+];
+const colours = [
+  ['Moonlight','#fbfdff','#badfff','#928bfc','#444186','#c5fff5','#6096bf'],
+  ['Rosewater','#fff2d9','#ffa098','#da586d','#672a51','#d4f4a4','#508f7d'],
+  ['Amber','#ffffd3','#ffda73','#ff9c2f','#96411a','#fff4ae','#d88921'],
+  ['Sea glass','#effff9','#7cf6dc','#2fb5cc','#284177','#c4fbff','#599ae8']
+];
+const times=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
+const round=x=>Math.round(x*100)/100;
+const sparkle=(x,y,r)=>`<path transform="translate(${x} ${y}) scale(${r})" d="M0-1Q.04-.05 .78 0Q.04.04 0 1Q-.04.04-.78 0Q-.04-.05 0-1Z"/>`;
+function motion(attribute,values,duration,offset=0){
+  const isTransform=['rotate','translate','scale'].includes(attribute);
+  const tag=isTransform?'animateTransform':'animate';
+  const attr=isTransform?`attributeName="transform" type="${attribute}"`:`attributeName="${attribute}"`;
+  return `<${tag} ${attr} values="${values.join(';')}" dur="${duration}s" begin="-${offset}s" calcMode="spline" keySplines="${values.slice(1).map(()=>'.42 0 .58 1').join(';')}" repeatCount="indefinite"/>`;
+}
+function gradient(id,stops,axis='x1="0" y1="0" x2="0" y2="1"'){
+  return `<linearGradient id="${id}" ${axis}>${stops.map(([p,c,a=1])=>`<stop offset="${p}" stop-color="${c}" stop-opacity="${a}"/>`).join('')}</linearGradient>`;
+}
+function radiance(id,c){
+  return `<radialGradient id="${id}"><stop stop-color="${c}" stop-opacity=".6"/><stop offset=".42" stop-color="${c}" stop-opacity=".24"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
+}
+const blur=(id,n)=>`<filter id="${id}" x="-80%" y="-80%" width="260%" height="260%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${n}"/></filter>`;
+function dust(amount,c,tempo){
+  return `<g fill="${c}">${times(amount,i=>{
+    const a=2.4*i, r=49+(i*29%83);
+    const x=round(160+r*Math.cos(a)),y=round(158+r*Math.sin(a));
+    const d=round((4+i%7)*tempo);
+    return `<g opacity=".66">${motion('opacity',[.08,1,.08],d,i%6)}
+      ${motion('translate',['0 5',((i%5)-2)+' -8','0 5'],d*2,i%8)}
+      ${i%6===1?sparkle(x,y,2.7):`<circle cx="${x}" cy="${y}" r="${.55+(i%4)*.25}"/>`}
+      <circle cx="${x}" cy="${y}" r="5" fill="url(#glow)" opacity=".65"/></g>`;
+  })}</g>`;
+}
+function render(form,state='idle',prefix='',still=false,tiny=false){
+  const [,white,pale,mid,dark,leaf,deep]=colours[form.tint];
+  const hear=state==='listening',say=state==='speaking';
+  const ctx={white,pale,mid,dark,leaf,deep,hear,say,tiny,k:form.value/100};
+  const [defs,body]=form.draw(ctx);
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320" role="img" aria-label="${form.name}, ${state}">
+  <defs>${radiance('glow',pale)}${radiance('mist',mid)}${blur('bloom',6)}${blur('soft',2.2)}${defs}</defs>
+  ${tiny?'':dust(23,pale,say ? .54 : 1)}
+  <g>${tiny?'':motion('translate',['0 2',hear?'0 -3':'0 -7','0 2'],hear?7:5.8,form.name==='Rose'?2:0)}
+    ${body}
+  </g></svg>`;
+  const scoped=svg.replace(/ +$/gm,'').replace(/(id="|url\(#|href="#)/g,'$1'+prefix);
+  return still?scoped.replace(/<animate(?:Transform)? [^>]*\/>/g,''):scoped;
+}
+
+
+// A thin circlet anchors six ribbons. Only the free ends lag behind the current.
+function crown({white,pale,mid,dark,leaf,k,hear,say,tiny}){
+  const defs=gradient('silk',[[0,white],[.23,pale,.98],[.57,mid,.75],[.89,mid,.27],[1,mid,.02]])+
+    gradient('thread',[[0,white],[.52,white,.61],[1,pale,.05]])+
+    gradient('ice',[[0,white],[.42,pale],[.75,leaf],[1,white]])+
+    gradient('band',[[0,mid],[.23,white],[.66,pale],[.91,white],[1,mid]],'x1="0" y1="0" x2="1" y2=".1"');
+  const reach=hear ? .82+.26*k : .65+.38*k;
+  const tendrils=times(6,i=>{
+    const j=Math.abs(i-2.5)-.5, side=i<3?-1:1;
+    const x=160+side*[5,17,26][j], end=160+side*[29,86,130][j]*reach;
+    const y=round(273-j*j*9-12*(1-k));
+    const w=(tiny?9:5.6)-j*.88;
+    function strand(phase,line=false){
+      const wave=phase*(hear?4:11);
+      const b=round(160+side*[20,60,84][j]*reach+wave*.6);
+      const a=round(166-14*j+phase*5);
+      const tip=round(end-wave-(j===0?10:0));
+      const c=round(end+side*[24,16,-4][j]+wave);
+      const s=round(x+side*j*4);
+      // Mirror the tangent where the two cubic sections meet so the tip bends smoothly.
+      const dx=round(side*[13,24,25][j]*reach);
+      const dy=[21,20,12][j];
+      const curve=(z,back)=>{
+        const root=`${round(x+z*2)} 101`,knee=`${round(b+z)} ${a}`;
+        const start=`${round(s+z*2)} 119`,tail=`${c} ${y-38}`;
+        const before=`${round(b-dx+1.3*z)} ${a-dy}`;
+        const after=`${round(b+dx+.7*z)} ${a+dy}`;
+        return back?`C${tail} ${after} ${knee} C${before} ${start} ${root}`:
+          `M${root} C${start} ${before} ${knee} C${after} ${tail} ${tip} ${y}`;
+      };
+      return line?curve(-.45,false):curve(-w/2,false)+curve(w/2,true)+'Z';
+    }
+    function ribbon(line,signal=false){
+      const values=[-1,1,-1].map(p=>strand(p,line));
+      if(signal)return `<path d="${strand(0,true)}" fill="none" stroke="${white}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="8 210">
+        ${motion('d',values,round(2.5+i*.37),round(i*.83))}
+        ${motion('stroke-dashoffset',[10,-208],1.65,round(i*.26))}
+      </path>`;
+      return `<path d="${strand(0,line)}" ${line?'fill="none" stroke="url(#thread)" stroke-width=".85"':'fill="url(#silk)"'}>
+        ${motion('d',values,round((say?2.5:5.9)+i*.37),round(i*.83))}
+      </path>`;
+    }
+    return ribbon(false)+(tiny?'':ribbon(true))+(say&&!tiny?ribbon(true,true):'');
+  });
+  const rim='M130 104Q159 97 190 104L189 110Q156 104 131 110Z';
+  const top='M130 105L129 68Q135 105 139 74Q146 116 156 78L160 51L164 78Q174 116 181 74Q186 105 191 68L190 105Q160 97 130 105Z';
+  return [defs,`
+    <ellipse cx="160" cy="115" rx="104" ry="93" fill="url(#mist)" opacity=".52"/>
+    <ellipse cx="160" cy="92" rx="66" ry="45" fill="url(#glow)" opacity=".6"/>
+    <defs><g id="filaments">${tendrils}</g></defs>
+    ${tiny?'':`<use href="#filaments" filter="url(#bloom)" opacity=".86"/><use href="#filaments" filter="url(#soft)" opacity=".62"/>`}
+    <use href="#filaments"/>
+    <g id="diadem">
+      <path d="${top}" fill="url(#ice)" stroke="${white}" stroke-width="1.2"/>
+      <path fill="url(#band)" d="${rim}"/>
+      <path d="M131 104Q160 98 189 104" fill="none" stroke="${white}" stroke-width="3"/>
+      <path fill="${white}" d="M158 99L160 57L163 98L160 92Z"/>
+      <path fill="${mid}" opacity=".54" d="M135 102L140 87L142 100ZM178 100L181 88L185 102ZM150 99L157 86L155 99Z"/>
+    </g>
+    <use href="#diadem" filter="url(#bloom)" opacity=".72"/>
+    <g fill="${white}">${sparkle(160,58,hear?10:5)}${sparkle(137,103,4)}</g>
+  `];
+}
+
+
+// Folded silk and translucent facets travel on separate paths around an empty centre.
+function petals({white,pale,mid,dark,leaf,deep,k,hear,say,tiny}){
+  const defs=gradient('velvet',[[0,white],[.16,pale],[.46,mid],[.82,dark],[1,mid]],'x1=".12" y1="1" x2=".83" y2="0"')+
+    gradient('fold',[[0,dark],[.35,mid,.84],[.76,pale],[1,white]],'x1="0" y1=".4" x2="1" y2=".6"')+
+    gradient('green',[[0,leaf,.95],[.31,deep,.68],[.7,deep,.4],[1,leaf,.96]],'x1=".9" y1="0" x2=".2" y2="1"')+
+    gradient('glass',[[0,white],[.26,pale,.74],[.76,mid,.52],[1,pale]],'x1="0" y1="0" x2=".37" y2="1"')+
+    radiance('pollen',leaf);
+  function facet(green,bent){
+    const edge=green?leaf:pale,shadow=green?deep:dark;
+    const outline=bent?'M-9 34L-16 16L-12 -8L9 -35L12 -12L6 10L-2 26Z':'M-8 34L-16 4L-9 -13L12 -35L16 -9L8 16Z';
+    return `<path d="${outline}" fill="url(#${green?'green':'glass'})" stroke="${edge}" stroke-width="${tiny?3:1.25}"/>
+      <path d="M-8 33L-1 5L${bent?'9 -35':'12 -35'}L-11 -7L-1 5Z" fill="${edge}" opacity=".35"/>
+      <path d="M-8 33L-1 5L-12 -7L-13 9Z" fill="${shadow}" opacity=".43"/>
+      <path d="M-8 33L-1 5L${bent?'6 10L-2 26':'8 16'}Z" fill="${edge}" opacity=".33"/>
+      <path d="M-8 33L-1 5L${bent?'9 -35':'12 -35'}M-12 -7L-1 5L${bent?'12 -12':'16 -9'}M-11 22L-1 5L${bent?'6 10':'8 16'}" fill="none" stroke="${white}" stroke-width=".8" opacity=".72"/>
+      <g stroke="${edge}" stroke-width=".45" opacity=".6" fill="none"><path d="M-10 18L2 -9L-8 -12M-6 24L-2 12L3 11M-9 0L-5 -8L-7 -12M-2 3L-5 -3L-4 -6M3 -14L10 -19L8 -27M-10 7L-3 4L-2 0"/></g>
+      <g fill="${white}">${sparkle(-8,33,3)}${sparkle(-1,5,1.9)}</g>`;
+  }
+  function petal(curl){
+    return curl?`
+      <path d="M9 -31C-26 -27 -28 15 -3 28Q9 33 17 24C-5 30 5 -16 9 -31Z" fill="url(#velvet)" stroke="${pale}" stroke-width=".8"/>
+      <path d="M-18 1Q-6 -27 9 -31Q2 -10 4 -6Q-9 -11 -18 1" fill="url(#fold)"/>
+      <path d="M-15 11Q-7 26 17 24C-5 39 -20 12 -15 11" fill="${pale}"/>
+      <path d="M-14 -3Q-9 -13 5 -17M-11 17Q-5 20 1 20" fill="none" stroke="${white}" opacity=".45"/>`:`
+      <path d="M-15 26C-31 4 -7 -23 14 -31L12 -23L18 -22L15 -16Q26 16 -6 25Z" fill="url(#velvet)" stroke="${pale}" stroke-width=".9"/>
+      <path d="M-15 26Q-18 10 8 -1Q17 -5 16 -16Q26 16 -6 25Z" fill="url(#fold)" opacity=".9"/>
+      <path d="M-15 26Q-6 18 3 15M-13 16Q-6 7 10 3M-13 2Q-9 -8 6 -13" fill="none" stroke="${pale}" opacity=".75"/>
+      <g fill="none" stroke="${pale}" stroke-width=".5" opacity=".66">
+        ${times(7,i=>`<path d="M-15 26Q${-20+i*3} ${2+i*2} ${1+i*2} ${-14+i*3}"/>`)}
+      </g>
+      <path d="M-16 24C-28 3 -1 -28 14 -31Q-17 -10 -16 24" fill="${white}" opacity=".62"/>`;
+  }
+  // x, y, inclination, scale, material. Keep gaps uneven, as in the loose scatter.
+  const pieces=[
+    [120,55,37,.94,'glass'],[224,72,-49,.76,'curl'],[58,114,8,.98,'leaf'],
+    [111,135,10,.96,'curl'],[176,111,8,.91,'bent'],[256,167,31,1.03,'silk'],
+    [61,210,-75,1.09,'silk'],[183,195,21,.94,'leaf'],[143,249,-60,.91,'glass'],[239,245,24,1,'leaf']
+  ];
+  const field=pieces.map(([x,y,angle,size,type],i)=>{
+    const green=type==='leaf',soft=type==='silk'||type==='curl';
+    const content=soft?petal(type==='curl'):facet(green,type==='bent');
+    const drift=round(2+k*13), tilt=round((hear?3:7)+12*k);
+    const base=round(angle+(hear?(160-x)*.16:0));
+    const span=round(hear?5.6+i*.21:4.3+i*.33);
+    const phase=round(i*1.37), s=round(size*(tiny?1.24:1));
+    return `<g transform="translate(${x} ${y})">
+      <g>${motion('translate',[`-3 ${drift}`,`4 -${drift}`,`-3 ${drift}`],span,phase)}
+        <g transform="rotate(${base})">${motion('rotate',[base-tilt,base+tilt,base-tilt],round(span*1.37),phase)}
+          <g transform="scale(${s})">
+            <ellipse ry="53" rx="34" fill="url(#${green?'pollen':'glow'})" opacity=".48"/>
+            <g>${tiny?'':motion('scale',['1 1',soft?'.65 1':'.82 1','1 1'],span,phase)}
+            ${content}</g>
+            <g fill="${white}">${motion('opacity',[.05,1,.05],say?1.05:4.6,round(i*.41))}
+              ${sparkle(green?-9:4,green?31:-19,say?10:5)}
+              <ellipse cx="0" cy="0" rx="15" ry="30" fill="url(#glow)" opacity="${say?1:.36}"/>
+            </g>
+          </g>
+        </g>
+      </g>
+    </g>`;
+  }).join('');
+  return [defs,`
+    <ellipse cx="159" cy="146" rx="130" ry="127" fill="url(#mist)" opacity=".15"/>
+    <g transform="translate(160 160) scale(${hear ? .84 : 1})">
+      <g>${motion('rotate',[-4,5,-4],17)}
+        <g transform="translate(-160 -160)">${field}</g>
+      </g>
+    </g>
+    <g fill="${leaf}">${times(9,i=>`<g transform="translate(${round(160+Math.cos(2*i)*(25+8*i))} ${round(160+Math.sin(2*i)*(25+9*i))})">
+      ${motion('opacity',[.12,1,.12],3.6,i*.84)}
+      <circle r="10" fill="url(#pollen)"/><circle r="1.6"/>
+    </g>`)}</g>`];
+}
+
+
+// Three tapered openings. The two lips of each cut meet at different heights.
+function cuts({white,pale,mid,dark,k,hear,say,tiny}){
+  const defs=gradient('edge',[[0,pale,.32],[.25,white],[.43,pale],[.57,mid],[.8,white],[1,mid,.2]])+
+    gradient('shadow',[[0,mid],[.46,dark,.72],[.68,mid,.9],[1,white]])+
+    gradient('hair',[[0,mid,0],[.25,pale],[.38,white],[.6,mid,.2],[.83,pale],[1,mid,0]],'x1="0" y1="0" x2="1" y2="0"');
+  const gap=round((23+36*k)*(hear ? .74 : 1));
+  const scars=times(3,i=>{
+    const depth=[131,104,123][i], nick=[10,-3,-11][i];
+    const w=(tiny?11:7)+(i===1?1:0);
+    const blade=`M2 -${depth}L${w} ${nick-26}L${w-1} ${nick+4}L${w} ${nick+23}L-2 ${depth}L-${w} ${nick+14}L-${w-2} ${nick-17}Z`;
+    return `<g transform="translate(${(i-1)*gap} ${[0,-23,6][i]}) rotate(${[2,-3,0][i]})">
+      <g>${motion('translate',['0 0',`0 ${(i===1?1:-1)*(hear?2:9)}`,'0 0'],round(4.9+i*.49),i*.81)}
+        <g>${motion('scale',say?['1 1','1.63 1.06','.84 .95','1.42 1.03','1 1']:['1 1','1.18 1','1 1'],say?1.65:4,round(i*.16))}
+          <path d="${blade}" fill="${mid}" filter="url(#bloom)" opacity=".85"/>
+          <path d="${blade}" fill="url(#edge)"/>
+          <path d="M2 -${depth}L0 ${nick-9}L-${w} ${nick+14}L-${w-2} ${nick-17}Z" fill="${white}" opacity=".68"/>
+          <path d="M-${w} ${nick+14}L${w} ${nick-26}L${w} ${nick+19}L-4 ${nick+55}Z" fill="url(#shadow)"/>
+          <path d="M-${w} ${nick+14}L${w} ${nick-26}L0 ${nick-4}ZM-2 ${depth}L-2 ${nick+49}L${w} ${nick+17}Z" fill="${white}"/>
+          <path d="M2 -${depth}L-${w-2} ${nick-17}L-${w} ${nick+14}L-2 ${depth}M-${w} ${nick+14}L${w} ${nick-26}M-${w-1} ${nick+7}L${w-1} ${nick+15}L-3 ${nick+49}" stroke="${pale}" stroke-width=".9" fill="none"/>
+        </g>
+        <g fill="${white}">${motion('opacity',[.1,1,.1],say?1.65:4,i*.57)}
+          ${sparkle(w,nick-26,5)}
+        </g>
+      </g>
+    </g>`;
+  });
+  const threads=times(2,i=>{
+    const x=i?173:34,y=i?225:117;
+    const sweep=n=>`M${x} ${y}c${30+n} -${26+n} 75 -${19+n} 86 4s-62 23 -35 49s77 -63 113 -64`;
+    const path=[sweep(-10),sweep(11),sweep(-10)];
+    return `<g transform="${i?'translate(320 320) rotate(180) translate(-139 -84)':'translate(-15 0)'}">
+      <path fill="none" d="${sweep(0)}" stroke="url(#hair)" stroke-width="1.1">${motion('d',path,7,i*3)}</path>
+      <path fill="none" d="${sweep(0)}" stroke="${white}" stroke-width="1.4" stroke-dasharray="3 297" opacity=".9">
+        ${motion('d',path,7,i*3)}${motion('stroke-dashoffset',[0,-300],say?1.6:5.5,i*2)}
+      </path>
+    </g>`;
+  });
+  return [defs,`
+    <ellipse cx="160" cy="162" rx="114" ry="114" fill="url(#mist)" opacity=".34"/>
+    <g transform="translate(160 159) rotate(39)">
+      ${scars}
+      <g transform="translate(${-gap/2} 14)">
+        <g>${motion('rotate',[-8,12,-8],4.4)}
+          <circle r="21" fill="url(#glow)"/>
+          <path fill="${pale}" d="M-6 0L0 -14L7 1L0 14Z"/>
+          <path fill="${white}" d="M-6 0L0 -14L1 3Z"/>
+          <path fill="${mid}" d="M1 3L7 1L0 14Z"/>
+        </g>
+      </g>
+    </g>
+    ${tiny?'':threads}
+  `];
+}
+
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const savedKey='radio-physical-v2';
+const bots=forms.map(b=>({...b}));
+try{
+  const last=JSON.parse(localStorage.getItem(savedKey));
+  bots.forEach((b,i)=>{
+    const s=last?.[i];
+    if(Number.isInteger(s?.tint)&&colours[s.tint]&&Number.isInteger(s.value)&&s.value>=0&&s.value<=100){
+      b.tint=s.tint; b.value=s.value;
+    }
+  });
+}catch{} // Restricted frames keep the edits for this visit.
+const states=['Idle','Listening','Speaking'];
+let paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let focusIndex=-1, state='idle';
+function button(parent,label,action){
+  const b=document.createElement('button');
+  b.textContent=label;
+  b.onclick=action;
+  parent.append(b);
+  return b;
+}
+function pressed(b,active){b.setAttribute('aria-pressed',String(active))}
+function paint(i,clock){
+  const bot=bots[i];
+  const figure=$('bot'+i);
+  const [,,pale,mid]=colours[bot.tint];
+  if(figure){
+    figure.style.setProperty('--pale',pale);
+    figure.style.setProperty('--mist',mid+'5a');
+    const time=clock??figure.querySelector("svg")?.getCurrentTime()??0;
+    figure.innerHTML=render(bot,state,'art'+i)+'<span class="who">'+bot.name+'</span>';
+    const svg=figure.querySelector('svg');
+    svg.setCurrentTime(time);
+    if(paused)svg.pauseAnimations();
+    if(focusIndex===i)$('night').style.setProperty('--haze',mid+'44');
+  }
+  const row=$('row'+i);
+  row.hidden=focusIndex!==-1&&i!==focusIndex;
+  row.querySelector('input').value=bot.value;
+  row.querySelector('.name').innerHTML=render(bot,state,'thumb'+i,true,true)+bot.name;
+  row.querySelectorAll('.inks button').forEach((b,j)=>pressed(b,bot.tint===j));
+  const link=row.querySelector('a');
+  link.download=bot.name.toLowerCase()+'-'+state+'.svg';
+  link.href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(render(bot,state));
+  link.title='Download '+bot.name+' · '+state+' SVG';
+  link.setAttribute('aria-label',link.title);
+}
+function show(){
+  $('night').classList.toggle('solo',focusIndex!==-1);
+  document.querySelectorAll('nav button').forEach((b,i)=>pressed(b,focusIndex===i-1));
+  document.querySelectorAll('#poses button').forEach(b=>pressed(b,state===b.textContent.toLowerCase()));
+  const time=$('stage').querySelector('svg')?.getCurrentTime()??0;
+  $('stage').replaceChildren();
+  bots.forEach((bot,i)=>{
+    if(focusIndex===-1||focusIndex===i){
+      const figure=button($('stage'),'',()=>{
+        focusIndex=focusIndex===i?-1:i;
+        show();
+        $('bot'+i).focus({preventScroll:true});
+      });
+      figure.className='figure';
+      figure.id='bot'+i;
+      figure.setAttribute('aria-label',focusIndex===i?'Show all three':'Look closer at '+bot.name);
+    }
+    paint(i,time);
+  });
+  $('reset').textContent=focusIndex===-1?'Reset all':'Reset '+bots[focusIndex].name;
+}
+function change(i,setting){
+  Object.assign(bots[i],setting);
+  paint(i);
+  try{localStorage.setItem(savedKey,JSON.stringify(bots.map(({value,tint})=>({value,tint}))))}catch{}
+}
+function toggle(){
+  $('motion').innerHTML=`<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="${paused?'M3 1L15 8L3 15Z':'M3 2H6V14H3ZM10 2H13V14H10Z'}"/></svg><span>${paused?'Play':'Pause'}</span>`;
+  $('motion').setAttribute('aria-label',paused?'Play animation':'Pause animation');
+  document.querySelectorAll('#stage svg').forEach(svg=>paused?svg.pauseAnimations():svg.unpauseAnimations());
+}
+$('motion').onclick=()=>{paused=!paused;toggle()};
+$('reset').onclick=()=>forms.forEach((form,i)=>{
+  if(focusIndex===-1||focusIndex===i)change(i,form);
+});
+['All',...bots.map(b=>b.name)].forEach((name,i)=>button(document.querySelector('nav'),name,()=>{focusIndex=i-1;show()}));
+states.forEach(name=>button($('poses'),name,()=>{state=name.toLowerCase();show()}));
+bots.forEach((b,i)=>{
+  const row=document.createElement('div');
+  row.className='row';
+  row.id='row'+i;
+  row.innerHTML=`<button class="name" aria-label="Focus on ${b.name}"></button>
+    <label><span>${b.trait}</span><input type="range" min="0" max="100" aria-label="${b.name} ${b.trait}"></label>
+    <div class="inks" role="group" aria-label="${b.name} palette"></div>
+    <a download><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v11m-4-4 4 4 4-4M3 14v3h14v-3"/></svg></a>`;
+  $('tune').append(row);
+  row.querySelector('.name').onclick=()=>{focusIndex=i;show()};
+  colours.forEach(([label,,tone],j)=>{
+    const swatch=button(row.querySelector('.inks'),'',()=>change(i,{tint:j}));
+    swatch.style.setProperty('--tone',tone);
+    swatch.title=label;
+    swatch.setAttribute('aria-label',label);
+  });
+  row.querySelector('input').oninput=e=>change(i,{value:Number(e.target.value)});
+});
+show();
+toggle();
+</script>
+</body>
+</html>
