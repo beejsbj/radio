@@ -1271,6 +1271,39 @@ class LiveHandOffTimelineTest {
         assertTrue(actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
     }
 
+    @Test fun aRefusalNeverBecomesTheInstructionItProhibits() {
+        for (answer in listOf("Do not, please, delete my notes, Otto.", "Don’t, delete my notes, Otto.",
+            "No, do not, Otto, delete my notes.", "No, please, delete my notes, Otto.")) {
+            for (loss in listOf(null, 7_600L, 8_000L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.liveVoice.answers("Nothing sent.")
+                call.pressAndSay("Delete my notes", 500)
+                call.pressAndSay(answer, 6_000)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(18_000)
+                val label = "$answer / loss=$loss"
+                assertEquals(label, "Want me to pass that to Otto?", call.questionFor("Delete my notes"))
+                assertEquals(label, emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(label, call.handOffs().isEmpty())
+                if (loss != null) assertTrue(label, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            }
+        }
+    }
+
+    @Test fun aFreshNamedTurnAfterARefusalCanStillStartWork() {
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Nothing sent.")
+        call.liveVoice.answers("Passing that to Otto.")
+        call.pressAndSay("Delete my notes", 500)
+        call.pressAndSay("Do not, please, delete my notes, Otto.", 6_000)
+        call.pressAndSay("Otto, delete my notes", 12_000)
+        call.run(21_000)
+        assertEquals(listOf("Otto, delete my notes"), call.backend.received.map { it.text })
+        assertTrue(call.handOffs().single().at > 12_000)
+    }
+
     @Test fun aLaterClauseCanWithdrawTheOriginalConsent() {
         for (answer in listOf("Yes, and add eggs. Never send my draft.", "Yes and add eggs but never send the draft",
             "Yes, and Otto, add eggs. Never send my draft.", "Yes, and add eggs. Don't send it.",

@@ -277,7 +277,9 @@ class AskOrChangeRulesTest {
             "no, but add eggs" to "add eggs",
             // Codex P1, round 5: a negated verb is the no, not a new line.
             "Don't delete my notes" to "", "No, do not cancel my appointment" to "", "no, don't add it, Otto" to "",
-            "not now, Otto" to "",
+            "not now, Otto" to "", "Do not, please, delete my notes, Otto." to "",
+            "Don't, delete my notes, Otto." to "", "No, do not, Otto, delete my notes." to "",
+            "No, please, delete my notes, Otto." to "", "No, but don't, delete my notes, Otto." to "",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.No, rest), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
