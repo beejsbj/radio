@@ -78,7 +78,7 @@ class PlayingMixedClaimTimelineTest {
         burooj.checksVoice = true
         val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, listOf(otto), ownVoice = true, startedLocked = locked) }
-        ticks(untilMs = 13_000)
+        ticks(untilMs = 35_000)
     }
 
     @Test fun noWaitOverApprovalStopsTheOriginalBeforeReplacement() {
@@ -139,21 +139,45 @@ class PlayingMixedClaimTimelineTest {
         "Otto, stop" to null, "Otto, never mind" to null, "Otto, stop it" to null,
     ))
 
+    private val fresh = "Otto, tell me the departure time"
+
+    private fun CallTimeline.checkDispatch(expected: List<String>) {
+        assertEquals(expected, actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(expected, backend.received.map { it.text })
+    }
+
     private fun checkApproval(cases: List<Pair<String, String?>>, cancel: Boolean = false) {
         for ((spoken, expected) in cases) {
             val change = expected != null
             val call = enrolled(100, locked = false).apply {
                 backend.works("otto", "original", asks = "email Sam the report")
-                backend.works("otto", "replacement", effectAfterMs = 1_000)
+                backend.works("otto", "fresh", effectAfterMs = 1_000)
                 burooj.says("Otto, email Sam the report", 1_000, 1_800)
                 burooj.says(spoken, 3_600, 4_450)
-            }.run(untilMs = 13_000)
+                if (change) {
+                    burooj.says("yes", 19_000, 19_800)
+                    burooj.says("Otto", 25_000, 25_800)
+                    burooj.says(fresh, 31_000, 31_800)
+                }
+            }.run(untilMs = 18_000)
             assertEquals(listOf(5_100L), call.speaker.stoppedAt)
             assertTrue(call.backend.cardAnswers.isEmpty())
-            assertEquals(spoken, listOfNotNull(expected), call.backend.received.drop(1).map { it.text })
+            call.checkDispatch(listOf("Otto, email Sam the report"))
+            if (expected != null) assertEquals(spoken, listOf("Otto, email Sam the report", expected),
+                call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
             assertEquals(spoken, if (change || cancel) listOf(5_200L to "negation-turn-1") else emptyList(), call.backend.stopped)
-            assertEquals(if (change) listOf(5_350L) else emptyList(), call.backend.received.drop(1).map { it.at })
-            assertEquals(if (change) mapOf("replacement" to 1) else emptyMap(), call.backend.effects)
+            assertTrue(spoken, call.backend.effects.isEmpty())
+            if (change) {
+                // Neither a stale answer nor a bare name can send the change.
+                call.run(untilMs = 30_000)
+                call.checkDispatch(listOf("Otto, email Sam the report"))
+                assertTrue(call.backend.cardAnswers.isEmpty() && call.backend.effects.isEmpty())
+                call.run(untilMs = 35_000)
+                call.checkDispatch(listOf("Otto, email Sam the report", fresh))
+                assertTrue(call.backend.received.last().at > 31_800L)
+                assertTrue(call.backend.cardAnswers.isEmpty())
+                assertEquals(mapOf("fresh" to 1), call.backend.effects)
+            }
         }
     }
 
@@ -168,8 +192,10 @@ class PlayingMixedClaimTimelineTest {
         }.run(untilMs = 13_000)
         assertEquals(listOf(7_100L), call.speaker.stoppedAt)
         assertEquals(listOf(9_850L to "negation-turn-1"), call.backend.stopped)
-        assertEquals(listOf(10_000L), call.backend.received.drop(2).map { it.at })
-        assertEquals(mapOf("replacement" to 1), call.backend.effects)
+        call.run(untilMs = 32_000)
+        call.checkDispatch(listOf("Otto, email Sam the report", "Otto, set a timer"))
+        assertEquals("Otto, email Alex instead", call.transcript.last { it.speaker == Speaker.Burooj }.text)
+        assertTrue(call.backend.effects.isEmpty())
         assertTrue(call.backend.cardAnswers.isEmpty())
     }
 
@@ -193,12 +219,20 @@ class PlayingMixedClaimTimelineTest {
             burooj.says("Otto, explain the options", 3_500, 4_300)
             burooj.says(marker, 7_000, 7_500)
             burooj.says(words, 7_500 + pause, 8_300 + pause)
-        }.run(untilMs = 20_000)
+            if (change) burooj.says(fresh, 26_000, 26_800)
+        }.run(untilMs = 25_000)
+        val initial = listOf("Otto, email Sam the report", "Otto, explain the options")
         assertEquals(1, call.speaker.stoppedAt.size)
-        assertEquals(listOf(words), call.backend.received.drop(2).map { it.text })
-        assertEquals(if (change) mapOf("next" to 1) else mapOf("original" to 1, "next" to 1), call.backend.effects)
+        assertEquals(words, call.transcript.last { it.speaker == Speaker.Burooj }.text)
+        call.checkDispatch(if (change) initial else initial + words)
+        assertEquals(if (change) emptyMap() else mapOf("original" to 1, "next" to 1), call.backend.effects)
         assertEquals(if (change) listOf("negation-turn-1") else emptyList(), call.backend.stopped.map { it.second })
-        if (change) assertTrue(call.backend.stopped.single().first + 150 <= call.backend.received.last().at)
+        if (change) {
+            call.run(untilMs = 32_000)
+            call.checkDispatch(initial + fresh)
+            assertTrue(call.backend.received.last().at > 26_800L)
+            assertEquals(mapOf("next" to 1), call.backend.effects)
+        }
     }
 
     @Test fun namedStopKeepsTheNegationAndTargetsOnlyTheOriginalJob() {
@@ -211,10 +245,11 @@ class PlayingMixedClaimTimelineTest {
             burooj.says("book the morning train, use the evening instead", 8_200, 9_100, TurnModelSays.Incomplete)
             burooj.says("send now", 9_800, 10_300, TurnModelSays.Incomplete)
         }
-        call.run(untilMs = 13_000)
+        call.run(untilMs = 32_000)
         assertEquals(listOf(CallAction.StopBotTurn(otto, "t_1")), call.actions.mapNotNull { it.value as? CallAction.StopBotTurn })
-        assertEquals("don't book the morning train, use the evening instead", call.backend.received.last().text)
-        assertEquals(call.backend.stopped.single().first + 150, call.backend.received.last().at)
+        call.checkDispatch(listOf("Otto, book the morning train", "Otto, explain the options"))
+        assertEquals("don't book the morning train, use the evening instead",
+            call.transcript.last { it.speaker == Speaker.Burooj }.text)
         assertTrue(call.backend.effects.isEmpty())
     }
 }

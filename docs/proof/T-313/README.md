@@ -11,7 +11,7 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   the interruption verdict is delayed. A bare name cannot authorize both. The named
   “stop, don’t” control keeps its negation through the next stretch and “send now”.
   With “no wait” on either side of the name, check that only the original job gets a
-  stop before one replacement effect. A bare stop or an overlapping yes can do neither.
+  stop. The proposed replacement must have no effect. A bare stop or an overlapping yes can do neither.
   Split just after “no wait”. Check the interruption decision before, during and after
   the addressed continuation. A late or unrelated request must not inherit the stop.
 - `CorrectionTimelineTest` checks the interruption boundary and the separate addressing
@@ -28,7 +28,7 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” while
   work is running. Expect no new turn, card answer or email effect on cancellation.
   “Scratch that, Otto”, “cancel that, thanks” and “forget it, never mind” must
-  stop one job without starting a new one. A real replacement keeps its words.
+  stop one job without starting a new one. The local transcript keeps the proposed words.
   Start “thank Sam” and a timer. “Cancel that, thank you” stops only the timer.
   Reverse the jobs and check “cancel that, email Alex instead, thank you” keeps
   its last two words without selecting a newer job containing “thank”.
@@ -40,25 +40,32 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   after rejection. `SpokenAnswersTest` checks both card types and their run IDs.
   A locked start must never authorize a spoken answer. If a run finishes while a
   correction waits for a name, a claimed cancellation reports the end without sending
-  anything. A claimed replacement goes once. Never replay the old result.
+  anything. A claimed change asks for a fresh named request. Never replay the old result.
   Check a silent finish, a reply cut short and playback finishing without a start.
   Each must leave the effects explicitly uncertain.
 - Compare success during admission with a final message at 5.30 s, just before
   either the 5.31 s already-finished response or the 5.32 s completion. Require
   one labelled original result or an uncertainty warning for a long or absent
   result. Check the fake effects separately from what the bot says.
+- `UnenrolledCorrectionTest` and `OtherBotApprovalTest` put Otto’s email and
+  Rose’s timer on the same call. Without enrolment, an interruption naming
+  Otto must stop only his email, even across a pause. After a full reading
+  on an eligible call, yes or no still answers Rose’s timer once. A locked
+  start permits neither. On `e88d6fb7` three cases stopped the timer and
+  two swallowed a valid answer. The locked control held.
 - `StopOutcomeTest` checks the runtime result. Require all five adapter cases in
   `test_correction_stop_hermes.py` to run. A signal cannot undo a completed effect.
   Count a tool that commits after the signal before both success and cancellation.
-  On the call timeline the signal at 5.35 s must not release the second job. The
-  first effect lands at 8.25 s. Only the matching end at 9.27 s releases one
-  replacement. Check the original result, replay, mismatched IDs and a missing end.
-  Let the replacement answer while the signal warning still plays. Check the
-  caller hears the original failure or cancellation before the new answer,
-  with one replacement effect and unchanged send times.
-  Separately, withhold the stream end until 29.27 s. After the warning at 8.25 s,
-  only the matching already-finished reply at 9 s may release the change. A repeat
-  at 9.2 s and the stream end cannot send it again. Confirm the next request works.
+  On the call timeline the signal at 5.35 s, the effect at 8.25 s and the
+  matching end at 9.27 s must leave only the original request at the backend.
+  Check replay, mismatched IDs and a missing end. After the timeout, only a
+  matching already-finished response or stream end can settle the wait.
+- `EffectUncertaintyTest` counts fake effects after a silent success, a failure,
+  an interruption, a cancellation and an already-finished response. On
+  `e88d6fb7` all five produced a second effect. A late yes reached the bot in
+  a sixth test. A restart with no completion stayed closed. Require no automatic
+  second send even when a completion is replayed. Check a cut or unheard report,
+  a bare name, a stale approval and a fresh named request after the warning.
 
 [Earlier red runs and mutation evidence](https://github.com/beejsbj/radio/tree/f9629ede84adf9e4ce588c74c445fbcf3255d61f/docs/proof/T-313)
 apply to that revision. Synthetic results cannot establish a real locked Bluetooth call.

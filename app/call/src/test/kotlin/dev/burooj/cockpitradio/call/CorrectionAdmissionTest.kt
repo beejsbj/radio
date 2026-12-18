@@ -11,6 +11,13 @@ class CorrectionAdmissionTest {
     private val original = "Otto, email the report"
     private val correction = "actually, send the email tomorrow instead"
 
+    private fun CallTimeline.checkDispatch(vararg sent: String) {
+        assertEquals(sent.toList(), actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(sent.toList(), backend.received.map { it.text })
+    }
+
+    private fun CallTimeline.localWords() = transcript.filter { it.speaker == Speaker.Burooj }.map { it.text }
+
     private fun call(
         reject: Boolean = false, choices: List<String> = listOf("Sam", "Alex"),
         locked: Boolean = false, approval: Boolean = false, admission: Admission = Admission.Isolated,
@@ -43,7 +50,8 @@ class CorrectionAdmissionTest {
             call.burooj.says("Sam", 11_000, 11_800)
             call.run(untilMs = 30_000)
             assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
-            assertEquals(listOf(original, correction), call.backend.received.map { it.text })
+            call.checkDispatch(original)
+            assertEquals(listOf(original, correction), call.localWords())
             assertTrue(call.transcript.none { it.speaker == Speaker.Burooj && it.text == "Sam" })
             assertEquals(listOf("admission-turn-1"), call.backend.stopped.map { it.second })
             assertTrue(call.backend.effects.isEmpty())
@@ -57,7 +65,8 @@ class CorrectionAdmissionTest {
             call.burooj.says("Sam", 13_500, 14_300)
             call.run(untilMs = 30_000)
             assertTrue(call.backend.cardAnswers.isEmpty())
-            assertEquals(listOf(original, correction), call.backend.received.map { it.text })
+            call.checkDispatch(original)
+            assertEquals(listOf(original, correction), call.localWords())
             assertTrue(call.transcript.none { it.speaker == Speaker.Burooj && it.text == "Sam" })
         }
     }
@@ -123,7 +132,9 @@ class CorrectionAdmissionTest {
         call.burooj.says("yes", 11_000, 11_800)
         call.run(untilMs = 30_000)
         assertEquals(listOf(CallAction.AnswerApproval("rose", "a_t_2", true)), call.backend.cardAnswers)
-        assertEquals(listOf(original, "Rose, set a timer", "Otto, $correction"), call.backend.received.map { it.text })
+        call.checkDispatch(original, "Rose, set a timer")
+        assertEquals(changed, call.localWords().last())
+        assertEquals(listOf("different-turn-1"), call.backend.stopped.map { it.second })
         assertEquals(mapOf("timer" to 1), call.backend.effects)
     }
 
@@ -171,21 +182,28 @@ class CorrectionAdmissionTest {
             call.run(untilMs = 45_000)
             val stopAt = maxOf(25_150L, 2_350L + delay)
             assertEquals(listOf(stopAt to first), call.backend.stopped)
-            assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
-            assertEquals(stopAt + 150L, call.backend.received.last().at)
-            assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+            call.checkDispatch(original, timer)
+            assertEquals(listOf(original, timer, changed), call.localWords())
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+            assertEquals(1, call.speaker.spoken.count { it.text.startsWith("Stopped that one.") })
             assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
         }
     }
 
     @Test fun `a real completion during admission reports finished before one replacement`() {
         val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.")
+        val fresh = "Otto, send the new report to Alex"
+        call.burooj.says(fresh, 50_000, 50_800)
         call.run(untilMs = 45_000)
         assertTrue(call.backend.stopped.isEmpty())
-        assertEquals(1, call.speaker.spoken.count { it.text == "The original run finished. It reported, Sent to Sam." })
+        assertEquals(1, call.speaker.spoken.count { it.text.startsWith("The original run finished. It reported, Sent to Sam.") })
         assertTrue(call.speaker.spoken.none { it.text == "Sent to Sam." })
-        assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
-        assertEquals(25_150L, call.backend.received.last().at)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        call.run(untilMs = 65_000)
+        call.checkDispatch(original, timer, fresh)
+        assertTrue(call.backend.received.last().at > 50_800L)
         assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
     }
 
@@ -193,9 +211,10 @@ class CorrectionAdmissionTest {
         val call = deadline(start = 21_000, effect = 21_500, reply = "")
         call.run(untilMs = 45_000)
         assertTrue(call.backend.stopped.isEmpty())
-        assertTrue(call.speaker.spoken.any { it.text == "The original run finished. I can't tell which changes took effect." })
-        assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
-        assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
+        assertTrue(call.speaker.spoken.any { it.text.startsWith("The original run finished. I can't tell which changes took effect.") })
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
     }
 
     @Test fun `wrong starts and a local failure cannot steal the run during admission`() {
@@ -206,7 +225,9 @@ class CorrectionAdmissionTest {
         call.at(21_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
         call.run(untilMs = 45_000)
         assertEquals(listOf(26_350L to first), call.backend.stopped)
-        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
     }
 
     @Test fun `rejection releases the start timeout without stopping the late run`() {
@@ -224,7 +245,9 @@ class CorrectionAdmissionTest {
         call.at(21_600) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
         call.run(untilMs = 45_000)
         assertEquals(listOf(26_350L to first), call.backend.stopped)
-        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
     }
 
     @Test fun `an expired judge uses the named correction once and ignores a late rejection`() {
@@ -232,8 +255,9 @@ class CorrectionAdmissionTest {
         call.judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 6_000L else null }
         call.run(untilMs = 45_000)
         assertEquals(listOf(26_350L to first), call.backend.stopped)
-        assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
-        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
     }
 
     @Test fun `a rejected correction releases a silent completion once`() {
@@ -249,7 +273,9 @@ class CorrectionAdmissionTest {
         val call = deadline(start = 80, effect = 210_000, changeAt = 180_000)
         call.run(untilMs = 220_000)
         assertEquals(listOf(185_150L to first), call.backend.stopped)
-        assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
     }
 
     private val revised = "Otto, actually, email Lee instead"
@@ -268,7 +294,7 @@ class CorrectionAdmissionTest {
             burooj.checksVoice = true
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
                 roster = listOf(otto), ownVoice = true, startedLocked = true) }
-            ticks(untilMs = 55_000)
+            ticks(untilMs = 75_000)
             backend.works("otto", "timer", effectAfterMs = 30_000)
             backend.works("otto", "original", effectAfterMs = 35_000)
             backend.works("otto", "email", effectAfterMs = 16_000)
@@ -282,17 +308,14 @@ class CorrectionAdmissionTest {
     private fun checkQueued(next: String) {
         val call = queued(next)
         call.run(untilMs = 50_000)
-        val sends = call.actions.mapNotNull { it.value as? CallAction.SendVoiceTurn }
         assertEquals(listOf(7_350L, 11_150L), call.actions.filter {
             val q = (it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed
             q?.transcript in listOf(changed, next)
         }.map { it.at })
         assertEquals(listOf(11_150L to "queue-turn-2"), call.backend.stopped)
-        assertEquals(listOf(timer, original, changed), sends.map { it.text })
-        assertEquals(sends.map { it.text }, call.backend.received.map { it.text })
-        assertEquals(11_150L + 150L, call.backend.received.last().at)
-        assertEquals(mapOf("timer" to 1, "email" to 1), call.backend.effects)
-        assertEquals(listOf(timer, original, changed), call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        call.checkDispatch(timer, original)
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+        assertEquals(listOf(timer, original, changed), call.localWords())
         assertEquals(1, call.speaker.spoken.count { it.text == stale })
         assertTrue(call.speaker.spoken.single { it.text == stale }.at >= 14_950L)
     }
@@ -316,9 +339,10 @@ class CorrectionAdmissionTest {
             val call = queued(revised, reject = rejected)
             call.run(untilMs = 50_000)
             val accepted = if (rejected == changed) revised else changed
-            assertEquals(listOf(timer, original, accepted), call.backend.received.map { it.text })
+            call.checkDispatch(timer, original)
+            assertEquals(listOf(timer, original, accepted), call.localWords())
             assertEquals(listOf("queue-turn-2"), call.backend.stopped.map { it.second })
-            assertEquals(mapOf("timer" to 1, "email" to 1), call.backend.effects)
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
             assertTrue(call.speaker.spoken.none { it.text == stale })
         }
     }
@@ -334,10 +358,25 @@ class CorrectionAdmissionTest {
     private fun checkSeparateJobs(other: String) {
         val call = queued(other, fourth = "new timer")
         call.backend.works("otto", "revised")
-        call.burooj.says(revised, 22_000, 22_800)
-        call.run(untilMs = 50_000)
-        assertEquals(listOf(timer, original, changed, other, revised), call.backend.received.map { it.text })
+        val email = "Otto, email Alex tomorrow instead"
+        val newTimer = "Otto, set a timer for fifteen instead"
+        val fresh = "Otto, email Lee tomorrow"
+        call.burooj.says(email, 35_000, 35_800)
+        call.burooj.says(newTimer, 38_000, 38_800)
+        call.burooj.says(revised, 40_000, 40_800)
+        call.burooj.says(fresh, 60_000, 60_800)
+        call.run(untilMs = 34_000)
+        call.checkDispatch(timer, original)
+        assertEquals(listOf(timer, original, changed, other), call.localWords())
+        assertEquals(listOf("queue-turn-2", "queue-turn-1"), call.backend.stopped.map { it.second })
+        assertTrue(call.backend.effects.isEmpty())
+        call.run(untilMs = 59_000)
+        call.checkDispatch(timer, original, email, newTimer)
+        assertEquals(revised, call.localWords().last())
         assertEquals(listOf("queue-turn-2", "queue-turn-1", "queue-turn-3"), call.backend.stopped.map { it.second })
+        assertEquals(mapOf("new timer" to 1), call.backend.effects)
+        call.run(untilMs = 75_000)
+        call.checkDispatch(timer, original, email, newTimer, fresh)
         assertEquals(mapOf("new timer" to 1, "revised" to 1), call.backend.effects)
         assertTrue(call.speaker.spoken.none { it.text == stale })
     }
@@ -354,7 +393,7 @@ class CorrectionAdmissionTest {
             burooj.checksVoice = true
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, cues = true),
                 roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
-            ticks(untilMs = 25_000)
+            ticks(untilMs = 35_000)
             if (failure != null) speaker.fails(failure) { it == reply }
             backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
             backend.works("otto", "new", effectAfterMs = 300)
@@ -371,18 +410,16 @@ class CorrectionAdmissionTest {
         assertEquals(listOf(original), call.backend.received.map { it.text })
         val acknowledgement = if (reply.isEmpty() || failure != null) "The original run finished. I can't tell which changes took effect."
             else "That one had already finished before I could stop it."
-        assertTrue(call.speaker.spoken.none { it.text == acknowledgement })
+        assertTrue(call.speaker.spoken.none { it.text.startsWith(acknowledgement) })
         val plays = if (failure == ScriptedSpeaker.Failure.FinishedUnheard) 0 else 1
         if (reply.isNotEmpty()) assertEquals(plays, call.speaker.spoken.count { it.text == reply })
         else assertTrue(call.actions.any { it.value is CallAction.NoAnswer })
-        call.run(untilMs = 25_000)
-        val cancel = words == "scratch that"
-        val expected = if (cancel) listOf(original) else listOf(original, words)
-        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
-        assertEquals(expected, call.backend.received.map { it.text })
-        assertEquals(if (cancel) mapOf("original" to 1) else mapOf("original" to 1, "new" to 1), call.backend.effects)
+        call.run(untilMs = 35_000)
+        if (ordinary) call.checkDispatch(original, words) else call.checkDispatch(original)
+        assertEquals(listOf(original, words), call.localWords())
+        assertEquals(if (ordinary) mapOf("original" to 1, "new" to 1) else mapOf("original" to 1), call.backend.effects)
         assertTrue(call.backend.stopped.isEmpty())
-        assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text == acknowledgement })
+        assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text.startsWith(acknowledgement) })
         if (reply.isNotEmpty()) assertEquals(plays, call.speaker.spoken.count { reply in it.text })
         if (!ordinary) assertEquals(listOf("Otto wants to set a timer. Approve it on the phone."),
             call.speaker.spoken.map { it.text }.filter { "wants to" in it })

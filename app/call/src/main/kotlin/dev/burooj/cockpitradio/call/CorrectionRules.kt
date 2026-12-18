@@ -2,7 +2,7 @@ package dev.burooj.cockpitradio.call
 
 /**
  * Which of a bot's outstanding requests a line of Burooj's corrects, if any (T-313). A correction changes work that is
- * still going: the call stops that request's run and sends the line in its place ([Corrections]). A line that only
+ * still going: the call stops that request's run and asks for fresh instructions ([Corrections]). A line that only
  * stops speech ("stop" over a reply, T-217) never comes here; nor does one that changes nothing that is outstanding.
  *
  * A correction starts with a marker, after any lead-in ("okay", "oh") or bot name ("Otto, actually ..."):
@@ -60,13 +60,25 @@ object CorrectionRules {
     // Keep the caller’s literal words for addressing and delivery.
     private fun instructions(marker: String, rest: List<String>, names: List<String>): List<String> {
         if (marker !in CANCELS && marker !in PAUSES) return rest
+        val words = withoutPoliteness(rest, names)
+        return if (marker in CANCELS && words.joinToString(" ") in CANCELS) emptyList() else words
+    }
+
+    private fun withoutPoliteness(rest: List<String>, names: List<String>): List<String> {
         val endings = (names + ENDINGS).map(::tokens).filter { it.isNotEmpty() }.sortedByDescending { it.size }
         var words = said(rest.joinToString(" "), names)
         while (true) {
             val tail = endings.firstOrNull { words.takeLast(it.size) == it } ?: break
             words = words.dropLast(tail.size)
         }
-        return if (marker in CANCELS && words.joinToString(" ") in CANCELS) emptyList() else words
+        return words
+    }
+
+    /** A name or an answer to a previous card is not a fresh request. */
+    internal fun freshRequest(text: String, bot: CallBot, bots: List<CallBot>): Boolean {
+        if (AddressingRules.addressed(text, bot.id, bots).botId != bot.id || AsideGuard.bareName(text, bots) != null) return false
+        val words = withoutPoliteness(tokens(text), listOf(bot.name, bot.id))
+        return words.isNotEmpty() && YesOrNoRules.judge(words.joinToString(" ")) == JudgeAnswer.YesOrNo.Unclear
     }
 
     /** Splitting "Otto, stop, don't" from its continuation can turn a refusal into an instruction. */

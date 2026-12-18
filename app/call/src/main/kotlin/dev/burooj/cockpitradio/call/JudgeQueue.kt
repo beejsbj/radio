@@ -36,6 +36,8 @@ internal class JudgeQueue {
         val correctionBotId: String? = null,
         /** Includes "no wait" when playback consumed it. Only for matching a job. */
         val correctionText: String = text,
+        /** Speech and recognition can straddle a correction report. */
+        val spokenFrom: Long? = null,
     ) {
         /** A proven result outlives the reply only while a name can still claim its correction. */
         var finishedTarget: FinishedTarget? = null
