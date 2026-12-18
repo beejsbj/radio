@@ -35,6 +35,15 @@ class SpokenApprovalsUnitTest {
         assertTrue(cards.heard(again + 500, "yes", spokenFrom = again + 100)!!.any { it is CallAction.AskJudge })
     }
 
+    @Test fun aQuestionCannotBeTurnedIntoAnApprovalByTheJudge() {
+        cards.requested(1_000, otto, approval("a_1"))
+        val heard = readOut(1_000)
+        val actions = cards.heard(heard + 500, "Yes?", spokenFrom = heard + 100)!!
+        assertTrue(actions.none { it is CallAction.AskJudge || it is CallAction.AnswerApproval })
+        val again = readOut(7_000)
+        assertTrue(cards.heard(again + 500, "Yes.", spokenFrom = again + 100)!!.any { it is CallAction.AskJudge })
+    }
+
     @Test
     fun `a judge's answer counts only for the question it was asked`() {
         cards.requested(1_000, otto, approval("a_1"))

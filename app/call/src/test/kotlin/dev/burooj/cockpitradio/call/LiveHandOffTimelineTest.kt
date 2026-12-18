@@ -1105,6 +1105,39 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    private fun draftAfter(answer: String) = pushToTalkCall().apply {
+        liveVoice.answers("Want me to pass that to Otto?")
+        liveVoice.refuses(LiveRefusal.Network)
+        pressAndSay("Send my draft to Sam", 500)
+        pressAndSay(answer, 6_000)
+        run(13_000)
+        assertTrue(actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+    }
+
+    @Test fun questioningTheHandoffDoesNotSendTheDraftOrTransferTheAnswer() {
+        for (answer in listOf("Send it?", "Do it?", "Yes?", "Otto, yes?!", "Yes？", "Yes؟",
+            "Yes? And Otto, add eggs", "No, but Otto, send the draft?")) {
+            val call = draftAfter(answer)
+            assertEquals(answer, emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue(answer, call.noteFor(answer).orEmpty().contains("NOT passed"))
+        }
+    }
+
+    @Test fun theSameDraftWithAPlainYesGoesOnceEvenWhenLiveDrops() {
+        val call = draftAfter("Yes.")
+        assertEquals(listOf("Send my draft to Sam"), call.backend.received.map { it.text })
+        assertEquals(TurnKind.HandOff, call.backend.received.single().kind)
+        assertTrue(draftAfter("No").backend.received.isEmpty())
+    }
+
+    @Test fun aQuestionAboutAPassCannotBecomeConsentOrAnUnrelatedDirectTurn() {
+        for (early in listOf(true, false)) {
+            assertTrue(answeredThenLost("Send it?", loseFirst = early).backend.received.isEmpty())
+            assertEquals(listOf("How's it going?"), answeredThenLost("How's it going?", loseFirst = early)
+                .backend.received.map { it.text })
+        }
+    }
+
     @Test fun refusalDuringRecognitionCannotOvertakeAWithdrawal() {
         val call = pushToTalkCall()
         call.liveVoice.ignores()
