@@ -64,7 +64,7 @@ object AskOrChangeRules {
             if (sawAction && word in NEGATIONS_OR_STOPS) return true
             val negative = word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")
             if (negative && (sawAction || i == words.lastIndex)) return true
-            if (sawAction && word in HOLDS && words.getOrNull(i + 1) in POINTERS) return true
+            if (sawAction && word in HOLDS && (i == words.lastIndex || words.getOrNull(i + 1) in POINTERS)) return true
             if (TAKE_BACKS.any { phrase ->
                     i + phrase.size <= words.size && words.subList(i, i + phrase.size) == phrase
                 }) return true
@@ -73,7 +73,6 @@ object AskOrChangeRules {
         return false
     }
 
-    private val NEGATIONS_OR_STOPS = setOf("not", "never", "no", "wait", "stop")
     private val TAKE_BACKS = listOf(
         "take that back", "take it back",
         "no wait", "wait no", "actually no", "actually don't", "actually do not", "no don't",
@@ -104,7 +103,7 @@ object AskOrChangeRules {
             // Only count another instruction after a complete ask. The comma in
             // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
             for (i in said.indices) {
-                if (said[i] != "," && (own != AskVerdict.Ask || (said[i] != "and" && said[i] != "then"))) continue
+                if (said[i] != "," && (own != AskVerdict.Ask || said[i] !in QUALIFIERS)) continue
                 val rest = said.drop(i + 1)
                 val other = sentence(rest, called, if (named) readTools else null)
                 if (own != AskVerdict.Ask) {
@@ -114,7 +113,9 @@ object AskOrChangeRules {
                 // A single list item can follow a comma or “and”. A longer
                 // unmatched clause could itself be an instruction.
                 val closingName = said[i] == "," && rest.withoutCourtesy().singleOrNull() in mine
-                if (other == AskVerdict.Talk && said[i] != "then" && (rest.size <= 1 || closingName)) continue
+                val listItem = (said[i] == "," || said[i] == "and") && rest.size == 1 &&
+                    rest.first() !in ACTION_WORDS && rest.first() !in HOLDS
+                if (other == AskVerdict.Talk && (listItem || closingName)) continue
                 if (sentence(said.take(i), called) == AskVerdict.Ask) return AskVerdict.Mixed
             }
             own
@@ -279,7 +280,9 @@ object AskOrChangeRules {
         return sentence(words, setOf(bot)) == AskVerdict.Ask
     }
 
-    private val QUALIFIERS = setOf(",", "but", "except", "instead", "or", "and", "then", "unless", "if", "dont")
+    // Apply the same boundary to an immediate hand-off and to a new instruction after yes.
+    private val QUALIFIERS = setOf(",", "but", "except", "instead", "or", "and", "also", "plus", "then",
+        "unless", "if", "dont", "otherwise", "however", "afterwards", "next", "finally")
 
     /**
      * Whether [said] is said by name to one of [mine]: first ("Otto, add milk"), as "ask Otto to …", or last
@@ -307,9 +310,13 @@ object AskOrChangeRules {
     // skip a separator between digits or the first domain dot in an address.
     private val IN_VALUE = Regex("""(?<=\d)[.:](?=\d)|@[\p{L}\p{N}-]+\.(?=\p{L})""")
 
+    // In a transcript a dash can stand for a pause between instructions.
+    // Leave signs and word-internal hyphens alone. Only classification uses this text.
+    private val CLAUSE_BREAK = Regex("""[—–&]|(?<!\S)[+\-]+(?!\S)""")
+
     /** Each sentence's words and commas, lower case. */
     private fun sentences(transcript: String): List<List<String>> {
-        val words = transcript.lowercase().replace('’', '\'')
+        val words = transcript.lowercase().replace('’', '\'').replace(CLAUSE_BREAK, ",")
         return IN_VALUE.replace(words) { it.value.dropLast(1) + " " }.split(Regex("[.?!;:]+"))
             .map { Regex("[\\p{L}\\p{N}']+|,").findAll(it).map { m -> m.value }.toList() }
     }
@@ -466,6 +473,10 @@ object AskOrChangeRules {
         "no thanks", "no thank you", "no", "nah", "nope", "never mind", "nevermind", "don't", "do not", "not now",
         "forget it", "leave it", "skip it",
     ).map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
+
+    // A refusal has the same force after a job as it does after a question.
+    private val NEGATIONS_OR_STOPS = NO_LEADS.mapNotNull { it.singleOrNull() }.toSet() +
+        setOf("not", "never", "wait", "stop")
 
     /** Politeness after an answer: it changes nothing. */
     private val POLITE = listOf("please", "thanks", "thank you", "cheers")
