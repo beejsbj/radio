@@ -281,6 +281,10 @@ class Tools:
         }, {})
         try:
             current, daily = data["current"], data["daily"]
+            columns = [daily[key] for key in ("time", "temperature_2m_max", "temperature_2m_min",
+                                              "precipitation_probability_max", "weather_code")]
+            if any(not isinstance(column, list) or len(column) != days for column in columns):
+                raise ToolUnavailable("incomplete forecast")
             return {
                 "place": place.name,
                 "now": {"temperature_c": current["temperature_2m"], "feels_like_c": current["apparent_temperature"],
@@ -288,9 +292,7 @@ class Tools:
                         "sky": WEATHER_WORDS.get(current["weather_code"], "unknown")},
                 "days": [{"date": d, "high_c": hi, "low_c": lo, "chance_of_precipitation_percent": p,
                           "sky": WEATHER_WORDS.get(code, "unknown")}
-                         for d, hi, lo, p, code in zip(daily["time"], daily["temperature_2m_max"],
-                                                       daily["temperature_2m_min"],
-                                                       daily["precipitation_probability_max"], daily["weather_code"])],
+                         for d, hi, lo, p, code in zip(*columns)],
             }
         except (KeyError, TypeError):
             raise ToolUnavailable("unexpected forecast") from None

@@ -33,8 +33,8 @@ TOKEN = "tududi-test-token"
 FORECAST = {
     "current": {"temperature_2m": -3.1, "apparent_temperature": -8.0, "precipitation": 0.2, "weather_code": 71,
                 "wind_speed_10m": 18.0},
-    "daily": {"time": ["2026-12-15"], "temperature_2m_max": [-1.0], "temperature_2m_min": [-6.5],
-              "precipitation_probability_max": [60], "weather_code": [73]},
+    "daily": {"time": ["2026-12-15", "2026-12-16"], "temperature_2m_max": [-1.0, 2.0],
+              "temperature_2m_min": [-6.5, -3.0], "precipitation_probability_max": [60, 25], "weather_code": [73, 3]},
 }
 GEOCODED = {"results": [{"name": "Hamilton", "admin1": "Ontario", "country": "Canada", "latitude": 43.25,
                          "longitude": -79.84}]}
@@ -62,7 +62,8 @@ class Sources:
         if url == live_tools.GEOCODING_URL:
             return GEOCODED if params["name"] != "Nowhereville" else {}
         if url == live_tools.FORECAST_URL:
-            return FORECAST
+            daily = {k: v[:params["forecast_days"]] for k, v in FORECAST["daily"].items()}
+            return {**FORECAST, "daily": daily}
         if url.endswith("/api/daily-plan"):
             return PLAN if params["date"] == PLAN["date"] else {"date": params["date"], "plan": None}
         raise AssertionError(url)
@@ -90,11 +91,10 @@ def _call(tools, name, arguments=None):
 
 # The tools ----------------------------------------------------------------------------------------
 
+
 def test_forecast_requires_a_complete_row_for_each_requested_day(monkeypatch):
-    daily = {key: values * 2 for key, values in FORECAST["daily"].items()}
-    daily["time"] = ["2026-12-15", "2026-12-16"]
+    daily = FORECAST["daily"]
     tools = Sources().tools()
-    monkeypatch.setitem(FORECAST, "daily", daily)
     assert [day["date"] for day in _call(tools, "weather", {"days": 2})["days"]] == daily["time"]
     for field in daily:
         monkeypatch.setitem(FORECAST, "daily", {**daily, field: daily[field][:1]})
@@ -103,7 +103,6 @@ def test_forecast_requires_a_complete_row_for_each_requested_day(monkeypatch):
     monkeypatch.setitem(FORECAST, "daily", {key: values[:1] for key, values in daily.items()})
     with pytest.raises(live_tools.ToolUnavailable):
         _call(tools, "weather", {"days": 2})
-
 
 
 def test_the_read_tools_return_data():
