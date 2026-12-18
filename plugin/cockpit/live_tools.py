@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import stat
@@ -285,6 +286,11 @@ class Tools:
                                               "precipitation_probability_max", "weather_code")]
             if any(not isinstance(column, list) or len(column) != days for column in columns):
                 raise ToolUnavailable("incomplete forecast")
+            now = [current[key] for key in ("temperature_2m", "apparent_temperature", "precipitation",
+                                            "wind_speed_10m", "weather_code")]
+            if any(type(value) not in (int, float) or not math.isfinite(value)
+                   for row in (now, *columns[1:]) for value in row):
+                raise ToolUnavailable("incomplete forecast")
             dates = [date.fromisoformat(day) for day in columns[0]]
             if any((later - earlier).days != 1 for earlier, later in zip(dates, dates[1:])):
                 raise ToolUnavailable("incomplete forecast")
@@ -297,7 +303,7 @@ class Tools:
                           "sky": WEATHER_WORDS.get(code, "unknown")}
                          for d, hi, lo, p, code in zip(*columns)],
             }
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             raise ToolUnavailable("unexpected forecast") from None
 
     async def _place(self, named: Optional[str]) -> Place:
