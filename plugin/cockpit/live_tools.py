@@ -37,7 +37,7 @@ import logging
 import os
 import stat
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -320,11 +320,18 @@ class Tools:
             raise ToolUnavailable("unexpected geocoding output") from None
 
     async def _calendar(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        day, days = _day(arguments, self.now().date()), _days(arguments)
+        day, days = _day(arguments, self.now().astimezone(self.zone).date()), _days(arguments)
+        # Positive --days makes gog start today and ignore --from. Supply both
+        # local midnights as timestamps so a clock change can shorten or extend the day.
+        start = datetime.combine(day, time.min, self.zone)
+        try:
+            end = start + timedelta(days=days)
+        except OverflowError:
+            raise ToolBadArguments("date range is out of bounds") from None
         # Only `calendar events` can run, read-only, with no prompt: the CLI itself refuses anything else.
         out = await self.run([self.settings.gog, "calendar", "events", "--all", "--readonly", "--no-input",
                               "--enable-commands-exact=calendar.events", "--json", "--results-only",
-                              f"--from={day.isoformat()}", f"--days={days}", f"--max={MAX_EVENTS}"])
+                              f"--from={start.isoformat()}", f"--to={end.isoformat()}", f"--max={MAX_EVENTS}"])
         try:
             parsed = json.loads(out)
         except ValueError:
@@ -335,17 +342,36 @@ class Tools:
         if not isinstance(events, list):
             raise ToolUnavailable("unexpected calendar output")
 
-        def when(e: Mapping[str, Any], key: str) -> str:
-            t = e.get(key) or {}
-            return _text(t.get("dateTime") or t.get("date")) if isinstance(t, Mapping) else _text(t)
+        def boundary(value: Any) -> tuple[str, datetime]:
+            if isinstance(value, Mapping):
+                value = value.get("dateTime") or value.get("date")
+            if not isinstance(value, str):
+                raise ToolUnavailable("missing calendar time")
+            try:
+                if len(value) == 10:  # All-day events use an exclusive end date.
+                    return value, datetime.combine(date.fromisoformat(value), time.min, self.zone)
+                stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    raise ValueError
+                return stamp.isoformat(), stamp
+            except ValueError:
+                raise ToolUnavailable("unexpected calendar time") from None
 
-        return {"from": day.isoformat(), "days": days, "events": [
-            {"title": _text(e.get("summary")), "start": when(e, "start"), "end": when(e, "end"),
-             "place": _text(e.get("location"))}
-            for e in events[:MAX_EVENTS] if isinstance(e, Mapping)]}
+        # Do not forward titles or places if the source used a different window.
+        selected = []
+        for event in events[:MAX_EVENTS]:
+            if not isinstance(event, Mapping):
+                raise ToolUnavailable("unexpected calendar event")
+            first, begins = boundary(event.get("start"))
+            last, ends = boundary(event.get("end"))
+            if begins >= ends or begins >= end or ends <= start:
+                raise ToolUnavailable("unexpected calendar range")
+            selected.append({"title": _text(event.get("summary")), "start": first, "end": last,
+                             "place": _text(event.get("location"))})
+        return {"from": day.isoformat(), "days": days, "events": selected}
 
     async def _todays_plan(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        day = _day(arguments, self.now().date())
+        day = _day(arguments, self.now().astimezone(self.zone).date())
         try:
             token = self.token(self.settings.tududi_token_file)
         except (OSError, UnicodeDecodeError):
@@ -355,7 +381,7 @@ class Tools:
                                 {"Authorization": f"Bearer {token}"})
         # GET /api/daily-plan answers {"date", "plan": {"started_at", "items": [{"start_minute", "task"}]} or null}, as
         # tududi's own client declares it (DailyPlanResponse); a day with no plan is an empty day (round 5, CodeRabbit).
-        if not isinstance(plan, Mapping) or "plan" not in plan:
+        if not isinstance(plan, Mapping) or "plan" not in plan or plan.get("date") != day.isoformat():
             raise ToolUnavailable("unexpected plan")
         day_plan = plan["plan"] if plan["plan"] is not None else {"items": []}
         items = day_plan.get("items") if isinstance(day_plan, Mapping) else None
