@@ -26,9 +26,11 @@ class LiveTrackPlayer(
     override fun write(pcm16: ByteArray, current: () -> Boolean) {
         check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
         val t = synchronized(lock) {
-            // Check under the same lock as stop and play. Keep the blocking write outside.
+            // The phone can take the track after the session admits a frame. Stop changes
+            // the generation and wakes this wait even when the phone still holds audio.
+            while (held && !interrupted && current()) lock.wait()
             if (!current()) return
-            check(!held && !interrupted) { "phone interrupted a live write" }
+            check(!interrupted) { "phone interrupted a live write" }
             val t = track ?: newTrack().also { track = it }
             if (frames == 0L) t.play()
             else check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped during a reply" }
