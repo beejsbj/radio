@@ -62,6 +62,17 @@ object CorrectionRules {
         return marker.joinToString(" ") to words.drop(marker.size).dropWhile { it in LEAD_INS }
     }
 
+    /** “No wait” cuts speech and can also introduce a correction of unfinished work. */
+    internal fun playbackMarker(text: String, names: List<String>): String? =
+        marked(said(text, names))?.first?.takeIf { it == "no wait" }
+
+    /** A name after the stop belongs to addressing. Matching it could pick any of that bot's jobs. */
+    internal fun playbackRequest(marker: String, text: String, names: List<String>): String {
+        val rest = said(text, names).joinToString(" ")
+        // Keep a simple answer over a card ("no wait, yes") on the card path.
+        return if (rest.isEmpty() || YesOrNoRules.judge(rest) != JudgeAnswer.YesOrNo.Unclear) text else "$marker, $rest"
+    }
+
     /** The index in [outstanding] (a bot's requests still going, oldest first, as said) of the one [text] corrects. */
     fun target(text: String, outstanding: List<String>, names: List<String>): Int? {
         if (outstanding.isEmpty()) return null

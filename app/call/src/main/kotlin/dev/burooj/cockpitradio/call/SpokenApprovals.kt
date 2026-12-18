@@ -117,7 +117,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             is RunEvent.QuestionAsked -> Question(bot, run.requestId, run.text.trim(), run.choices, run.multiSelect)
             else -> return emptyList()
         }
-        if (!announced.add(card.id) || bot.id in awaitingRunId) return emptyList()
+        if (!announced.add(card.id)) return emptyList()
         val turnId = when (run) {
             is RunEvent.ApprovalRequested -> run.turnId
             is RunEvent.QuestionAsked -> run.turnId
@@ -125,7 +125,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         }
         if (turnId == null) {
             // A card we cannot tie to either version stays on the phone after a correction.
-            if (bot.id in replaced || superseded.any { it.first == bot.id }) return emptyList()
+            if (bot.id in awaitingRunId || bot.id in replaced || superseded.any { it.first == bot.id }) return emptyList()
         } else {
             if (bot.id to turnId in superseded) return emptyList()
             cardTurns[card.id] = turnId
@@ -288,7 +288,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     private fun next(at: Long): List<CallAction> {
         if (hold.holds(at)) return emptyList()
         if (asking != null || sent.values.any { at - it.at < CLOSE_WAIT_MS }) return emptyList()
-        val card = waiting.firstOrNull { it.bot.id !in heldBots } ?: return emptyList()
+        val card = waiting.firstOrNull { it.bot.id !in heldBots && it.bot.id !in awaitingRunId } ?: return emptyList()
         waiting.remove(card)
         return ask(at, card)
     }
@@ -311,12 +311,14 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         }
         val again = cutReading?.let { askAgain(at, it, it.question) }.orEmpty()
         // A card's line waits out a stop's hold, even one queued before it (T-355); the call is woken at its end.
-        if (lines.firstOrNull()?.cardId != null && hold.holds(at)) {
+        // A phone-only notice can already be queued when the correction starts.
+        val line = lines.firstOrNull { it.cardId == null || it.bot.id !in awaitingRunId } ?: return again
+        if (line.cardId != null && hold.holds(at)) {
             if (holdTickFor == hold.until) return again
             holdTickFor = hold.until
             return again + CallAction.ScheduleTick(hold.until)
         }
-        val line = lines.removeFirstOrNull() ?: return again
+        lines.remove(line)
         val reading = line.reading?.takeIf { it === asking }
         val noOnly = reading?.noOnly?.takeIf { lockedNow }
         if (reading != null && lockedNow && noOnly == null) {
@@ -462,13 +464,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun replaced(at: Long, botId: String, turnId: String?): List<CallAction> {
         replaced[botId] = at
         if (turnId == null) {
-            // Until turn.started identifies this job, even a tagged card might belong to it.
+            // Hold tagged cards until a start or completion identifies this job.
             awaitingRunId += botId
         } else {
             awaitingRunId -= botId
             superseded += botId to turnId
         }
-        fun obsolete(id: String) = turnId == null || cardTurns[id] == null || cardTurns[id] == turnId
+        fun obsolete(id: String) = cardTurns[id] == null || cardTurns[id] == turnId
         waiting.removeAll { it.bot.id == botId && obsolete(it.id) }
         lines.removeAll { it.bot.id == botId && it.cardId != null && obsolete(it.cardId) }
         if (stoppedCard?.card?.let { it.bot.id == botId && obsolete(it.id) } == true) stoppedCard = null

@@ -10,11 +10,16 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
 - `PlayingMixedClaimTimelineTest` separates two complete turns during playback, even when
   the interruption verdict is delayed. A bare name cannot authorize both. The named
   “stop, don’t” control keeps its negation through the next stretch and “send now”.
+  With “no wait” on either side of the name, check that only the original job gets a
+  stop before one replacement effect. A bare stop or an overlapping yes can do neither.
 - `CorrectionTimelineTest` checks the interruption boundary and the separate addressing
   decision. `CorrectionRoutesTest` uses fake Bluetooth SCO and speaker routes.
   Check the warning under Talking over a reply in the synthetic Feel renders.
 - `CorrectionRulesTest` and `CorrectionWorkTimelineTest` check which job changes, including
   switches, retries, stale replies and replay. Stopping playback alone leaves work running.
+  Delay the email’s run ID until after the timer asks, including past the stop timeout.
+  Whether start or completion identifies the job, only the unrelated, still-open timer
+  can take a fresh answer. Count the timer effect for the backend-generated approval.
 - `CorrectionAdmissionTest` exercises stale answers during a change and a fresh reading
   after rejection. `SpokenAnswersTest` checks both card types and their run IDs.
   A locked start must never authorize a spoken answer.

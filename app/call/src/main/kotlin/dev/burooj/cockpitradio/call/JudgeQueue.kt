@@ -28,6 +28,8 @@ internal class JudgeQueue {
         val correction: String? = null,
         /** Keep its owner even if the request finishes before the addressing verdict. */
         val correctionBotId: String? = null,
+        /** Includes "no wait" when playback consumed it. Only for matching a job. */
+        val correctionText: String = text,
     ) {
         /** The last spoken word, before recognition and the end-of-turn wait. */
         val spokenAt: Long get() = speechEndedAt ?: endedAt

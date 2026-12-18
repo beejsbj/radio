@@ -525,7 +525,7 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
         step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom,
-            addressingText = step.addressingText ?: it,
+            addressingText = step.addressingText ?: it, correctionMarker = step.correctionMarker,
             saidAt = interrupted?.takeIf { segment -> segment.endedAt == step.speechEndedAt && segment.transcript == it }?.at ?: at) }
         return actions
     }
@@ -834,7 +834,7 @@ class CallEngine(private val callId: String) {
      */
     private fun sendTurn(
         at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false, spokenFrom: Long? = null,
-        addressingText: String = text, saidAt: Long = at,
+        addressingText: String = text, saidAt: Long = at, correctionMarker: String? = null,
     ): List<CallAction> {
         turnFrom = null
         val to = bot ?: return emptyList()
@@ -867,7 +867,8 @@ class CallEngine(private val callId: String) {
         // An explicit address still takes the normal ordered path instead of becoming dictation.
         if (blocked && named == null && !claim) return emptyList()
         val owner = roster.firstOrNull { it.id == named } ?: to
-        val target = if (mode == CallMode.Direct) correctionTarget(text, owner) else null
+        val request = correctionMarker?.let { CorrectionRules.playbackRequest(it, text, botNames()) } ?: text
+        val target = if (mode == CallMode.Direct) correctionTarget(request, owner) else null
         if (target != null) {
             cards.hold(owner.id)
         } else {
@@ -883,7 +884,7 @@ class CallEngine(private val callId: String) {
             }
         }
         val line = JudgeQueue.Line(text, endedAt = saidAt, speechEndedAt = speechEndedAt, quiet = quiet,
-            addressingText = addressingText, correction = target,
+            addressingText = addressingText, correctionText = request, correction = target,
             correctionBotId = target?.let { owner.id })
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
         // A name said while another line still waits for its verdict waits behind it, and claims once that line is
@@ -1211,8 +1212,11 @@ class CallEngine(private val callId: String) {
         val words = if (saidStop && guarded && bot?.let { AsideGuard.bareName(rest, botsFor(it)) } != null) "" else rest
         if (mode == CallMode.Live) return if (words.isBlank()) actions
             else actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, words))
-        val stoppedBotName = if (guarded) InterruptionRules.namedBeforeStop(stretch.transcript, names) else null
-        return actions + apply(at, handsFree.interruptionDecided(at, stretch, words, stoppedBotName), stretch)
+        val name = if (guarded) InterruptionRules.namedBeforeStop(stretch.transcript, names) else null
+        // The marker selects a job. It must not hide a following address ("no wait, Otto, ...").
+        val marker = if (saidStop) CorrectionRules.playbackMarker(stretch.transcript, names) else null
+        val prefix = HandsFreeTurns.StopPrefix(name, marker)
+        return actions + apply(at, handsFree.interruptionDecided(at, stretch, words, prefix), stretch)
     }
 
     private fun awaitingAdmission(client: String): Boolean = verdicts.all.any { it.correction == client }
@@ -1391,7 +1395,7 @@ class CallEngine(private val callId: String) {
             val botId = answer.botId
             // Never turn a held correction into an independent request on End.
             val to = roster.firstOrNull { it.id == botId } ?: current
-            if (line.correction == null && correctionTarget(line.text, to) == null && !corrections.waitingFor(to.id)) {
+            if (line.correction == null && correctionTarget(line.correctionText, to) == null && !corrections.waitingFor(to.id)) {
                 actions += dispatch(at, to, line, correcting = false)
             }
         }
@@ -1417,8 +1421,10 @@ class CallEngine(private val callId: String) {
             return emptyList()
         }
         if (correcting && !watch) {
-            val target = turn.correction ?: correctionTarget(turn.text, to)
+            val target = turn.correction ?: correctionTarget(turn.correctionText, to)
             if (target != null && sentTurns[target]?.bot?.id == to.id) return correct(at, to, turn, target, inTranscript)
+            // An address that changed under a playback correction cannot start unrelated work.
+            if (target != null && turn.correctionText != turn.text) return cue(Cue.RepeatRequest)
         }
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)
@@ -1549,10 +1555,16 @@ class CallEngine(private val callId: String) {
         val correction = corrections.of(client) ?: return completed(at, run, client)
         // The run a correction is stopping ended: before the stop's answer, that settles it; after "not known", its reply
         // is what happened, and only now does the replacement go (T-313).
-        if (run.outcome != "success") return finishCorrection(at, correction, stopReport(run.outcome))
-        if (correction.outcome == null) return resolve(at, correction, TurnStopOutcome.AlreadyFinished)
-        corrections.done(correction)
-        return completed(at, run, client) + sendReplacement(at, correction)
+        // Completion can identify the job before turn.started. Release only the other jobs' cards.
+        val ready = if (correction.turnId == null) cards.replaced(at, run.botId, run.turnId) else emptyList()
+        return ready + when {
+            run.outcome != "success" -> finishCorrection(at, correction, stopReport(run.outcome))
+            correction.outcome == null -> resolve(at, correction, TurnStopOutcome.AlreadyFinished)
+            else -> {
+                corrections.done(correction)
+                completed(at, run, client) + sendReplacement(at, correction)
+            }
+        }
     }
 
     private fun stopReport(outcome: String): String =

@@ -396,6 +396,37 @@ class CorrectionWorkTimelineTest {
         assertTrue(call.spoken().count { "set a timer" in it } >= 2)
     }
 
+    @Test fun pendingApprovalSurvivesDelayedStart() = delayedStart(incoming = false, delay = 10_500)
+    @Test fun incomingApprovalSurvivesStopTimeout() = delayedStart(incoming = true, delay = 14_000)
+    @Test fun completionIdentifiesJobBeforeDelayedStart() = delayedStart(incoming = false, delay = 10_500, done = true)
+
+    private fun delayedStart(incoming: Boolean, delay: Long, done: Boolean = false) {
+        val call = call()
+        if (done) {
+            call.backend.ignores("otto")
+            val end = RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "cancelled")
+            call.at(2_250 + delay) { CallEvent.Run(it, end) }
+            call.at(15_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", "call-1-turn-1")) }
+            call.at(16_000) { CallEvent.Run(it, end) }
+        } else call.backend.works("otto", "email", effectAfterMs = 24_000, startAfterMs = delay)
+        call.backend.works("otto", "timer", effectAfterMs = 48_000, asks = if (incoming) null else "set a timer")
+        call.says("email Sam the report", 1_000)
+        call.says("set a timer", 3_000)
+        call.says("actually, email Alex instead", 10_000)
+        val timer = RunEvent.ApprovalRequested("otto", "a_t_2", "set a timer", turnId = "t_2")
+        if (incoming) call.at(12_000) { CallEvent.Run(it, timer) }
+        call.at(18_000) { CallEvent.Run(it, timer) } // replay
+        call.says("yes", 25_000)
+        call.run(untilMs = 40_000)
+
+        assertEquals(if (done) emptyList() else listOf("call-1-turn-1"), call.stoppedTurns())
+        assertEquals(listOf("email Sam the report", "set a timer", "actually, email Alex instead"), call.sent())
+        val reread = call.speaker.spoken.single { it.at > 11_000 && "set a timer" in it.text }
+        assertTrue(reread.at >= 2_250 + delay)
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_t_2", true)), call.backend.cardAnswers)
+        if (!incoming) assertEquals(mapOf("timer" to 1), call.backend.effects)
+    }
+
     @Test fun `a failed job is not a confirmed cancellation`() {
         val call = call()
         call.backend.stopUnavailable = true

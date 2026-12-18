@@ -69,17 +69,58 @@ class PlayingMixedClaimTimelineTest {
         assertEquals(1, call.speaker.spoken.count { it.text == "Pickup at six." })
     }
 
+    private val otto = CallBot("otto", "Otto")
+    private fun enrolled(delay: Long, locked: Boolean = true) = CallTimeline(CallEngine("negation")).apply {
+        judge = FallbackJudge(chain = null)
+        judgeLatencyMs = 100
+        judgeLatencyFor = { if (it is JudgeQuestion.Interruption) delay else null }
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, listOf(otto), ownVoice = true, startedLocked = locked) }
+        ticks(untilMs = 13_000)
+    }
+
+    @Test fun noWaitOverApprovalStopsTheOriginalBeforeReplacement() {
+        for ((spoken, expected) in listOf(
+            "Otto, no wait" to null, "Otto, no wait, yes" to null,
+            "Otto, no wait, email Alex instead" to "email Alex instead",
+            "No wait, Otto, email Alex instead" to "Otto, email Alex instead",
+        )) {
+            val change = expected != null
+            val call = enrolled(100, locked = false).apply {
+                backend.works("otto", "original", asks = "email Sam the report")
+                backend.works("otto", "replacement", effectAfterMs = 1_000)
+                burooj.says("Otto, email Sam the report", 1_000, 1_800)
+                burooj.says(spoken, 3_600, 4_450)
+            }.run(untilMs = 13_000)
+            assertEquals(listOf(5_100L), call.speaker.stoppedAt)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+            assertEquals(spoken, listOfNotNull(expected), call.backend.received.drop(1).map { it.text })
+            assertEquals(if (change) listOf(5_200L to "negation-turn-1") else emptyList(), call.backend.stopped)
+            assertEquals(if (change) listOf(5_300L) else emptyList(), call.backend.received.drop(1).map { it.at })
+            assertEquals(if (change) mapOf("replacement" to 1) else emptyMap(), call.backend.effects)
+        }
+    }
+
+    @Test fun noWaitNamesTheOlderJobEvenWhenBothRequestsNameOtto() {
+        val call = enrolled(100, locked = false).apply {
+            backend.works("otto", "email", startAfterMs = 7_500, effectAfterMs = 25_000)
+            backend.works("otto", "timer", asks = "set a timer")
+            backend.works("otto", "replacement", effectAfterMs = 1_000)
+            burooj.says("Otto, email Sam the report", 1_000, 1_800)
+            burooj.says("Otto, set a timer", 3_000, 3_800)
+            burooj.says("No wait, Otto, email Alex instead", 5_600, 6_450)
+        }.run(untilMs = 13_000)
+        assertEquals(listOf(7_100L), call.speaker.stoppedAt)
+        assertEquals(listOf(9_850L to "negation-turn-1"), call.backend.stopped)
+        assertEquals(listOf(9_950L), call.backend.received.drop(2).map { it.at })
+        assertEquals(mapOf("replacement" to 1), call.backend.effects)
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
     @Test fun namedStopKeepsTheNegationAndTargetsOnlyTheOriginalJob() {
-        val otto = CallBot("otto", "Otto")
-        val call = CallTimeline(CallEngine("negation")).apply {
-            judge = FallbackJudge(chain = null)
-            judgeLatencyMs = 100
-            judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 3_700L else null }
-            burooj.handsFree = true
-            burooj.checksVoice = true
-            val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, listOf(otto), ownVoice = true) }
-            ticks(untilMs = 13_000)
+        val call = enrolled(3_700).apply {
             backend.answers("otto", "Morning booked.", afterMs = 26_000)
             backend.answers("otto", "The early train follows the river. The second train goes by the old station and the park.")
             burooj.says("Otto, book the morning train", 1_000, 1_800)
