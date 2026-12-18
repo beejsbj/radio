@@ -301,7 +301,7 @@ class CallEngine(private val callId: String) {
         val sentAt: Long,
         val timing: TurnTiming?,
         val line: TranscriptLine? = null,
-        val mayTransfer: Boolean = true,
+        var mayTransfer: Boolean = true,
         val listed: Boolean = false,
         var heard: Boolean = false,
         val relay: Relay? = null,
@@ -839,7 +839,11 @@ class CallEngine(private val callId: String) {
     ): String {
         val to = live.bot
         val which = if (also) "that" else "this line of Burooj's"
-        return when (AskOrChangeRules.decide(text, names, to.name, liveReadTools)) {
+        val verdict = AskOrChangeRules.decide(text, names, to.name, liveReadTools)
+        // Keep the original decision across roster changes and out of a later Direct mark.
+        // An answer with more words already has its own fallback path.
+        if (!also && needsFreshRequest(verdict, text)) live.mayTransfer = false
+        return when (verdict) {
             AskVerdict.Ask -> {
                 if (alreadySent(to, text)) {
                     live.handedOff = true
@@ -1583,6 +1587,9 @@ class CallEngine(private val callId: String) {
     private fun beganInLive(turn: JudgeQueue.Line) =
         leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
 
+    private fun needsFreshRequest(verdict: AskVerdict, text: String) =
+        verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed || AskOrChangeRules.containsOptionalLookup(text)
+
     private fun excludedAtFallback(turn: JudgeQueue.Line) =
         beganInLive(turn) && (turn.quiet || AskOrChangeRules.withdrawn(turn.text))
 
@@ -1597,9 +1604,7 @@ class CallEngine(private val callId: String) {
         if (beganInLive(turn)) {
             val names = (roster + to).map { it.name }
             val verdict = AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools)
-            if (verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed ||
-                AskOrChangeRules.containsOptionalLookup(turn.text)
-            ) return cue(Cue.RepeatRequest)
+            if (needsFreshRequest(verdict, turn.text)) return cue(Cue.RepeatRequest)
         }
         interruptedQuestion?.let { (lostAt, name) ->
             if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null

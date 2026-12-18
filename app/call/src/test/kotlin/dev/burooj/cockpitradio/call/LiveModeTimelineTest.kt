@@ -11,8 +11,8 @@ import org.junit.Test
  * stretches the own-voice check admits, and only turns the judge places as meant for a bot. The live voice
  * answers aloud, and each exchange is kept in Radio's own conversation, not a bot's. When the provider refuses (credit,
  * quota, key or network) the call carries on in direct mode, switching between turns, never while the live
- * voice is mid-sentence, with the "switching to direct mode" cue; a turn the live voice never answered goes to
- * the bot instead of being lost. The live voice never starts a hand-off (ADR 0002).
+ * voice is mid-sentence, with the "switching to direct mode" cue; unanswered ordinary talk goes to
+ * the bot. A request waiting for consent must be repeated. The live voice never starts a hand-off (ADR 0002).
  */
 class LiveModeTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
@@ -152,6 +152,9 @@ class LiveModeTimelineTest {
 
         val switch = call.modeSwitches().single()
         assertTrue("after the live voice's wait (${switch.at} ms)", switch.at - 2_500 >= CallEngine.LIVE_REPLY_TIMEOUT_MS)
+        assertTrue("a timeout cannot grant consent to make the note", call.backend.received.isEmpty())
+        call.burooj.says("note that the van needs oil", fromMs = 31_000, toMs = 32_500)
+        call.run(untilMs = 40_000)
         assertEquals(listOf("note that the van needs oil"), call.backend.received.map { it.text })
     }
 
