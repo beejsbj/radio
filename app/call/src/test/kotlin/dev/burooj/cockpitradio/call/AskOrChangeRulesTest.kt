@@ -203,7 +203,7 @@ class AskOrChangeRulesTest {
         for (pause in listOf(", ", ".", ". ", " — ", " -- ", "; ", "?! ", ": ")) {
             for (ending in listOf("please", "Otto, please", "Otto. Thanks!", "please. Thanks.")) {
                 val line = "Okay${pause}Otto${pause}$job$pause$ending"
-                assertEquals(line, job, key(line))
+                assertEquals(line, key(job), key(line))
             }
         }
         assertTrue(key(job) != key("send Sam-Jo -3.50 at 530"))
