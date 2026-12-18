@@ -666,7 +666,9 @@ class CallEngine(private val callId: String) {
                 // The transcript may arrive during playback. Only the audible end arms consent.
                 question?.takeIf { it.asked && it.finishedAt == null }?.finishedAt = at
                 if (liveLost) return switchToDirectIfLost(at)
-                if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
+                // Release results held behind this reply before a later completion can pass them.
+                val cut = if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
+                cut + nextReply(at)
             }
             LiveVoiceEvent.InterruptedBeforeStart -> {
                 if (mode != CallMode.Live) return emptyList()
