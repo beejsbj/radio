@@ -9,6 +9,7 @@ import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.take
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Response
@@ -37,6 +38,7 @@ class LiveSwitchTest {
     ))
     private val server = MockWebServer()
     private val frames = LinkedBlockingQueue<String>()
+    private val finished = LinkedBlockingQueue<Unit>()
     private val fetching = LinkedBlockingQueue<String>()
     private val rose = CompletableDeferred<String>()
     private val posts = LinkedBlockingQueue<String>()
@@ -80,7 +82,21 @@ class LiveSwitchTest {
             }
         }).build())
         server.start()
-        call.start(gateway = gateway, live = { credential, listener -> LiveSession(credential, player, listener) })
+    }
+
+    private fun startCall(backend: Backend) {
+        call.start(gateway = backend, live = { credential, listener ->
+            LiveSession(credential, player, object : LiveSession.Listener by listener {
+                override fun onSpeaking(stop: (() -> Unit)?) {
+                    listener.onSpeaking(stop)
+                    if (stop == null) finished.add(Unit)
+                }
+            })
+        })
+    }
+
+    private fun switchToRose() {
+        startCall(gateway)
         call.waitFor("roster in Live") {
             call.runtime.state.value.let { it.mode == CallMode.Live && "rose" in it.botNames }
         }
@@ -103,9 +119,59 @@ class LiveSwitchTest {
         } while (frame != LiveProtocol.reply())
     }
 
+    // A response request is not the end of playback. Starting the next turn
+    // on that frame can interrupt the synthetic reply we just requested.
+    private fun throughSpokenReply() = throughReply().also {
+        assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun aMissingRecipientLosesTheDraftWaitingForReconnect() = lateRoster(allow = false)
+    @Test fun aListedRecipientReceivesTheDraftOnceOnReconnect() = lateRoster(allow = true)
+    @Test fun aMissingRecipientCannotRecallAnAdmittedPost() = lateRoster(allow = false, admitted = true)
+
+    private fun lateRoster(allow: Boolean, admitted: Boolean = false) {
+        val lookup = CompletableDeferred<Unit>()
+        val reconnect = CompletableDeferred<Unit>()
+        startCall(object : Backend by gateway {
+            private var first = true
+            override suspend fun listBots() = call.backend.listBots().also { lookup.await() }
+                .filter { allow || it.id == "rose" }
+
+            override fun events(botId: String, after: StreamCursor?) = call.backend.events(botId, after).let { stream ->
+                // Connect, then drop before the first replay cursor exists.
+                if (first) stream.take(1).also { first = false }
+                else stream.onStart {
+                    reconnect.complete(Unit)
+                    subscribed.await()
+                }
+            }
+        })
+        call.waitFor("reconnecting without a cursor") { reconnect.isCompleted }
+        val draft = if (admitted) "Otto, add eggs" else "Otto, send my draft"
+        call.says(draft)
+        assertTrue("trying to pass" in throughSpokenReply())
+        assertTrue(posts.isEmpty())
+        if (admitted) {
+            subscribed.complete(Unit)
+            assertEquals(draft, posts.poll(5, TimeUnit.SECONDS))
+        }
+        lookup.complete(Unit)
+        call.waitFor("the first roster") { "rose" in call.runtime.state.value.botNames }
+        subscribed.complete(Unit)
+        if (allow) assertEquals(draft, posts.poll(5, TimeUnit.SECONDS))
+        assertEquals("unexpected POST after the roster", null, posts.poll(500, TimeUnit.MILLISECONDS))
+        if (!allow && !admitted) call.saidLine("I didn't send")
+        assertEquals(if (!allow && !admitted) 1 else 0, call.voice.said.count { "didn't send" in it.text })
+        call.runtime.end()
+        call.waitFor("call ended") { call.runtime.state.value.phase == CallPhase.Ended }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("no second unsent notice", null, ShadowToast.getTextOfLatestToast())
+    }
+
     @Test fun endBeforeSubscriptionCountsTheAttemptAndPreventsALatePost() {
+        switchToRose()
         rose.complete("rose-fixture")
-        throughReply()
+        throughSpokenReply()
         call.says("Rose, add milk to my list")
         val note = throughReply()
         call.runtime.end()
@@ -118,9 +184,10 @@ class LiveSwitchTest {
     }
 
     @Test fun endCannotCountAnInFlightPostAsUnsentWhenItsReceiptIsLate() {
+        switchToRose()
         subscribed.complete(Unit)
         rose.complete("rose-fixture")
-        throughReply()
+        throughSpokenReply()
         call.says("Rose, add eggs to my list")
         assertEquals("Rose, add eggs to my list", posts.poll(5, TimeUnit.SECONDS))
         call.runtime.end()
@@ -130,12 +197,13 @@ class LiveSwitchTest {
     }
 
     @Test fun endLeavesBothWaitingJobsUnsentAndShowsOnlyTheCount() {
+        switchToRose()
         subscribed.complete(Unit)
         rose.complete("rose-fixture")
-        throughReply()
+        throughSpokenReply()
         for (item in listOf("milk", "eggs", "bread")) {
             call.says("Rose, add $item to my list")
-            assertTrue(item in throughReply())
+            assertTrue(item in throughSpokenReply())
         }
         assertEquals("Rose, add milk to my list", posts.poll(5, TimeUnit.SECONDS))
         call.runtime.end()
@@ -146,6 +214,7 @@ class LiveSwitchTest {
     }
 
     @Test fun switchContextPrecedesTheTurnThatNeedsIt() {
+        switchToRose()
         assertEquals("no turn or reply while summary is pending", null, frames.poll(100, TimeUnit.MILLISECONDS))
         rose.complete("rose-fixture")
         val turn = throughReply()
@@ -153,6 +222,7 @@ class LiveSwitchTest {
     }
 
     @Test fun aSupersededSummaryCannotChangeTheNewTarget() {
+        switchToRose()
         call.says("Otto, how are you")
         assertEquals("otto", fetching.poll(5, TimeUnit.SECONDS))
         rose.complete("stale-rose")
@@ -165,6 +235,7 @@ class LiveSwitchTest {
     }
 
     @Test fun stalledSummaryFallsBackToNameBeforeTheTurn() {
+        switchToRose()
         val turn = throughReply()
         assertTrue(turn, turn.indexOf("now with Rose") in 0 until turn.indexOf("Rose, how are you"))
         rose.complete("too-late")
