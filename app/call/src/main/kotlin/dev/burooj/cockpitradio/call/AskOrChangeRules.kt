@@ -112,11 +112,10 @@ object AskOrChangeRules {
             own
         }
         return when {
-            // Only one clear ask can go immediately. An unexplained sentence
-            // after it may change the job, even when it looks like ordinary talk.
-            AskVerdict.Ask in verdicts -> if (verdicts.last() == AskVerdict.Ask &&
-                verdicts.dropLast(1).all { it == AskVerdict.Talk } && sentences.none(::optionalLookup)
-            ) AskVerdict.Ask else AskVerdict.Mixed
+            // The bot receives the entire turn. A missed ask on either side
+            // of a named instruction must not inherit its permission.
+            AskVerdict.Ask in verdicts -> if (verdicts.size == 1 && sentences.none(::optionalLookup))
+                AskVerdict.Ask else AskVerdict.Mixed
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
         }
