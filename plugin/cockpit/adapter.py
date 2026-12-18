@@ -731,12 +731,16 @@ class CockpitAdapter(BasePlatformAdapter):
         while self._open_tools.get(bot_id):
             self._finish_tool(bot_id)
         self._set_idle(bot_id)
+        # An ID-less follow-up can speak under this turn's id without starting a new turn.
+        # The dequeue retired the original run. Even its own hook cannot attribute those words.
+        turn_id = self._turn_ids[bot_id]
+        owner = self._turn_ledger.lookup(bot_id, turn_id)
         self.hub.publish(bot_id, contract.TURN_COMPLETED, {
-            "turn_id": self._turn_id(bot_id),
+            "turn_id": turn_id,
             "client_message_id": event.message_id,
             # Keep the v0 reply boundary for older Direct clients. Hand-offs need positive evidence.
             "outcome": "success" if outcome is None else outcome,
-            "outcome_confirmed": outcome is not None,
+            "outcome_confirmed": outcome is not None and owner is not None and owner[0] == RUNNING and bool(owner[1]),
         })
         self._turn_ids.pop(bot_id, None)
         self._turn_events.pop(bot_id, None)
@@ -750,7 +754,7 @@ class CockpitAdapter(BasePlatformAdapter):
         shortcut: ``_event_session_key`` is a protected method of the public base class, not on Hermes
         Agent's published plugin list, because the list offers no way to build the key. A test pins that it
         exists and names the session the gateway guards; when it moves, stopping answers 503
-        ``stop_unavailable`` (logged once) and nothing else changes. Move to the published way when
+        ``stop_unavailable`` (logged once) and hand-off outcomes stay unconfirmed. Move to the published way when
         Hermes Agent adds one."""
         try:
             return self._event_session_key(event)
