@@ -139,9 +139,23 @@ class AskOrChangeRulesTest {
         "send Sam the address",
         "go ahead and book a table",
         "mark the oil change as done",
-        "Sam, add milk",
         "it's late. add milk to the list",
     )
+
+    @Test fun aLaterAddresseeClearsTheEarlierBotName() {
+        val words = listOf("Otto, wait — Sam, send the draft", "Otto, Sam, add milk", "Hey Otto, honey, turn off the stove",
+            "Otto, sorry, Sam, cancel your plans, we're going out")
+        assertEquals(emptyList<String>(), words.filter { decide(it) == AskVerdict.Ask })
+        assertEquals(AskVerdict.Ask, decide("Otto, please, add milk"))
+    }
+
+    @Test fun eachClauseAfterYesCanWithdrawIt() {
+        val answers = listOf("yes, and on second thought, cancel that", "yes and you know what, cancel it",
+            "yes and Otto, add eggs, actually, wait")
+        assertEquals(emptyList<String>(), answers.filter {
+            AskOrChangeRules.confirmation(it, "Otto").reply != AskOrChangeRules.Reply.Changed
+        })
+    }
 
     // PR #45 round 4, the orchestrator's design call: only a line that names a bot starts its run.
     @Test fun `asks and changes that name a bot start their run`() {
@@ -155,7 +169,7 @@ class AskOrChangeRulesTest {
 
     @Test fun `asks and changes that name no bot are asked about, like a line to someone in the room`() {
         val room = listOf(
-            "Put the kettle on, would you?", "Send him in", "Move your bag, I need to sit", "Check the oven",
+            "Sam, add milk", "Put the kettle on, would you?", "Send him in", "Move your bag, I need to sit", "Check the oven",
             "Add some salt to it", "Turn off the stove", "Set the table", "Start the car", "Clear the table",
             "Pay the bill", "Move the chair", "Send me the photo from last night", "Buy milk on the way home",
             "Don't forget to lock the door", "Cancel your plans, we're going out", "Buy yourself something nice",

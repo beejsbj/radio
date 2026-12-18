@@ -1126,6 +1126,38 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun anInstructionAddressedToTheRoomStaysThereEvenOnLiveLoss() {
+        for (words in listOf("Otto, wait — Sam, send the draft", "Otto, wait, send the draft",
+            "Hey Otto, honey, turn off the stove", "Otto, Sam, set the table",
+            "Otto, sorry, Sam, cancel your plans, we're going out")) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(words, 500)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(12_000)
+                val label = "$words / loss=$loss"
+                assertEquals(label, emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(label, call.handOffs().isEmpty())
+                assertTrue(label, call.liveVoice.received.none { it.second == words })
+                assertTrue(label, call.transcript.none { it.text == words })
+            }
+        }
+    }
+
+    @Test fun theRecipientOfTheDraftIsNotAChangeOfAddressee() {
+        val line = "Otto, send the draft to Sam"
+        for (loss in listOf(null, 2_100L, 2_800L)) {
+            val call = pushToTalkCall()
+            call.liveVoice.ignores()
+            call.pressAndSay(line, 500)
+            if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(12_000)
+            val job = call.handOffs().single()
+            assertEquals(listOf(ReceivedTurn(job.at, "otto", line, TurnKind.HandOff)), call.backend.received)
+        }
+    }
+
     @Test fun aLaterNegationStopsTheWholeRequestInLiveAndOnFallback() {
         for (words in listOf("Otto, send my draft. Wait, don't send it.", "Otto, send my draft. Do not send it.",
             "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
