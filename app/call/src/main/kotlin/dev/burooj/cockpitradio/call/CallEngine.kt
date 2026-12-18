@@ -264,6 +264,11 @@ class CallEngine(private val callId: String) {
         var missingResult: MissingResult? = null,
     ) {
         val handOff get() = job != null
+
+        fun silentAt(at: Long): Boolean {
+            val limit = if (backendId != null) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
+            return at - lastHeardAt >= limit
+        }
     }
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
@@ -1926,8 +1931,11 @@ class CallEngine(private val callId: String) {
             talkOn -> talkOnFor < TALK_ON_CEILING_MS
             else -> windowOpenedAt != null
         }
-        // With Talk on, a reply held for it is not use of the call: a forgotten Talk still ends it (T-293).
-        val sentInUse = sentTurns.values.any { !it.warned && !(talkOn && (it.parked || it.awaitingReceipt)) }
+        // Talk can hold a warning as well as a result. Silence counts from the last evidence,
+        // even if the caller never releases Talk to let the warning play (T-293).
+        val sentInUse = sentTurns.values.any {
+            !it.warned && !(talkOn && (it.parked || it.awaitingReceipt || it.silentAt(at)))
+        }
         if (sentInUse || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
@@ -1975,8 +1983,7 @@ class CallEngine(private val callId: String) {
                 turn.lastHeardAt = at
                 continue
             }
-            val limit = if (turn.backendId != null) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
-            if (at - turn.lastHeardAt >= limit) actions += unansweredRun(at, client, turn)
+            if (turn.silentAt(at)) actions += unansweredRun(at, client, turn)
         }
         return actions
     }
