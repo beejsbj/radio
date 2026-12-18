@@ -74,7 +74,9 @@ object FeltOff {
      * off", "on the radio", "car radio") and the whole line is his, sent to the bot.
      */
     private fun markerStart(text: String, radioAt: Int): Int? {
-        if (quoting(text.substring(0, radioAt)) || text.any { it in "\"“”‘" }) return null
+        val prefix = text.substring(0, radioAt)
+        if (quoting(prefix) || prefix.count { it == '"' } % 2 != 0 ||
+            prefix.lastIndexOf('“') > prefix.lastIndexOf('”') || prefix.lastIndexOf('‘') > prefix.lastIndexOf('’')) return null
         var words = WORD.findAll(text.substring(0, radioAt)).toList()
         var start = radioAt
         // "Cockpit Radio" is the app's own name: it counts as "Radio", and comes off with it.

@@ -331,16 +331,22 @@ class LiveSessionTest {
         assertFalse(logs.any { "secret" in it || "noted" in it || "test-credential" in it })
     }
 
-    /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
     @Test fun duringPlaybackAnExplicitRequestCanReadOnlyTheActiveReply() {
         val gate = java.util.concurrent.CountDownLatch(1)
         player.drainGate = gate
-        session.clock = { 4_000L }
+        val write = java.util.concurrent.CountDownLatch(1)
+        val arrived = java.util.concurrent.CountDownLatch(1)
+        player.gate = write
+        session.clock = { arrived.countDown(); 4_000L }
         session.open()
         session.say("synthetic", "turn-1")
         provider.received.poll(5, TimeUnit.SECONDS)
         reply("synthetic answer", byteArrayOf(1, 2))
         try {
+            // The socket has the timestamp even while the player is blocked on the first chunk.
+            assertTrue(arrived.await(4, TimeUnit.SECONDS))
+            assertEquals(null, session.currentWords())
+            write.countDown()
             assertEquals("speaking", next())
             assertTrue(player.draining.await(5, TimeUnit.SECONDS))
             val current = requireNotNull(session.currentWords())
@@ -349,12 +355,13 @@ class LiveSessionTest {
             assertEquals("synthetic answer", current.text)
             assertTrue(heard.isEmpty())
             assertFalse(logs.any { "synthetic" in it })
-        } finally { gate.countDown() }
+        } finally { write.countDown(); gate.countDown() }
         assertEquals("said: synthetic answer", next())
         assertEquals("quiet", next())
         assertEquals(null, session.currentWords())
     }
 
+    /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
     private class ScriptedProvider : WebSocketListener() {
         val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()

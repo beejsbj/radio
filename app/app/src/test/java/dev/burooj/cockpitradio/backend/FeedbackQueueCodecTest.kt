@@ -90,6 +90,8 @@ class FeedbackQueueCodecTest {
 
     @Test
     fun `fields are ids, numbers, times and the contract's names, never free text`() {
+        assertNotNull(FeedbackQueueCodec.accept(marker(botId = "a".repeat(128))))
+        assertNull(FeedbackQueueCodec.accept(marker(botId = "a".repeat(129))))
         assertNull("a bot id with spaces", FeedbackQueueCodec.accept(marker(botId = "otto says hello")))
         assertNull("a record id that could climb out of the directory", FeedbackQueueCodec.accept(marker(id = "../fb_marker")))
         assertNull("a record id with a dot", FeedbackQueueCodec.accept(marker(id = "fb.marker")))

@@ -16,9 +16,9 @@ Retries use the original id, with backoff up to five minutes while the process r
 
 ## Requests from different app versions
 
-The [base intake](contract/v0.md#post-cockpitv0feedback-t-214) accepts T-214 and T-310 records. The current app sends `"transcript": []` because older plugins require that field. The updated plugin validates and discards any incoming transcript and tap note before writing, even from an older app. Existing records stay on their original retention clock. An old app can still *transmit* words. Updating both ends matters.
+The [base intake](contract/v0.md#post-cockpitv0feedback-t-214) accepts T-214 and T-310 records. The current app sends `"transcript": []` because older plugins require that field. The current phone requires HTTPS, its configured numeric IPv4 tailnet address or loopback for testing. The updated plugin validates and discards any incoming transcript and tap note before writing, even from an older app. Existing records stay on their original retention clock. An old app can still *transmit* words. Updating both ends matters.
 
-A successful base request returns `stored: true`, the kind and the same record id. Only the new marker response adds `accepts_words: true`. Only after an explicit request for one mark may the app verify that capability by resending the same empty marker, then attach words. An older plugin gets no words. A retry with matching metadata and device returns 200, even after an attachment. A conflicting record returns 409. The plugin compares metadata without the discarded fields.
+A successful base request returns `stored: true`, the kind and the same record id. Only the new marker response adds `accepts_words: true`. Only after an explicit request for one mark may the app verify that capability by resending the same empty marker, then attach words. An older plugin gets no words. A retry with matching metadata and device returns 200, even after an attachment. A conflicting record returns 409. For example, if a legacy intake kept only the T-214 shape, an upgrade within the same call cannot confirm the missing turn fields. Keep the mark without attaching words. The plugin compares metadata without the discarded fields.
 
 ## POST /cockpit/v0/feedback/words
 

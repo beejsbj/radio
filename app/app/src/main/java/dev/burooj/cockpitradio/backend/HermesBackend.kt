@@ -245,6 +245,15 @@ class HermesBackend(
 
     private fun postMetadata(record: FeedbackRecord): Boolean {
         require(record !is FeedbackRecord.Marker || record.transcript.isEmpty())
+        // Check before reading the key. Plain HTTP is for the configured tailnet address
+        // (or a local test server), never an arbitrary host from a misconfigured build.
+        val endpoint = baseUrl.toHttpUrl()
+        val host = endpoint.host
+        val address = host.split('.')
+        val tailnet = address.size == 4 && address[0] == "100" && (address[1].toIntOrNull() ?: -1) in 64..127 &&
+            address.all { (it.toIntOrNull() ?: -1) in 0..255 }
+        if (!endpoint.isHttps && !tailnet && host !in setOf("localhost", "127.0.0.1", "::1"))
+            throw BackendException.NotPermitted("Feedback requires a private connection.")
         val body = FeedbackCodec.encode(record).toRequestBody(JSON)
         return exchange(feedbackHttp.newCall(request("feedback").post(body).build()), null) {
             FeedbackCodec.receipt(it, record)

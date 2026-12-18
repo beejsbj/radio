@@ -92,7 +92,7 @@ class LiveSession(
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray) : Op
-        class Said(override val generation: Int, val text: String, val turnId: String?) : Op
+        class Said(override val generation: Int, val text: String, val turnId: String?, val readyAt: Long) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
         class End(override val generation: Int, val words: Boolean = true) : Op
         class Stopped(override val generation: Int) : Op
@@ -234,7 +234,7 @@ class LiveSession(
                     listener.onSpeaking(true)
                 }
             }
-            is Op.Said -> said = Said(op.text, clock(), op.generation, op.turnId)
+            is Op.Said -> said = Said(op.text, op.readyAt, op.generation, op.turnId)
             is Op.End -> {
                 if (speaking) player.drain()
                 if (op.words) currentWords()?.let { listener.onSaidAt(it.text, it.readyAt, it.turnId) }
@@ -272,7 +272,7 @@ class LiveSession(
                 is LiveServerEvent.Audio -> queue.trySend(Op.Play(gen, event.pcm16))
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
-                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(gen, event.text, synchronized(lock) { replyingTo }))
+                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(gen, event.text, synchronized(lock) { replyingTo }, clock()))
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
                         // The refusal, then the reply's end (see [refuse]). A reply the provider cut short answered nothing.

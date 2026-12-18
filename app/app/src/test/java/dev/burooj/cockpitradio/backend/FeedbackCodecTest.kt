@@ -113,6 +113,15 @@ class FeedbackCodecTest {
         }
     }
 
+    @Test fun noFeedbackOrKeyOnAnUntrustedCleartextConnection() = runTest {
+        val unsafe = HermesBackend("http://example.invalid/cockpit/v0", deviceKey = { error("read key") })
+        try {
+            unsafe.sendFeedback(tap)
+            fail("untrusted connection")
+        } catch (_: BackendException.NotPermitted) {}
+        assertEquals(FeedbackWords.UNAVAILABLE, FeedbackWords.attach(unsafe, markerT310))
+    }
+
     @Test fun oldPluginNeverGetsWords() = runTest {
         answer(receipt)
         try {

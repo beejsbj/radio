@@ -55,7 +55,7 @@ internal class WaitClock {
 
     /** When a turn was sent, when its answer began to play, and when it stopped (or stopped waiting). A [live]
      *  turn went to the live voice, whose reply begins and ends with its own speaking, not a player's (T-351). */
-    private class Span(val turnId: String, val sentAt: Long, val live: Boolean = false) {
+    private class Span(val turnId: String, val sentAt: Long, val live: Boolean = false, val botId: String? = null) {
         var firstAudioAt: Long? = null
         var endedAt: Long? = null
     }
@@ -94,7 +94,7 @@ internal class WaitClock {
             when (action) {
                 is CallAction.SendVoiceTurn -> {
                     waiting[action.clientTurnId] = Waiting()
-                    spans += Span(action.clientTurnId, event.at)
+                    spans += Span(action.clientTurnId, event.at, botId = action.bot.id)
                     while (spans.size > MAX_SPANS) spans.removeFirst()
                 }
                 // A live turn is a turn a mark can be about, though no bot has it (T-351).
@@ -249,7 +249,8 @@ internal class WaitClock {
         span.firstAudioAt.let { it != null && it <= at } && span.endedAt.let { it == null || at < it }
     }
 
-    fun replyAt(at: Long): String? = playingAt(at)?.turnId
+    fun replyAt(at: Long, botId: String): String? =
+        playingAt(at)?.takeIf { it.live || it.botId == botId }?.turnId
 
     /**
      * Which turn [mark] is about, at the moment it was said: the mark's own time, or the start of the

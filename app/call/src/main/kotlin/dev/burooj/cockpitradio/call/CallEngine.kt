@@ -740,10 +740,9 @@ class CallEngine(private val callId: String) {
         val quoting = previous != null && FeltOff.quoting(previous)
         val verified = gate != null && event.ownVoice == OwnVoice.Burooj
         val standalone = !quoting && handsFree.pending().isBlank()
-        val include = FeltOff.includeWords(event.transcript)
-        val overOtto = gate?.open == true && !placementPending && waits.replyAt(event.startedAt)?.let { id ->
-            mode == CallMode.Live || (playingLine?.turnId == id && playingLine?.speaker == Speaker.Bot("otto"))
-        } == true
+        val include = !quoting && FeltOff.includeWords(event.transcript)
+        val interrupted = waits.replyAt(event.startedAt, "otto")
+        val overOtto = gate?.open == true && !placementPending && interrupted != null
         val complaint = verified && standalone && bot?.id == "otto" &&
             FeltOff.complaint(event.transcript, overOtto)
         if (include && !listening) {
@@ -762,6 +761,11 @@ class CallEngine(private val callId: String) {
                 return (if (barged) restore() else emptyList()) +
                     CallAction.IncludeFeedbackWords(allowed, liveTurns.firstOrNull()?.takeIf { it.heard }?.id) +
                     apply(event.at, prior)
+            }
+            // Recognition may finish after another reply has started. Mark the interruption
+            // where it happened without stopping a different answer or a card.
+            if (interrupted != null && speaking && interrupted != waits.replyAt(event.at, "otto")) {
+                return restore() + markFeltOff(event.at, spotted = false, interruption = true) + apply(event.at, prior)
             }
             return giveRoom(event) + apply(event.at, prior)
         }

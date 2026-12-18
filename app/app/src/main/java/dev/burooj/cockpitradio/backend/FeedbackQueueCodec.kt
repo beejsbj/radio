@@ -32,7 +32,7 @@ object FeedbackQueueCodec {
     private val FILE_ID = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
     /** Call, bot and turn ids. */
-    private val ID = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+    private val ID = Regex("[A-Za-z0-9_.:-]{1,128}")
 
     private val DURING = setOf("waiting", "playing", "listening")
     private val MODES = setOf("direct", "live")

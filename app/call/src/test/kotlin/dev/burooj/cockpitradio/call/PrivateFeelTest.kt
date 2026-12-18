@@ -220,6 +220,31 @@ class PrivateFeelTest {
         }
     }
 
+    @Test fun aQuotedExampleCannotConsumeAnOptInAndLaterQuotesDoNotHideAMarker() {
+        val call = call(CallMode.Direct)
+        call.burooj.says("She said", 1_000, 2_000)
+        call.burooj.says("Include what we just said", 2_700, 3_800)
+        call.run(untilMs = 6_000)
+        assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
+        assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
+        assertFalse(FeltOff.strip("“One moment. Radio, that felt off.”").second)
+    }
+
+    @Test fun aDelayedComplaintMarksTheFirstLiveReplyWithoutCancellingTheNextOne() {
+        val call = call(CallMode.Live)
+        repeat(2) { call.liveVoice.ignores() }
+        call.burooj.says("Otto, first", 1_000, 2_000)
+        call.burooj.says("Otto, second", 4_000, 5_000)
+        call.at(7_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+        call.burooj.says("You keep cutting me off", 8_000, 9_000)
+        call.at(9_100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
+        call.at(9_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+        call.run(untilMs = 11_000)
+        assertEquals(2, call.liveVoice.received.size)
+        assertEquals("call-1-live-1", call.marks.single().turnId)
+        assertTrue(call.actions.none { it.value is CallAction.StopPlayback || it.value is CallAction.StopBotTurn })
+    }
+
     @Test fun aReplyStartingAfterAnAsideBeganCannotMakeItAComplaint() {
         val call = call(CallMode.Live)
         call.liveVoice.ignores()

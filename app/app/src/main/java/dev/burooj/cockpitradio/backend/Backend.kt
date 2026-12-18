@@ -138,7 +138,7 @@ interface Backend {
      * backend that keeps no feedback must report a refusal.
      */
     suspend fun sendFeedback(record: FeedbackRecord): Unit =
-        throw BackendException.Http(404, "Feedback unavailable")
+        throw BackendException.NotPermitted("Feedback unavailable")
 
     /** Online only. Never send words to a backend that has not acknowledged this exact marker and capability. */
     suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit = {}): Unit =
