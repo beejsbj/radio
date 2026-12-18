@@ -481,7 +481,7 @@ class CallEngine(private val callId: String) {
      * (T-339). [LIVE_REPLY_TIMEOUT_MS] bounds that wait.
      */
     private fun whenQuiet(at: Long): List<CallAction> {
-        if (!active || ended || speaking || liveTurns.any { !it.heard }) return emptyList()
+        if (!active || ended || heldSince != null || speaking || liveTurns.any { !it.heard }) return emptyList()
         // A turn waiting for its addressee can still start a Live reply over the card.
         if (mode == CallMode.Live && verdicts.holding) return emptyList()
         if (settings.handsFree) {
