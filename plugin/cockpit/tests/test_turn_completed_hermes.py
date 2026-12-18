@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from .conftest import requires_hermes, run
 from .test_turn_stop_hermes import _queue, _start, _wait, live  # noqa: F401  (the fixture)
 
@@ -108,6 +110,38 @@ def test_a_follow_up_without_a_message_id_runs_under_the_earlier_turn_which_comp
     a = run(go())
     assert _turns(events) == [("turn.started", a, "a1", None), ("turn.completed", a, "a1", "success")]
     assert [e["data"]["turn_id"] for e in events if e["type"] == "message.completed"] == [a]  # under A's id
+
+
+@pytest.mark.parametrize("own_reply, wake", [(False, True), (True, True), (True, False)])
+def test_a_wake_cannot_supply_a_verified_hand_off_result(live, own_reply, wake):
+    live.drains = True
+    events = _record(live)
+    client = "call-handoff-1"
+
+    async def go():
+        await live.send_text("otto", "check the route", client, kind="voice_turn")
+        await _wait(lambda: "otto" in live.turns_by_bot, "the hand-off did not start")
+        job = live.turns_by_bot["otto"]
+        if own_reply:
+            sent = await live.send("otto", "Route checked.")
+            await live.edit_message("otto", sent.message_id, "Route checked.", finalize=True)
+        if wake:
+            _queue(live, job.key, job.event)
+        job.release.set()
+        if wake:
+            await _wait(lambda: live.turns_by_bot["otto"] is not job, "the wake did not start")
+            await live.send("otto", "Unrelated notice.")
+            live.turns_by_bot["otto"].release.set()
+        await _wait(lambda: _completed(events) == 1, "no hand-off completion")
+
+    run(go())
+    started, done = [e["data"] for e in events if e["type"].startswith("turn.")]
+    assert started["client_message_id"] == done["client_message_id"] == client
+    replies = [e["data"] for e in events if e["type"] == "message.completed"]
+    assert [d["text"] for d in replies] == ["Route checked."] * own_reply + ["Unrelated notice."] * wake
+    assert all(d["turn_id"] == started["turn_id"] == done["turn_id"] for d in replies)
+    assert done["outcome"] == "success"
+    assert done["outcome_confirmed"] is (not wake)
 
 
 def _voice_a_with_a_reply_delivered_after_the_dequeue(live, deliver):
