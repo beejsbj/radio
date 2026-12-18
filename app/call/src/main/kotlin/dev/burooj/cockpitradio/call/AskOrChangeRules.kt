@@ -98,8 +98,12 @@ object AskOrChangeRules {
     // does not authorize copying the lookup into a larger job or a Direct retry.
     fun containsOptionalLookup(text: String) = sentences(text).any(::optionalLookup)
 
-    private fun optionalLookup(words: List<String>) =
-        ("calendar" in words || "plan" in words) && words.any { it in LOOKS || it in QUESTIONS }
+    // The subject alone is enough. An unfamiliar verb must not select a new recipient.
+    private fun optionalLookup(words: List<String>) = words.any {
+        it.removeSuffix("'s") in OPTIONAL_TOPICS
+    }
+
+    private val OPTIONAL_TOPICS = setOf("calendar", "calendars", "plan", "plans")
 
     /** Only complete, affirmative questions for this recipient can arm a hand-off. Matching words
      *  anywhere in a question also accepts the opposite instruction ("hold off on passing that"). */

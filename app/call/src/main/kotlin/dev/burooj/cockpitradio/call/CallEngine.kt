@@ -2046,7 +2046,10 @@ class CallEngine(private val callId: String) {
      *  him; the ones in wait until [endOfTurn] (T-342, N4). Hands-free is not held: its gate stays open the whole call, and a playing reply is ducked when he speaks (T-217). */
     private fun talking(): Boolean = !settings.handsFree && (gateOpen || windowOpenedAt != null)
 
-    private fun holdHandOff() = speaking || talking() || heldSince != null || (settings.handsFree && handsFree.inProgress)
+    // A protected Live turn can still be waiting for its addressee after the microphone
+    // buffer clears. Keep the job present until that decision, even if its reply arrived.
+    private fun holdHandOff() = speaking || talking() || heldSince != null || (settings.handsFree && handsFree.inProgress) ||
+        (mode == CallMode.Live && protectDirect && verdicts.holding)
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
