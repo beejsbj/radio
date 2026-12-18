@@ -61,11 +61,14 @@ object LiveProtocol {
 
     /** What a frame from the provider means to the call. */
     fun read(frame: String): LiveServerEvent {
-        val o = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull() ?: return LiveServerEvent.Other
+        val o = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull() ?: return LiveServerEvent.Damaged
         return when (o.text("type")) {
-            "response.output_audio.delta" ->
-                o.text("delta")?.let { runCatching { LiveServerEvent.Audio(Base64.getDecoder().decode(it)) }.getOrNull() }
-                    ?: LiveServerEvent.Other
+            "response.output_audio.delta" -> {
+                val value = (o["delta"] as? JsonPrimitive)?.takeIf { it.isString } ?: return LiveServerEvent.Damaged
+                val pcm = runCatching { Base64.getDecoder().decode(value.content) }.getOrNull()
+                if (pcm == null || pcm.isEmpty() || pcm.size % 2 != 0) LiveServerEvent.Damaged
+                else LiveServerEvent.Audio(pcm)
+            }
             "response.output_audio.done" -> LiveServerEvent.AudioDone
             "response.output_audio_transcript.done" -> LiveServerEvent.Said(o.text("transcript").orEmpty())
             "response.function_call_arguments.done" -> {
@@ -138,5 +141,7 @@ sealed interface LiveServerEvent {
     data class ReplyDone(val refused: LiveRefusal?, val cut: String? = null) : LiveServerEvent
     /** The provider refused: live mode is lost for this call. */
     data class Failed(val reason: LiveRefusal) : LiveServerEvent
+    /** An unreadable frame or missing PCM16 data can invalidate an active prompt. */
+    data object Damaged : LiveServerEvent
     data object Other : LiveServerEvent
 }

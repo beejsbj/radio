@@ -386,8 +386,11 @@ class LiveSession(
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (synchronized(lock) { finished }) return
             when (val event = LiveProtocol.read(text)) {
+                LiveServerEvent.Damaged -> receiveOutput {
+                    // A later transcript cannot restore a missing part of a spoken question.
+                    refuse(LiveRefusal.Network, words = false)
+                }
                 is LiveServerEvent.Audio -> receiveOutput {
-                    if (event.pcm16.isEmpty()) return@receiveOutput
                     hasAudio = true
                     progressNs = System.nanoTime()
                     queue.trySend(Op.Play(generation.get(), event.pcm16))

@@ -101,10 +101,14 @@ class LiveProtocolTest {
         )
     }
 
-    @Test fun `frames it doesn't use, or can't read, are ignored`() {
+    @Test fun onlyUnusedFramesCanBeIgnoredDuringAQuestion() {
         assertEquals(LiveServerEvent.Other, LiveProtocol.read("""{"type":"session.created","session":{}}"""))
-        assertEquals(LiveServerEvent.Other, LiveProtocol.read("not json"))
-        assertEquals(LiveServerEvent.Other, LiveProtocol.read("""{"type":"response.output_audio.delta","delta":"%%%"}"""))
+        assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("not json"))
+        for (value in listOf("null", "123", "{}", "[]", "\"\"", "\"%%%\"", "\"AQ==\"")) {
+            val frame = """{"type":"response.output_audio.delta","delta":$value}"""
+            assertEquals(value, LiveServerEvent.Damaged, LiveProtocol.read(frame))
+        }
+        assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"response.output_audio.delta"}"""))
     }
 
     @Test fun `Radio keeps Burooj's lines and the live voice's, nothing else`() {

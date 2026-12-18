@@ -516,7 +516,7 @@ class LiveSessionTest {
         session.context("Otto has finished, and says: added.", spoken = true)
         assertEquals("not while the live voice answers", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
 
-        reply("Good, thanks.", byteArrayOf(1))
+        reply("Good, thanks.", byteArrayOf(1, 2))
         assertTrue(sent().contains("Otto has finished, and says: added."))
         assertEquals("""{"type":"response.create"}""", sent())
         // The session never logs what the context said.
