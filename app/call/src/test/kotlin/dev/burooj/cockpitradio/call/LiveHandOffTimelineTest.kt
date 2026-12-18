@@ -894,8 +894,10 @@ class LiveHandOffTimelineTest {
                 val expected = if (answer == "Yes." && loss != 7_600L) listOf(job) else emptyList()
                 assertEquals("$answer / $loss", expected, call.backend.received.map { it.text })
                 assertEquals("$answer / $loss", expected, call.handOffs().map { it.value.text })
-                if (loss == null && expected.isEmpty()) assertTrue(answer,
-                    call.noteFor(answer).orEmpty().contains("NOT passed"))
+                if (loss == null && expected.isEmpty()) {
+                    val note = call.noteFor(answer).orEmpty()
+                    assertTrue(answer, "NOT passed" in note && "one complete request" in note)
+                }
             }
         }
     }

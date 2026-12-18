@@ -908,7 +908,7 @@ class CallEngine(private val callId: String) {
                 "Don't say anything will be done about it.${then()}"
             AskOrChangeRules.Reply.Changed -> "Burooj didn't give a plain yes. " +
                 "The app has NOT passed his earlier line to $bot, nor anything he said now. Tell him so in a few words, " +
-                "and that he can say it again, naming $bot."
+                "and ask him for one complete request naming $bot."
             AskOrChangeRules.Reply.Neither -> "Burooj didn't say yes: the app has NOT passed his earlier line to $bot, " +
                 "and never will unless he asks again. Never say it was passed. As for this line: " + decided(at, live, live.text, names, actions)
         }
@@ -981,16 +981,7 @@ class CallEngine(private val callId: String) {
             why + "Tell Burooj that ending the call discards waiting jobs. "
     }
 
-    // The recipient is already part of the key. Strip its address at the boundary
-    // only: "send my draft to Otto" still names a different recipient from Sam.
-    // Ignore recognition pauses, preserving decimal points, signs and word order.
-    private fun jobKey(to: CallBot, text: String): String {
-        val name = Regex.escape(to.name.trim().lowercase())
-        val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
-        return line.replace(Regex(""",\s*$name$"""), "")
-            .replace(Regex(""",?\s+"""), " ")
-            .replace(Regex("""^(?:(?:hey |hi )?$name |(?:ask|tell|get) $name to |have $name )"""), "")
-    }
+    private fun jobKey(to: CallBot, text: String) = AskOrChangeRules.jobKey(to.name, text)
 
     private fun alreadySent(to: CallBot, text: String): Boolean {
         if (unconfirmedJobs.isEmpty() && queuedHandOffs.isEmpty() && sentTurns.values.none { it.handOff }) return false

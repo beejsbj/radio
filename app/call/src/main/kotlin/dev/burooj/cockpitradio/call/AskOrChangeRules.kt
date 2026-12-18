@@ -275,14 +275,17 @@ object AskOrChangeRules {
         if (answer.reply != Reply.Yes) return answer
         // “Do it” and “pass it on” confirm the offer. An action like “book
         // it” can reverse a cancellation even though it points at the same object.
-        val words = sentences(transcript).flatten()
-        if (answer.rest.isEmpty() && words.none { it in ACTION_WORDS || it == "list" }) return answer
+        // Only the separately retained instruction can contain another action.
+        // “Put it on the list” changes a wish to buy into a request to record it.
+        // Check the consent portion even when another item follows it.
         val changed = Confirmation(Reply.Changed, "")
+        val consent = transcript.trimEnd().removeSuffix(answer.rest)
+        if (sentences(consent).any { words -> words.any { it in ACTION_WORDS || it == "list" } }) return changed
+        if (answer.rest.isEmpty()) return answer
         val original = sentences(offer).filter { it.isNotEmpty() }.singleOrNull() ?: return changed
         val prefix = WANTS.firstOrNull { original.startsWith(*it) } ?: return changed
         val job = original.drop(prefix.size)
         if (job.firstOrNull() != "buy" || !item(job.drop(1))) return changed
-        if (answer.rest.isEmpty()) return answer
         val extra = sentences(answer.rest).first()
         val request = if (extra.firstOrNull() == asked.lowercase()) extra.drop(1).dropWhile { it == "," } else extra
         return if (request.firstOrNull() == "add" && item(request.drop(1).dropLastWhile { it == "too" })) answer else changed
@@ -343,6 +346,21 @@ object AskOrChangeRules {
     // In a transcript a dash can stand for a pause between instructions.
     // Leave signs and word-internal hyphens alone. Only classification uses this text.
     private val CLAUSE_BREAK = Regex("""[—–&]|(?<!\S)[+\-]+(?!\S)""")
+
+    // Retry comparison shares the address separators used in admission. Keep
+    // signs, decimals, hyphens and names in the payload, and send the original text.
+    internal fun jobKey(recipient: String, text: String): String {
+        val name = Regex.escape(recipient.trim().lowercase())
+        val pause = """(?:,|${CLAUSE_BREAK.pattern})"""
+        val gap = """(?:\s|$pause)+"""
+        val called = """(?:(?:hey|hi)$gap)?$name"""
+        val delegated = """(?:ask|tell|get)$gap$name${gap}to|have$gap$name"""
+        val address = Regex("""^(?:$called|$delegated)$gap""")
+        return text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
+            .replace(Regex("""$pause\s*$name$"""), "")
+            .replace(address, "")
+            .replace(Regex(""",?\s+"""), " ")
+    }
 
     /** Each sentence's words and commas, lower case. */
     private fun sentences(transcript: String): List<List<String>> {

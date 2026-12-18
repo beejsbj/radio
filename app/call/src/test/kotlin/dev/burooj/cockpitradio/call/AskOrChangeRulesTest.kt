@@ -142,6 +142,18 @@ class AskOrChangeRulesTest {
         "it's late. add milk to the list",
     )
 
+    @Test fun comparisonStripsTheAddressButPreservesTheJob() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        val request = "log -3.50 for Sam-Jo"
+        for (line in listOf("Otto — $request", "Hey, Otto,$request", "$request – Otto", "ask Otto to $request")) {
+            assertEquals(line, key(request), key(line))
+        }
+        for (other in listOf("log +3.50 for Sam-Jo", "log -350 for Sam-Jo", "log -3.50 for Sam Jo",
+            "log -3.50 for Otto", "log -3.50 for Sam-Jo and Otto")) {
+            assertTrue(other, key(request) != key(other))
+        }
+    }
+
     @Test fun aModalQuestionNeedsConfirmationEvenWhenAddressed() {
         for (line in listOf("Otto, can you move the dentist to thursday", "Otto, could you cancel tomorrow's run",
             "Otto, would you delete a draft?", "Otto, will you cancel my reservation", "can you ask Otto whether the parcel came",
