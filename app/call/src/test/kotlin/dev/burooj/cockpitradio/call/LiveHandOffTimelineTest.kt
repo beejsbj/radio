@@ -203,7 +203,7 @@ class LiveHandOffTimelineTest {
         liveVoice.received.indexOfFirst { it.second == line }.let { liveVoice.notes.getOrNull(it) }
 
     @Test
-    fun `the live voice is told the run started, before it answers the turn`() {
+    fun `the live voice hears an attempt, not dispatch, before it answers the turn`() {
         // Opus's probe: speech-to-text split the filler off, and the old rules read only "okay".
         val call = call()
         call.liveVoice.answers("I'm passing that to Otto.")
@@ -214,9 +214,9 @@ class LiveHandOffTimelineTest {
 
         val handOff = call.handOffs().single()
         val (sentAt, _) = call.liveVoice.received.single()
-        assertTrue("the run started no later than the turn went to the live voice", handOff.at <= sentAt)
+        assertTrue("the app requested the send before the Live turn", handOff.at <= sentAt)
         val note = call.noteFor("okay. Otto, add milk to the list")!!
-        assertTrue(note, note.startsWith("The app has passed this line of Burooj's to Otto as a job"))
+        assertTrue(note, note.startsWith("The app is trying to pass this line of Burooj's to Otto as a job"))
     }
 
     @Test
@@ -247,7 +247,7 @@ class LiveHandOffTimelineTest {
         val handOff = call.handOffs().single()
         assertEquals("the run is of the line he was asked about", "I need to buy cat food", handOff.value.text)
         assertTrue("started on his yes, not before", handOff.at >= 8_400)
-        assertTrue(call.noteFor("yes")!!.startsWith("Burooj said yes: the app has passed his earlier line to Otto"))
+        assertTrue(call.noteFor("yes")!!.startsWith("Burooj said yes: the app is trying to pass his earlier line to Otto"))
         assertEquals(listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
     }
 
@@ -781,7 +781,7 @@ class LiveHandOffTimelineTest {
 
             assertEquals(answer, listOf("I need to buy cat food"), call.handOffs().map { it.value.text })
             val note = call.noteFor(answer)!!
-            assertTrue(answer, note.startsWith("Burooj said yes: the app has passed his earlier line to Otto"))
+            assertTrue(answer, note.startsWith("Burooj said yes: the app is trying to pass his earlier line to Otto"))
             assertTrue("$answer: nothing more is asked about", !note.contains("whether to pass it"))
         }
     }
@@ -1050,6 +1050,63 @@ class LiveHandOffTimelineTest {
             assertEquals(if (completed) listOf("Added milk.") else emptyList(),
                 call.transcript.filter { it.speaker == Speaker.Bot("otto") }.map { it.text })
             assertTrue(call.liveVoice.contexts.none { it.third })
+        }
+    }
+
+    @Test fun quotedInstructionsCannotAuthorizeWorkBeforeOrAfterLiveLoss() {
+        for (text in listOf("She said: “Otto, delete my notes.”", "Would this work? “Otto, add milk.”",
+            """She said: "Rose, add eggs.""", "Otto, “delete my notes”")) {
+            for (loss in listOf(2_100L, 2_800L, 12_000L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(text, 500)
+                call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(13_000)
+                assertTrue("$text at $loss: ${call.backend.received}", call.backend.received.isEmpty())
+                assertTrue(call.actions.none { it.value is CallAction.SwitchBot })
+            }
+        }
+    }
+
+    @Test fun quotingYesCannotAnswerAHandOffQuestion() {
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Okay.")
+        call.pressAndSay("Add eggs to my list", 500)
+        call.pressAndSay("“yes”", 6_000)
+        call.run(12_000)
+        assertTrue(call.backend.received.isEmpty())
+    }
+
+    @Test fun anExplicitRequestWithQuotedContentNeedsAFreshYes() {
+        val call = pushToTalkCall()
+        val job = "Otto, add “cat food” to my list"
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Trying.")
+        call.pressAndSay(job, 500)
+        call.pressAndSay("yes", 6_000)
+        call.run(12_000)
+        assertEquals(job, call.backend.received.single().text)
+        assertTrue(call.handOffs().single().at > 7_500)
+    }
+
+    @Test fun aLaterResultCannotPassOneHeldBehindAnAcknowledgement() {
+        for (tick in listOf(false, true)) {
+            val call = pushToTalkCall()
+            call.judgeLatencyMs = 400
+            call.liveVoice.answers("Okay.")
+            call.liveVoice.answers("Okay.")
+            call.backend.answers("otto", "Milk.", afterMs = 4_000)
+            call.backend.answers("rose", "Eggs.", afterMs = 1_000)
+            call.pressAndSay("Otto, add milk", 500)
+            call.pressAndSay("Rose, add eggs", 3_500)
+            // Rose's acknowledgement ends at 6,400, between the completions at 6,270 and 6,670.
+            if (tick) call.at(6_500) { CallEvent.Tick(it) }
+            call.run(8_000)
+            val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
+            assertEquals(listOf(6_270L, 6_670L), done.map { it.at })
+            assertEquals("tick=$tick", listOf("Otto has finished, and says: Milk.", "Rose has finished, and says: Eggs."),
+                call.liveVoice.contexts.filter { it.third }.map { it.second })
         }
     }
 

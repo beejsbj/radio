@@ -3,10 +3,12 @@ package dev.burooj.cockpitradio.calling
 import android.os.Looper
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallMode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.onStart
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Response
@@ -39,7 +41,11 @@ class LiveSwitchTest {
     private val rose = CompletableDeferred<String>()
     private val posts = LinkedBlockingQueue<String>()
     private val second = CompletableDeferred<Unit>()
+    private val subscribed = CompletableDeferred<Unit>()
     private val gateway = object : Backend by call.backend {
+        override fun events(botId: String, after: StreamCursor?) = call.backend.events(botId, after).onStart {
+            if (botId == "rose") subscribed.await()
+        }
         override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt {
             posts.add(transcript)
             if ("eggs" in transcript) second.await()
@@ -83,6 +89,7 @@ class LiveSwitchTest {
     }
 
     @After fun close() {
+        subscribed.complete(Unit)
         second.complete(Unit)
         rose.complete("late")
         call.close()
@@ -96,7 +103,22 @@ class LiveSwitchTest {
         } while (frame != LiveProtocol.reply())
     }
 
+    @Test fun endBeforeSubscriptionCountsTheAttemptAndPreventsALatePost() {
+        rose.complete("rose-fixture")
+        throughReply()
+        call.says("Rose, add milk to my list")
+        val note = throughReply()
+        call.runtime.end()
+        call.waitFor("End while Rose has no stream") { call.runtime.state.value.phase == CallPhase.Ended }
+        subscribed.complete(Unit)
+        assertEquals(null, posts.poll(500, TimeUnit.MILLISECONDS))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Call ended. 1 queued job was not sent.", ShadowToast.getTextOfLatestToast())
+        assertTrue(note, "trying to pass" in note && "has passed" !in note)
+    }
+
     @Test fun endLeavesBothWaitingJobsUnsentAndShowsOnlyTheCount() {
+        subscribed.complete(Unit)
         rose.complete("rose-fixture")
         throughReply()
         for (item in listOf("milk", "eggs", "bread")) {
