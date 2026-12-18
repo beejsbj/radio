@@ -78,7 +78,7 @@ class LiveSessionEngineTest {
 
     /** The engine's actions, done as the runtime does: live turns to the session, voice turns noted. */
     private fun handle(event: CallEvent) {
-        for (action in engine.handle(event)) when (action) {
+        for (action in engine.handleWithLive(event, session)) when (action) {
             is CallAction.SendToLiveVoice -> {
                 val note = requireNotNull(action.note)
                 provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(action.text))
@@ -382,6 +382,8 @@ class LiveSessionEngineTest {
         val press = (now + 1_000).also { now = it }
         handle(CallEvent.TalkPressed(press))
         if (drained) {
+            assertEquals("a stop meant for the acknowledgement cancelled the result", null,
+                provider.received.poll(250, TimeUnit.MILLISECONDS))
             relay(2) // delayed acknowledgement words and quiet
             reply("Added milk.") // Already requested. It must not play into Talk.
             assertEquals("result played while talking", null, heard.poll(250, TimeUnit.MILLISECONDS))
@@ -394,13 +396,11 @@ class LiveSessionEngineTest {
         handle(CallEvent.SpeechSegment(release - 100, press + 10, release - 150, "what else"))
         handle(CallEvent.TalkReleased(release))
         assertEquals("result started during recognition", null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        assertEquals("result played during recognition", null, heard.poll())
         now = release + 300
         handle(CallEvent.EndOfTurn(now))
         handle(CallEvent.Tick(now + 1)) // time spent behind Talk is not a provider stall
-        if (drained) {
-            assertEquals("a stop meant for the acknowledgement cancelled the result", null,
-                provider.received.poll(250, TimeUnit.MILLISECONDS))
-        } else {
+        if (!drained) {
             provider.takeTurn()
             reply("Added milk.")
         }

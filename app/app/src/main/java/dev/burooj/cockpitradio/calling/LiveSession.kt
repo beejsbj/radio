@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -75,6 +77,7 @@ class LiveSession(
     // After the provider finishes, Talk still addresses the audible reply until playback drains.
     private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
     private var reply = Reply.Idle
+    private val playbackAllowed = MutableStateFlow(true)
     // One identity per queued answer, including all of its tool continuations.
     private var playback = 0L
     // Per response.create. A tool preamble cannot answer the continuation.
@@ -224,6 +227,13 @@ class LiveSession(
         }
     }
 
+    /** The engine holds queued replies from a Talk press through the end of recognition. */
+    internal fun allowPlayback(allowed: Boolean) {
+        if (playbackAllowed.value == allowed) return
+        playbackAllowed.value = allowed
+        if (allowed) next()
+    }
+
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop(expectedPlayback: Long? = null) {
         synchronized(lock) {
@@ -257,13 +267,14 @@ class LiveSession(
         }
         ws?.close(1000, null)
         generation.incrementAndGet()
+        playbackAllowed.value = true // release a suspended first frame only after invalidating it
         player.stop()
         queue.close()
     }
 
     private fun next() {
         synchronized(lock) {
-            if (finished || !open || reply != Reply.Idle || waiting.isEmpty()) return
+            if (finished || !open || !playbackAllowed.value || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
             val pending = waiting.removeFirst()
             playback++
@@ -325,9 +336,12 @@ class LiveSession(
         listener.onRefused(reason)
     }
 
-    private fun play(op: Op) {
+    private suspend fun play(op: Op) {
         // A refusal is always reported: the engine must hear it even after a stop or a failure.
         if (op is Op.Refused) return reportRefusal(op.reason)
+        // A response requested just before Talk may still be on its way. Suspend the
+        // player, never the socket or the call, and recheck for a stop or close on wake.
+        if (op is Op.Play && !speaking && !playbackAllowed.value) playbackAllowed.first { it }
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {

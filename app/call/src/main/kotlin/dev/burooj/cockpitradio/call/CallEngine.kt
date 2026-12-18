@@ -374,6 +374,9 @@ class CallEngine(private val callId: String) {
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
 
+    /** A reply may already be waiting in the Live session when Talk opens. Keep it there through recognition. */
+    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && !talking()
+
     val status: CallStatus
         get() = when {
             !active -> CallStatus()
@@ -562,6 +565,7 @@ class CallEngine(private val callId: String) {
     private fun settingsChanged(event: CallEvent.SettingsChanged): List<CallAction> {
         val was = settings.handsFree
         val style = settings.bargeIn
+        if (talking() && event.settings.handsFree) liveQuietSince = event.at
         settings = effective(event.settings)
         handsFree.settings = settings
         ownVoice?.quietMs = settings.gateQuietMs
@@ -746,6 +750,7 @@ class CallEngine(private val callId: String) {
 
     /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
     private fun liveTimedOut(at: Long): List<CallAction> {
+        if (talking()) return emptyList()
         val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)
@@ -1107,6 +1112,7 @@ class CallEngine(private val callId: String) {
         heardEndedAt = null
         windowOpenedAt = null
         windowClosedAt = null
+        liveQuietSince = at
         return sendTurn(at, text, speechEndedAt, spokenFrom = pressedAt) + nextReply(at)
     }
 
@@ -1942,7 +1948,8 @@ class CallEngine(private val callId: String) {
             if (talkOn || it.warned) !it.parked && !it.awaitingReceipt && !it.silentAt(at)
             else true
         }
-        if (sentInUse || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
+        // A queued Live reply cannot progress behind a forgotten Talk.
+        if (sentInUse || (!talkOn && liveTurns.isNotEmpty()) || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
             return emptyList()

@@ -580,7 +580,7 @@ class CallRuntime(
 
     private fun handle(event: CallEvent?) {
         if (event is CallEvent.Tick) live?.checkProgress()
-        if (event != null) for (action in engine.handle(event)) perform(action)
+        if (event != null) for (action in engine.handleWithLive(event, live)) perform(action)
     }
 
     private fun perform(action: CallAction) {
@@ -987,3 +987,7 @@ class CallRuntime(
         }
     }
 }
+
+/** Close the session's queue before a playback stop can advance it, and before opening the microphone. */
+internal fun CallEngine.handleWithLive(event: CallEvent, live: LiveSession?): List<CallAction> =
+    handle(event).also { live?.allowPlayback(livePlaybackAllowed) }

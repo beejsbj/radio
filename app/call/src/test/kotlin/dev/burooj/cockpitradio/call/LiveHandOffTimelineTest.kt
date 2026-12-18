@@ -599,11 +599,12 @@ class LiveHandOffTimelineTest {
 
     @Test fun stoppingTheFirstRecoveredResultHoldsTheSecondEvenAfterBothRunsFinished() = recoveredResults()
 
-    @Test fun deletingARecoveredResultDuringPlaybackOrTheStopHoldPreventsANewReading() {
-        for (at in listOf(9_500L, 10_500L, 13_000L)) {
-            recoveredResults(at, RunEvent.MessageDeleted("otto", "m_2"), expectSecond = false)
-        }
-    }
+    @Test fun deletingARecoveredResultBeforeTheSwitchPreventsANewReading() = withdrawSecond(9_500)
+    @Test fun deletingARecoveredResultDuringPlaybackPreventsANewReading() = withdrawSecond(10_500)
+    @Test fun deletingARecoveredResultDuringTheStopHoldPreventsANewReading() = withdrawSecond(13_000)
+
+    private fun withdrawSecond(at: Long) =
+        recoveredResults(at, RunEvent.MessageDeleted("otto", "m_2"), expectSecond = false)
 
     @Test fun unrelatedDeletionsLeaveTheRecoveredResultAlone() {
         recoveredResults(10_500, RunEvent.MessageDeleted("rose", "m_2"))
