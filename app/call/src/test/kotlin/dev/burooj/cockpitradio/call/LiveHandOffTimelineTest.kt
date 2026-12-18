@@ -1098,7 +1098,8 @@ class LiveHandOffTimelineTest {
     @Test fun aLaterNegationStopsTheWholeRequestInLiveAndOnFallback() {
         for (words in listOf("Otto, send my draft. Wait, don't send it.", "Otto, send my draft. Do not send it.",
             "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
-            "Otto, make a booking. Do not book anything.")) {
+            "Otto, make a booking. Do not book anything.", "Otto, send my draft. Forget it.",
+            "Otto add milk cancel that")) {
             for (loss in listOf("none", "during", "after")) {
                 val call = pushToTalkCall()
                 if (loss == "during") call.at(1_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
