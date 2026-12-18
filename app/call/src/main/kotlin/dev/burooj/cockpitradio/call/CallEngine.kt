@@ -244,6 +244,8 @@ class CallEngine(private val callId: String) {
         var lastHeardAt: Long,
         /** Null for a hand-off: the live turn it came from has the timings (T-226). */
         val timing: TurnTiming?,
+        // A Live hand-off has no timing record. Its start still predates a later spoken stop.
+        val sentAt: Long = lastHeardAt,
         var working: Boolean = false,
         val quiet: Boolean = false,
         /** Started by the engine from a live turn the judge heard as an ask (T-226). */
@@ -1745,14 +1747,15 @@ class CallEngine(private val callId: String) {
         val quiet = sentTurns[client]?.quiet == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
-        // Held while he talks, as a hand-off's result is: the live voice says nothing over his push-to-talk turn
-        // (Opus's merge check). [nextReply] tells it once he is done.
-        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && talking() }
+        // Keep the failure behind direct playback, Talk and a spoken stop. After fallback, the
+        // No signal cue needs the same hold as the live voice. Choose the output only on release.
+        val stopped = handOff && heldBack(at, client)
+        val held = sentTurns[client]?.takeIf { handOff && (playing != null || talking() || stopped) }
         if (held != null) {
             held.failed = true
             held.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
-            return emptyList()
+            return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
         val to = forget(client) ?: return emptyList()
         // A hand-off that didn't finish: the live voice tells Burooj it isn't done (T-226).
@@ -1821,7 +1824,7 @@ class CallEngine(private val callId: String) {
      * (PR #56 round 1): once that turn is sent, it renews the hold.
      */
     private fun heldBack(at: Long, client: String): Boolean =
-        (sentTurns[client]?.timing?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
+        (sentTurns[client]?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
             (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
 
     /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */

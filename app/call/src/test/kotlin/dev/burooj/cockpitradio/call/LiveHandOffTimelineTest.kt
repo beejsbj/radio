@@ -614,9 +614,9 @@ class LiveHandOffTimelineTest {
 
     // Opus's merge check (Codex at CallEngine.kt:1397): in push-to-talk, two hand-off results that come in while Talk is
     // held are both relayed once it is released. A relay doesn't take the speaker, so the first mustn't hold up the next.
-    private fun pushToTalkCall() = CallTimeline(CallEngine("call-1")).apply {
+    private fun pushToTalkCall(locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(chain = null)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(), roster = listOf(otto, rose), startedLocked = true) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(), roster = listOf(otto, rose), startedLocked = locked) }
         ticks(untilMs = 60_000)
     }
 
@@ -670,6 +670,166 @@ class LiveHandOffTimelineTest {
         val told = call.liveVoice.contexts.filter { it.third }
         assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told.map { it.second })
         assertEquals(11_000 + call.burooj.sttMs, told.single().first)
+    }
+
+    // T-374: the direct speaker is reading a card while the live voice is idle.
+    private val approval = RunEvent.ApprovalRequested("otto", "a_1", "save the list")
+    private val failure = "Otto could not finish that job. It is not done; tell Burooj so."
+
+    private fun failureDuringCard(card: RunEvent, locked: Boolean = true) = pushToTalkCall(locked).apply {
+        liveVoice.answers("Otto's on it.")
+        backend.fails("otto", afterMs = 7_000)
+        pressAndSay("Otto, add eggs to my list", pressAt = 500)
+        at(8_000) { CallEvent.Run(it, card) }
+        // Even a complete message is not proof of success when the run then fails.
+        at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true)) }
+    }
+
+    private fun CallTimeline.checkCardRelease() {
+        liveVoice.answers("Otto couldn't finish.")
+        run(untilMs = 30_000)
+
+        val playback = events.filterIsInstance<CallEvent.Playback>()
+        val start = playback.single { it.state == PlaybackState.Started }
+        val end = playback.single { it.state == PlaybackState.Finished }
+        assertTrue("the run failed during playback", completedAt() in (start.at + 1) until end.at)
+        assertEquals(listOf(Triple(end.at, failure, true)), liveVoice.contexts.filter { it.third })
+        assertTrue(transcript.none { it.text == "Added eggs." })
+        assertTrue(backend.cardAnswers.isEmpty())
+    }
+
+    @Test
+    fun `a failed hand-off waits for approval playback to finish`() {
+        failureDuringCard(approval).checkCardRelease()
+    }
+
+    @Test
+    fun `a failed hand-off waits for question playback to finish`() {
+        failureDuringCard(RunEvent.QuestionAsked("otto", "q_1", "Which list should I use?"), locked = false).checkCardRelease()
+    }
+
+    @Test
+    fun `only the current card playback stopping releases the failed hand-off`() {
+        val call = failureDuringCard(approval)
+        call.speaker.fails(ScriptedSpeaker.Failure.CutOff) { true }
+        call.at(9_275) { CallEvent.Playback(it, "old-reading", PlaybackState.Finished) }
+        call.liveVoice.answers("Otto couldn't finish.")
+        call.run(untilMs = 30_000)
+
+        val stop = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Stopped }
+        assertTrue(call.completedAt() < 9_275 && stop.at > 9_275)
+        assertEquals(listOf(Triple(stop.at, failure, true)), call.liveVoice.contexts.filter { it.third })
+    }
+
+    @Test
+    fun `a spoken stop holds failures before and after the cut and releases the next job once`() {
+        for (delay in listOf(6_600L, 12_000L)) {
+            val call = call(cues = false)
+            call.liveVoice.answers("Checking.")
+            call.liveVoice.answers("Queued.")
+            call.backend.fails("otto", afterMs = delay)
+            call.backend.ignores("otto")
+            call.burooj.says("Otto, add eggs to my list", 1_000, 2_000)
+            call.burooj.says("Otto, add milk to my list", 4_000, 5_000)
+            call.at(8_000) { CallEvent.Run(it, approval) }
+            call.burooj.says("stop", 9_600, 10_000)
+            call.run(untilMs = 25_000)
+
+            val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+            val release = cut + StopHold.HOLD_MS
+            assertTrue(call.completedAt() in 8_301L until release)
+            assertEquals(delay == 6_600L, call.completedAt() < cut)
+            assertEquals(listOf(Triple(release, failure, true)), call.liveVoice.contexts.filter { it.third })
+            assertEquals(listOf("Otto, add eggs to my list", "Otto, add milk to my list"), call.backend.received.map { it.text })
+            assertEquals(release, call.handOffs().last().at)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+        }
+    }
+
+    @Test
+    fun `the no signal cue for a hand-off that fails after fallback waits for the card`() {
+        val call = failureDuringCard(approval)
+        call.at(7_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.run(untilMs = 22_000)
+
+        val end = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Finished }.at
+        assertTrue(call.completedAt() in call.speaker.spoken.single().at until end)
+        assertEquals(end, call.cues().single { it.value == Cue.NoSignal }.at)
+        assertTrue(call.liveVoice.contexts.none { it.third } && call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test
+    fun `either outcome waits after stopping the first bot's Direct reply`() {
+        for (failed in listOf(false, true)) checkFallbackHold(failed)
+    }
+
+    private fun checkFallbackHold(failed: Boolean) {
+        val call = call()
+        call.liveVoice.answers("Checking.")
+        call.liveVoice.answers("Checking.")
+        call.backend.answers("otto", "The long route goes over the bridge, along the river and past the station.", afterMs = 6_000)
+        if (failed) call.backend.fails("rose", afterMs = 7_000)
+        else call.backend.answers("rose", "No mail.", afterMs = 7_000)
+        call.burooj.says("Otto, check the long route", 1_000, 2_000)
+        call.burooj.says("Rose, check my email", 4_000, 5_000)
+        call.at(7_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.burooj.says("stop", 9_800, 10_500)
+        call.run(untilMs = 30_000)
+
+        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        assertEquals(2, call.handOffs().count { it.at < 7_500 })
+        if (failed) {
+            assertEquals(cut + StopHold.HOLD_MS, call.cues().single { it.value == Cue.NoSignal }.at)
+            assertEquals(1, call.speaker.spoken.size)
+            return
+        }
+        assertEquals(2, call.speaker.spoken.size)
+        assertEquals("No mail.", call.speaker.spoken.last().text)
+        assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
+    }
+
+    @Test
+    fun `a failed hand-off stays behind an earlier result during card playback`() {
+        val call = failureDuringCard(RunEvent.QuestionAsked("rose", "q_1", "Which list should I use?"))
+        call.liveVoice.answers("Rose is on it.")
+        call.backend.answers("rose", "Added milk.", afterMs = 3_500)
+        call.pressAndSay("Rose, add milk to my list", pressAt = 3_500)
+        call.liveVoice.answers("Rose added milk.")
+        call.liveVoice.answers("Otto couldn't finish.")
+
+        call.run(untilMs = 30_000)
+
+        val end = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Finished }
+        val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
+        assertEquals(listOf("rose", "otto"), done.map { it.event.botId })
+        assertTrue(done.all { it.at in call.speaker.spoken.single().at until end.at })
+        assertEquals(listOf(Triple(end.at, "Rose has finished, and says: Added milk.", true), Triple(end.at, failure, true)),
+            call.liveVoice.contexts.filter { it.third })
+    }
+
+    @Test
+    fun `Talk cutting card playback keeps the failed hand-off waiting until recognition ends`() {
+        val call = failureDuringCard(approval)
+        call.liveVoice.answers("Otto couldn't finish.")
+        call.at(10_000) { CallEvent.TalkPressed(it) }
+        call.at(12_000) { CallEvent.TalkReleased(it) }
+        // Give the queue a chance to drain while the released turn is still being recognised.
+        call.at(12_000 + call.burooj.sttMs / 2) { CallEvent.Tick(it) }
+        call.run(untilMs = 30_000)
+
+        assertTrue(call.events.any { it is CallEvent.Playback && it.at == 10_000L && it.state == PlaybackState.Stopped })
+        assertEquals(listOf(Triple(12_000 + call.burooj.sttMs, failure, true)), call.liveVoice.contexts.filter { it.third })
+    }
+
+    @Test
+    fun `hanging up during card playback drops the failed hand-off and its message`() {
+        val call = failureDuringCard(approval)
+        call.at(10_000) { CallEvent.EndRequested(it) }
+        call.run(untilMs = 30_000)
+
+        assertTrue(call.actions.any { it.at == 10_000L && it.value == CallAction.StopPlayback })
+        assertTrue(call.liveVoice.contexts.none { it.third })
+        assertTrue(call.transcript.none { it.text == "Added eggs." })
     }
 
     private fun failureAfterMessage() = pushToTalkCall().apply {
