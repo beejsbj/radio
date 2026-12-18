@@ -189,7 +189,7 @@ class CallEngine(private val callId: String) {
 
     /** Hand-off results live mode lost before saying them, already in the transcript: said one at a time, in the
      *  bot's voice, never one over another (PR #45 round 5, Codex and CodeRabbit). */
-    private class LostResult(val bot: CallBot, val text: String, val sentAt: Long)
+    private class LostResult(val bot: CallBot, val text: String, val sentAt: Long, val messageId: String? = null)
     private val lostResults = ArrayDeque<LostResult>()
 
     /** After a stop, replies to turns sent before it wait for a gap (T-355): he stopped one, and likely wants quiet. */
@@ -318,7 +318,7 @@ class CallEngine(private val callId: String) {
     )
 
     /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
-    private class Relay(val reply: String?, val uncertain: Boolean)
+    private class Relay(val reply: RunEvent.BotMessage?, val uncertain: Boolean)
 
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
@@ -727,7 +727,8 @@ class CallEngine(private val callId: String) {
                 // A hand-off's outcome the live voice never said: the bot says it (T-226). One that wasn't done is told
                 // as direct mode tells a turn with no answer, so Burooj never takes it for done (PR #45 round 2).
                 relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
-                relay != null -> if (relay.reply != null) lostResults.addLast(LostResult(turn.bot, relay.reply, turn.sentAt)) else actions += notDone(turn)
+                relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply.messageId))
+                relay != null -> actions += notDone(turn)
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> if (pending?.replyTo == turn.id && pending.line !== turn) {
                     // The first job was sent, but the question about the rest never reached him.
@@ -967,10 +968,10 @@ class CallEngine(private val callId: String) {
     }
 
     /** Give a hand-off's outcome to the live voice to say, as a turn of its own the live voice answers in order. */
-    private fun relay(at: Long, to: CallBot, reply: String?, uncertain: Boolean = false): List<CallAction> {
+    private fun relay(at: Long, to: CallBot, reply: RunEvent.BotMessage?, uncertain: Boolean = false): List<CallAction> {
         val text = when {
             uncertain -> "I can't confirm whether ${to.name} finished that job. Tell Burooj to check before repeating it."
-            reply != null -> "${to.name} has finished, and says: $reply"
+            reply != null -> "${to.name} has finished, and says: ${reply.text}"
             else -> "${to.name} could not finish that job. It is not done; tell Burooj so."
         }
         liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = Relay(reply, uncertain)))
@@ -1866,8 +1867,9 @@ class CallEngine(private val callId: String) {
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
         // A deletion between completion and the next pause leaves no answer to read.
-        val reply = replies[client]?.text ?: return noAnswer(at, client,
+        val message = replies[client] ?: return noAnswer(at, client,
             if (sentTurns[client]?.handOff == true) MissingResult.Unconfirmed else MissingResult.Failed)
+        val reply = message.text
         val held = heldBack(at, client)
         if (playing != null || talking() || held || (sentTurns[client]?.handOff == true && holdHandOff())) {
             sentTurns[client]?.parked = true
@@ -1882,7 +1884,7 @@ class CallEngine(private val callId: String) {
         if (handOff && mode == CallMode.Live) {
             unanswered = null
             lastActiveAt = at
-            return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + relay(at, to, reply) + nextHandOff(at, to)
+            return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + relay(at, to, message) + nextHandOff(at, to)
         }
         return speakReply(at, to, reply, timing, worked) + nextHandOff(at, to)
     }
@@ -2097,6 +2099,8 @@ class CallEngine(private val callId: String) {
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
+        // A result can be withdrawn before the switch or during another reading or a stop hold.
+        lostResults.removeAll { it.messageId != null && (it.bot.id to it.messageId) in withdrawn }
         if (!holdHandOff()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
             lostResults.remove(result)
             return speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
