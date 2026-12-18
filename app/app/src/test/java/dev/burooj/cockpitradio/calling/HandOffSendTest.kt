@@ -436,6 +436,43 @@ class HandOffSendTest {
         assertEquals(1, sends.size)
     }
 
+    private fun botWords(raw: String, type: String = "message.completed") = ContractCodec.decodeEvent(
+        """{"type":"$type","bot":"otto","seq":2,"data":{"turn_id":"a","message_id":"message","text":$raw}}""",
+    )
+
+    @Test fun aBooleanCannotReplaceTheVerifiedReply() {
+        report(loseResponse())
+        start()
+        message("Added milk.")
+        report(botWords("false").toRunEvent())
+        finish()
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun aNumberLeavesTheWordsMissingUntilAStringArrives() {
+        report(loseResponse())
+        start()
+        report(botWords("42").toRunEvent())
+        finish()
+        assertTrue(spoken.single().contains("can't confirm"))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
+        report(botWords("false").toRunEvent())
+        assertEquals(1, spoken.size)
+        report(botWords(""""42"""").toRunEvent())
+        assertEquals(2, spoken.size)
+        assertEquals("Otto has finished, and says: 42", spoken.last())
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun aMalformedMessageDoesNotEditTheConversationEither() {
+        for (type in listOf("message.delta", "message.completed")) {
+            for (raw in listOf("null", "false", "42", "[]", "{}")) {
+                assertTrue("$type / $raw", botWords(raw, type) is ConversationEvent.Unknown)
+            }
+        }
+    }
+
     @Test fun booleanRunIsNotAStringIdentity() = malformedRun("false")
     @Test fun numericRunIsNotAStringIdentity() = malformedRun("17")
 
