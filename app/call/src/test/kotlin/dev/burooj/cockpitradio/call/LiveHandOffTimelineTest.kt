@@ -423,6 +423,15 @@ class LiveHandOffTimelineTest {
         assertTrue(call.handOffs().single().at > 9_600 && call.backend.cardAnswers.isEmpty())
     }
 
+    @Test fun theNamedAnswerDoesNotNeedRecognizerPunctuation() {
+        val call = enrolledOffer(answer = "otto yes")
+        assertEquals(listOf(compound), call.backend.received.map { it.text })
+        assertTrue(enrolledOffer(answer = "otto yes and cancel the taxi").backend.received.isEmpty())
+        assertTrue(enrolledOffer(answer = "Otto, yes") {
+            at(7_500) { CallEvent.Roster(it, listOf(otto, CallBot("other", "Otto"))) }
+        }.backend.received.isEmpty())
+    }
+
     @Test fun enrolledHandsFreeDoesNotTreatARoomYesAsPermission() {
         val old = enrolledOffer(prompt = "Want me to pass that to Otto?", answer = "yes")
         assertTrue(old.backend.received.isEmpty())
