@@ -597,7 +597,22 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun stoppingTheFirstRecoveredResultHoldsTheSecondEvenAfterBothRunsFinished() {
+    @Test fun stoppingTheFirstRecoveredResultHoldsTheSecondEvenAfterBothRunsFinished() = recoveredResults()
+
+    @Test fun deletingARecoveredResultDuringPlaybackOrTheStopHoldPreventsANewReading() {
+        for (at in listOf(9_500L, 10_500L, 13_000L)) {
+            recoveredResults(at, RunEvent.MessageDeleted("otto", "m_2"), expectSecond = false)
+        }
+    }
+
+    @Test fun unrelatedDeletionsLeaveTheRecoveredResultAlone() {
+        recoveredResults(10_500, RunEvent.MessageDeleted("rose", "m_2"))
+        recoveredResults(13_000, RunEvent.MessageDeleted("otto", "m_1"))
+    }
+
+    private fun recoveredResults(
+        deletedAt: Long = 0, deletion: RunEvent.MessageDeleted? = null, expectSecond: Boolean = true,
+    ) {
         val call = call()
         val first = "The long route follows the river to the old station, and crosses the bridge by the park."
         call.liveVoice.answers("Checking.")
@@ -611,15 +626,19 @@ class LiveHandOffTimelineTest {
         call.burooj.says("Otto, check my email", 4_000, 5_000)
         call.at(10_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         call.burooj.says("stop", 11_000, 11_600)
+        if (deletion != null) call.at(deletedAt) { CallEvent.Run(it, deletion) }
         call.run(32_000)
 
         val completed = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
         assertEquals(2, completed.count { it.at < 10_000 })
         assertEquals(2, call.liveVoice.contexts.count { it.third && it.first < 10_000 })
         assertEquals(listOf("Checking.", "That too."), call.transcript.filter { it.speaker == Speaker.Hermes }.map { it.text })
-        assertEquals(listOf(first, "No mail."), call.speaker.spoken.map { it.text })
+        val expected = if (expectSecond) listOf(first, "No mail.") else listOf(first)
+        assertEquals("deletion at $deletedAt", expected, call.speaker.spoken.map { it.text })
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.Speak)?.text })
         val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
-        assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
+        if (expectSecond) assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
+        // The original transcript action preceded the deletion.
         assertEquals(1, call.transcript.count { it.text == "No mail." })
         assertEquals(2, call.backend.received.size)
     }

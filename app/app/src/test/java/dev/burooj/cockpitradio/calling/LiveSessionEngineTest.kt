@@ -379,13 +379,25 @@ class LiveSessionEngineTest {
         relay(1)
         if (drained) provider.takeTurn() // The result has started. Hold the previous callbacks.
         else check(player.draining.await(5, TimeUnit.SECONDS))
-        says("what else")
+        val press = now + 1_000
+        handle(CallEvent.TalkPressed(press))
+        if (!drained) {
+            relay(1) // the stopped acknowledgement
+            assertEquals("result started over the open microphone", null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        }
+        val release = press + 10_000
+        handle(CallEvent.Tick(release - 200))
+        handle(CallEvent.SpeechSegment(release - 100, press + 10, release - 150, "what else"))
+        handle(CallEvent.TalkReleased(release))
+        assertEquals("result started during recognition", null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        now = release + 300
+        handle(CallEvent.EndOfTurn(now))
+        handle(CallEvent.Tick(now + 1)) // time spent behind Talk is not a provider stall
         if (drained) {
             assertEquals("a stop meant for the acknowledgement cancelled the result", null,
                 provider.received.poll(250, TimeUnit.MILLISECONDS))
             relay(2) // acknowledgement words and quiet
         } else {
-            relay(1) // the stopped acknowledgement
             provider.takeTurn()
         }
         reply("Added milk.")
