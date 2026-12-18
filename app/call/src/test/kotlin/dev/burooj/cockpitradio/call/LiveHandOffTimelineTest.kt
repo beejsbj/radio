@@ -1028,10 +1028,14 @@ class LiveHandOffTimelineTest {
             call.liveVoice.firstAudioMs = delay
             call.liveVoice.answers(prompt)
             call.pressAndSay(job, 500)
-            // Start answering just after local playback. In the second case recognition
+            // A phone hold delays playback without triggering the 8 s network timeout.
+            call.at(3_000) { CallEvent.PhoneHold(it, held = true) }
+            call.at(2_100 + delay) { CallEvent.PhoneHold(it, held = false) }
+            // Start answering just after playback. In the second case recognition
             // finishes outside the original window even though the caller did not wait.
-            call.pressAndSay("Yes.", 2_550 + delay + prompt.length * call.liveVoice.msPerChar + 100)
-            call.run(39_000)
+            call.pressAndSay("Yes.", 2_250 + delay + prompt.length * call.liveVoice.msPerChar + 100)
+            call.run(36_000)
+            assertTrue(call.actions.none { it.value == CallAction.SwitchMode(CallMode.Direct) })
             assertEquals(prompt, call.questionFor(job))
             assertEquals("delay $delay", if (delay == 25_000L) listOf(job) else emptyList(),
                 call.backend.received.map { it.text })
