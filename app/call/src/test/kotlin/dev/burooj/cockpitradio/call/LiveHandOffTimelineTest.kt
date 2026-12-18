@@ -1346,7 +1346,8 @@ class LiveHandOffTimelineTest {
             "Otto,send my draft to Sam", "Send my draft to Sam — Otto",
             "Please, Otto, send my draft to Sam", "Okay, please Otto send my draft to Sam",
             "Otto, please send my draft to Sam", "Okay. Otto, send my draft to Sam",
-            "Okay, Otto, send my draft to Sam")) {
+            "Okay, Otto, send my draft to Sam", "Send my draft to Sam, Otto, please.",
+            "Send my draft to Sam — Otto, thanks", "Send my draft to Sam, Otto please")) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Checking.")
             call.backend.fails("otto")
@@ -1356,6 +1357,8 @@ class LiveHandOffTimelineTest {
             val retry = when {
                 line.startsWith("Okay.") -> "Okay, Otto, send my draft to Sam"
                 line.startsWith("Okay, Otto") -> "Okay. Otto, send my draft to Sam"
+                line.endsWith("thanks") -> "Send my draft to Sam, thanks."
+                line.startsWith("Send") && "please" in line -> "Send my draft to Sam, please."
                 "please" in line.lowercase() -> "Please send my draft to Sam."
                 else -> "Send my draft to Sam."
             }

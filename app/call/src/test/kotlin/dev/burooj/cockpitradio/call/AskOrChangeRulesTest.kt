@@ -166,9 +166,27 @@ class AskOrChangeRulesTest {
             val request = "log -3.50 for Sam-Jo"
             assertEquals(key(request), key("$lead. Otto, $request"))
         }
+        val request = "log -3.50 for Sam-Jo"
+        for (address in listOf(", Otto, please", " — Otto thanks", " -- Otto, please, thanks")) {
+            val line = request + address
+            assertEquals(line, AskVerdict.Ask, decide(line))
+            assertEquals(line, key(request), key(line))
+            assertEquals(line, key("$request, please"), key(line))
+            assertTrue(line, key("log +3.50 for Sam-Jo, please") != key(line))
+        }
+        assertTrue(key("Send my draft to Otto, please") != key("Send my draft to Sam, please"))
         assertTrue(key("Add milk. Otto, send my draft") != key("Otto, send my draft"))
         assertTrue(key("Tell Sam to log -3.50") != key("Tell Pat to log -3.50"))
         assertTrue(key("Send Otto the address") != key("Send the address"))
+    }
+
+    @Test fun aTwoWordAddressCanOfferTheJobWithOrWithoutAPause() {
+        val name = "Blue Finch"
+        for (line in listOf("Blue Finch add milk", "Blue Finch, add milk")) {
+            assertEquals(line, AskVerdict.Unsure, AskOrChangeRules.decide(line, listOf(name), name))
+            assertEquals(line, "add milk", AskOrChangeRules.jobKey(name, line))
+        }
+        assertEquals(AskVerdict.Talk, AskOrChangeRules.decide("Blue Finch said add milk", listOf(name), name))
     }
 
     @Test fun aModalQuestionNeedsConfirmationEvenWhenAddressed() {
