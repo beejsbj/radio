@@ -1020,6 +1020,24 @@ class LiveHandOffTimelineTest {
         return call
     }
 
+    @Test fun aDelayedReadingDoesNotRenewAnOldOffer() {
+        val job = "Cancel my hotel reservation"
+        val prompt = "Want me to pass that to Otto?"
+        for (delay in listOf(25_000L, 28_000L)) {
+            val call = pushToTalkCall()
+            call.liveVoice.firstAudioMs = delay
+            call.liveVoice.answers(prompt)
+            call.pressAndSay(job, 500)
+            // Start answering just after local playback. In the second case recognition
+            // finishes outside the original window even though the caller did not wait.
+            call.pressAndSay("Yes.", 2_550 + delay + prompt.length * call.liveVoice.msPerChar + 100)
+            call.run(39_000)
+            assertEquals(prompt, call.questionFor(job))
+            assertEquals("delay $delay", if (delay == 25_000L) listOf(job) else emptyList(),
+                call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun expiredWhenRecognitionFinishesCannotTransferYesToDirect() {
         // The question was sent at 2.55 s. Speech ends at 32.4 s, recognition at 32.95 s.
         val call = answeredThenLost("yes", 32_000)
