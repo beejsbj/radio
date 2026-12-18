@@ -309,6 +309,8 @@ class LiveSessionEngineTest {
             reply("Added milk.")
             relay(1)
             check(player.draining.await(5, TimeUnit.SECONDS))
+            // Milk was already requested and must still consume its own callbacks.
+            handle(CallEvent.Run(++now, RunEvent.MessageDeleted("otto", "milk")))
             handle(CallEvent.Run(++now, RunEvent.MessageDeleted(deletedBy, "eggs")))
         } finally {
             player.release.countDown()
@@ -327,6 +329,7 @@ class LiveSessionEngineTest {
         reply("Soup?")
         relay(3)
         assertEquals(listOf("How about dinner?", "Soup?"), exchanges.last())
+        assertEquals(listOf("Added milk."), exchanges[2])
         assertEquals(if (deletedBy == "otto") 0 else 1, answers.count { it == "Added eggs." })
         assertEquals(2, jobs.size)
     }

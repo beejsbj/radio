@@ -685,6 +685,19 @@ class HandOffSendTest {
         assertEquals(2, sends.size)
     }
 
+    @Test fun knownRefusalArrivingAfterFallbackWaitsForThePhone() {
+        step(CallEvent.PhoneHold(++now, held = true))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        backend.failNextSend = BackendException.NotRouted("otto")
+        report(send())
+        assertTrue(actions.none { it is CallAction.Speak || it is CallAction.NoAnswer })
+        step(CallEvent.PhoneHold(++now, held = false))
+        step(CallEvent.Tick(++now))
+        assertEquals(first, actions.filterIsInstance<CallAction.NoAnswer>().single().clientTurnId)
+        assertEquals("Otto didn't accept that job. It didn't start.", actions.filterIsInstance<CallAction.Speak>().single().text)
+        assertTrue(backend.delivered.isEmpty() && spoken.isEmpty())
+    }
+
     private fun play(card: RunEvent): String {
         report(card)
         val id = actions.filterIsInstance<CallAction.Speak>().single().utteranceId
