@@ -1834,7 +1834,9 @@ class CallEngine(private val callId: String) {
         val client = run.clientTurnId ?: bound
         val turn = client?.let { sentTurns[it] }
         if (turn == null) {
-            if (bound == null) run.turnId?.let { earlyMessages.remove(run.botId to it) }
+            // Before start, another client's completion cannot consume our buffered answer.
+            val awaitingStart = sentTurns.values.any { it.bot.id == run.botId && it.backendId == null && !it.parked }
+            if (bound == null && !awaitingStart) run.turnId?.let { earlyMessages.remove(run.botId to it) }
             return emptyList()
         }
         if (turn.bot.id != run.botId || turn.parked || (bound != null && bound != client)) return emptyList()
