@@ -105,8 +105,15 @@ object AskOrChangeRules {
             // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
             for (i in said.indices) {
                 if (said[i] != "," && (own != AskVerdict.Ask || (said[i] != "and" && said[i] != "then"))) continue
-                if (sentence(said.drop(i + 1), called, if (named) readTools else null) == AskVerdict.Talk) continue
-                if (own != AskVerdict.Ask) return@map AskVerdict.Unsure
+                val rest = said.drop(i + 1)
+                val other = sentence(rest, called, if (named) readTools else null)
+                if (own != AskVerdict.Ask) {
+                    if (other != AskVerdict.Talk) return@map AskVerdict.Unsure
+                    continue
+                }
+                // A single list item can follow a comma or “and”. A longer
+                // unmatched clause could itself be an instruction.
+                if (other == AskVerdict.Talk && rest.size <= 1 && said[i] != "then") continue
                 if (sentence(said.take(i), called) == AskVerdict.Ask) return AskVerdict.Mixed
             }
             own
