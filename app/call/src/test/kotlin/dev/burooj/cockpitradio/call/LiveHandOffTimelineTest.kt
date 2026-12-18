@@ -1667,16 +1667,18 @@ class LiveHandOffTimelineTest {
         val control = "Otto, what's next?"
         for (line in listOf("She said, ‘I’m busy. Otto, delete my notes.’",
             "She said, ‘He told me “I’m busy. Otto, delete my notes.”’",
-            "She said, 'I'm busy. Otto, delete my notes.'", "She said, ‘I’m busy. Otto, delete my notes.")) {
+            "She said, 'I'm busy. Otto, delete my notes.'", "She said, ‘I’m busy. Otto, delete my notes.",
+            "She said, “He said ‘I’m busy.’ Otto, delete my notes.”")) {
             val call = guardedDirect()
             call.burooj.says(line, 1_000, 2_000)
             call.run(7_000)
-            assertTrue(line, call.backend.received.isEmpty() && call.transcript.isEmpty())
-            val positive = guardedDirect()
-            positive.burooj.says(control, 1_000, 2_000)
-            positive.run(7_000)
-            assertEquals(listOf(control), positive.backend.received.map { it.text })
+            assertEquals(line, emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue(line, call.transcript.isEmpty())
         }
+        val positive = guardedDirect()
+        positive.burooj.says(control, 1_000, 2_000)
+        positive.run(7_000)
+        assertEquals(listOf(control), positive.backend.received.map { it.text })
     }
 
     @Test fun aQuotedNameCannotReleaseAHeldAsideInDirect() {
@@ -1685,7 +1687,8 @@ class LiveHandOffTimelineTest {
             call.burooj.says("the parcel is on the shelf", 1_000, 2_000)
             call.burooj.says(name, 4_500, 5_200)
             call.run(12_000)
-            assertTrue(name, call.backend.received.isEmpty() && call.transcript.isEmpty())
+            assertEquals(name, emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue(name, call.transcript.isEmpty())
         }
     }
 

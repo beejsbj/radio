@@ -17,7 +17,7 @@ package dev.burooj.cockpitradio.call
  * A name only mentioned is not ("tell Rose's sister I'm late", "Rose is coming over", "ask Rose
  * later", "cook the rice"), and neither is talk about someone that happens to look like a call
  * (the PR #25 review):
- *  - words inside double quotes are someone else's speech: `He said, "Rose, what's for dinner?"`;
+ *  - words inside quotes are someone else's speech: `He said, "Rose, what's for dinner?"`;
  *  - a name straight followed by a word saying something about it, with no comma: "Hey, Rose said
  *    she'd be late", or a greeting someone else said: "I said hi Rose is here";
  *  - a name after a relation word, with a determiner ("my", "a", "the"), up to four words before it:
@@ -42,15 +42,31 @@ object AddressingRules {
         return JudgeAnswer.Addressed(sentences(unquoted(transcript)).mapNotNull { vocative(it, names) }.lastOrNull())
     }
 
-    /** [transcript] without what it quotes: a quote left open runs to the end of the line. */
-    internal fun unquoted(transcript: String): String = quoted.replace(transcript, " ")
-
-    // Preserve apostrophes inside words. Include quotation marks used by
-    // other keyboards before either the address or a yes gets tokenized.
-    private val quoted = Regex(
-        """["＂][^"＂]*(?:["＂]|$)|“[^”]*(?:”|$)|„[^“”]*(?:[“”]|$)|[«»][^«»]*(?:[«»]|$)|""" +
-            """[‹›][^‹›]*(?:[‹›]|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|(?<![\p{L}\p{N}])['‘][^'’]*(?:['’]|$)"""
+    private const val SINGLE = "'‘’＇"
+    private val pairs = mapOf(
+        '"' to "\"＂", '＂' to "＂\"", '“' to "”", '„' to "“”", '«' to "»", '»' to "«",
+        '‹' to "›", '›' to "‹", '「' to "」", '『' to "』",
+        '\'' to "'’", '‘' to "’'", '＇' to "＇",
     )
+
+    /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
+    internal fun unquoted(transcript: String): String = buildString {
+        val closing = ArrayDeque<String>()
+        for ((i, mark) in transcript.withIndex()) {
+            val single = mark in SINGLE
+            val pair = pairs[mark]
+            when {
+                // The apostrophe in “I’m” neither ends a quotation nor starts one.
+                mark in closing.lastOrNull().orEmpty() &&
+                    !(single && transcript.getOrNull(i + 1)?.isLetterOrDigit() == true) -> closing.removeLast()
+                pair != null && !(single && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true) -> {
+                    if (closing.isEmpty()) append(' ')
+                    closing.addLast(pair)
+                }
+                closing.isEmpty() -> append(mark)
+            }
+        }
+    }
 
     /**
      * Whether [transcript] names a bot of [bots] other than [current] at all, possessives included:
