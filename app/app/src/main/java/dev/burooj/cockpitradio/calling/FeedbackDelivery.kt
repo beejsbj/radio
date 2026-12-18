@@ -15,7 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -26,6 +26,7 @@ class FeedbackDelivery internal constructor(
     private val pairingId: () -> String?,
     private val connect: (String) -> Backend,
     private val serial: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     constructor(context: Context, scope: CoroutineScope) : this(
         scope,
@@ -49,15 +50,48 @@ class FeedbackDelivery internal constructor(
     private val _words = MutableStateFlow<Words?>(null)
     internal val words = _words.asStateFlow()
 
-    @Synchronized
+    // Owned by serial. A locally refused record never enters the outbox, so retain only its
+    // status here. Updating a receipt in place keeps it before any later marks and taps.
+    private val ordered = linkedMapOf<String, FeedbackStatus>()
+    private val localFailures = mutableMapOf<String, Long>()
+    private var latestMark: String? = null
+
+    private fun publish(failed: FeedbackStatus? = null) {
+        val now = clock()
+        val saved = outbox?.statuses?.value.orEmpty().associateBy { it.recordId }
+        localFailures.entries.removeAll { (id, at) -> id in saved || now - at !in 0L until FeedbackOutbox.STATUS_KEEP_MS }
+        ordered.keys.retainAll(saved.keys + localFailures.keys)
+        ordered.putAll(saved)
+        if (failed != null && failed.recordId !in ordered) {
+            ordered[failed.recordId] = failed
+            localFailures[failed.recordId] = now
+        }
+        var settled = 0
+        val visible = ordered.values.toList().asReversed().filter {
+            it.state == FeedbackState.Pending || ++settled <= FeedbackOutbox.MAX_STATUSES
+        }.asReversed()
+        val ids = visible.map { it.recordId }.toSet()
+        localFailures.keys.retainAll(ids)
+        if (ids.none { it == latestMark }) {
+            latestMark = null
+            _words.value = null
+        }
+        _statuses.value = visible
+    }
+
     private fun open(): FeedbackOutbox? {
         val id = pairingId()
         if (id == pairing && outbox != null) return outbox
         owner?.cancel()
         outbox = null
         backend = null
-        _statuses.value = emptyList()
-        _words.value = null
+        if (id != pairing) {
+            ordered.clear()
+            localFailures.clear()
+            _statuses.value = emptyList()
+            latestMark = null
+            _words.value = null
+        }
         pairing = id
         val root = rootDirectory()
         // Only this outbox's files. A fresh pairing cannot inherit or send a previous pairing's queue.
@@ -67,40 +101,47 @@ class FeedbackDelivery internal constructor(
         this.backend = backend
         val session = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         owner = session
-        val box = FeedbackOutbox(File(root, id), backend, session, io = serial)
+        val box = FeedbackOutbox(File(root, id), backend, session, clock = clock, io = serial)
         outbox = box
-        session.launch {
-            box.statuses.collectLatest { list -> synchronized(this@FeedbackDelivery) {
-                if (outbox === box) _statuses.value = list
-            } }
+        session.launch(serial) {
+            box.statuses.collect { if (outbox === box) publish() }
         }
         return box
     }
 
     fun resume() {
-        scope.launch(serial) { runCatching { open()?.retryNow() } }
+        scope.launch(serial) {
+            runCatching { open()?.retryNow() }
+            publish()
+        }
     }
 
     // Never block the call engine or the main thread on file IO. Serialize submissions in
     // the process scope so the call ending cannot cancel or reorder the last marker and timing.
     fun send(record: FeedbackRecord, callPairing: String?) {
-        if (record is FeedbackRecord.Marker) {
-            require(record.transcript.isEmpty())
-            _words.value = null
-        }
+        if (record is FeedbackRecord.Marker) require(record.transcript.isEmpty())
         scope.launch(serial) {
             val result = try {
-                open()?.takeIf { pairing == callPairing }?.enqueue(record)
+                val box = open()
+                if (pairing != callPairing) return@launch
+                box?.enqueue(record)
             } catch (_: Exception) { null }
-            if (record !is FeedbackRecord.Timings && (result == null || result == Enqueued.Refused)) {
-                val kind = if (record is FeedbackRecord.Marker) FeedbackKind.Marker else FeedbackKind.Tap
-                _statuses.value = _statuses.value.takeLast(19) + FeedbackStatus(record.recordId, kind, FeedbackState.Failed)
+            if (record is FeedbackRecord.Marker && result != Enqueued.AlreadyHere) {
+                latestMark = record.recordId
+                _words.value = null
             }
+            val failed = if (record !is FeedbackRecord.Timings && (result == null || result == Enqueued.Refused)) {
+                val kind = if (record is FeedbackRecord.Marker) FeedbackKind.Marker else FeedbackKind.Tap
+                FeedbackStatus(record.recordId, kind, FeedbackState.Failed)
+            } else null
+            publish(failed)
         }
     }
 
     internal fun wordsStatus(id: String?, message: String) {
-        _words.value = id?.let { Words(it, message) }
+        scope.launch(serial) {
+            if (id != null && id == latestMark && pairing == pairingId()) _words.value = Words(id, message)
+        }
     }
 
     /** Resolve the original pairing again. Words never enter the outbox or follow a re-pair. */

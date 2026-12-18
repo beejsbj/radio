@@ -309,6 +309,30 @@ class FeedbackOutboxTest {
     }
 
     @Test
+    fun resumeAtExpiryWaitsForTheActiveReceiptWithoutAnotherAttempt() = runTest {
+        for (loseReceipt in listOf(false, true)) {
+            val link = link()
+            var now = base
+            val dir = folder.newFolder()
+            val box = FeedbackOutbox(dir, link, backgroundScope, clock = { now }, io = EmptyCoroutineContext)
+            link.loseAnswers = if (loseReceipt) 1 else 0
+            link.onSend = {
+                now += FeedbackOutbox.MAX_AGE_MS
+                box.retryNow()
+                assertEquals(FeedbackState.Pending, box.statuses.value.single().state)
+            }
+            box.enqueue(marker())
+            runCurrent()
+            val expected = if (loseReceipt) FeedbackState.Failed else FeedbackState.Received
+            assertEquals(expected, box.statuses.value.single().state)
+            assertFalse(onDisk(dir).contains("settings"))
+            box.retryNow()
+            runCurrent()
+            assertEquals(1, link.attempts.size)
+        }
+    }
+
+    @Test
     fun `a record a day old when the process starts is never sent`() = runTest {
         val link = link()
         link.inner.reachable = false
@@ -387,6 +411,28 @@ class FeedbackOutboxTest {
         assertEquals("not asked with the T-310 shape again", listOf(false), link.attempts.map { (it as FeedbackRecord.Marker).about != null })
         assertEquals(FeedbackState.Received, after.statuses.value.single().state)
         assertNull((link.inner.feedback.single() as FeedbackRecord.Marker).about)
+    }
+
+    @Test
+    fun failedLegacyAndStatusWritesStillRemoveTheOriginalMarker() = runTest {
+        val link = link()
+        val box = outbox(link)
+        box.enqueue(marker())
+        val file = File(pairingDir(), "fb_m1.json")
+        assertTrue(file.isFile)
+        // Block every atomic write, including cleanup's retry, but let the old file be deleted.
+        val tmp = File(pairingDir(), "fb_m1.tmp")
+        assertTrue(tmp.mkdir())
+        File(tmp, "block").writeText("")
+        link.onSend = {
+            if ((it as FeedbackRecord.Marker).about != null)
+                throw BackendException.Http(400, "fields the contract doesn't name")
+        }
+        runCurrent()
+        assertEquals(2, link.attempts.size)
+        assertNull((link.inner.feedback.single() as FeedbackRecord.Marker).about)
+        assertEquals(FeedbackState.Received, box.statuses.value.single().state)
+        assertFalse("the original metadata must not be retried on restart", file.exists())
     }
 
     @Test
@@ -713,6 +759,77 @@ class FeedbackOutboxTest {
         delivery.send(marker("fb_new_mark"), pair)
         runCurrent()
         assertEquals(listOf("fb_new_mark"), link.attempts.map { it.recordId })
+    }
+
+    @Test fun aLateWordsResultCannotReplaceTheNextCallsResultOrFollowARepairing() = runTest {
+        val link = link()
+        var pair = "first"
+        val delivery = FeedbackDelivery(backgroundScope, { folder.root }, { pair }, { link },
+            StandardTestDispatcher(testScheduler))
+        delivery.send(marker("fb_first"), pair)
+        delivery.wordsStatus("fb_first", "checking")
+        runCurrent()
+        assertEquals("checking", delivery.words.value?.message)
+        delivery.send(marker("fb_next").copy(callId = "c_next"), pair)
+        delivery.wordsStatus("fb_next", FeedbackWords.UNKNOWN)
+        delivery.wordsStatus("fb_first", FeedbackWords.ATTACHED)
+        runCurrent()
+        assertEquals(FeedbackDelivery.Words("fb_next", FeedbackWords.UNKNOWN), delivery.words.value)
+
+        pair = "second"
+        delivery.resume()
+        delivery.wordsStatus("fb_next", FeedbackWords.ATTACHED)
+        runCurrent()
+        assertNull(delivery.words.value)
+        delivery.send(marker("fb_repaired"), pair)
+        delivery.wordsStatus("fb_repaired", FeedbackWords.ATTACHED)
+        delivery.wordsStatus("fb_next", FeedbackWords.UNAVAILABLE)
+        runCurrent()
+        assertEquals(FeedbackDelivery.Words("fb_repaired", FeedbackWords.ATTACHED), delivery.words.value)
+    }
+
+    @Test fun localFailuresStayInOrderAcrossReceiptsAndExpireOnResume() = runTest {
+        val link = link()
+        link.inner.reachable = false
+        var now = base
+        val delivery = FeedbackDelivery(backgroundScope, { folder.root }, { "pair" }, { link },
+            StandardTestDispatcher(testScheduler), clock = { now })
+        delivery.send(marker("fb_first"), "pair")
+        delivery.send(tap("fb_bad_tap").copy(callId = "invalid/id"), "pair")
+        delivery.send(marker("fb_bad_mark").copy(callId = "invalid/id"), "pair")
+        delivery.send(tap("fb_last"), "pair")
+        runCurrent()
+        fun expected(state: FeedbackState) = listOf(
+            status("fb_first", FeedbackKind.Marker, state),
+            status("fb_bad_tap", FeedbackKind.Tap, FeedbackState.Failed),
+            status("fb_bad_mark", FeedbackKind.Marker, FeedbackState.Failed),
+            status("fb_last", FeedbackKind.Tap, state),
+        )
+        assertEquals(expected(FeedbackState.Pending), delivery.statuses.value)
+        link.inner.reachable = true
+        delivery.resume()
+        runCurrent()
+        assertEquals(expected(FeedbackState.Received), delivery.statuses.value)
+        assertEquals(listOf("fb_first", "fb_last"), link.inner.feedback.map { it.recordId })
+        now += FeedbackOutbox.STATUS_KEEP_MS
+        delivery.resume()
+        runCurrent()
+        assertTrue(delivery.statuses.value.isEmpty())
+    }
+
+    @Test fun tooManyLocalFailuresCannotHideAnEarlierPendingMark() = runTest {
+        val link = link()
+        link.inner.reachable = false
+        val delivery = FeedbackDelivery(backgroundScope, { folder.root }, { "pair" }, { link },
+            StandardTestDispatcher(testScheduler))
+        delivery.send(marker("fb_waiting"), "pair")
+        repeat(FeedbackOutbox.MAX_STATUSES + 1) {
+            delivery.send(tap("fb_rejected_$it").copy(callId = "invalid/id"), "pair")
+        }
+        runCurrent()
+        val statuses = delivery.statuses.value
+        assertEquals(status("fb_waiting", FeedbackKind.Marker, FeedbackState.Pending), statuses.first())
+        assertEquals((1..FeedbackOutbox.MAX_STATUSES).map { "fb_rejected_$it" }, statuses.drop(1).map { it.recordId })
     }
 
     @Test fun deliveryResumesOnOpenButNeverUnderAnotherPairing() = runTest {

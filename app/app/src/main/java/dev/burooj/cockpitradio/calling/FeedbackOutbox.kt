@@ -103,7 +103,9 @@ class FeedbackOutbox(
 ) {
     private class Live(val record: FeedbackRecord, var queuedAt: Long, var legacy: Boolean) {
         val id get() = record.recordId
-        var onDisk = false
+        // A failed rewrite leaves the previous shape on disk. Only null means there is no file.
+        var savedLegacy: Boolean? = null
+        val onDisk get() = savedLegacy != null
         var attempts = 0
         var notBefore = 0L
         var unexplained = 0
@@ -127,6 +129,7 @@ class FeedbackOutbox(
     private var pausedUntil = 0L
     private var outageSteps = 0
     private var pump: Job? = null
+    private var sending: Live? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val _statuses = MutableStateFlow<List<FeedbackStatus>>(emptyList())
 
@@ -173,7 +176,7 @@ class FeedbackOutbox(
             // Strictly later than the last one, so the order they were queued in survives a restart (which sorts by it).
             lastQueuedAt = maxOf(now, lastQueuedAt + 1)
             val live = Live(clean, lastQueuedAt, legacy = false)
-            live.onDisk = write(live)
+            write(live)
             pending[live.id] = live
             publish()
             ensurePump()
@@ -216,7 +219,12 @@ class FeedbackOutbox(
         if (pump != null || pending.isEmpty()) return
         val job = scope.launch { drain() }
         pump = job
-        job.invokeOnCompletion { lock.withLock { if (pump === job) pump = null } }
+        job.invokeOnCompletion { lock.withLock {
+            if (pump === job) {
+                sending = null
+                pump = null
+            }
+        } }
     }
 
     private suspend fun drain() {
@@ -234,7 +242,10 @@ class FeedbackOutbox(
         val now = clock()
         housekeeping(now)
         publish()
-        pending.values.firstOrNull { now >= maxOf(it.notBefore, pausedUntil) }?.let { return Step.Send(it) }
+        pending.values.firstOrNull { now >= maxOf(it.notBefore, pausedUntil) }?.let {
+            sending = it
+            return Step.Send(it)
+        }
         if (pending.isEmpty()) {
             // Decided under the lock, so an enqueue after this starts a new pump instead of counting on this one.
             pump = null
@@ -263,7 +274,8 @@ class FeedbackOutbox(
 
     /** Call with [lock] held. */
     private fun afterSend(live: Live, failure: Exception?) {
-        if (pending[live.id] !== live) return // gave way, or expired, while it was being sent
+        if (sending === live) sending = null
+        if (pending[live.id] !== live) return // gave way or was confirmed by the words preflight
         val now = clock()
         val kind = FeedbackCodec.kind(live.record)
         if (failure == null) {
@@ -274,13 +286,14 @@ class FeedbackOutbox(
             return
         }
         when {
+            now - live.queuedAt >= maxAgeMs -> settle(live, received = false, now, "it was a day old")
             // An intake from before T-310 refuses the fields it doesn't name (400, saying so). Send the record
             // again, at once, as T-214 shaped it, and remember that. Any other refusal is not hidden that way.
             failure is BackendException.Http && failure.status == 400 && !live.legacy && live.record.hasT310Fields &&
                 failure.message?.contains("fields the contract doesn't name") == true -> {
                 log("feedback: the backend refused the $kind record's T-310 fields; sending it without them")
                 live.legacy = true
-                live.onDisk = write(live)
+                write(live)
             }
             // Keystore access can fail transiently while the pairing is still present.
             // The plugin also returns 404 when its feedback store is temporarily unavailable.
@@ -330,11 +343,13 @@ class FeedbackOutbox(
         // A clock set back must not stretch a record's life (a second of slack keeps the strictly increasing queue times).
         pending.values.forEach { if (it.queuedAt > now + CLOCK_SLACK_MS) it.queuedAt = now }
         settled.values.forEach { if (it.settledAt > now + CLOCK_SLACK_MS) it.settledAt = now }
-        pending.values.filter { now - it.queuedAt >= maxAgeMs }.forEach { settle(it, received = false, now, "it was a day old") }
+        // A resume can race the final receipt. Expiry blocks a new attempt, not the one in flight.
+        pending.values.filter { it !== sending && now - it.queuedAt >= maxAgeMs }
+            .forEach { settle(it, received = false, now, "it was a day old") }
         while (pending.size > maxPending) settle(pending.values.first(), received = false, now, "too many were waiting")
         for (done in settled.values.filter { now - it.settledAt >= statusKeepMs }) forget(done)
         while (settled.size > maxStatuses) forget(settled.values.first())
-        pending.values.filter { !it.onDisk }.forEach { it.onDisk = write(it) }
+        pending.values.filter { it.savedLegacy != it.legacy }.forEach { write(it) }
         for (id in stale.toList()) {
             val done = settled[id]
             if (if (done != null) write(done) else delete(id)) stale -= id
@@ -363,7 +378,7 @@ class FeedbackOutbox(
                     val entry = read(file)
                     when {
                         entry == null || file.name != entry.recordId + ".json" -> { file.delete(); dropped++ }
-                        entry is Stored.Pending -> pendingFound += Live(entry.record, entry.queuedAtMs, entry.legacyShape).also { it.onDisk = true }
+                        entry is Stored.Pending -> pendingFound += Live(entry.record, entry.queuedAtMs, entry.legacyShape).also { it.savedLegacy = it.legacy }
                         entry is Stored.Settled -> settledFound += Done(
                             entry.recordId,
                             if (entry.kind == "tap") FeedbackKind.Tap else FeedbackKind.Marker,
@@ -387,7 +402,10 @@ class FeedbackOutbox(
         null
     }
 
-    private fun write(live: Live): Boolean = writeAtomically(live.id, FeedbackQueueCodec.encode(Stored.Pending(live.record, live.queuedAt, live.legacy)))
+    private fun write(live: Live) {
+        val entry = Stored.Pending(live.record, live.queuedAt, live.legacy)
+        if (writeAtomically(live.id, FeedbackQueueCodec.encode(entry))) live.savedLegacy = live.legacy
+    }
 
     private fun write(done: Done): Boolean = writeAtomically(
         done.id,
