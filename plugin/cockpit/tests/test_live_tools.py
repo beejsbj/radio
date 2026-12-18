@@ -104,7 +104,7 @@ def test_the_read_tools_return_data():
     assert weather["days"] == [{"date": "2026-12-15", "high_c": -1.0, "low_c": -6.5, "chance_of_rain_percent": 60,
                                 "sky": "snow"}]
     assert _call(tools, "weather", {"place": "Hamilton"})["place"] == "Hamilton, Ontario, Canada"
-    assert _call(tools, "calendar") == {"from": "2026-12-15", "days": 1, "events": [
+    assert _call(tools, "calendar") == {"from": "2026-12-15", "days": 1, "possibly_incomplete": True, "events": [
         {"title": "Dentist", "start": "2026-12-15T14:00:00-05:00", "end": "2026-12-15T15:00:00-05:00",
          "place": "Main St"}]}
     assert _call(tools, "todays_plan") == {"date": "2026-12-15", "started": True, "items": [
@@ -112,18 +112,19 @@ def test_the_read_tools_return_data():
         {"task": "Call the depot", "status": "in_progress", "starts": None}]}
 
 
-@pytest.mark.parametrize("count,more,partial", [(14, False, False), (14, True, True), (15, False, True), (16, False, True)])
-def test_calendar_discloses_a_possible_cut_without_fetching_more(count, more, partial):
+@pytest.mark.parametrize("count,envelope", [(0, False), (0, True), (14, False), (14, True), (15, False), (16, False)])
+def test_calendar_discloses_incomplete_coverage_even_when_empty(count, envelope):
     async def events(args):
-        assert "--max=15" in args
+        assert "--all" in args and "--max=15" in args
         entries = [dict(EVENTS[0], summary=f"Meeting {i}") for i in range(count)]
-        return json.dumps({"events": entries, "nextPageToken": "private-cursor"} if more else entries)
+        # Results-only output can look just like a complete list after a source failed.
+        return json.dumps({"events": entries, "nextPageTokens": ["private-cursor"]} if envelope else entries)
 
     tools = live_tools.Tools(CONFIGURED, now=lambda: NOW, run=events)
     result = _call(tools, "calendar")
     assert len(result["events"]) == min(count, 15)
     assert "Meeting 15" not in str(result) and "private-cursor" not in str(result)
-    assert result.get("possibly_incomplete", False) is partial
+    assert result.get("possibly_incomplete") is True
 
 
 @pytest.mark.parametrize("count,partial", [(20, False), (21, True)])
@@ -141,7 +142,7 @@ def test_each_source_is_reached_read_only():
     sources = Sources()
     tools = sources.tools()
     answer = _call(tools, "calendar", {"date": "2026-12-16", "days": 2})
-    assert answer == {"from": "2026-12-16", "days": 2, "events": []}
+    assert answer == {"from": "2026-12-16", "days": 2, "events": [], "possibly_incomplete": True}
     _call(tools, "todays_plan", {"date": "2026-12-16"})
 
     # gog runs one command, read-only, and itself refuses every other command.

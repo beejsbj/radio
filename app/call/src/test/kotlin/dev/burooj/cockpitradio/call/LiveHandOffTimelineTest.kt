@@ -331,6 +331,9 @@ class LiveHandOffTimelineTest {
             "Get me a ticket for Friday. Otto, add milk.", "Otto, add milk. Get me a ticket for Friday.",
             "Otto, add milk, get me a ticket for Friday", "Otto, add milk and get me a ticket for Friday",
             "Otto, add milk then get me a ticket for Friday",
+            "Otto, add milk plus send my draft to Sam", "Otto, add milk — get me a ticket for Friday",
+            "Otto, add milk also send my draft", "Otto, add milk - get me a ticket for Friday",
+            "Otto, add milk & send my draft", "Otto, add milk but only if the shop is open",
             "I’d like milk added to my list. Otto, check my email.",
             "Otto, add milk. There's a condition.",
             "Otto, add milk. Otto, add eggs.",
@@ -1116,6 +1119,8 @@ class LiveHandOffTimelineTest {
             "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
             "Otto, make a booking. Do not book anything.", "Otto, send my draft. Forget it.",
             "Otto, send my draft to Sam. Please never send it.", "Otto send my draft never send it",
+            "Otto, send my draft to Sam, nope", "Otto, send my draft to Sam nope",
+            "Otto, send my draft to Sam, nah", "Otto, send my draft to Sam nah",
             "Otto, send my draft to Sam. No.", "Otto, send my draft to Sam. Wait, stop.",
             "Otto, send my draft to Sam. I take that back.", "Otto send my draft to Sam I take that back",
             "Otto send my draft to Sam wait stop", "Otto add milk cancel that")) {
@@ -1288,6 +1293,9 @@ class LiveHandOffTimelineTest {
             "Get me a ticket for Friday. Otto, add milk.", "Otto, add milk. Get me a ticket for Friday.",
             "Otto, add milk, get me a ticket for Friday", "Otto, add milk and get me a ticket for Friday",
             "Otto, add milk then get me a ticket for Friday",
+            "Otto, add milk plus send my draft to Sam", "Otto, add milk — get me a ticket for Friday",
+            "Otto, add milk also send my draft", "Otto, add milk - get me a ticket for Friday",
+            "Otto, add milk & send my draft", "Otto, add milk but only if the shop is open",
             "I’d like milk added to my list. Otto, check my email.",
             "list the jobs", "Otto, list the jobs and get me a ticket", "Which is first? Get me a ticket",
             "What time is it and could the door be unlocked for Sam?", "Good morning. Get me a ticket for Friday")) {
