@@ -114,12 +114,13 @@ class LiveSession(
     private var finished = false
     // The socket can be finished while a completed reply is still playing.
     private var closed = false
-    /** What waits to be said, each as the frames that send it. */
-    private val waiting = ArrayDeque<Pending>()
-
+    private val waiting = ArrayDeque<Queued>()
+    private sealed interface Queued
+    private class Switch(val context: String) : Queued
+    private var nextSwitch: String? = null
     private class Pending(
         val chars: Int, val frames: List<String>, val result: PendingLiveResult? = null, val route: LiveTurnRoute? = null,
-    )
+    ) : Queued
     private var currentRoute: LiveTurnRoute? = null
 
     /** Silent context given before the session opened: sent as it opens. */
@@ -182,6 +183,12 @@ class LiveSession(
         val request = Request.Builder().url(credential.url).header("Authorization", "Bearer ${credential.credential}").build()
         val ws = http.newWebSocket(request, Events())
         synchronized(lock) { socket = ws }
+    }
+
+    /** Keep the switch behind earlier replies. A later switch can replace it until
+     *  a turn actually goes to the provider. A local question sends nothing. */
+    fun switchedTo(context: String) = synchronized(lock) {
+        if (!finished) waiting.addLast(Switch(context))
     }
 
     /** Give the live voice one of Burooj's turns, with [note], the call's silent word on it, just before it (T-226):
@@ -317,15 +324,21 @@ class LiveSession(
         queue.close()
     }
 
+    private fun nextPending(): Pending? {
+        while (true) {
+            when (val entry = waiting.removeFirstOrNull() ?: return null) {
+                is Switch -> nextSwitch = entry.context
+                // A message may have been deleted while a preceding reply was playing.
+                is Pending -> if (entry.result?.beginSending() != false) return entry
+            }
+        }
+    }
+
     private fun next() {
         synchronized(lock) {
             if (finished || !open || stoppingPlayer || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
-            // A message may have been deleted while a preceding reply was playing.
-            var pending: Pending
-            do {
-                pending = waiting.removeFirstOrNull() ?: return
-            } while (pending.result?.beginSending() == false)
+            val pending = nextPending() ?: return
             currentRoute = pending.route
             playback++
             // Never request a provider response for an offer. While the phone reads
@@ -339,6 +352,8 @@ class LiveSession(
             hasAudio = false
             hasWords = false
             // Queue response.create before a racing stop can send its cancel.
+            nextSwitch?.let { ws.send(LiveProtocol.context(it)) }
+            nextSwitch = null
             pending.frames.forEach { ws.send(it) }
             log("live: turn sent chars=${pending.chars}")
         }

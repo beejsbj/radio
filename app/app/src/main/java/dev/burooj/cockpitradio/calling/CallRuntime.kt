@@ -212,7 +212,7 @@ class CallRuntime(
     @Volatile private var live: LiveSession? = null
     // Only the serial queue touches a switch. Identity also distinguishes Rose -> Otto -> Rose.
     private class LiveSwitch(val to: CallBot) {
-        val waiting = mutableListOf<(LiveSession, String?) -> Unit>()
+        val waiting = mutableListOf<(LiveSession) -> Unit>()
     }
     private var pendingSwitch: LiveSwitch? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
@@ -404,15 +404,14 @@ class CallRuntime(
         if (pendingSwitch !== request) return
         pendingSwitch = null
         val session = live ?: return
-        val context = LiveCodec.switchedTo(request.to.name, summary)
-        // Pair the switch with the turn inside LiveSession's queue, out of the preceding reply.
-        request.waiting.forEachIndexed { index, send -> send(session, context.takeIf { index == 0 }) }
+        session.switchedTo(LiveCodec.switchedTo(request.to.name, summary))
+        request.waiting.forEach { send -> send(session) }
         request.waiting.clear()
     }
 
-    private fun sendLive(send: (LiveSession, String?) -> Unit) {
+    private fun sendLive(send: (LiveSession) -> Unit) {
         val request = pendingSwitch
-        if (request != null) request.waiting += send else live?.let { send(it, null) }
+        if (request != null) request.waiting += send else live?.let(send)
     }
 
     /** Start the call in [mode]; with [refused], live mode is lost from the start. */
@@ -662,15 +661,12 @@ class CallRuntime(
                 voice.turnEnded(at, action.text)
                 // No session (it never opened): as good as refused, so the engine moves to direct mode.
                 if (live == null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-                else sendLive { session, context ->
-                    val note = if (context == null) action.note else listOfNotNull(context, action.note).joinToString("\n")
-                    session.say(action.text, note, action.route)
-                }
+                else sendLive { it.say(action.text, action.note, action.route) }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
             is CallAction.StartHandOff -> startHandOff(action)
             // A hand-off's progress or result (T-226). Words only, never logged.
-            is CallAction.PassContextToLiveVoice -> sendLive { session, _ ->
+            is CallAction.PassContextToLiveVoice -> sendLive { session ->
                 session.context(action.text, action.spoken, action.pendingResult)
             }
             is CallAction.PlayCue -> playCue(action, eventNs)
