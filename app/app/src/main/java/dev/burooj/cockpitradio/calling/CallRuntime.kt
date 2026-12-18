@@ -552,9 +552,9 @@ class CallRuntime(
                 _state.update { it.copy(botId = action.bot.id, botName = action.bot.name) }
                 if (!dryRun) follow(action.bot.id)
             }
-            CallAction.StopPlayback -> {
+            is CallAction.StopPlayback -> {
                 voice.stopPlayback()
-                live?.stop()
+                live?.stop(action.liveTurnId)
             }
             // T-217: speech over a reply turns it down until the judge says what it was. Numbers only in the log.
             CallAction.DuckPlayback -> {

@@ -310,7 +310,7 @@ class LiveSessionTest {
         assertEquals("speaking", next())
         try {
             assertTrue(player.draining.await(5, TimeUnit.SECONDS))
-            session.stop()
+            session.stop("turn-1")
             assertEquals(null, provider.received.poll(250, TimeUnit.MILLISECONDS))
         } finally { drain.countDown() }
         assertEquals("quiet", next())
@@ -333,7 +333,7 @@ class LiveSessionTest {
         provider.send(audio(3, 4))
         try {
             assertTrue(player.atWrite.await(5, TimeUnit.SECONDS))
-            session.stop()
+            session.stop("turn-1")
         } finally { barrier.countDown() }
         assertEquals("quiet", next())
         assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))

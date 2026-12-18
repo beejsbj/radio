@@ -76,7 +76,8 @@ sealed interface CallAction {
     /** Lower, restore or cut what is playing (T-217). Push-to-talk stops it. */
     data object DuckPlayback : CallAction
     data object ResumePlayback : CallAction
-    data object StopPlayback : CallAction
+    /** A Live complaint is about one audible reply. Its stop can reach the player after that reply ended. */
+    data class StopPlayback(val liveTurnId: String? = null) : CallAction
 
     /**
      * Answer a bot's approval ([approved]: once, else deny; never session or always) or its question with [text]

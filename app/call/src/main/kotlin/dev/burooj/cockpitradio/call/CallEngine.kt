@@ -674,7 +674,7 @@ class CallEngine(private val callId: String) {
         // duck-then-judge for hands-free calls.
         if (playing != null) {
             playing = null
-            actions += CallAction.StopPlayback
+            actions += CallAction.StopPlayback()
         }
         unanswered = null
         // The press is Burooj using the call; Talk left on then holds the end off, up to its ceiling (T-293).
@@ -831,7 +831,11 @@ class CallEngine(private val callId: String) {
         bargeIn.clear()
         if (speaking) {
             playing = null
-            actions += CallAction.StopPlayback
+            if (liveSpeaking) {
+                // The player's queue can be ahead of this event queue. Never issue an
+                // untargeted Live stop when the reply at this moment cannot be identified.
+                waits.replyAt(event.at, "otto")?.let { actions += CallAction.StopPlayback(it) }
+            } else actions += CallAction.StopPlayback()
             if (utterance != null) actions += cards.stopped(event.at, utterance, event.startedAt)
         }
         replyHold.stopped(event.at)
@@ -1219,7 +1223,7 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         if (playing != null && playing == decided.utterance) {
             playing = null
-            actions += CallAction.StopPlayback
+            actions += CallAction.StopPlayback()
             replyHold.stopped(at)
             actions += CallAction.ScheduleTick(replyHold.until)
             // A card's reading he stopped is left on the phone, not read again (round 3).
@@ -1684,7 +1688,7 @@ class CallEngine(private val callId: String) {
         }
         if (playing != null) {
             playing = null
-            actions += CallAction.StopPlayback
+            actions += CallAction.StopPlayback()
         }
         actions += CallAction.EndCall(reason)
         // Replies held for Talk or a stop are dropped with the call, their words already in the transcript above: the

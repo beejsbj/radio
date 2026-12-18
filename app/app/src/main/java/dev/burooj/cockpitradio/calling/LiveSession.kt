@@ -149,8 +149,9 @@ class LiveSession(
     }
 
     /** Stop the reply that is playing (none follows until the next turn). */
-    fun stop() {
+    fun stop(turnId: String? = null) {
         synchronized(lock) {
+            if (turnId != null && replyingTo != turnId) return
             val gen = generation.incrementAndGet()
             if (replying && !providerDone) socket?.send(LiveProtocol.cancel())
             player.stop()
