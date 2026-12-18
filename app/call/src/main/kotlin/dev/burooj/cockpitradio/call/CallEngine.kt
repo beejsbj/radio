@@ -761,6 +761,14 @@ class CallEngine(private val callId: String) {
             verdict != null && verdict.fallback == null -> verdict.toABot && (verdict.botId == null || verdict.botId == to.id)
             else -> AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId == to.id
         }
+        // While the bot works, an unplaced line may be an aside to a customer. Once
+        // sent to the provider or appended, a later rejection cannot keep it private.
+        if (!placed && sentTurns.values.any { it.handOff }) {
+            if (turn.quiet) return emptyList()
+            question?.line?.retired = true
+            question = null
+            return cue(Cue.RepeatRequest)
+        }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
             mayTransfer = placed && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
         liveTurns.addLast(live)
