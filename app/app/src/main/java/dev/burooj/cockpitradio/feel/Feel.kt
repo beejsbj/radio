@@ -163,7 +163,9 @@ object FeelPage {
                 FeelChoice(
                     key = "hands_free",
                     title = "Talking",
-                    help = "Hands-free listens for the whole call and sends each turn when you finish. Push-to-talk listens only while Talk is on.",
+                    help = "Push-to-talk listens only while Talk is on. Hands-free listens throughout. Without a voice print, " +
+                        "asides and other voices can go through. With one in Direct, name the bot or wait up to 4 s per judge check. " +
+                        "The judge may receive your words. If asked, say the name within 10 s for one turn. For several, repeat the request with the name.",
                     options = listOf(true to "Hands-free", false to "Push-to-talk"),
                     read = { it.handsFree },
                     write = { s, v -> s.copy(handsFree = v) },
@@ -231,7 +233,8 @@ object FeelPage {
                     key = "mode",
                     title = "Mode",
                     help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
-                        "It can't pass anything on to the bot yet: for that, use Direct. " +
+                        "The Live voice never hands off to a bot. On the automatic switch to Direct, unanswered requests can go " +
+                        "to the bot and start work. If you use hands-free with a voice print, repeat unplaced requests with the bot’s name. " +
                         "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
                         "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
                         "between turns, with a cue. Applies from the next call.",

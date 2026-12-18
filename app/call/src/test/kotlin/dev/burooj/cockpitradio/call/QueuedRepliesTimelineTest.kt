@@ -120,7 +120,9 @@ class QueuedRepliesTimelineTest {
         judgeLatencyFor = { verdictMs }
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = roster, ownVoice = true) }
+        // These turns must already be sent while the judge watches. Isolated never starts the rejected run.
+        val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, admission = Admission.Fast)
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = true) }
         ticks(untilMs = 60_000)
     }
 
@@ -134,6 +136,7 @@ class QueuedRepliesTimelineTest {
 
         call.run(untilMs = 20_000)
 
+        assertEquals("sent before the restart and verdict", 3_050L, call.backend.received.single().at)
         assertTrue("no \"no answer\" for a reply that was in", call.actions.none { it.value is CallAction.NoAnswer })
         assertEquals("it is spoken once the judge has said it was for Otto", listOf("Two meetings and the dentist."), call.speaker.spoken.map { it.text })
         assertTrue("after the verdict at 5.55 s", call.speaker.spoken.single().at >= 5_550)

@@ -5,6 +5,8 @@ import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.JudgeChainFailed
+import dev.burooj.cockpitradio.call.JudgeOff
 import dev.burooj.cockpitradio.call.JudgeQuestion
 
 /**
@@ -12,20 +14,23 @@ import dev.burooj.cockpitradio.call.JudgeQuestion
  * only; any other question, and any failure, is the [FallbackJudge]'s to hand to the phone's rules.
  */
 class PluginJudge(private val backend: Backend) : Judge {
-    /** The backend said it has no judge (its chain is off, or every provider failed). That holds
-     *  for the rest of the call, so it isn't asked again: one round trip, not one per line. An
-     *  unreachable backend is asked again, since that may pass. */
-    @Volatile private var noJudge: BackendException.NoJudge? = null
+    /** The backend said its judge chain is off. That holds for the rest of the call, so it isn't
+     *  asked again: one round trip, not one per line. Thrown as [JudgeOff], so the call knows it has
+     *  no judge (T-312). A backend that is unreachable, or whose providers all failed this time
+     *  ([BackendException.JudgeFailed]), is asked again, since that may pass. A `judge_failed` is thrown as
+     *  [JudgeChainFailed]: it proves the chain is on, so the call holds the line (#48 round 2). */
+    @Volatile private var off: JudgeOff? = null
 
     override suspend fun answer(question: JudgeQuestion): JudgeAnswer {
-        noJudge?.let { throw it }
+        off?.let { throw it }
         return when (question) {
             is JudgeQuestion.Addressed -> try {
                 backend.judgeAddressed(question.transcript, question.currentBotId)
                     .let { JudgeAnswer.Addressed(it.botId, it.toABot) }
             } catch (e: BackendException.NoJudge) {
-                noJudge = e
-                throw e
+                throw JudgeOff().also { off = it }
+            } catch (e: BackendException.JudgeFailed) {
+                throw JudgeChainFailed()
             }
             else -> throw UnsupportedOperationException("the plugin judges addressing only")
         }

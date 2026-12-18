@@ -274,6 +274,15 @@ class CallFeedbackTest {
     }
 
     @Test
+    fun `every cue has its own snake_case name for the contract, "Who was that for" included`() {
+        val names = Cue.entries.map { CallFeedback.cueName(it) }
+        assertEquals("who_for", CallFeedback.cueName(Cue.WhoFor))
+        assertEquals("repeat_request", CallFeedback.cueName(Cue.RepeatRequest))
+        assertEquals(Cue.entries.size, names.toSet().size)
+        names.forEach { assertTrue(it, it.matches(Regex("[a-z]+(_[a-z]+)*"))) }
+    }
+
+    @Test
     fun `the route is named for the contract`() {
         assertEquals("bluetooth", routeName(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
         assertEquals("bluetooth", routeName(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET))
