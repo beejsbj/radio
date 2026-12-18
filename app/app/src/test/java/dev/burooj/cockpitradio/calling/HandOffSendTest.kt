@@ -10,6 +10,7 @@ import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.EndReason
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
@@ -366,6 +367,26 @@ class HandOffSendTest {
         val note = actions.filterIsInstance<CallAction.SendToLiveVoice>().last().note.orEmpty()
         assertTrue(note, note.contains("still waiting") && !note.contains("is working on it"))
         assertEquals(1, sends.size)
+    }
+
+    @Test fun forgottenTalkEndsWithAcceptedButSilentHandOff() = forgottenTalk(started = false)
+    @Test fun forgottenTalkEndsWhenAStartedHandOffGoesSilent() = forgottenTalk(started = true)
+
+    private fun forgottenTalk(started: Boolean) {
+        report(send())
+        if (started) start()
+        step(CallEvent.TalkPressed(++now))
+        val ceiling = now + CallEngine.TALK_ON_CEILING_MS
+        step(CallEvent.Tick(now + if (started) CallEngine.TURN_QUIET_TIMEOUT_MS else CallEngine.TURN_START_TIMEOUT_MS))
+        step(CallEvent.Tick(ceiling - 1))
+        assertTrue(engine.micOpen)
+        assertTrue(actions.none { it is CallAction.EndCall })
+        val before = actions.size
+        step(CallEvent.Tick(ceiling))
+        assertEquals(listOf(CallAction.CloseGate, CallAction.EndCall(EndReason.Idle)), actions.drop(before))
+        step(CallEvent.Tick(ceiling + 1))
+        assertTrue(!engine.micOpen && spoken.isEmpty())
+        assertEquals(1, actions.count { it is CallAction.EndCall })
     }
 
     @Test fun aStartedRunOutlivesTheTalkCeilingEvenWhenItsReceiptWasLost() {
