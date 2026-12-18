@@ -165,6 +165,24 @@ class LiveSessionEngineTest {
         assertEquals(if (damaged) emptyList() else listOf(prompt), answers)
     }
 
+    @Test fun aMissingStatusCannotAuthorizeWork() = incompletePrompt("{}")
+    @Test fun anUnknownStatusCannotAuthorizeWork() = incompletePrompt("""{"status":"other"}""")
+    @Test fun anUnrequestedCancellationCannotAuthorizeWork() =
+        incompletePrompt("""{"status":"cancelled","status_details":{"reason":"client_cancelled"}}""")
+
+    private fun incompletePrompt(response: String) {
+        says("Cancel my appointment")
+        provider.takeTurn()
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Want me to pass that to Otto?"}""")
+        provider.send("""{"type":"response.done","response":$response}""")
+        relay(3)
+        says("yes")
+        assertEquals(0, jobs.size)
+        assertEquals(emptyList<String>(), sentToBot)
+        assertEquals(emptyList<String>(), answers)
+    }
+
     @Test fun aFailedPromptWriteCannotTurnYesIntoWork() = failedPrompt(write = true)
     @Test fun aFailedPromptDrainCannotTurnYesIntoWork() = failedPrompt(write = false)
 
@@ -293,8 +311,11 @@ class LiveSessionEngineTest {
         checkCalendarFallback()
     }
 
-    @Test fun stoppingAcknowledgementKeepsTheResultAndTheNextAnswerPaired() {
-        player.block = true
+    @Test fun stoppingAcknowledgementKeepsTheResultAndTheNextAnswerPaired() = stopAcknowledgement(drained = false)
+    @Test fun delayedTalkCannotStopTheResultAfterTheAcknowledgementDrained() = stopAcknowledgement(drained = true)
+
+    private fun stopAcknowledgement(drained: Boolean) {
+        player.block = !drained
         says("Otto, add milk to my list")
         provider.takeTurn()
         val client = jobs.single().clientTurnId
@@ -305,9 +326,16 @@ class LiveSessionEngineTest {
         now = 1_600
         relay(1)
         check(player.draining.await(5, TimeUnit.SECONDS))
+        if (drained) provider.takeTurn() // Player already requested the result. Hold the previous callbacks.
         says("what else")
-        relay(1) // the stopped acknowledgement
-        provider.takeTurn()
+        if (drained) {
+            assertEquals("a stop meant for the acknowledgement cancelled the result", null,
+                provider.received.poll(250, TimeUnit.MILLISECONDS))
+            relay(2) // acknowledgement words and quiet
+        } else {
+            relay(1) // the stopped acknowledgement
+            provider.takeTurn()
+        }
         reply("Added milk.")
         relay(3)
         provider.takeTurn()
@@ -315,7 +343,8 @@ class LiveSessionEngineTest {
         relay(3)
         provider.socket.close(1011, null)
         relay(1)
-        assertEquals(listOf("Added milk.", "Nothing else."), answers)
+        val acknowledged = if (drained) listOf("Passing it on.") else emptyList()
+        assertEquals(acknowledged + listOf("Added milk.", "Nothing else."), answers)
         assertEquals(emptyList<String>(), sentToBot)
         assertEquals(1, jobs.size)
     }
