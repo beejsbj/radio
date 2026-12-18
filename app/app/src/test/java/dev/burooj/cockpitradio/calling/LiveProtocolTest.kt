@@ -18,9 +18,18 @@ class LiveProtocolTest {
             """{"type":"response.function_call_arguments.done","call_id":"read","name":"weather"$extra}""",
         ) as LiveServerEvent.ToolCall
         assertEquals("{}", read("").arguments)
-        for (malformed in listOf("null", "[]", "{}")) {
+        for (malformed in listOf("null", "[]", "{}", "false", "42")) {
             assertEquals("", read(""","arguments":$malformed""").arguments)
         }
+    }
+
+    @Test fun onlyNonblankJsonStringsCanSupplySpokenWords() {
+        val type = "response.output_audio_transcript.done"
+        assertEquals(LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"$type"}"""))
+        for (value in listOf("false", "42", "null", "[]", "{}", "\"\"", "\"  \"")) {
+            assertEquals(value, LiveServerEvent.Damaged, LiveProtocol.read("""{"type":"$type","transcript":$value}"""))
+        }
+        assertEquals(LiveServerEvent.Said("42"), LiveProtocol.read("""{"type":"$type","transcript":"42"}"""))
     }
 
     @Test fun `a turn goes in as text, then asks for a spoken reply`() {

@@ -387,6 +387,8 @@ class LiveSessionEngineTest {
     @Test fun failedRelayCannotConsumeTheVerifiedResult() = resultRelay("failed")
     @Test fun disconnectedRelayCannotConsumeTheVerifiedResult() = resultRelay("disconnect")
     @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")
+    @Test fun aBooleanTranscriptCannotConsumeTheVerifiedResult() = resultRelay("damaged", transcriptJson = "false")
+    @Test fun aNumericTranscriptCannotConsumeTheVerifiedResult() = resultRelay("damaged", transcriptJson = "42")
 
     @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
     @Test fun phoneHoldEndingWithTalkOpenKeepsTheResultWaiting() = resultRelay("completed", hold = Hold.ThenTalk)
@@ -395,7 +397,7 @@ class LiveSessionEngineTest {
 
     private enum class Hold { BeforeAudio, ThenTalk, BetweenFrames, DuringDrain }
 
-    private fun resultRelay(outcome: String, hold: Hold? = null) {
+    private fun resultRelay(outcome: String, hold: Hold? = null, transcriptJson: String? = null) {
         says("Otto, add milk to my list")
         provider.takeTurn()
         reply("Checking.")
@@ -444,6 +446,14 @@ class LiveSessionEngineTest {
             assertEquals(listOf("Checking.", "Otto says he added milk."), answers)
             provider.socket.close(1011, null)
             relay(1)
+        } else if (transcriptJson != null) {
+            provider.send(audio())
+            relay(1)
+            provider.send("""{"type":"response.output_audio_transcript.done","transcript":$transcriptJson}""")
+            provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+            relay(2) // Refusal and quiet. Previously the bogus words and quiet.
+            provider.socket.close(1011, null)
+            handle(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
         } else {
             provider.send(audio())
             relay(1)
@@ -455,6 +465,11 @@ class LiveSessionEngineTest {
         handle(CallEvent.Run(now + 100, done))
         handle(CallEvent.Tick(now + 200))
         assertEquals(if (outcome == "completed") emptyList() else listOf("Added milk."), direct)
+        if (transcriptJson != null) {
+            assertEquals(listOf("Checking."), answers)
+            assertTrue(transcriptJson !in transcript)
+            assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
+        }
         assertEquals(1, transcript.count { it == "Added milk." })
         assertTrue("Otto says…" !in transcript && exchanges.none { "Otto says…" in it })
         assertEquals(1, jobs.size)
