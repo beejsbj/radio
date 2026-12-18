@@ -47,6 +47,7 @@ class HermesBackendLiveTest {
         assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1", credential.url)
         assertEquals("gpt-realtime-2.1", credential.model)
         assertEquals("Radio", credential.personaName)
+        assertEquals(setOf("current_time", "weather"), credential.readTools)
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/cockpit/v0/live/credential", request.url.encodedPath)

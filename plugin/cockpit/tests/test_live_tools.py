@@ -462,7 +462,8 @@ def test_the_minted_session_declares_only_the_read_tools():
     async def summary_of(_bot):
         return {"summary": ""}
 
-    run(livemode.mint("otto", "Otto", summary_of))
+    credential = run(livemode.mint("otto", "Otto", summary_of))
+    assert credential["read_tools"] == [t["name"] for t in seen["tools"]]
     assert [t["name"] for t in seen["tools"]] == ["current_time", "weather", "calendar", "todays_plan"]
     assert all(t["type"] == "function" for t in seen["tools"]) and seen["tool_choice"] == "auto"
     assert "only look things up" in seen["instructions"]

@@ -299,6 +299,31 @@ class LiveHandOffTimelineTest {
         assertTrue(call.noteFor("add milk to list")!!.startsWith("The app has passed nothing"))
     }
 
+    @Test fun onlyAnExplicitlyNamedUnavailableReadOffersAHandOff() {
+        for ((topic, tool) in listOf("calendar" to "calendar", "plan" to "todays_plan")) {
+            for (enabled in listOf(true, false)) for (named in listOf(true, false)) {
+                val call = CallTimeline(CallEngine("reads"))
+                call.judge = FallbackJudge(chain = null)
+                call.at(0) {
+                    CallEvent.CallStarted(it, otto, CallMode.Live,
+                        liveReadTools = if (enabled) setOf(tool) else emptySet())
+                }
+                val line = (if (named) "Otto, " else "") + "check my $topic"
+                val offer = named && !enabled
+                call.liveVoice.answers(if (offer) "Want me to pass that to Otto?" else "Checking.")
+                call.pressAndSay(line, 500)
+                call.run(7_000)
+                assertEquals("$line enabled=$enabled", offer, "Want me to pass" in call.noteFor(line).orEmpty())
+                assertTrue(call.backend.received.isEmpty())
+                if (offer) {
+                    call.pressAndSay("yes", 8_000)
+                    call.run(12_000)
+                    assertEquals(listOf(line), call.backend.received.map { it.text })
+                }
+            }
+        }
+    }
+
     @Test fun cueEchoCannotReachABotOnRefusalOrTimeout() {
         for (silence in listOf(true, false)) {
             val call = call()

@@ -341,5 +341,6 @@ class Live:
             "model": self.settings.model,
             "url": f"{REALTIME_WS}?model={self.settings.model}",
             "persona": {"name": self.persona.name},
+            "read_tools": [tool["name"] for tool in session["tools"]],
             "bot": bot_id,
         }

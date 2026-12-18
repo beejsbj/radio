@@ -59,7 +59,10 @@ object AskOrChangeRules {
     ).map { it.split(' ') }
 
     /** [to]: the bot the turn is with. Only its name makes an ask its run; none given, any of [names] does. */
-    fun decide(transcript: String, names: Collection<String> = emptyList(), to: String? = null): AskVerdict {
+    fun decide(
+        transcript: String, names: Collection<String> = emptyList(), to: String? = null,
+        readTools: Set<String> = emptySet(),
+    ): AskVerdict {
         if (withdrawn(transcript)) return AskVerdict.Talk
         val called = names.map { it.lowercase() }.toSet()
         val mine = to?.lowercase()?.let { setOf(it) } ?: called
@@ -68,7 +71,9 @@ object AskOrChangeRules {
             // A later clause may make the turn unsure, never an ask: it may be talk said after the point.
             val clauses = said.indices.filter { said[it] == "," }.map { said.drop(it + 1).takeWhile { w -> w != "," } }
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
-            val own = sentence(said, called).let { if (it == AskVerdict.Ask && !addressed(said, called, mine)) AskVerdict.Unsure else it }
+            val named = addressed(said, called, mine)
+            val own = sentence(said, called, if (named) readTools else null)
+                .let { if (it == AskVerdict.Ask && !named) AskVerdict.Unsure else it }
             listOf(own) + clauses.map { sentence(it, called).let { v -> if (v == AskVerdict.Ask) AskVerdict.Unsure else v } }
         }
         return when {
@@ -203,7 +208,7 @@ object AskOrChangeRules {
         transcript.lowercase().replace('’', '\'').split(Regex("[.?!;:]+"))
             .map { Regex("[\\p{L}\\p{N}']+|,").findAll(it).map { m -> m.value }.toList() }
 
-    private fun sentence(said: List<String>, names: Set<String>): AskVerdict {
+    private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
         val words = opening(said, names)
         val verb = words.firstOrNull() ?: return AskVerdict.Talk
         val next = words.getOrNull(1)
@@ -227,7 +232,12 @@ object AskOrChangeRules {
         if (verb == "tell") return if (next == "me" || next == null) AskVerdict.Talk else AskVerdict.Unsure
         if (words == listOf("ask")) return AskVerdict.Ask
         // Only a lookup of what the tools read: "check today's email" is the bot's (Codex, round 5).
-        if (verb in LOOKS && words.any { it in TOOL_TOPICS } && words.none { it in BOT_TOPICS }) return AskVerdict.Talk
+        if (verb in LOOKS && words.any { it in TOOL_TOPICS } && words.none { it in BOT_TOPICS }) {
+            // An optional read being off is never permission to disclose it to a bot.
+            if (namedTools != null && (("calendar" in words && "calendar" !in namedTools) ||
+                    ("plan" in words && "todays_plan" !in namedTools))) return AskVerdict.Unsure
+            return AskVerdict.Talk
+        }
         if (verb in DOERS) return when {
             next == null -> AskVerdict.Unsure
             next in NOUN_NEXT -> AskVerdict.Talk

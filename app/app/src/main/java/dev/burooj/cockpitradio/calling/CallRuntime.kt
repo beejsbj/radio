@@ -299,7 +299,7 @@ class CallRuntime(
                     live = liveSessions(outcome.credential, liveEvents).also { it.open() }
                     _state.update { it.copy(liveName = outcome.credential.personaName) }
                 }
-                begin(CallMode.Live, null)
+                begin(CallMode.Live, null, outcome.credential.readTools)
             }
             is LiveStart.Outcome.LiveRefused -> {
                 Log.i(TAG, "live: unavailable (${outcome.reason.name.lowercase()}), choice=live")
@@ -372,11 +372,12 @@ class CallRuntime(
     }
 
     /** Start the call in [mode]; with [refused], live mode is lost from the start. */
-    private fun begin(mode: CallMode, refused: LiveRefusal?) {
+    private fun begin(mode: CallMode, refused: LiveRefusal?, readTools: Set<String> = emptySet()) {
         _state.update { it.copy(mode = mode) }
         post {
             begun = true
             callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
+                .copy(liveReadTools = readTools)
         }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
         post { if (endWanted) CallEvent.EndRequested(now()) else null }

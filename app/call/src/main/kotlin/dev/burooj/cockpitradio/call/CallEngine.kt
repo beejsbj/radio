@@ -315,6 +315,7 @@ class CallEngine(private val callId: String) {
 
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
+    private var liveReadTools = emptySet<String>()
 
     /** A line the rules were unsure of ([line]), whose question the live voice puts in its reply to [replyTo]. Burooj's
      *  next turn answers it only once that reply [asked] it (T-226; PR #45 rounds 2 and 4). */
@@ -523,6 +524,7 @@ class CallEngine(private val callId: String) {
         lastActiveAt = event.at
         bot = event.bot
         mode = event.mode
+        liveReadTools = event.liveReadTools
         protectDirect = event.protectDirect && event.ownVoice && event.settings.handsFree
         settings = effective(event.settings)
         roster = event.roster
@@ -835,7 +837,7 @@ class CallEngine(private val callId: String) {
     ): String {
         val to = live.bot
         val which = if (also) "that" else "this line of Burooj's"
-        return when (AskOrChangeRules.decide(text, names, to.name)) {
+        return when (AskOrChangeRules.decide(text, names, to.name, liveReadTools)) {
             AskVerdict.Ask -> {
                 if (alreadySent(to, text)) {
                     live.handedOff = true
