@@ -1291,6 +1291,31 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun feasibilityIsNotPermissionToCancelEvenOnFallback() = bookingQuestion(ask = false)
+
+    @Test fun aClearAddressedCancellationStillStartsOnce() = bookingQuestion(ask = true)
+
+    private fun bookingQuestion(ask: Boolean) {
+        val texts = if (ask) listOf("Otto, cancel my hotel reservation") else listOf(
+            "Otto, is it possible to cancel my hotel reservation without a fee?",
+            "Otto would it be possible to cancel my hotel reservation",
+            "Otto, maybe cancel my hotel reservation", "Otto, can we cancel my hotel reservation?",
+            "Could you maybe ask Otto to cancel my hotel reservation",
+        )
+        for (text in texts) for (loss in listOf(null, 2_100L, 2_800L)) {
+            val call = pushToTalkCall()
+            call.liveVoice.ignores()
+            call.pressAndSay(text, 500)
+            if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(12_000)
+            val expected = if (ask) listOf(text) else emptyList()
+            assertEquals("$text / $loss", expected, call.backend.received.map { it.text })
+            assertEquals("$text / $loss", expected, call.handOffs().map { it.value.text })
+            if (!ask && loss == null) assertEquals(text, "Want me to pass that to Otto?", call.questionFor(text))
+            if (loss != null) assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        }
+    }
+
     @Test fun aDifferentActionCannotApproveTheOriginalBookingChange() {
         val job = "Cancel my hotel reservation"
         for (answer in listOf("Yes, book it.", "Yes, forward it.", "Yes, and book it.", "Yes, send it.", "Yes.")) {
