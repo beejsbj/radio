@@ -157,8 +157,11 @@ class CallEngine(private val callId: String) {
     private val guarded: Boolean get() = gate != null &&
         (if (judgeOff) settings.withoutJudge != WithoutJudge.Open else settings.admission == Admission.Isolated)
 
-    /** The bots the call can move to (T-215). */
-    private var roster = emptyList<CallBot>()
+    // The starting bot can predate the first roster. A successful lookup,
+    // even an empty one, rules out any recipient it doesn't include.
+    private var knownRoster: List<CallBot>? = null
+    private val roster get() = knownRoster.orEmpty()
+    private fun availableForLive(target: CallBot) = knownRoster?.contains(target) != false
 
     /** Burooj's lines waiting on the judge, held or watched, in the order he said them (T-215, T-298). */
     private val verdicts = JudgeQueue()
@@ -312,7 +315,6 @@ class CallEngine(private val callId: String) {
         val line: TranscriptLine? = null,
         val route: LiveTurnRoute = LiveTurnRoute(),
         var mayTransfer: Boolean = true,
-        val listed: Boolean = false,
         var heard: Boolean = false,
         val relay: Relay? = null,
         var handedOff: Boolean = false,
@@ -484,8 +486,8 @@ class CallEngine(private val callId: String) {
             is CallEvent.SettingsChanged -> settingsChanged(event)
             is CallEvent.CueSounding -> cueSounding(event)
             is CallEvent.Roster -> {
-                roster = event.bots
-                question?.let { if (it.line.listed && it.line.bot !in roster) it.retire() }
+                knownRoster = event.bots
+                question?.let { if (!availableForLive(it.line.bot)) it.retire() }
                 emptyList()
             }
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
@@ -564,7 +566,7 @@ class CallEngine(private val callId: String) {
         liveReadTools = event.liveReadTools
         protectDirect = event.protectDirect && event.ownVoice && event.settings.handsFree
         settings = effective(event.settings)
-        roster = event.roster
+        knownRoster = event.roster.takeIf { it.isNotEmpty() }
         handsFree.settings = settings
         if (event.ownVoice) ownVoice = OwnVoiceGate(settings.gateQuietMs).also { it.heard(event.at) }
         cards.startedLocked = event.startedLocked
@@ -747,9 +749,9 @@ class CallEngine(private val callId: String) {
                 pending.line.retired = true
             }
         }
-        // The starting bot can predate the roster. A listed target that left it cannot receive the turn.
+        // A result already earned is a reading, not another request to a departed bot.
         val (unanswered, skipped) = liveTurns.filterNot { it.retired }.partition { turn ->
-            turn.mayTransfer && (!turn.listed || roster.any { it.id == turn.bot.id }) &&
+            turn.mayTransfer && (turn.relay != null || availableForLive(turn.bot)) &&
                 (turn.handedOff || turn.relay != null || turn.route.beginTransfer())
         }
         liveTurns.clear()
@@ -825,8 +827,7 @@ class CallEngine(private val callId: String) {
             return cue(Cue.RepeatRequest)
         }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text),
-            listed = roster.any { it.id == to.id })
+            mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text))
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         val names = (roster + to).map { it.name }
@@ -840,6 +841,10 @@ class CallEngine(private val callId: String) {
             it.line.retired = true
         }
         val note = when {
+            !availableForLive(to) -> {
+                live.mayTransfer = false
+                notPassed(to)
+            }
             // With no judge, a bare yes could be addressed to somebody in the room.
             // Do not treat an answer to an old offer as an independent Direct request.
             pending?.namedPrompt != null && answersPassQuestion(live.text, pending.line.bot.name) && (!placed || !namedAnswer) -> {
@@ -945,7 +950,7 @@ class CallEngine(private val callId: String) {
     private fun offer(at: Long, live: LiveTurn, text: String, also: Boolean): String {
         val to = live.bot
         val prompt = if (protectDirect && judgeOff) "Say the name before yes. Want me to pass that to ${to.name}?" else null
-        val asked = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null, listed = live.listed) else live
+        val asked = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live
         question = Question(asked, replyTo = live.id, namedPrompt = prompt)
         if (prompt != null) return "The app has passed nothing from this request on. Ask exactly this and nothing else: \"$prompt\""
         val which = if (also) "that" else "this line of Burooj's"
@@ -1713,6 +1718,7 @@ class CallEngine(private val callId: String) {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         if (excludedAtFallback(turn)) return emptyList()
         val liveAsk = if (beganInLive(turn)) {
+            if (!availableForLive(to)) return cue(Cue.RepeatRequest)
             val names = (roster + to).map { it.name }
             val verdict = AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools)
             if (needsFreshRequest(verdict, turn.text)) return cue(Cue.RepeatRequest)
