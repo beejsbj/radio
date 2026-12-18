@@ -13,6 +13,9 @@ enum class AskVerdict {
 
     /** A named ask and a separate unconfirmed request. Never forward the pair on loss of Live. */
     Mixed,
+
+    /** An unresolved choice needs a specific request. A yes cannot choose an alternative. */
+    Choice,
 }
 
 /**
@@ -89,6 +92,10 @@ object AskOrChangeRules {
         // request outside a quote still needs consent to pass the entire original line.
         val ownWords = AddressingRules.unquoted(transcript)
         val sentences = sentences(ownWords).filter { it.isNotEmpty() }
+        // The caller must choose a job or a recipient. A question mark may be missing.
+        if (sentences.any { "or" in it } && sentences.any { words -> words.any { it in ACTION_WORDS } }) {
+            return AskVerdict.Choice
+        }
         val verdicts = sentences.map { said ->
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)

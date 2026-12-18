@@ -954,6 +954,8 @@ class CallEngine(private val callId: String) {
                 jobNotice(to, queued, which, also) +
                     "Say so in a few words. ${notDoneYet(to)}"
             }
+            AskVerdict.Choice -> "The app passed neither alternative to ${to.name}. Ask which one he wants and " +
+                "have him name the bot with one specific request. Do not ask for a yes."
             AskVerdict.Unsure, AskVerdict.Mixed -> offer(at, live, text, also)
             AskVerdict.Talk -> if (also) "the app has passed nothing of it to ${to.name}." else notPassed(to)
         }
@@ -1719,7 +1721,8 @@ class CallEngine(private val callId: String) {
         leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
 
     private fun needsFreshRequest(verdict: AskVerdict, text: String) =
-        verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed || AskOrChangeRules.containsOptionalLookup(text) ||
+        verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed || verdict == AskVerdict.Choice ||
+            AskOrChangeRules.containsOptionalLookup(text) ||
             AddressingRules.unquoted(text) != text
 
     private fun excludedAtFallback(turn: JudgeQueue.Line) =
