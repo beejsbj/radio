@@ -4,6 +4,8 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.RunEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -33,6 +35,9 @@ internal class BotStreamFollower(
     /** Where the next connection resumes; null until the stream has opened. */
     var cursor: StreamCursor? = null
         private set
+
+    suspend fun sendHandOff(action: CallAction.StartHandOff): RunEvent? =
+        CallRuntime.sendHandOff(backend, action, log)
 
     suspend fun run() {
         var epoch: String? = null

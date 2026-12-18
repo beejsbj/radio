@@ -1,10 +1,13 @@
 package dev.burooj.cockpitradio.calling
 
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.HermesBackend
+import dev.burooj.cockpitradio.backend.SendReceipt
+import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
@@ -16,7 +19,13 @@ import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.Assert.assertEquals
@@ -42,6 +51,7 @@ class HandOffSendTest {
     private fun step(event: CallEvent) { actions += engine.handle(event) }
 
     private fun ask(item: String, name: String = "Otto") {
+        val before = actions.size
         step(CallEvent.TalkPressed(++now))
         val from = now
         now += 1_000
@@ -50,8 +60,9 @@ class HandOffSendTest {
         step(CallEvent.SpeechSegment(++now, from, to, "$name, add $item to the list"))
         step(CallEvent.EndOfTurn(++now))
         if (name == "Rose") {
-            val question = actions.filterIsInstance<CallAction.AskJudge>().single()
-            step(CallEvent.JudgeAnswered(++now, question.questionId, JudgeAnswer.Addressed("rose")))
+            actions.drop(before).filterIsInstance<CallAction.AskJudge>().singleOrNull()?.let {
+                step(CallEvent.JudgeAnswered(++now, it.questionId, JudgeAnswer.Addressed("rose")))
+            }
         }
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Passing it on.")))
     }
@@ -72,6 +83,55 @@ class HandOffSendTest {
         assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
         assertTrue("no retry even under the same id", backend.voiceTurns.isEmpty())
         return result
+    }
+
+    // Unlike FakeBackend, the first connection has no replay. Rose finishes inside the POST.
+    @Test fun switchedBotCannotFinishBeforeItsStreamOpens() = switchedBot(opens = true)
+    @Test fun switchedBotWithoutAStreamReceivesNothingEvenIfItOpensLate() = switchedBot(opens = false)
+
+    private fun switchedBot(opens: Boolean) = runTest {
+        step(CallEvent.Roster(++now, listOf(CallBot("otto", "Otto"), CallBot("rose", "Rose"))))
+        ask("eggs", "Rose")
+        val eggs = sends.last()
+        ask("bread", "Rose")
+        assertEquals(listOf("otto", "rose"), sends.map { it.bot.id })
+
+        val open = CompletableDeferred<Unit>()
+        val replies = Channel<ConversationEvent>(Channel.UNLIMITED)
+        val delivered = mutableListOf<String>()
+        var subscribed = false
+        val fast = object : Backend by backend {
+            override fun events(botId: String, after: StreamCursor?) = flow {
+                assertEquals("rose", botId)
+                assertNull(after)
+                open.await()
+                subscribed = true
+                emit(ConversationEvent.StreamOpened(0, botId, "e1", false))
+                for (event in replies) emit(event)
+            }
+
+            override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+                delivered += clientMessageId
+                if (subscribed) {
+                    replies.send(ConversationEvent.TurnStarted(1, botId, "a", clientMessageId))
+                    replies.send(ConversationEvent.BotText(2, botId, "m", "a", "Added eggs.", true))
+                    replies.send(ConversationEvent.TurnCompleted(3, botId, "a", "success", clientMessageId = clientMessageId))
+                }
+                return SendReceipt(botId, clientMessageId, clientMessageId)
+            }
+        }
+        val rose = BotStreamFollower(fast, "rose", { false }, {}, { report(it.toRunEvent()) }, {}, { error(it) })
+        val follower = launch { rose.run() }
+        val receipt = async { rose.sendHandOff(eggs) }
+        testScheduler.advanceTimeBy(if (opens) 1_000L else 6_000L)
+        open.complete(Unit)
+        report(receipt.await())
+        testScheduler.runCurrent()
+        follower.cancel()
+        assertEquals(if (opens) listOf(eggs.clientTurnId) else emptyList(), delivered)
+        assertEquals(if (opens) "Rose has finished, and says: Added eggs."
+            else "Rose could not finish that job. It is not done; tell Burooj so.", spoken.single())
+        assertEquals(listOf(eggs.text, "Rose, add bread to the list"), sends.drop(1).map { it.text })
     }
 
     @Test fun delayedStartAndCompletionReleaseOnlyTheNextAsk() {

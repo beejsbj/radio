@@ -202,7 +202,7 @@ class CallRuntime(
     // Hands-free: the engine opened the gate before the voice was ready; open it once it is.
     private var gateWanted = false
     // The bots whose streams this call follows: its own, and each one it has moved to.
-    private val followed = mutableSetOf<String>()
+    private val followed = mutableMapOf<String, BotStreamFollower>()
     // The live voice, while the call is in live mode (T-225).
     private var live: LiveSession? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
@@ -694,8 +694,9 @@ class CallRuntime(
             Log.i(TAG, "dry run: not handing off to ${bot.id}")
             return
         }
+        val stream = follow(bot.id)
         sends.launch {
-            sendHandOff(backend, action) { Log.w(TAG, it) }?.let { run ->
+            stream.sendHandOff(action)?.let { run ->
                 post { CallEvent.Run(now(), run) }
             }
         }
@@ -768,19 +769,16 @@ class CallRuntime(
     }
 
     /** Follow [botId]'s stream from now until the call ends, once per bot. Serial queue only. */
-    private fun follow(botId: String) {
-        if (followed.add(botId)) scope.launch { followBot(botId) }
+    private fun follow(botId: String): BotStreamFollower = followed.getOrPut(botId) {
+        BotStreamFollower(
+            backend, botId,
+            isDone = { !scope.isActive || ended },
+            onOpened = { serially { streamOpen = true } },
+            onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
+            onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
+            log = { Log.w(TAG, it) },
+        ).also { stream -> scope.launch { stream.run() } }
     }
-
-    /** Follow a bot's live stream for the length of the call, reconnecting where it left off. */
-    private suspend fun followBot(botId: String) = BotStreamFollower(
-        backend, botId,
-        isDone = { !scope.isActive || ended },
-        onOpened = { serially { streamOpen = true } },
-        onEvent = { event -> event.toRunEvent()?.let { run -> post { CallEvent.Run(now(), run) } } },
-        onUnauthorized = { message -> _state.update { it.copy(problem = message) } },
-        log = { Log.w(TAG, it) },
-    ).run()
 
     /** What the after-call tap is about, once the call has ended; null if it ended before it was ready to talk,
      *  or its bot's stream never opened and no turn was sent. */
