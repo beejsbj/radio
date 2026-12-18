@@ -64,7 +64,12 @@ object AskOrChangeRules {
             if (sawAction && word in NEGATIONS_OR_STOPS) return true
             val negative = word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")
             if (negative && (sawAction || i == words.lastIndex)) return true
-            if (sawAction && word in HOLDS && (i == words.lastIndex || words.getOrNull(i + 1) in POINTERS)) return true
+            // A later hold can take more than one word ("hold off on that").
+            // Cancel and undo can also start separate instructions with their own object.
+            if (sawAction && word in HOLDS) {
+                val reminder = word == "forget" && i >= 3 && words.subList(i - 3, i) == listOf("don't", "let", "me")
+                if (!reminder && (word !in DOERS || i == words.lastIndex || words.getOrNull(i + 1) in POINTERS)) return true
+            }
             if (TAKE_BACKS.any { phrase ->
                     i + phrase.size <= words.size && words.subList(i, i + phrase.size) == phrase
                 }) return true
