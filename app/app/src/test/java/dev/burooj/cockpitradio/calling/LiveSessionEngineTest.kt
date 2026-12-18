@@ -385,6 +385,30 @@ class LiveSessionEngineTest {
         assertEquals(2, jobs.size)
     }
 
+    @Test fun unrelatedSpeechCannotRetireAResultBeforeThePhoneReadsIt() {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Checking.")
+        relay(3)
+        provider.onReplyRequested = { reply("Let me check.") }
+        val client = jobs.single().clientTurnId
+        handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
+        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
+        val done = RunEvent.TurnCompleted("otto", "run", client, "success")
+        handle(CallEvent.Run(1_600, done))
+        now = 1_600
+        relay(3)
+        provider.socket.close(1011, null)
+        relay(1)
+        handle(CallEvent.Run(++now, done))
+        handle(CallEvent.Tick(++now))
+        assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
+        assertEquals(listOf("Otto says: Added milk."), prompts.toList())
+        assertEquals(listOf("Otto says: Added milk."), exchanges.last())
+        assertTrue(provider.received.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
     @Test fun failedRelayCannotConsumeTheVerifiedResult() = resultRelay("failed")
     @Test fun disconnectedRelayCannotConsumeTheVerifiedResult() = resultRelay("disconnect")
     @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")

@@ -101,7 +101,7 @@ def test_the_read_tools_return_data():
     assert weather["place"] == "Toronto"
     assert weather["now"] == {"temperature_c": -3.1, "feels_like_c": -8.0, "precipitation_mm": 0.2, "wind_kmh": 18.0,
                               "sky": "light snow"}
-    assert weather["days"] == [{"date": "2026-12-15", "high_c": -1.0, "low_c": -6.5, "chance_of_rain_percent": 60,
+    assert weather["days"] == [{"date": "2026-12-15", "high_c": -1.0, "low_c": -6.5, "chance_of_precipitation_percent": 60,
                                 "sky": "snow"}]
     assert _call(tools, "weather", {"place": "Hamilton"})["place"] == "Hamilton, Ontario, Canada"
     assert _call(tools, "calendar") == {"from": "2026-12-15", "days": 1, "possibly_incomplete": True, "events": [

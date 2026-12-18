@@ -1291,6 +1291,25 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aDifferentActionCannotApproveTheOriginalBookingChange() {
+        val job = "Cancel my hotel reservation"
+        for (answer in listOf("Yes, book it.", "Yes, forward it.", "Yes, and book it.", "Yes, send it.", "Yes.")) {
+            for (loss in listOf(false, true)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.liveVoice.answers("Okay.")
+                call.pressAndSay(job, 500)
+                call.pressAndSay(answer, 6_000)
+                if (loss) call.at(8_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(18_000)
+                assertEquals("Want me to pass that to Otto?", call.questionFor(job))
+                val expected = if (answer == "Yes.") listOf(job) else emptyList()
+                assertEquals("$answer / $loss", expected, call.backend.received.map { it.text })
+                assertEquals(expected, call.handOffs().map { it.value.text })
+            }
+        }
+    }
+
     @Test fun aSecondInstructionCannotChangeTheRecipientAfterTheOriginalIsSent() {
         for (answer in listOf("Yes, and change the recipient from Sam to Alex.",
             "Yes, and Otto, send the draft to Alex.", "Yes, and add Alex too.", "Yes, put it on the list.", "Yes.")) {
