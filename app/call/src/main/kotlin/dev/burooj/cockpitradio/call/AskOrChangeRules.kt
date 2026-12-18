@@ -138,7 +138,7 @@ object AskOrChangeRules {
                 // Speech recognition can split a short preface off the request.
                 // Only a known preface can accompany the final sentence.
                 val single = sentences.size == 1 || (sentences.size == 2 &&
-                    sentences.first().joinToString(" ") in PREFACES)
+                    isPreface(sentences.first()))
                 if (single && verdicts.last() == AskVerdict.Ask && sentences.none(::optionalLookup))
                     AskVerdict.Ask else AskVerdict.Mixed
             }
@@ -148,6 +148,8 @@ object AskOrChangeRules {
     }
 
     private val PREFACES = setOf("ok", "okay", "hey", "hi", "um", "uh", "oh", "well", "it's early", "it's late")
+
+    private fun isPreface(words: List<String>) = words.joinToString(" ") in PREFACES
 
     // Talk is the default for unfamiliar words, including missed asks. Only a whole
     // conversational phrase can cross to a bot without a new request after Live loss.
@@ -362,12 +364,17 @@ object AskOrChangeRules {
     internal fun jobKey(recipient: String, text: String): String {
         val name = recipient.trim().lowercase()
         val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
-        val first = pauses(line).split(END, limit = 2).first()
-        val tokens = WORD.findAll(first).toList()
+        // Recognition may split an accepted preface off with a full stop.
+        // Skip only that preface. A preceding instruction belongs to the job.
+        val parts = pauses(line).split(END, limit = 3)
+        val first = WORD.findAll(parts.first()).toList()
+        val skip = parts.size == 2 && isPreface(first.map { it.value })
+        val offset = if (skip) line.length - parts.last().length else 0
+        val tokens = if (skip) WORD.findAll(parts.last()).toList() else first
         val opening = open(tokens.map { it.value }, setOf(name))
         val verb = tokens.getOrNull(opening.payloadAt)
-        val job = if (opening.payloadAt > 0 && verb != null && verb.value in ACTION_WORDS)
-            line.substring(verb.range.first) else line
+        val job = if ((skip || opening.payloadAt > 0) && verb != null && verb.value in ACTION_WORDS)
+            line.substring(offset + verb.range.first) else line
         val closing = Regex("""(?:,|${CLAUSE_BREAK.pattern})\s*${Regex.escape(name)}$""")
         return job.replace(closing, "").trimEnd().replace(Regex(""",?\s+"""), " ")
     }

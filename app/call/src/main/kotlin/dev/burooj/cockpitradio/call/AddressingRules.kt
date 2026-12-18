@@ -43,8 +43,14 @@ object AddressingRules {
     }
 
     /** [transcript] without what it quotes: a quote left open runs to the end of the line. */
-    internal fun unquoted(transcript: String): String =
-        transcript.replace(Regex("\"[^\"]*(\"|$)|“[^”]*(”|$)"), " ")
+    internal fun unquoted(transcript: String): String = quoted.replace(transcript, " ")
+
+    // Preserve apostrophes inside words. Include quotation marks used by
+    // other keyboards before either the address or a yes gets tokenized.
+    private val quoted = Regex(
+        """["＂][^"＂]*(?:["＂]|$)|“[^”]*(?:”|$)|„[^“”]*(?:[“”]|$)|[«»][^«»]*(?:[«»]|$)|""" +
+            """[‹›][^‹›]*(?:[‹›]|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|(?<![\p{L}\p{N}])['‘][^'’]*(?:['’]|$)"""
+    )
 
     /**
      * Whether [transcript] names a bot of [bots] other than [current] at all, possessives included:

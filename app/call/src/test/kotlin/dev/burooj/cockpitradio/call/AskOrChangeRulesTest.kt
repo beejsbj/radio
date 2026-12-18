@@ -162,6 +162,11 @@ class AskOrChangeRulesTest {
             assertEquals(line, AskVerdict.Ask, decide(line))
             assertEquals(line, key("$lead $request"), key(line))
         }
+        for (lead in listOf("Okay", "Well", "It's late", "Hi")) {
+            val request = "log -3.50 for Sam-Jo"
+            assertEquals(key(request), key("$lead. Otto, $request"))
+        }
+        assertTrue(key("Add milk. Otto, send my draft") != key("Otto, send my draft"))
         assertTrue(key("Tell Sam to log -3.50") != key("Tell Pat to log -3.50"))
         assertTrue(key("Send Otto the address") != key("Send the address"))
     }
