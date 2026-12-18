@@ -193,6 +193,7 @@ class AskOrChangeRulesTest {
     @Test fun anExtraSentenceCannotHideInsideANamedAsk() {
         for (ending in listOf(".Cancel my appointment.", ". I have a condition.", ". Otto, add eggs.")) {
             assertEquals(ending, AskVerdict.Mixed, decide("Otto, add milk$ending"))
+            assertEquals(ending, AskVerdict.Mixed, decide("${ending.drop(1)} Otto, add milk."))
         }
         for (words in listOf("Otto, remind me at 5:30 to email Pat@example.com", "Otto, add 1.5 cups of rice.")) {
             assertEquals(words, AskVerdict.Ask, decide(words))
