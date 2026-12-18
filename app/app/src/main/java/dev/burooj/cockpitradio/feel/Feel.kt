@@ -232,13 +232,11 @@ object FeelPage {
                 FeelChoice(
                     key = "mode",
                     title = "Mode",
-                    help = "Live: a fast live voice chats with you, and it's paid for from the prepaid live-voice credit. " +
-                        "The Live voice never hands off to a bot. The app starts the work and Radio reports the result. " +
-                        "On the automatic switch to Direct, unanswered requests can go " +
-                        "to the bot and start work. If you use hands-free with a voice print, repeat unplaced requests with the bot’s name. " +
-                        "Direct: the bot answers in its own voice, recognised and spoken on the phone, at no cost. " +
-                        "Auto: live while the credit lasts, direct otherwise. A call that loses live mode carries on in direct mode, " +
-                        "between turns, with a cue. Applies from the next call.",
+                    help = "Live uses prepaid credit. The Live voice never hands off work. The app does. " +
+                        "Direct uses the bot’s voice on your phone for free. Auto uses Live while credit lasts. " +
+                        "A cue marks the automatic switch to Direct between turns. Then unanswered requests can go " +
+                        "to the bot and start work. With a voice print, repeat unplaced requests with the bot’s name. " +
+                        "Changes apply next call.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),
                     read = { it.mode },
                     write = { s, v -> s.copy(mode = v) },
