@@ -876,12 +876,33 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    // PR #45 round 3, B1 (Opus): a natural yes to "Want me to pass that to Otto?" passes the line he was asked about,
-    // never the answer itself; a yes that only points back at that line ("send it", "add it") adds nothing.
+    // Only a yes that leaves the job unchanged passes the original words.
+    @Test fun anInstructionInTheAnswerCannotDisappearFromAShoppingRequest() {
+        val job = "I need to buy cat food"
+        for (answer in listOf("Yeah, put it on the list", "yes, send it", "yes, add it", "go ahead and add it",
+            "Yes, and put it on the list", "Yes, put it on the list, and Otto, add eggs too", "Yes.")) {
+            for (loss in listOf(null, 7_600L, 8_000L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.liveVoice.ignores()
+                call.pressAndSay(job, 500)
+                call.pressAndSay(answer, 6_000)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(18_000)
+                assertEquals("Want me to pass that to Otto?", call.questionFor(job))
+                // A yes still being recognized when Live drops cannot arm an expired offer.
+                val expected = if (answer == "Yes." && loss != 7_600L) listOf(job) else emptyList()
+                assertEquals("$answer / $loss", expected, call.backend.received.map { it.text })
+                assertEquals("$answer / $loss", expected, call.handOffs().map { it.value.text })
+                if (loss == null && expected.isEmpty()) assertTrue(answer,
+                    call.noteFor(answer).orEmpty().contains("NOT passed"))
+            }
+        }
+    }
+
     @Test
     fun `a natural yes passes the line he was asked about, not the answer`() {
-        for (answer in listOf("yes, send it", "yes please do", "please do", "yeah, pass it on", "yes, add it",
-            "yeah, put it on the list", "go ahead and add it", "okay then")) {
+        for (answer in listOf("yes please do", "please do", "yeah, pass it on", "okay then")) {
             val call = call()
             call.liveVoice.answers("Want me to pass that to Otto?")
             call.liveVoice.answers("Okay, Otto's on it.")
@@ -1316,7 +1337,9 @@ class LiveHandOffTimelineTest {
     @Test fun droppingTheAddressAfterFallbackDoesNotRetryAnUncertainWrite() {
         val original = "Otto, send my draft to Sam"
         val other = "Send my draft to Otto"
-        for (line in listOf(original, "Hey Otto send my draft to Sam.", "Send my draft to Sam, Otto")) {
+        for (line in listOf(original, "Hey Otto send my draft to Sam.", "Send my draft to Sam, Otto",
+            "Otto — send my draft to Sam", "Otto–send my draft to Sam", "Otto - send my draft to Sam",
+            "Otto,send my draft to Sam", "Send my draft to Sam — Otto")) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Checking.")
             call.backend.fails("otto")
