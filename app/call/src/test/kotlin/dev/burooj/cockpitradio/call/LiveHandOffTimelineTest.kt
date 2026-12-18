@@ -1053,6 +1053,44 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aDirectRequestCannotPassAQueuedHandOffAfterFallback() {
+        for (finish in listOf(6_400L, 7_000L, 8_100L)) {
+            val call = afterFallback(finish, "Otto, send the list")
+            assertEquals("milk finished at $finish", listOf("Otto, add milk", "Otto, add eggs"),
+                call.backend.received.map { it.text })
+            assertTrue(call.backend.received.all { it.kind == TurnKind.HandOff })
+            assertTrue(call.handOffs().last().at >= finish)
+            assertEquals(1, call.speaker.spoken.count { "I didn't send that" in it.text })
+            assertEquals(1, call.speaker.spoken.count { it.text == "Added eggs." })
+        }
+    }
+
+    @Test fun aQueuedHandOffDoesNotBlockAnotherBotInDirect() {
+        val call = afterFallback(7_000, "Rose, how was the garden?")
+        val direct = call.backend.received.single { it.kind == TurnKind.Voice }
+        assertEquals("rose", direct.botId)
+        assertEquals("Rose, how was the garden?", direct.text)
+        assertEquals(2, call.handOffs().size)
+    }
+
+    private fun afterFallback(finish: Long, request: String) = pushToTalkCall().apply {
+        liveVoice.answers("Okay.")
+        liveVoice.answers("Queued.")
+        backend.ignores("otto")
+        backend.answers("otto", "Added eggs.", afterMs = 4_000)
+        pressAndSay("Otto, add milk", 500)
+        at(2_500) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "milk", "call-1-handoff-1")) }
+        pressAndSay("Otto, add eggs", 3_500)
+        at(6_300) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        // Milk finishes just before Talk, during Talk, or during recognition after release.
+        pressAndSay(request, 6_500)
+        at(finish - 10) { CallEvent.Run(it, RunEvent.BotMessage("otto", "milk", "m", "Added milk.", true)) }
+        at(finish) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "milk", null, "success")) }
+        run(22_000)
+        assertTrue(actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        assertTrue(noteFor("Otto, add eggs")!!.contains("once the job before it is done"))
+    }
+
     @Test fun anUnansweredLookupCannotInterruptWorkAtFallback() {
         val call = pushToTalkCall()
         call.liveVoice.answers("Passing it on.")
