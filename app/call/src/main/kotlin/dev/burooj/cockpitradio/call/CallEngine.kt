@@ -115,8 +115,8 @@ package dev.burooj.cockpitradio.call
  * Burooj's plain yes on his next turn ([AskOrChangeRules.confirmation]) makes the
  * engine start the run. While the run works, each tool it
  * starts is passed to the live voice silently ([CallAction.PassContextToLiveVoice]), with no cue over its voice; once the
- * run has finished, and only then, its result is given to the live voice to say, and lands in the transcript under the
- * bot's name. A refusal or failed run is given to the live voice as not done. A missing send receipt leaves
+ * run has finished, the phone reads the verified result and records it under the bot's name. The phone distinguishes
+ * a refusal to start from an uncertain effect, including a failed run. A missing send receipt leaves
  * the hand-off open for run events, even past its timeout (T-356). If live mode is lost
  * meanwhile, the result is spoken in the bot's own voice, as in direct mode. Nothing the live voice says starts a
  * run or counts as one: its words are only its own line.
@@ -1055,11 +1055,6 @@ class CallEngine(private val callId: String) {
 
     /** Queue the phone's reading in the same order as the Live conversation. */
     private fun relay(at: Long, to: CallBot, reply: RunEvent.BotMessage?, uncertain: Boolean = false): List<CallAction> {
-        val text = when {
-            uncertain -> "I can't confirm whether ${to.name} finished that job. Tell Burooj to check before repeating it."
-            reply != null -> "${to.name} has finished, and says: ${reply.text}"
-            else -> "${to.name} could not finish that job. It is not done; tell Burooj so."
-        }
         // Read the actual outcome on the phone. A completed provider response
         // cannot establish that the caller heard the bot's words.
         val reading = when {
@@ -1068,8 +1063,8 @@ class CallEngine(private val callId: String) {
             else -> refused(to)
         }
         val relay = Relay(reply, uncertain, PendingLiveResult(reading))
-        liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = relay))
-        return listOf(CallAction.PassContextToLiveVoice(text, spoken = true, pendingResult = relay.pending))
+        liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, reading, sentAt = at, timing = null, relay = relay))
+        return listOf(CallAction.PassContextToLiveVoice(reading, spoken = true, pendingResult = relay.pending))
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
@@ -2005,7 +2000,7 @@ class CallEngine(private val callId: String) {
             return queueReply(at, client)
         }
         val to = forget(client) ?: return emptyList()
-        // A hand-off's result, only now that its run has finished: the live voice says it (T-226).
+        // The phone reads a hand-off's result only once its run has finished (T-226).
         if (turn.handOff && mode == CallMode.Live) {
             unanswered = null
             lastActiveAt = at
