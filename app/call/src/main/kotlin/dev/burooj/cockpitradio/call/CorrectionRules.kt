@@ -21,6 +21,7 @@ object CorrectionRules {
     private val LEAD_INS = setOf("okay", "ok", "oh", "um", "uh", "er", "erm", "hmm", "hey", "sorry", "please", "so", "well")
     private val CANCELS = listOf("scratch that", "cancel that", "cancel it", "never mind that", "forget that", "forget it")
     private val PAUSES = listOf("no wait", "wait no")
+    private val AFTER_PAUSE = CANCELS + listOf("cancel", "stop", "don't", "dont", "do not", "don't do that", "don't do it")
     private val STRONG = CANCELS + PAUSES + listOf("not that", "i meant", "i mean", "make it", "change it", "change that")
     private val WEAK = listOf("actually", "no", "don't", "dont", "do not", "wait")
 
@@ -63,17 +64,33 @@ object CorrectionRules {
         return marker.joinToString(" ") to words.drop(marker.size).dropWhile { it in LEAD_INS }
     }
 
+    // The approval grammar also hears "cancel" as a no. After a pause it cancels work,
+    // without answering a card. A bare yes or no remains ineligible for either action.
+    private fun answerOnly(marker: String, request: String): Boolean =
+        !(marker in PAUSES && request in AFTER_PAUSE) && YesOrNoRules.judge(request) != JudgeAnswer.YesOrNo.Unclear
+
     /** A completed pause needs actual instructions. It cannot answer a card or become a new turn. */
     internal fun incompleteChange(text: String, names: List<String>): Boolean {
         val (marker, rest) = marked(said(text, names)) ?: return false
         if (marker !in STRONG || marker in CANCELS) return false
         val request = said(rest.joinToString(" "), names).joinToString(" ")
-        return request.isEmpty() || (marker in PAUSES && YesOrNoRules.judge(request) != JudgeAnswer.YesOrNo.Unclear)
+        return request.isEmpty() || (marker in PAUSES && answerOnly(marker, request))
     }
 
-    /** Both orders can cut speech and introduce a correction of unfinished work. */
-    internal fun playbackMarker(text: String, names: List<String>): String? =
-        marked(said(text, names))?.first?.takeIf { it in PAUSES }
+    /** A cancellation can overlap the stop grammar. Parse the original before losing "that"
+     *  from "never mind that" or "stop" from "no wait, stop". Preserve the literal continuation. */
+    internal data class Playback(val marker: String?, val words: String)
+
+    internal fun playbackChange(text: String, names: List<String>, stripped: String): Playback? {
+        val words = said(text, names)
+        val (marker, _) = marked(words) ?: return null
+        if (marker !in STRONG) return null
+        if (marker !in CANCELS && (stripped.isNotEmpty() || !cancelOnly(text, names))) return Playback(marker, stripped)
+        val count = words.size - marker.split(' ').size
+        if (count == 0) return Playback(null, marker)
+        val first = WORD.findAll(text).toList().takeLast(count).first()
+        return Playback(marker, text.substring(first.range.first))
+    }
 
     // Playback consumes "wait" but leaves "no". Look past it for an address and a job, keeping
     // the actual words in the request: "wait, no more email" must never become "more email".
@@ -84,8 +101,9 @@ object CorrectionRules {
     /** A name after the stop belongs to addressing. Matching it could pick any of that bot's jobs. */
     internal fun playbackRequest(marker: String, text: String, names: List<String>): String? {
         val rest = said(afterMarker(marker, text), names).joinToString(" ")
-        // A simple answer over a reading ("no wait, yes") cannot authorize it or change work.
-        return if (rest.isEmpty() || YesOrNoRules.judge(rest) != JudgeAnswer.YesOrNo.Unclear) null else "$marker, $rest"
+        if (rest.isEmpty()) return marker.takeIf { it in CANCELS }
+        if (answerOnly(marker, rest)) return null
+        return "$marker, $rest"
     }
 
     /** The index in [outstanding] (a bot's requests still going, oldest first, as said) of the one [text] corrects. */
@@ -94,6 +112,7 @@ object CorrectionRules {
         val (marker, rest) = marked(said(text, names)) ?: return null
         val strong = marker in STRONG
         if (rest.isEmpty() && marker !in CANCELS) return null
+        if (marker in PAUSES && rest.joinToString(" ") in AFTER_PAUSE) return outstanding.lastIndex
         // “Instead” points back, but two replacements can both contain it. It cannot name a job.
         val content = rest.filter { it.length >= 3 && it !in SMALL && it != "instead" }.toSet()
         val named = outstanding.indices.filter { i -> tokens(outstanding[i]).any { it in content } }
@@ -105,6 +124,7 @@ object CorrectionRules {
     /** Whether [text] only cancels ("scratch that"), asking for nothing in its place. */
     fun cancelOnly(text: String, names: List<String>): Boolean {
         val (marker, rest) = marked(said(text, names)) ?: return false
-        return marker in CANCELS && rest.all { it in LEAD_INS }
+        if (marker in CANCELS) return rest.all { it in LEAD_INS }
+        return marker in PAUSES && said(rest.joinToString(" "), names).joinToString(" ") in AFTER_PAUSE
     }
 }

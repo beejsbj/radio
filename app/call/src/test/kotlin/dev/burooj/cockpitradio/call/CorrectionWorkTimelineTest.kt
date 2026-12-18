@@ -492,6 +492,22 @@ class CorrectionWorkTimelineTest {
         assertEquals(202_270L, call.backend.received[1].at)
     }
 
+    @Test fun cancelAfterNoWait() = cancelAfterPause("Otto, no wait, cancel")
+    @Test fun stopAfterNoWait() = cancelAfterPause("Otto, no wait, stop")
+    @Test fun refusalAfterWaitNo() = cancelAfterPause("Otto, wait no, don’t")
+
+    private fun cancelAfterPause(words: String) {
+        val call = call()
+        call.emailSam()
+        call.says(words, 4_000)
+        call.run(untilMs = 20_000)
+        assertEquals(words, emptyMap<String, Int>(), call.backend.effects)
+        assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+        assertEquals(listOf("email Sam the report"), call.sent())
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun waitNoWithinOneTurn() = pause("Otto, wait no", handsFree = true, continuing = true)
     @Test fun noWaitOnRelease() = pause("Otto, no wait", handsFree = false)
     @Test fun waitNoOnRelease() = pause("wait no", handsFree = false)
     @Test fun noWaitBetweenHandsFreeTurns() = pause("Otto, no wait", handsFree = true)

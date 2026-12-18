@@ -890,6 +890,7 @@ class CallEngine(private val callId: String) {
         val request = if (correctionMarker == null) text else
             CorrectionRules.playbackRequest(correctionMarker, text, botNames()) ?: return emptyList()
         val target = if (mode == CallMode.Direct) correctionTarget(request, owner) else null
+        if (mode == CallMode.Direct && target == null && CorrectionRules.cancelOnly(request, botNames())) return emptyList()
         if (target != null) {
             cards.hold(owner.id)
         } else {
@@ -1228,10 +1229,13 @@ class CallEngine(private val callId: String) {
             }
         }
         if (!listening) return actions
-        val rest = InterruptionRules.withoutStop(stretch.transcript, names)
+        val stripped = InterruptionRules.withoutStop(stretch.transcript, names)
+        val change = if (saidStop && mode == CallMode.Direct)
+            CorrectionRules.playbackChange(stretch.transcript, names, stripped) else null
+        val rest = change?.words ?: stripped
         // A stop's name cannot claim an earlier aside. Even a bare stop must release the
         // interruption wait and let subsequent speech be decided on its own merits.
-        val marker = if (saidStop && mode == CallMode.Direct) CorrectionRules.playbackMarker(stretch.transcript, names) else null
+        val marker = change?.marker
         val after = CorrectionRules.afterMarker(marker, rest)
         val nameOnly = saidStop && guarded && bot?.let { AsideGuard.bareName(after, botsFor(it)) } != null
         val words = if (nameOnly || after.isBlank()) "" else rest
@@ -1271,7 +1275,7 @@ class CallEngine(private val callId: String) {
         // must not become independent requests when its stop settles before their verdicts.
         for (line in verdicts.all) if (line.correction == target) line.correctionSuperseded = true
         actions += cards.replaced(at, to.id, runId)
-        val correction = corrections.start(target, to, turn.takeUnless { CorrectionRules.cancelOnly(it.text, botNames()) }, at)
+        val correction = corrections.start(target, to, turn.takeUnless { CorrectionRules.cancelOnly(it.correctionText, botNames()) }, at)
         if (finished != null) {
             val report = if (finished.outcome == "success") Corrections.FINISHED else stopReport(finished.outcome)
             return actions + finishCorrection(at, correction, report)

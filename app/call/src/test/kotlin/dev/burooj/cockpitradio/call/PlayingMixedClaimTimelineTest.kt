@@ -99,7 +99,22 @@ class PlayingMixedClaimTimelineTest {
         "Otto, wait no" to null, "Otto, wait no, yes" to null,
     ))
 
-    private fun checkApproval(cases: List<Pair<String, String?>>) {
+    @Test fun neverMindThatOverApprovalChangesTheJob() = checkApproval(listOf(
+        "Otto, never mind that, email Alex instead" to "email Alex instead",
+        "Never mind that, Otto, email Alex instead" to "Otto, email Alex instead",
+        "Otto never mind that email Alex instead" to "email Alex instead",
+    ))
+
+    @Test fun cancelOverApprovalNeedsNoReplacement() = checkApproval(listOf(
+        "Otto, never mind that" to null, "Otto, no wait, cancel" to null,
+        "Otto, wait no, don't" to null, "Otto, no wait, stop" to null,
+    ), cancel = true)
+
+    @Test fun playbackStopDoesNotCancelTheJob() = checkApproval(listOf(
+        "Otto, stop" to null, "Otto, never mind" to null, "Otto, stop it" to null,
+    ))
+
+    private fun checkApproval(cases: List<Pair<String, String?>>, cancel: Boolean = false) {
         for ((spoken, expected) in cases) {
             val change = expected != null
             val call = enrolled(100, locked = false).apply {
@@ -111,7 +126,7 @@ class PlayingMixedClaimTimelineTest {
             assertEquals(listOf(5_100L), call.speaker.stoppedAt)
             assertTrue(call.backend.cardAnswers.isEmpty())
             assertEquals(spoken, listOfNotNull(expected), call.backend.received.drop(1).map { it.text })
-            assertEquals(if (change) listOf(5_200L to "negation-turn-1") else emptyList(), call.backend.stopped)
+            assertEquals(spoken, if (change || cancel) listOf(5_200L to "negation-turn-1") else emptyList(), call.backend.stopped)
             assertEquals(if (change) listOf(5_300L) else emptyList(), call.backend.received.drop(1).map { it.at })
             assertEquals(if (change) mapOf("replacement" to 1) else emptyMap(), call.backend.effects)
         }

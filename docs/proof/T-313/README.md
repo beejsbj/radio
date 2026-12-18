@@ -22,6 +22,9 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   Outside playback, release push-to-talk or finish a hands-free turn on “no wait” or
   “wait no”. The email and a later timer should each run once. Compare an unfinished
   pause with a real continuation. Over an approval, retain “no” in “wait, no more email”.
+  Compare “never mind” with “never mind that” over an approval, alone and with a
+  replacement. Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” while
+  work is running. Expect no new turn, card answer or email effect on cancellation.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer
   can take a fresh answer. Count the timer effect for the backend-generated approval.
