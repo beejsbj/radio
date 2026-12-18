@@ -421,6 +421,19 @@ class HandOffSendTest {
         }
     }
 
+    @Test fun aForeignCompletionCannotConsumeTheHandOffReplyBeforeStart() {
+        report(loseResponse())
+        message("Added milk.")
+        finish(client = "other")
+        assertTrue(spoken.isEmpty())
+        finish(client = first)
+        start()
+        finish(client = first)
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
+        assertEquals(1, sends.size)
+    }
+
     @Test fun aCompletionWithBothIdsCanRecoverAMissedStart() {
         report(loseResponse())
         message("Added milk.")
