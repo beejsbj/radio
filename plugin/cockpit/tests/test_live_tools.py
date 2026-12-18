@@ -64,7 +64,7 @@ class Sources:
         if url == live_tools.FORECAST_URL:
             return FORECAST
         if url.endswith("/api/daily-plan"):
-            return PLAN
+            return PLAN if params["date"] == PLAN["date"] else {"date": params["date"], "plan": None}
         raise AssertionError(url)
 
     async def run(self, args):
@@ -159,6 +159,39 @@ def test_calendar_does_not_return_another_days_private_event():
     with pytest.raises(live_tools.ToolUnavailable) as exc:
         _call(tools, "calendar", {"date": "2026-12-16"})
     assert "Dentist" not in str(exc.value) and "Main St" not in str(exc.value)
+
+
+def test_calendar_includes_overlapping_and_all_day_events():
+    async def events(args):
+        return json.dumps([
+            {"summary": "Night shift", "start": {"dateTime": "2026-12-15T04:00:00Z"},
+             "end": {"dateTime": "2026-12-15T06:00:00Z"}},
+            {"summary": "All day", "start": {"date": "2026-12-15"}, "end": {"date": "2026-12-16"}},
+        ])
+
+    result = _call(live_tools.Tools(CONFIGURED, now=lambda: NOW, run=events), "calendar")
+    assert [event["title"] for event in result["events"]] == ["Night shift", "All day"]
+
+
+@pytest.mark.parametrize("start,end", [
+    ("2026-12-14", "2026-12-15"), ("2026-12-16", "2026-12-17"),
+    ("2026-12-15T09:00:00", "2026-12-15T10:00:00"), (None, None),
+])
+def test_calendar_withholds_the_whole_result_on_unverified_bounds(start, end):
+    async def events(args):
+        return json.dumps(EVENTS + [{"summary": "Outside", "start": start, "end": end}])
+
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(live_tools.Tools(CONFIGURED, now=lambda: NOW, run=events), "calendar")
+
+
+def test_plan_does_not_relabel_another_days_private_tasks():
+    async def wrong_day(url, params, headers):
+        return PLAN
+
+    tools = live_tools.Tools(CONFIGURED, now=lambda: NOW, fetch=wrong_day, token=lambda _: TOKEN)
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(tools, "todays_plan", {"date": "2026-12-16"})
 
 
 def test_calendar_and_the_plan_are_off_until_configured():
