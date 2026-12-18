@@ -81,7 +81,12 @@ data class CallUiState(
     /** What the live voice is called, from the backend's live credential (T-225); null outside live mode. */
     val liveName: String? = null,
     val feedbackStatus: String? = null,
-)
+    internal val feedbackMarkId: String? = null,
+) {
+    // Check the ID inside the StateFlow update. A newer mark can win while an upload returns.
+    internal fun receiptFor(id: String, message: String): CallUiState =
+        if (feedbackMarkId == id) copy(feedbackStatus = message) else this
+}
 
 sealed interface CallPhase {
     /** Getting the speech models ready; [percent] of the download. It carries on if the call ends. */
@@ -186,7 +191,6 @@ class CallRuntime(
     private val engine = CallEngine(callId)
     private val feel = CallFeedback(callId, voiceEngine, System.currentTimeMillis() - (SystemClock.elapsedRealtime() - startedAt))
     private val feedbackWords = FeedbackWords(feel)
-    @Volatile private var currentMarkId: String? = null
     private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
     private val cardAnswers = CardAnswers(backend, startedLocked, lockedNow, dryRun, sends, ::now, ::post) { Log.i(TAG, it) }
@@ -595,13 +599,13 @@ class CallRuntime(
                 if (sendsFeedback && feedback != null) {
                     val marker = feel.marker(action.mark, playbackPlace(context))
                     feedbackWords.marked(marker, action.mark.saidAt, action.mark.verified)
-                    currentMarkId = marker.recordId
-                    feedback.send(marker, feedbackPairing)
                     receiptJob?.cancel()
-                    receiptJob = scope.launch {
-                        feedback.statuses.collectLatest { statuses ->
+                    _state.update { it.copy(feedbackMarkId = marker.recordId, feedbackStatus = null) }
+                    feedback.send(marker, feedbackPairing)
+                    receiptJob = scope.launch(serial) {
+                        feedback.statuses.collect { statuses ->
                             val status = feedbackSummary(statuses.filter { it.recordId == marker.recordId })
-                            if (status != null) _state.update { it.copy(feedbackStatus = status) }
+                            if (status != null) _state.update { it.receiptFor(marker.recordId, status) }
                         }
                     }
                 }
@@ -614,14 +618,12 @@ class CallRuntime(
                 }
                 receiptJob?.cancel()
                 val message = if (words == null) FeedbackWords.UNAVAILABLE else "Checking whether words can be attached…"
-                feedback.wordsStatus(currentMarkId, message)
+                feedback.wordsStatus(_state.value.feedbackMarkId, message)
                 _state.update { it.copy(feedbackStatus = message) }
                 if (words != null) sends.launch {
                     val result = feedback.attach(words, feedbackPairing)
-                    if (currentMarkId == words.recordId) {
-                        feedback.wordsStatus(words.recordId, result)
-                        _state.update { it.copy(feedbackStatus = result) }
-                    }
+                    feedback.wordsStatus(words.recordId, result)
+                    _state.update { it.receiptFor(words.recordId, result) }
                 }
             }
             is CallAction.RecordTiming -> action.timing.let {

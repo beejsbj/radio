@@ -17,6 +17,15 @@ class FeedbackWordsTest {
     private fun mark(at: Long = 10_000, mode: CallMode = CallMode.Direct, during: MarkMoment = MarkMoment.Playing) =
         feel.marker(FeltOffMark(at, "otto", CallSettings(), "turn-1", during, mode))
 
+    @Test fun theCallScreenCannotPutAnEarlierReceiptOnTheNewMark() {
+        val first = CallUiState("otto", "Otto", feedbackMarkId = "fb_first")
+        val next = first.copy(feedbackMarkId = "fb_second", feedbackStatus = "Mark pending.")
+        val receipt = { state: CallUiState -> state.receiptFor("fb_first", FeedbackWords.ATTACHED) }
+        assertEquals(FeedbackWords.ATTACHED, receipt(first).feedbackStatus)
+        assertSame(next, receipt(next))
+        assertEquals("Mark received.", next.receiptFor("fb_second", "Mark received.").feedbackStatus)
+    }
+
     @Test fun bothModesUseTheSamePrivateIdForOneExchangeOnly() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
             val target = FeedbackWords(feel)

@@ -60,7 +60,14 @@ object FeltOff {
     // A bare “you” needs the reply it interrupts. The call being open is insufficient.
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
-    fun quoting(text: String) = QUOTING.containsMatchIn(text.trimEnd())
+    fun quoting(text: String): Boolean {
+        if (QUOTING.containsMatchIn(text.trimEnd())) return true
+        // A pause can fall just after the lead-in in a quoted example.
+        val leadIn = WORD.findAll(text).toList().takeLastWhile {
+            it.value.lowercase() in LEAD_INS || it.value.equals(OWN_NAME, ignoreCase = true)
+        }.firstOrNull() ?: return false
+        return QUOTING.containsMatchIn(text.substring(0, leadIn.range.first).trimEnd())
+    }
 
     private val SPACES = Regex("""\s+""")
 
@@ -87,7 +94,6 @@ object FeltOff {
         // The lead-ins said right before the name come off with it.
         val leadIns = words.takeLastWhile { it.value.lowercase() in LEAD_INS }
         leadIns.firstOrNull()?.let { start = it.range.first }
-        if (quoting(text.substring(0, start))) return null
         val before = words.getOrNull(words.size - 1 - leadIns.size) ?: return 0
         return start.takeIf { CLAUSE_BREAK.containsMatchIn(text.substring(before.range.last + 1, start)) }
     }

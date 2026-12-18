@@ -231,6 +231,20 @@ class PrivateFeelTest {
         assertFalse(FeltOff.strip("She said, hey Radio, that felt off").second)
     }
 
+    @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode)
+            call.burooj.says("She said, hey", 1_000, 2_000)
+            call.burooj.says("Radio, that felt off", 2_700, 3_800)
+            call.at(4_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+            call.burooj.says("For example, okay", 8_000, 9_000)
+            call.burooj.says("Include what we just said", 9_700, 10_700)
+            call.run(untilMs = 14_000)
+            assertTrue(call.marks.isEmpty())
+            assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
+        }
+    }
+
     @Test fun aDelayedComplaintMarksTheFirstLiveReplyWithoutCancellingTheNextOne() {
         val call = call(CallMode.Live)
         repeat(2) { call.liveVoice.ignores() }
