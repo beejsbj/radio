@@ -90,6 +90,21 @@ def _call(tools, name, arguments=None):
 
 # The tools ----------------------------------------------------------------------------------------
 
+def test_forecast_requires_a_complete_row_for_each_requested_day(monkeypatch):
+    daily = {key: values * 2 for key, values in FORECAST["daily"].items()}
+    daily["time"] = ["2026-12-15", "2026-12-16"]
+    tools = Sources().tools()
+    monkeypatch.setitem(FORECAST, "daily", daily)
+    assert [day["date"] for day in _call(tools, "weather", {"days": 2})["days"]] == daily["time"]
+    for field in daily:
+        monkeypatch.setitem(FORECAST, "daily", {**daily, field: daily[field][:1]})
+        with pytest.raises(live_tools.ToolUnavailable):
+            _call(tools, "weather", {"days": 2})
+    monkeypatch.setitem(FORECAST, "daily", {key: values[:1] for key, values in daily.items()})
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(tools, "weather", {"days": 2})
+
+
 
 def test_the_read_tools_return_data():
     sources = Sources()

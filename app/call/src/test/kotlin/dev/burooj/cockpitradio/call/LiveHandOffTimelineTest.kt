@@ -1366,6 +1366,28 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aCourtesySentenceCannotRepeatAnUncertainSendInEitherDirection() {
+        val job = "Otto, send my draft to Sam"
+        val other = "Otto, send my draft to Pat."
+        for ((original, retry) in listOf("$job, please." to "$job. Please.", "$job. Please." to "$job, please.")) {
+            val call = pushToTalkCall()
+            if (". Please" in original) {
+                // Two sentences need consent. Only the comparison treats them alike.
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.pressAndSay("Yes.", 5_500)
+            }
+            call.liveVoice.answers("Checking.")
+            call.backend.fails("otto")
+            call.pressAndSay(original, 500)
+            call.at(13_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.pressAndSay(retry, 15_500)
+            call.pressAndSay(other, 21_500)
+            call.run(31_000)
+            assertEquals(original, listOf(original), call.handOffs().map { it.value.text })
+            assertEquals(original, listOf(original, other), call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun aConfirmedModalRequestStillGoesOnce() {
         val job = "Otto, could you cancel tomorrow's run"
         val call = pushToTalkCall()

@@ -197,6 +197,19 @@ class AskOrChangeRulesTest {
         assertTrue(key("Otto, don't forget to send the draft") != key("Otto, send the draft"))
     }
 
+    @Test fun pausesAroundThePayloadDoNotChangeItsIdentity() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        val job = "send Sam-Jo -3.50 at 5:30"
+        for (pause in listOf(", ", ".", ". ", " — ", " -- ", "; ", "?! ", ": ")) {
+            for (ending in listOf("please", "Otto, please", "Otto. Thanks!", "please. Thanks.")) {
+                val line = "Okay${pause}Otto${pause}$job$pause$ending"
+                assertEquals(line, job, key(line))
+            }
+        }
+        assertTrue(key(job) != key("send Sam-Jo -3.50 at 530"))
+        assertTrue(key("send to sam.jo@example.org") != key("send to samjo@example.org"))
+    }
+
     @Test fun aTwoWordAddressCanOfferTheJobWithOrWithoutAPause() {
         val name = "Blue Finch"
         for (line in listOf("Blue Finch add milk", "Blue Finch, add milk", "Add milk, Blue Finch, please")) {
