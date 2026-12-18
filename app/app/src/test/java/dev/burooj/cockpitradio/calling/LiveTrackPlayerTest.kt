@@ -6,12 +6,17 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The live voice's player (T-225) over a real track, under Robolectric. */
 @RunWith(RobolectricTestRunner::class)
@@ -80,6 +85,38 @@ class LiveTrackPlayerTest {
         track.played = 2
         player.drain()
         assertEquals(2, track.writes)
+    }
+
+    @Test fun phoneHoldAfterFrameAdmissionWaitsForResume() = holdBeforeWrite(stop = false)
+    @Test fun stopDuringPhoneHoldDiscardsTheAdmittedFrame() = holdBeforeWrite(stop = true)
+
+    private fun holdBeforeWrite(stop: Boolean) {
+        val track = FailingTrack(result = 4)
+        val player = LiveTrackPlayer(newTrack = { track })
+        val current = AtomicBoolean(true)
+        val entered = CountDownLatch(1)
+        // The session already admitted the frame. The phone wins the track lock.
+        player.phoneHold(true)
+        val pending = FutureTask {
+            player.write(ByteArray(4)) {
+                entered.countDown()
+                current.get()
+            }
+        }
+        Thread(pending).start()
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            assertEquals(0, track.writes)
+            if (stop) {
+                current.set(false)
+                player.stop()
+            } else player.phoneHold(false)
+            pending.get(3, TimeUnit.SECONDS)
+            assertEquals(if (stop) 0 else 1, track.writes)
+        } finally {
+            player.phoneHold(false)
+            player.close()
+        }
     }
 
     @Test fun phoneHoldPauseFailureCannotLetTheTailCertifyAQuestion() {

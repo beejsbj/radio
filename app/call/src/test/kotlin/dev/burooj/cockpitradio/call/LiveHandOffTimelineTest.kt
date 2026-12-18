@@ -376,6 +376,59 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    private val compound = "Otto, add milk. Cancel my appointment."
+    private val namedPrompt = "Say the name before yes. Want me to pass that to Otto?"
+
+    private fun enrolledOffer(
+        prompt: String = namedPrompt,
+        answer: String = "Otto, yes",
+        start: Long = 9_000,
+        interrupt: CallTimeline.() -> Unit = {},
+    ) = CallTimeline(CallEngine("offer")).apply {
+        judge = FallbackJudge(null)
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
+            roster = listOf(otto, rose), ownVoice = true, startedLocked = true, protectDirect = true) }
+        liveVoice.answers(prompt)
+        liveVoice.answers("Okay.")
+        backend.ignores(otto.id)
+        burooj.says(compound, 1_000, 2_000)
+        interrupt()
+        burooj.says(answer, start, start + 600)
+        ticks(untilMs = 42_000)
+        run(start + 4_000)
+    }
+
+    @Test fun enrolledHandsFreeTellsTheCallerHowToConfirmWithTheJudgeOff() {
+        val call = enrolledOffer()
+        assertTrue(call.noteFor(compound).orEmpty(), namedPrompt in call.noteFor(compound).orEmpty())
+        assertTrue(call.events.filterIsInstance<CallEvent.LiveVoice>().any {
+            it.event == LiveVoiceEvent.Speaking(false) && it.at < 9_000
+        })
+        assertEquals(listOf(compound), call.handOffs().map { it.value.text })
+        assertEquals(listOf(otto.id to compound), call.backend.received.map { it.botId to it.text })
+        assertTrue(call.handOffs().single().at > 9_600 && call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun enrolledHandsFreeDoesNotTreatARoomYesAsPermission() {
+        val old = enrolledOffer(prompt = "Want me to pass that to Otto?", answer = "yes")
+        assertTrue(old.backend.received.isEmpty())
+        assertTrue(old.noteFor("yes").orEmpty(), "repeat the full request" in old.noteFor("yes").orEmpty())
+        for (words in listOf("yes", "Otto, yes, actually no", "Rose, yes")) {
+            assertTrue(words, enrolledOffer(answer = words).backend.received.isEmpty())
+        }
+    }
+
+    @Test fun enrolledHandsFreeNeedsAFreshAnswerFromTheCaller() {
+        assertTrue(enrolledOffer(start = 5_000).backend.received.isEmpty())
+        assertTrue(enrolledOffer(start = 36_000).backend.received.isEmpty())
+        assertTrue(enrolledOffer { burooj.someoneElseSays("Otto, yes", 7_500, 8_000) }.backend.received.isEmpty())
+        assertTrue(enrolledOffer { at(7_500) { CallEvent.Roster(it, listOf(rose)) } }.backend.received.isEmpty())
+        assertTrue(enrolledOffer { at(9_300) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) } }
+            .backend.received.isEmpty())
+    }
+
     @Test fun anUnplacedAsideCannotReachTheProviderWhileABotWorks() = asideDuringWork(false)
     @Test fun finishingDuringAdmissionCannotReleaseAnAside() = asideDuringWork(true)
 
