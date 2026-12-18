@@ -113,7 +113,8 @@ object AskOrChangeRules {
                 }
                 // A single list item can follow a comma or “and”. A longer
                 // unmatched clause could itself be an instruction.
-                if (other == AskVerdict.Talk && rest.size <= 1 && said[i] != "then") continue
+                val closingName = said[i] == "," && rest.withoutCourtesy().singleOrNull() in mine
+                if (other == AskVerdict.Talk && said[i] != "then" && (rest.size <= 1 || closingName)) continue
                 if (sentence(said.take(i), called) == AskVerdict.Ask) return AskVerdict.Mixed
             }
             own
@@ -287,9 +288,11 @@ object AskOrChangeRules {
      */
     private fun addressed(said: List<String>, names: Set<String>, mine: Set<String>): Boolean {
         if (open(said, names).named in mine) return true
-        val end = said.dropLastWhile { it == "," || it in setOf("please", "thanks") }
+        val end = said.withoutCourtesy()
         return end.size > 2 && end.last() in mine && end[end.size - 2] == ","
     }
+
+    private fun List<String>.withoutCourtesy() = dropLastWhile { it == "," || it == "please" || it == "thanks" }
 
     /** The line asked about, said again after a yes ("send it", "put it on the list"), up to a comma or the end. */
     private fun pointBack(words: List<String>, bot: String): Array<String>? {

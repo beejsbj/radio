@@ -175,6 +175,7 @@ class AskOrChangeRulesTest {
             "can you ask Otto whether the parcel came")) {
             assertEquals(line, AskVerdict.Ask, decide(line))
         }
+        assertEquals(AskVerdict.Mixed, decide("add cat food, get me a ticket, Otto, please"))
         assertEquals("a person asked about is talk", AskVerdict.Talk, decide("ask Sam if he's free"))
         // Codex, round 5: a lookup of what only the bot can read is never the live voice's.
         for (line in listOf("check today's email", "find my email about the calendar")) assertEquals(line, AskVerdict.Unsure, decide(line))
