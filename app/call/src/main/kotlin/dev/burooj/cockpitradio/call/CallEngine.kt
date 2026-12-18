@@ -187,9 +187,11 @@ class CallEngine(private val callId: String) {
     /** Outcomes and provisional warnings waiting for the speaker or Talk, in arrival order. */
     private val readyReplies = ArrayDeque<String>()
 
-    /** Hand-off results live mode lost before saying them, already in the transcript: said one at a time, in the
-     *  bot's voice, never one over another (PR #45 round 5, Codex and CodeRabbit). */
-    private class LostResult(val bot: CallBot, val text: String, val sentAt: Long, val messageId: String? = null)
+    /** Recovered results and notices are spoken one at a time in the bot's voice. */
+    private class LostResult(
+        val bot: CallBot, val text: String, val sentAt: Long,
+        val messageId: String? = null, val refusal: String? = null,
+    )
     private val lostResults = ArrayDeque<LostResult>()
 
     /** After a stop, replies to turns sent before it wait for a gap (T-355): he stopped one, and likely wants quiet. */
@@ -758,11 +760,10 @@ class CallEngine(private val callId: String) {
         for (turn in unanswered) {
             val relay = turn.relay
             when {
-                // A hand-off's outcome the live voice never said: the bot says it (T-226). One that wasn't done is told
-                // as direct mode tells a turn with no answer, so Burooj never takes it for done (PR #45 round 2).
+                // A refusal needs the same pause as a result. A cue during a phone hold is dropped.
                 relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
                 relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply.messageId))
-                relay != null -> actions += notDone(turn)
+                relay != null -> lostResults.addLast(refusal(turn.bot, turn.id, turn.sentAt))
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> if (pending?.replyTo == turn.id && pending.line !== turn) {
                     // The first job was sent, but the question about the rest never reached him.
@@ -978,12 +979,15 @@ class CallEngine(private val callId: String) {
 
     private fun notDoneYet(to: CallBot) = "Never say it is done: the app tells you when ${to.name} has finished."
 
-    /** A hand-off that wasn't done, told as direct mode tells a turn with no answer: the cue, and the call's status. */
-    private fun notDone(turn: LiveTurn): List<CallAction> {
-        unanswered = turn.bot
-        val actions = mutableListOf<CallAction>(CallAction.NoAnswer(turn.bot, turn.id))
-        if (!offline) actions += cue(Cue.NoSignal)
-        return actions
+    private fun refusal(to: CallBot, id: String, at: Long) =
+        LostResult(to, "${to.name} didn't accept that job. It didn't start.", at, refusal = id)
+
+    private fun readResult(at: Long, result: LostResult): List<CallAction> {
+        val reading = speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
+        val id = result.refusal ?: return reading
+        unanswered = result.bot
+        unansweredTurn = id
+        return listOf(CallAction.NoAnswer(result.bot, id)) + reading
     }
 
     /**
@@ -2091,8 +2095,7 @@ class CallEngine(private val callId: String) {
         val quiet = sentTurns[client]?.quiet == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
-        // Keep the failure behind direct playback, Talk and a spoken stop. After fallback, the
-        // No signal cue needs the same hold as the live voice. Choose the output only on release.
+        // Choose the output only when the hand-off can be heard.
         val held = sentTurns[client]?.takeIf { handOff && !it.parked }
         if (held != null) {
             held.missingResult = result
@@ -2110,7 +2113,10 @@ class CallEngine(private val callId: String) {
             return warning + nextHandOff(at, to)
         }
         // Only a definitive refusal before a hand-off started reaches this branch.
-        if (handOff && mode == CallMode.Live) return relay(at, to, reply = null) + nextHandOff(at, to)
+        if (handOff) {
+            val report = if (mode == CallMode.Live) relay(at, to, reply = null) else readResult(at, refusal(to, client, at))
+            return report + nextHandOff(at, to)
+        }
         unanswered = to
         unansweredTurn = client
         val actions = mutableListOf<CallAction>(CallAction.NoAnswer(to, client))
@@ -2166,7 +2172,7 @@ class CallEngine(private val callId: String) {
         lostResults.removeAll { it.messageId != null && (it.bot.id to it.messageId) in withdrawn }
         if (!holdHandOff()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
             lostResults.remove(result)
-            return speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
+            return readResult(at, result)
         }
         // A hand-off's result relayed to the live voice doesn't take the speaker: the next one goes too, and the live
         // voice says them in order (Opus's merge check). A reply spoken in a bot's voice does, and the rest wait for it.
