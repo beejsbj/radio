@@ -228,6 +228,7 @@ class PrivateFeelTest {
         assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
         assertFalse(FeltOff.strip("“One moment. Radio, that felt off.”").second)
+        assertFalse(FeltOff.strip("She said, hey Radio, that felt off").second)
     }
 
     @Test fun aDelayedComplaintMarksTheFirstLiveReplyWithoutCancellingTheNextOne() {

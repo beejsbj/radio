@@ -299,6 +299,52 @@ class LiveSessionTest {
         assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
     }
 
+    @Test fun stoppingDuringDrainCannotCancelTheNextTurn() {
+        val drain = java.util.concurrent.CountDownLatch(1)
+        player.drainGate = drain
+        session.open()
+        session.say("first", "turn-1")
+        session.say("second", "turn-2")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        reply("first answer", byteArrayOf(1, 2))
+        assertEquals("speaking", next())
+        try {
+            assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+            session.stop()
+            assertEquals(null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        } finally { drain.countDown() }
+        assertEquals("quiet", next())
+        assertTrue(provider.received.poll(5, TimeUnit.SECONDS)!!.contains("second"))
+        assertEquals("""{"type":"response.create"}""", provider.received.poll(5, TimeUnit.SECONDS))
+        reply("second answer", byteArrayOf(5, 6))
+        assertEquals(listOf("speaking", "said: second answer", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 5, 6), player.played.toList())
+        assertTrue(provider.received.isEmpty())
+    }
+
+    @Test fun stoppingBetweenDequeueAndTrackStartKeepsTheStoppedFrameSilent() {
+        session.open()
+        session.say("first", "turn-1")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+        val barrier = java.util.concurrent.CountDownLatch(1)
+        player.gate = barrier
+        provider.send(audio(3, 4))
+        try {
+            assertTrue(player.atWrite.await(5, TimeUnit.SECONDS))
+            session.stop()
+        } finally { barrier.countDown() }
+        assertEquals("quiet", next())
+        assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+        session.say("second", "turn-2")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        reply("next", byteArrayOf(5, 6))
+        assertEquals(listOf("speaking", "said: next", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 5, 6), player.played.toList())
+    }
+
     @Test fun cancelledReplyCannotResumeOnLateAudioOrSupplyWordsForTheNextTurn() {
         session.open()
         session.say("first", "turn-1")
@@ -390,20 +436,22 @@ class LiveSessionTest {
         @Volatile var failing = false
         /** When set, the next write waits for it. */
         @Volatile var gate: java.util.concurrent.CountDownLatch? = null
+        val atWrite = java.util.concurrent.CountDownLatch(1)
         @Volatile var waiting = 0
         /** When set, the next write blocks until [stop] is called from another thread, then fails, as an output stopped mid-write may. */
         @Volatile var failWriteWhenStopped = false
         private val stoppedLatch = java.util.concurrent.atomic.AtomicReference(java.util.concurrent.CountDownLatch(1))
         val writeFailures = java.util.concurrent.CountDownLatch(1)
 
-        override fun write(pcm16: ByteArray) {
+        override fun write(pcm16: ByteArray, current: () -> Boolean) {
             if (failWriteWhenStopped) {
                 waiting++
                 stoppedLatch.get().await(5, TimeUnit.SECONDS)
                 writeFailures.countDown()
                 throw IllegalStateException("the live voice's audio write failed (-6)")
             }
-            gate?.let { gate = null; waiting++; it.await(5, TimeUnit.SECONDS) }
+            gate?.let { gate = null; waiting++; atWrite.countDown(); it.await(5, TimeUnit.SECONDS) }
+            if (!current()) return
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())
         }

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Where the live voice's reply is played. Called from one thread at a time. */
 interface LivePlayer {
     /** Play [pcm16] after what was written before; may block while the buffer is full. */
-    fun write(pcm16: ByteArray)
+    fun write(pcm16: ByteArray, current: () -> Boolean = { true })
 
     /** Return once everything written has played (or the time it could take has passed). */
     fun drain()
@@ -63,6 +63,7 @@ class LiveSession(
     private var socket: WebSocket? = null
     private var open = false
     private var replying = false
+    private var providerDone = false
     private var finished = false
     private data class Turn(val text: String, val id: String?)
     private val waiting = ArrayDeque<Turn>()
@@ -114,6 +115,14 @@ class LiveSession(
                         } else {
                             playerFailed(e)
                         }
+                    } finally {
+                        // The provider can finish long before the audible reply. Do not let
+                        // a stop during drain cancel the next turn. A cancelled End also
+                        // releases the queue, even when its generation was skipped by play.
+                        if (op is Op.End) {
+                            synchronized(lock) { replying = false; replyingTo = null }
+                            next()
+                        }
                     }
                 }
             } finally {
@@ -143,7 +152,7 @@ class LiveSession(
     fun stop() {
         synchronized(lock) {
             val gen = generation.incrementAndGet()
-            if (replying) socket?.send(LiveProtocol.cancel())
+            if (replying && !providerDone) socket?.send(LiveProtocol.cancel())
             player.stop()
             queue.trySend(Op.Stopped(gen))
         }
@@ -166,6 +175,7 @@ class LiveSession(
         val (ws, text) = synchronized(lock) {
             if (finished || !open || replying || waiting.isEmpty()) return
             replying = true
+            providerDone = false
             replyGeneration = generation.get()
             socket to waiting.removeFirst().also { replyingTo = it.id }.text
         }
@@ -228,7 +238,13 @@ class LiveSession(
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {
-                player.write(op.pcm16)
+                player.write(op.pcm16) { op.generation == generation.get() }
+                // Stop can also race a blocking write. Flush any remainder before the
+                // player thread is allowed to start the following reply.
+                if (op.generation != generation.get()) {
+                    player.stop()
+                    return
+                }
                 if (!speaking) {
                     speaking = true
                     listener.onSpeaking(true)
@@ -279,9 +295,8 @@ class LiveSession(
                         event.cut?.let { log("live: reply cut by the provider reason=$it") }
                         refuse(event.refused, words = event.cut == null)
                     } else {
+                        synchronized(lock) { providerDone = true }
                         queue.trySend(Op.End(gen))
-                        synchronized(lock) { replying = false; replyingTo = null }
-                        next()
                     }
                 }
                 is LiveServerEvent.Failed -> refuse(event.reason)

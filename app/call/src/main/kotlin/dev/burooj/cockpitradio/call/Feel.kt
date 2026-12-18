@@ -87,6 +87,7 @@ object FeltOff {
         // The lead-ins said right before the name come off with it.
         val leadIns = words.takeLastWhile { it.value.lowercase() in LEAD_INS }
         leadIns.firstOrNull()?.let { start = it.range.first }
+        if (quoting(text.substring(0, start))) return null
         val before = words.getOrNull(words.size - 1 - leadIns.size) ?: return 0
         return start.takeIf { CLAUSE_BREAK.containsMatchIn(text.substring(before.range.last + 1, start)) }
     }
