@@ -548,9 +548,12 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return true
     }
 
-    internal fun repeatWarning(bot: CallBot) {
+    internal fun repeatWarning(bot: CallBot, from: Long?) {
         val report = reports[bot.id] ?: return
-        if (report.recovery && report.heardAt == null && !reportPending(bot.id)) reportChange(bot, Corrections.RECOVERY, report.target)
+        if (!report.recovery || reportPending(bot.id)) return
+        val heard = report.heardAt
+        if (heard == null) reportChange(bot, Corrections.RECOVERY, report.target)
+        else if (from != null && from > heard) tell(bot, "Still waiting. I didn't send that.")
     }
 
     internal val activePrompt: Boolean get() = asking != null || waiting.isNotEmpty()

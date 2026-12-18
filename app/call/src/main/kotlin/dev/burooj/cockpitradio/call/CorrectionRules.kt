@@ -88,6 +88,7 @@ object CorrectionRules {
 
         private val words = tokens(phrase)
         fun named(text: String, bot: CallBot) = tokens(text) == tokens(bot.name) + words
+        fun begins(text: String, bot: CallBot) = (tokens(bot.name) + words).startsWith(tokens(text))
         fun matches(text: String) = tokens(text).takeLast(words.size) == words
     }
 
@@ -120,15 +121,24 @@ object CorrectionRules {
         return request.isEmpty() || (marker in PAUSES && answerOnly(marker, request))
     }
 
+    /** During playback even "no wait, stop" identifies no job. Use the same speech tails
+     *  as the interruption itself, so "stop talking" and "stop the timer" stay distinct. */
+    internal fun stopsPlaybackOnly(text: String, names: List<String>): Boolean {
+        val words = said(text, names)
+        val pause = marked(words)?.takeIf { it.first in PAUSES }
+        val rest = withoutPoliteness(pause?.second ?: words, names)
+        return rest.firstOrNull() == "stop" && InterruptionRules.withoutStop(rest.joinToString(" ")).isEmpty()
+    }
+
     /** A cancellation can overlap the stop grammar. Parse the original before losing "that"
-     *  from "never mind that" or "stop" from "no wait, stop". Preserve the literal continuation. */
+     *  from "never mind that". Preserve the literal continuation. */
     internal data class Playback(val marker: String?, val words: String)
 
     internal fun playbackChange(text: String, names: List<String>, stripped: String): Playback? {
         val words = said(text, names)
         val (marker, _) = marked(words) ?: return null
         if (marker !in STRONG) return null
-        // A stop can eat the verb in “no wait, stop, thank you”. Keep the whole cancellation.
+        // Keep a cancellation intact even when stripping the stop would leave a polite ending.
         val only = cancelOnly(text, names)
         if (marker !in CANCELS && !only) return Playback(marker, stripped)
         val count = if (only) words.size else words.size - marker.split(' ').size

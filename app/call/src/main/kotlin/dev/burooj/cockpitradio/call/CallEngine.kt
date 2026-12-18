@@ -138,6 +138,8 @@ class CallEngine(private val callId: String) {
         val current = bot ?: return null
         val bots = botsFor(current)
         val owner = prefix.botName?.let { name -> bots.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return null } ?: current
+        // Keep a split playback stop out of the normal turn and card-answer paths.
+        if (CorrectionRules.stopsPlaybackOnly(text, botNames())) return prefix
         val named = AddressingRules.addressed(text, current.id, bots).botId
         if (named != null && named != owner.id) return null
         if (named == null && (!unfinished || prefix.botName == null)) return null
@@ -165,8 +167,10 @@ class CallEngine(private val callId: String) {
             is CallEvent.PhoneHold, is CallEvent.EndRequested, is CallEvent.TalkReleased,
             is CallEvent.SettingsChanged, is CallEvent.Connectivity -> true
             is CallEvent.Roster -> roster != event.bots
-            is CallEvent.SpeechSegment -> event.ownVoice != OwnVoice.Burooj ||
-                !CorrectionRules.FollowUp.Use.named(event.transcript, saved.bot) || heard == null || event.startedAt <= heard
+            // A short pause can split the instruction inside one turn. Keep only an exact
+            // prefix from the same voice. Dispatch still checks the complete named turn.
+            is CallEvent.SpeechSegment -> event.ownVoice != OwnVoice.Burooj || heard == null || event.startedAt <= heard ||
+                event.transcript.isBlank() || !CorrectionRules.FollowUp.Use.begins("${handsFree.pending()} ${event.transcript}", saved.bot)
             is CallEvent.Run -> event.event is RunEvent.BackendRestarted
             else -> false
         }) proposal = null
@@ -881,6 +885,7 @@ class CallEngine(private val callId: String) {
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
         // Only a finished turn reaches here. An unfinished hands-free stretch can still acquire words.
+        if (correctionMarker != null && CorrectionRules.stopsPlaybackOnly(text, botNames())) return emptyList()
         if (mode == CallMode.Direct && CorrectionRules.incompleteChange(text, botNames())) return emptyList()
         // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
         replyHold.turn(spokenFrom ?: at, at)
@@ -913,6 +918,12 @@ class CallEngine(private val callId: String) {
         val request = if (correctionMarker == null) text else
             CorrectionRules.playbackRequest(correctionMarker, text, botNames()) ?: return emptyList()
         val command = if (mode == CallMode.Direct) CorrectionRules.followUp(text) else null
+        // If the pause ended the turn, a partial confirmation is neither new work nor
+        // permission to combine separate turns.
+        if (command == null && proposal?.let { CorrectionRules.FollowUp.Use.begins(text, it.bot) } == true) {
+            proposal = null
+            return cue(Cue.RepeatRequest)
+        }
         val reserved = command != null
         val reuse = command == CorrectionRules.FollowUp.Use
         if (reserved && ((reuse && (!guarded || proposal == null || cards.activePrompt)) || claim || blocked || pending ||
@@ -1253,7 +1264,8 @@ class CallEngine(private val callId: String) {
         // phrase retires the holds, including ones whose verdict is still outstanding.
         val stretch = decided.stretch
         val names = botNames()
-        val saidStop = mode == CallMode.Live || InterruptionRules.beginsWithStop(stretch.transcript, names)
+        val speechOnly = mode == CallMode.Direct && CorrectionRules.stopsPlaybackOnly(stretch.transcript, names)
+        val saidStop = mode == CallMode.Live || speechOnly || InterruptionRules.beginsWithStop(stretch.transcript, names)
         if (saidStop) {
             asides.stopped(stretch.startedAt, direct = mode == CallMode.Direct)
             if (mode == CallMode.Direct && guarded && verdicts.retireThrough(stretch.startedAt)) {
@@ -1263,6 +1275,7 @@ class CallEngine(private val callId: String) {
             }
         }
         if (!listening) return actions
+        if (speechOnly) return actions + apply(at, handsFree.interruptionDecided(at, stretch), stretch)
         val stripped = InterruptionRules.withoutStop(stretch.transcript, names)
         val change = if (saidStop && mode == CallMode.Direct)
             CorrectionRules.playbackChange(stretch.transcript, names, stripped) else null
@@ -1504,7 +1517,7 @@ class CallEngine(private val callId: String) {
                 waiting.released = true
                 cards.tell(to, "I didn't send anything. Name me with a new request.")
             } else if (waiting.warned) {
-                cards.repeatWarning(to)
+                cards.repeatWarning(to, turn.spokenFrom)
             } else cards.tell(to, "I'm still waiting on that stop. I didn't send another request.")
             return emptyList()
         }

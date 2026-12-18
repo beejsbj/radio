@@ -76,6 +76,8 @@ class CorrectionRecoveryTest {
         assertTrue(call.backend.cardAnswers.isEmpty())
         assertTrue(call.speaker.spoken.none { "send to Sam" in it.text })
         assertEquals(1, call.speaker.spoken.count { it.text == "Three o'clock." })
+        // The named retry after the warning gets feedback, without sending the request.
+        assertTrue(call.speaker.spoken.any { it.at in 57_200L..59_000L && it.text == "Still waiting. I didn't send that." })
         // The recovery warning played out before the next speech, even though no result arrived.
         val warning = call.actions.mapNotNull { it.value as? CallAction.Speak }
             .single { "I can't confirm that stop" in it.text && "start fresh" in it.text }

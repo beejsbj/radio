@@ -48,6 +48,40 @@ class CarryCorrectionTest {
         assertEquals(turns, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.let { send -> send.bot.id to send.text } })
     }
 
+    @Test fun aPauseInsideOneVerifiedConfirmationKeepsTheChange() {
+        val (call, heard) = stopped(askAgain = false)
+        call.say("Otto, I checked", heard + 1_000, complete = false)
+        call.say("use my correction", heard + 2_500)
+        call.run(untilMs = heard + 3_299)
+        assertEquals(listOf(original), call.backend.received.map { it.text })
+        call.run(untilMs = heard + 15_000)
+        assertEquals(listOf("otto" to original, "otto" to change), call.backend.received.map { it.botId to it.text })
+        assertEquals(mapOf("Alex" to 1), call.backend.effects)
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun anotherVoiceBetweenTheTwoHalvesBreaksTheConfirmation() {
+        val (call, heard) = stopped(askAgain = false)
+        call.say("Otto, I checked", heard + 1_000, complete = false)
+        call.say("just a minute", heard + 2_500, OwnVoice.SomeoneElse)
+        call.say("use my correction", heard + 4_000)
+        call.checkNoReuse(heard)
+    }
+
+    @Test fun aFinishedHalfInstructionDoesNotStartAnyWork() {
+        val (call, heard) = stopped(askAgain = false)
+        call.say("Otto, I checked", heard + 1_000)
+        call.say("use my correction", heard + 4_000)
+        call.checkNoReuse(heard)
+    }
+
+    @Test fun aCompletedNameCannotSupplyTheAddressForTheNextTurn() {
+        val (call, heard) = stopped(askAgain = false)
+        call.say("Otto", heard + 1_000)
+        call.say("I checked, use my correction", heard + 2_500)
+        call.checkNoReuse(heard)
+    }
+
     @Test fun expiredConfirmationAloneCannotReuseTheWords() {
         val (call, heard) = stopped()
         call.say(use, heard + 12_001)
@@ -166,7 +200,8 @@ class CarryCorrectionTest {
         return call to endedAt
     }
 
-    private fun CallTimeline.say(words: String, from: Long, voice: OwnVoice = OwnVoice.Burooj) {
-        burooj.stretch(words, from, from + 800, voice = voice).forEach { (time, make) -> at(time, make) }
+    private fun CallTimeline.say(words: String, from: Long, voice: OwnVoice = OwnVoice.Burooj, complete: Boolean = true) {
+        val pause = if (complete) TurnModelSays.Complete else TurnModelSays.Incomplete
+        burooj.stretch(words, from, from + 800, pause, voice).forEach { (time, make) -> at(time, make) }
     }
 }

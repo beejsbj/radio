@@ -25,14 +25,20 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   Compare “never mind” with “never mind that” over an approval, alone and with a
   replacement. Keep every word of “email Alex, I don’t want Sam” after “never mind
   that”. A bot name after a pause must not select a job.
-  Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” while
-  work is running. Expect no new turn, card answer or email effect on cancellation.
+  Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” outside
+  playback while work is running. Expect no new turn, card answer or email effect on cancellation.
   “Scratch that, Otto”, “cancel that, thanks” and “forget it, never mind” must
   stop one job without starting a new one. The local transcript keeps the proposed words.
   Start “thank Sam” and a timer. “Cancel that, thank you” stops only the timer.
   Reverse the jobs and check “cancel that, email Alex instead, thank you” keeps
   its last two words without selecting a newer job containing “thank”.
-  Check “no wait, stop, thank you” during playback over a pending approval.
+  “No wait, stop, thank you” over a pending approval must only silence playback.
+- On `9c903052`, “Otto, no wait, stop” and “Otto, wait no, stop, thank you” over
+  a route explanation both stopped the unrelated timer. In `AmbiguousPlaybackStopTest`
+  check that playback cuts, both jobs finish and nothing else starts. Split the stop
+  before and after the interruption verdict. An explicit change to the older email
+  must still stop only that job.
+- In the delayed ID cases, start the email before the timer.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer
   can take a fresh answer. Count the timer effect for the backend-generated approval.
@@ -79,11 +85,13 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   as new work. `CarryCorrectionTest` now requires the corrected words exactly once
   after the report finishes and a verified named instruction. Count the actual
   fake approval, denial and effect with a stale yes, a mumble and a locked start.
-  Check expiry, another voice, a replay, a new card, End, a cut and a restart.
+  On `9c903052` a 700 ms pause after “Otto, I checked” lost the change. In one
+  verified turn expect a single effect. A completed half or an intervening voice
+  must never release it. Check expiry, replay, a new card, End, a cut and a restart.
 - Five recovery probes on the same head received only the original request by
   75 s. `CorrectionRecoveryTest` checks a restart, no start, unknown stop, no
-  answer and no completion. Require a full warning, a local named reset and a
-  fresh question. Count just one old effect and one clock lookup. Check a
+  answer and no completion. Require a full warning, feedback on a refused retry,
+  a local named reset and a fresh question. Count just one old effect and one clock lookup. Check a
   delayed start and an unheard warning separately.
 
 [Earlier red runs and mutation evidence](https://github.com/beejsbj/radio/tree/f9629ede84adf9e4ce588c74c445fbcf3255d61f/docs/proof/T-313)

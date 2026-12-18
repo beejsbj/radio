@@ -112,7 +112,7 @@ class PlayingMixedClaimTimelineTest {
 
     @Test fun cancelOverApprovalNeedsNoReplacement() = checkApproval(listOf(
         "Otto, never mind that" to null, "Otto, no wait, cancel" to null,
-        "Otto, wait no, don't" to null, "Otto, no wait, stop" to null,
+        "Otto, wait no, don't" to null,
     ), cancel = true)
 
     @Test fun aPoliteCancellationOverApprovalStartsNoNewWork() = checkApproval(listOf(
@@ -126,7 +126,7 @@ class PlayingMixedClaimTimelineTest {
     ), cancel = true)
 
     @Test fun cancellingPolitelyAfterAPauseOverApproval() = checkApproval(listOf(
-        "Otto, no wait, stop, thank you" to null, "Otto, wait no, cancel that, thanks" to null,
+        "Otto, wait no, cancel that, thanks" to null,
         "Otto, no wait, cancel, thank you" to null,
     ), cancel = true)
 
@@ -137,6 +137,8 @@ class PlayingMixedClaimTimelineTest {
 
     @Test fun playbackStopDoesNotCancelTheJob() = checkApproval(listOf(
         "Otto, stop" to null, "Otto, never mind" to null, "Otto, stop it" to null,
+        "Otto, no wait, stop" to null, "Otto, no wait, stop, thank you" to null,
+        "No wait, Otto, stop talking" to null, "Otto, wait no, stop it please" to null,
     ))
 
     private val fresh = "Otto, tell me the departure time"
