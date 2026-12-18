@@ -61,9 +61,15 @@ object AskOrChangeRules {
         for ((i, word) in words.withIndex()) {
             // "Why not" can be a yes. After an action, even "never send" or
             // "not the draft" makes the original instruction unsafe to pass.
-            if (sawAction && word in NEGATIONS_OR_STOPS) return true
-            val negative = word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")
-            if (negative && (sawAction || i == words.lastIndex)) return true
+            if (sawAction && (word in NEGATIONS_OR_STOPS || word == "dont")) return true
+            // A prohibition can also precede the first verb. A pause inside it
+            // cannot make that verb an ask. Keep the two explicit reminder forms.
+            if (!sawAction && (word in NEGATIONS_OR_STOPS || word == "dont")) {
+                val tail = words.drop(i + 1)
+                val reminder = word == "don't" && (tail.startsWith("forget") || tail.startsWith("let", "me", "forget"))
+                if (!reminder && (tail.any { it in ACTION_WORDS } || word == "don't" || word == "dont" ||
+                        (word == "not" && words.getOrNull(i - 1) == "do"))) return true
+            }
             // A later hold can take more than one word ("hold off on that").
             // Cancel and undo can also start separate instructions with their own object.
             if (sawAction && word in HOLDS) {
@@ -389,11 +395,10 @@ object AskOrChangeRules {
                 first == "have" && words.getOrNull(1) in names -> words.drop(2).also { named = words[1] }
                 // "ask Otto if the invoice came in": a question for the bot to look into (round 5).
                 first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT -> return Opened(listOf("ask"), words[1])
-                // Any first word called with a comma ("Sam, add milk"), unless it is the verb itself ("add, um, milk").
-                words.size > 2 && words[1] == "," && words[0] !in DOERS && words[0] !in NOUN_VERBS -> {
-                    if (named != null) return Opened(emptyList(), null, diverted = true)
-                    words.drop(2)
-                }
+                // Never skip an unknown prefix to find an actionable verb.
+                // A later clause can still make the line unsure, never a named ask.
+                words.size > 2 && words[1] == "," && first !in ACTION_WORDS ->
+                    return Opened(emptyList(), null, diverted = named != null)
                 // What is left, from the verb on; "let Otto know …" names him too.
                 else -> return Opened(words.filter { it != "," }, if (first == "let" && words.getOrNull(1) in names) words[1] else named)
             }
@@ -494,9 +499,9 @@ object AskOrChangeRules {
     /** The line asked about, again: a verb, a pointer ([POINTERS]), and one of these, longest first. */
     private val POINT_BACK_VERBS = setOf("send", "add", "put", "pass", "do", "book", "forward")
     private val POINT_BACK_TAILS = listOf(
-        "on the shopping list", "to the shopping list", "on the list", "on my list", "to the list", "to my list",
-        "on to <bot>", "along to <bot>", "over to <bot>", "to <bot>", "to him", "to her", "on", "along", "over", "through",
-        "too", "",
+        // A specific list, owner or third party can change the destination.
+        "on the list", "to the list", "on to <bot>", "along to <bot>", "over to <bot>", "to <bot>",
+        "on", "along", "over", "through", "too", "",
     ).map { if (it.isEmpty()) emptyList() else it.split(" ") }
 
     /** "I want to", "I need to": a wish that may or may not be a job. */
