@@ -180,6 +180,21 @@ class AskOrChangeRulesTest {
         assertTrue(key("Send Otto the address") != key("Send the address"))
     }
 
+    @Test fun theParsedOpeningAppliesToMultiwordAndConfirmedRequestsToo() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        val requests = asksAndChanges.filter { '.' !in it } + listOf(
+            "don't forget to send my draft to Sam", "don't let me forget my notes",
+            "I need to buy groceries", "tell Sam to log -3.50", "can you cancel tomorrow's run",
+        )
+        for (request in requests) {
+            for (lead in listOf("Otto, ", "Okay. Otto, ", "Please, Otto — ")) {
+                val line = lead + request.replace('\'', '’')
+                assertEquals(line, key(request), key(line))
+            }
+        }
+        assertTrue(key("Otto, don't forget to send the draft") != key("Otto, send the draft"))
+    }
+
     @Test fun aTwoWordAddressCanOfferTheJobWithOrWithoutAPause() {
         val name = "Blue Finch"
         for (line in listOf("Blue Finch add milk", "Blue Finch, add milk", "Add milk, Blue Finch, please")) {

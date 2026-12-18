@@ -1339,29 +1339,25 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun droppingTheAddressAfterFallbackDoesNotRetryAnUncertainWrite() {
-        val original = "Otto, send my draft to Sam"
+        val job = "send my draft to Sam"
         val other = "Send my draft to Otto"
-        for (line in listOf(original, "Hey Otto send my draft to Sam.", "Send my draft to Sam, Otto",
-            "Otto — send my draft to Sam", "Otto–send my draft to Sam", "Otto - send my draft to Sam",
-            "Otto,send my draft to Sam", "Send my draft to Sam — Otto",
-            "Please, Otto, send my draft to Sam", "Okay, please Otto send my draft to Sam",
-            "Otto, please send my draft to Sam", "Okay. Otto, send my draft to Sam",
-            "Okay, Otto, send my draft to Sam", "Send my draft to Sam, Otto, please.",
-            "Send my draft to Sam — Otto, thanks", "Send my draft to Sam, Otto please")) {
+        val ordinary = listOf("Otto, $job", "Hey Otto $job.", "$job, Otto", "Otto — $job", "Otto–$job",
+            "Otto - $job", "Otto,$job", "$job — Otto").map { it to "Send my draft to Sam." }
+        for ((line, retry) in ordinary + listOf(
+            "Please, Otto, $job" to "Please $job.", "Okay, please Otto $job" to "Please $job.",
+            "Otto, please $job" to "Please $job.", "Okay. Otto, $job" to "Okay, Otto, $job",
+            "Okay, Otto, $job" to "Okay. Otto, $job", "Send my draft to Sam, Otto, please." to "$job, please.",
+            "$job — Otto, thanks" to "$job, thanks.", "$job, Otto please" to "$job, please.",
+            "Otto, don't forget to $job" to "Don't forget to $job",
+            "Otto, don’t let me forget to $job" to "Don't let me forget to $job.",
+            "Otto, cancel tomorrow’s run" to "Cancel tomorrow's run",
+        )) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Checking.")
             call.backend.fails("otto")
             call.liveVoice.answers("Please check before repeating it.")
             call.pressAndSay(line, 500)
             call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-            val retry = when {
-                line.startsWith("Okay.") -> "Okay, Otto, send my draft to Sam"
-                line.startsWith("Okay, Otto") -> "Okay. Otto, send my draft to Sam"
-                line.endsWith("thanks") -> "Send my draft to Sam, thanks."
-                line.startsWith("Send") && "please" in line -> "Send my draft to Sam, please."
-                "please" in line.lowercase() -> "Please send my draft to Sam."
-                else -> "Send my draft to Sam."
-            }
             call.pressAndSay(retry, 10_000)
             call.pressAndSay(other, 16_000)
             call.run(25_000)
