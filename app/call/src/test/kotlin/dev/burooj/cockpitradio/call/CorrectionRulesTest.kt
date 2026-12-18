@@ -11,7 +11,8 @@ class CorrectionRulesTest {
     private val email = listOf("email Sam the report")
     private val two = listOf("email Sam the report", "set a timer for ten minutes")
 
-    private fun target(text: String, outstanding: List<String> = email) = CorrectionRules.target(text, outstanding, names)
+    private fun target(text: String, outstanding: List<String> = email, bots: List<String> = names) =
+        CorrectionRules.change(text, outstanding.indices.associateWith { outstanding[it] }, bots)?.target
 
     @Test fun `only the negation on its own overrides a completed pause during replay`() {
         for (text in listOf("don't", "Otto, don’t", "please do not", "dont")) {
@@ -23,11 +24,11 @@ class CorrectionRulesTest {
     }
 
     @Test
-    fun `a correction that says "instead" changes the latest request`() {
+    fun `a correction that says "instead" needs an identifiable request`() {
         assertEquals(0, target("actually, send it to Alex instead"))
         assertEquals(0, target("no, send it to Alex instead"))
         assertEquals(0, target("Otto, actually, send it to Alex instead"))
-        assertEquals(1, target("actually, do it at noon instead", two))
+        assertEquals(null, target("actually, do it at noon instead", two))
     }
 
     @Test
@@ -58,8 +59,8 @@ class CorrectionRulesTest {
     }
 
     @Test
-    fun `a cancel changes the latest request and asks for nothing new`() {
-        assertEquals(1, target("scratch that", two))
+    fun `a bare cancel requires exactly one job and asks for nothing new`() {
+        assertEquals(null, target("scratch that", two))
         assertEquals(0, target("Otto, cancel that"))
         assertEquals(0, target("never mind that"))
         assertTrue(CorrectionRules.cancelOnly("scratch that", names))
@@ -74,7 +75,8 @@ class CorrectionRulesTest {
             "Scratch that, never mind that", "Forget it, it's fine", "Scratch that, my mistake", "Cancel that, that's all",
             "No wait, Otto, cancel that, no worries", "Cancel it, thank you, Otto")) {
             assertTrue(words, CorrectionRules.cancelOnly(words, names))
-            assertEquals(words, 1, target(words, listOf("Otto, never forget the thanks", "email Sam")))
+            assertEquals(words, null, target(words, listOf("Otto, never forget the thanks", "email Sam")))
+            assertEquals(words, 0, target(words))
         }
         assertFalse(CorrectionRules.cancelOnly("cancel that, thank Sam instead", names))
         assertTrue(CorrectionRules.incompleteChange("no wait, thank you", names))
@@ -88,7 +90,7 @@ class CorrectionRulesTest {
         for (pause in listOf("no wait", "wait no")) {
             val cancel = "$pause, Otto, stop"
             assertTrue(CorrectionRules.cancelOnly(cancel, names))
-            assertEquals(1, target(cancel, listOf("stop the timer", "email Sam")))
+            assertEquals(null, target(cancel, listOf("stop the timer", "email Sam")))
             val change = "$pause, Otto, email Alex instead"
             assertFalse(CorrectionRules.cancelOnly(change, names))
             assertEquals(0, target(change, listOf("email Sam", "Otto, set a timer")))
@@ -106,11 +108,11 @@ class CorrectionRulesTest {
 
     @Test fun `the longest complete bot name before the marker applies to targeting and cancellation`() {
         val bots = listOf("Test", "Test Bot", "North Star")
-        assertEquals(0, CorrectionRules.target("hey Test Bot, actually use Alex for the report", two, bots))
+        assertEquals(0, target("hey Test Bot, actually use Alex for the report", two, bots))
         assertTrue(CorrectionRules.cancelOnly("Okay, TEST BOT, cancel that", bots))
-        assertEquals(1, CorrectionRules.target("North Star, scratch that", two, bots))
+        assertEquals(null, target("North Star, scratch that", two, bots))
         assertFalse(CorrectionRules.cancelOnly("North, scratch that", bots))
-        assertEquals(null, CorrectionRules.target("Star, cancel that", two, bots))
+        assertEquals(null, target("Star, cancel that", two, bots))
         assertFalse(CorrectionRules.cancelOnly("Test Bot, cancel that and start again", bots))
     }
 }

@@ -5,16 +5,8 @@ package dev.burooj.cockpitradio.call
  * still going: the call stops that request's run and asks for fresh instructions ([Corrections]). A line that only
  * stops speech ("stop" over a reply, T-217) never comes here; nor does one that changes nothing that is outstanding.
  *
- * A correction starts with a marker, after any lead-in ("okay", "oh") or bot name ("Otto, actually ..."):
- *  - a strong one cancels a request or introduces replacement words: "scratch that", "cancel that", "never mind that",
- *    "forget it", "not that", "I meant", "make it", "change it", "no wait", "wait no";
- *  - a weak one ("actually", "no", "don't", "do not", "wait") as often starts a new request ("don't forget the milk",
- *    "actually, what time is it"), so it corrects only when what follows names an outstanding request by one of its
- *    words, or says "instead" or "the other".
- *
- * The request corrected is the latest outstanding one whose words it names, else the latest outstanding one. A bare
- * "no" or "wait" is an answer or a pause, never a correction. Provisional (T-313): a weak marker before a question
- * that shares a word with a running request ("no, when is the report due?") is taken as a correction of it.
+ * A marker can mean a change, a question or an aside. Addressing alone cannot decide
+ * which job to stop. Ambiguous changes stay local, even if a job ends before admission.
  */
 object CorrectionRules {
     // Match the original text before normalising values so playback keeps the same word offsets.
@@ -130,14 +122,28 @@ object CorrectionRules {
         return rest.firstOrNull() == "stop" && InterruptionRules.withoutStop(rest.joinToString(" ")).isEmpty()
     }
 
+    // "Stop the email to Sam" identifies work. Require the action as well as the
+    // recipient, so a newer timer for Sam cannot win on the recipient alone.
+    private fun stopSubject(words: List<String>, names: List<String>): List<String>? {
+        val pause = marked(words)?.takeIf { it.first in PAUSES || it.first == "wait" }
+        val request = withoutPoliteness(pause?.second ?: words, names)
+        if (request.size < 3 || request.first() != "stop" || request[1] !in listOf("the", "that", "this", "my", "our")) return null
+        return request.drop(2).filterNot { it in SMALL }
+    }
+
     /** A cancellation can overlap the stop grammar. Parse the original before losing "that"
      *  from "never mind that". Preserve the literal continuation. */
     internal data class Playback(val marker: String?, val words: String)
 
     internal fun playbackChange(text: String, names: List<String>, stripped: String): Playback? {
         val words = said(text, names)
+        if (stopSubject(words, names) != null) {
+            val first = WORD.findAll(text).toList().takeLast(words.size).first()
+            return Playback(null, text.substring(first.range.first))
+        }
         val (marker, _) = marked(words) ?: return null
-        if (marker !in STRONG) return null
+        // A weak wait must still meet the normal job and change requirements.
+        if (marker !in STRONG && marker != "wait") return null
         // Keep a cancellation intact even when stripping the stop would leave a polite ending.
         val only = cancelOnly(text, names)
         if (marker !in CANCELS && !only) return Playback(marker, stripped)
@@ -161,25 +167,62 @@ object CorrectionRules {
         return "$marker, $rest"
     }
 
-    /** The index in [outstanding] (a bot's requests still going, oldest first, as said) of the one [text] corrects. */
-    fun target(text: String, outstanding: List<String>, names: List<String>): Int? {
+    /** No change means ordinary speech. A change without a unique target needs clarification. */
+    internal data class Change<T : Any>(val target: T?)
+
+    internal fun <T : Any> change(text: String, outstanding: Map<T, String>, names: List<String>): Change<T>? {
         if (outstanding.isEmpty()) return null
-        val (marker, after) = marked(said(text, names)) ?: return null
+        val words = said(text, names)
+        val unclear = Change<T>(null)
+        val subject = stopSubject(words, names)
+        if (subject != null) {
+            if (subject.isEmpty() || '?' in text) return unclear
+            val matches = outstanding.filterValues { said(it, names).containsAll(subject) }
+            return Change(matches.keys.singleOrNull())
+        }
+        val (marker, after) = marked(words) ?: return null
         val rest = instructions(marker, after, names)
-        val strong = marker in STRONG
         if (rest.isEmpty() && marker !in CANCELS) return null
-        if (marker in PAUSES && rest.joinToString(" ") in AFTER_PAUSE) return outstanding.lastIndex
-        // “Instead” points back, but two replacements can both contain it. It cannot name a job.
+        val question = '?' in text || rest.firstOrNull() in QUESTIONS
+        if (cancelOnly(text, names)) return if (question) unclear else Change(outstanding.keys.singleOrNull())
+
+        // Neither a conversational marker nor a shared word establishes an instruction.
+        // Require a change or a repeated action, and never break a tie by recency.
         val content = rest.filter { it.length >= 3 && it !in SMALL && it != "instead" }.toSet()
-        val named = outstanding.indices.filter { i -> said(outstanding[i], names).any { it in content } }
-        if (named.isNotEmpty()) return named.last()
+        val jobs = outstanding.mapValues { said(it.value, names) }
+        val matches = jobs.filterValues { job -> job.any { it in content } }
         val pointsBack = "instead" in rest || rest.windowed(2).any { it == listOf("the", "other") }
-        return if (strong || pointsBack) outstanding.lastIndex else null
+        if (marker !in STRONG && !pointsBack && matches.isEmpty()) return null
+        if (question) return unclear
+        // An explicit reference can select a sole job, never one of several.
+        val reference = marker in CANCELS || marker in listOf("change it", "change that", "make it", "not that") ||
+            (pointsBack && rest.any { it in listOf("it", "that", "other") })
+        if (reference && outstanding.size == 1) return Change(outstanding.keys.single())
+        val id = matches.keys.singleOrNull() ?: return unclear
+        val job = jobs.getValue(id)
+        val action = rest.firstOrNull()
+        val repeatsAction = action == job.firstOrNull()
+        // A new recipient or a general verb like "set" cannot identify the original.
+        // Look for the same action or an explicit subject ("make the timer ...").
+        val namesSubject = rest.zipWithNext().any { (before, word) ->
+            before in listOf("the", "my", "our", "this", "that", "more") && word in content && word in job
+        }
+        if (!namesSubject && (!repeatsAction || action in listOf("set", "send", "make", "use", "change"))) return unclear
+        val change = pointsBack || marker in CANCELS || action in listOf("change", "make", "use", "stop", "cancel") ||
+            (marker == "wait no" && action == "more") || (repeatsAction && (marker in PAUSES || action == "set"))
+        return if (change) Change(id) else unclear
     }
+
+    private val QUESTIONS = setOf(
+        "what", "what's", "when", "where", "who", "which", "why", "how", "was", "were", "is", "are",
+        "can", "could", "would", "should", "did", "does", "will", "has", "have",
+    )
 
     /** Whether [text] only cancels ("scratch that"), asking for nothing in its place. */
     fun cancelOnly(text: String, names: List<String>): Boolean {
-        val (marker, rest) = marked(said(text, names)) ?: return false
+        val words = said(text, names)
+        if (stopSubject(words, names) != null) return true
+        val (marker, rest) = marked(words) ?: return false
         val request = instructions(marker, rest, names)
         return (marker in CANCELS && request.isEmpty()) || (marker in PAUSES && request.joinToString(" ") in AFTER_PAUSE)
     }

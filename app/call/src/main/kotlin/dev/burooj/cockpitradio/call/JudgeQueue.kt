@@ -32,7 +32,7 @@ internal class JudgeQueue {
         val addressingText: String = text,
         /** The request this line would change, fixed when spoken, before a later reply can move it. */
         val correction: String? = null,
-        /** Keep its owner even if the request finishes before the addressing verdict. */
+        /** Keep the owner through admission. An owner with no target means ask, even if only one job remains. */
         val correctionBotId: String? = null,
         /** Includes "no wait" when playback consumed it. Only for matching a job. */
         val correctionText: String = text,

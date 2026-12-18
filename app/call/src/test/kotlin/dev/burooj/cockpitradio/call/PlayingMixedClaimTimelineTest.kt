@@ -82,6 +82,7 @@ class PlayingMixedClaimTimelineTest {
     }
 
     @Test fun noWaitOverApprovalStopsTheOriginalBeforeReplacement() {
+        checkApproval(listOf("Otto, wait, email Alex instead" to "email Alex instead"))
         checkApproval(listOf(
             "Otto, no wait" to null, "Otto, no wait, yes" to null,
             "Otto, no wait, email Alex instead" to "email Alex instead",
@@ -89,9 +90,11 @@ class PlayingMixedClaimTimelineTest {
         ))
     }
 
-    @Test fun waitNoChangesUnrelatedWordsOverAnApproval() = checkApproval(listOf(
-        "Otto, wait no, book a taxi" to "no, book a taxi",
-        "Wait no, Otto, book a taxi" to "no, Otto, book a taxi",
+    @Test fun waitNoCannotTradeAnEmailForAnUnrelatedTaxi() = checkApproval(listOf(
+        "Otto, wait no, book a taxi" to null, "Wait no, Otto, book a taxi" to null,
+    ), clarify = true)
+
+    @Test fun waitNoKeepsTheNegationInAnEmailChange() = checkApproval(listOf(
         "Otto, wait no more email" to "no more email",
     ))
 
@@ -148,7 +151,7 @@ class PlayingMixedClaimTimelineTest {
         assertEquals(expected, backend.received.map { it.text })
     }
 
-    private fun checkApproval(cases: List<Pair<String, String?>>, cancel: Boolean = false) {
+    private fun checkApproval(cases: List<Pair<String, String?>>, cancel: Boolean = false, clarify: Boolean = false) {
         for ((spoken, expected) in cases) {
             val change = expected != null
             val call = enrolled(100, locked = false).apply {
@@ -163,6 +166,7 @@ class PlayingMixedClaimTimelineTest {
                 }
             }.run(untilMs = 18_000)
             assertEquals(listOf(5_100L), call.speaker.stoppedAt)
+            if (clarify) assertTrue(spoken, call.speaker.spoken.any { "Say which request" in it.text })
             assertTrue(call.backend.cardAnswers.isEmpty())
             call.checkDispatch(listOf("Otto, email Sam the report"))
             if (expected != null) assertEquals(spoken, listOf("Otto, email Sam the report", expected),

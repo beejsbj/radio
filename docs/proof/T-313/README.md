@@ -29,7 +29,7 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   playback while work is running. Expect no new turn, card answer or email effect on cancellation.
   “Scratch that, Otto”, “cancel that, thanks” and “forget it, never mind” must
   stop one job without starting a new one. The local transcript keeps the proposed words.
-  Start “thank Sam” and a timer. “Cancel that, thank you” stops only the timer.
+  Start “thank Sam” and a timer. “Cancel that, thank you” must leave both alone.
   Reverse the jobs and check “cancel that, email Alex instead, thank you” keeps
   its last two words without selecting a newer job containing “thank”.
   “No wait, stop, thank you” over a pending approval must only silence playback.
@@ -38,6 +38,23 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   check that playback cuts, both jobs finish and nothing else starts. Split the stop
   before and after the interruption verdict. An explicit change to the older email
   must still stop only that job.
+- `AmbiguousCorrectionTest` checks ordinary questions, conflicting job names and
+  one specific email correction. Changing a timer for Alex cannot select an
+  email to Alex. Setting a reminder cannot select a timer on “set” alone. Count the actual stop IDs, new sends and effects.
+  `AmbiguousAdmissionTest` checks approval and free-text cards plus a job ending
+  before the verdict or the name claim. Require a spoken clarification and a fresh
+  answer after the card plays again. A bare cancellation cannot select the survivor.
+- On `e6feef2b` six of seven job-choice probes stopped the wrong job or stopped
+  one without a clear request. Four card and delayed-admission probes failed too.
+  “Stop the email” became “the email”. With a timer for the same recipient,
+  “no wait, stop the email to Sam” stopped the timer. Test both against a route
+  reply. Count one email stop and no new send or reuse offer. Two identical
+  emails need clarification. “Wait, email Alex instead” over an approval used
+  to start a second job. Require one stop and no second send.
+- `RunEventsTest` decodes a recorded synthetic stream and a completion before
+  start. Check the client ID, reject a different bot and read the original result.
+  Only the unrelated timer card can take a fresh answer. A late start cannot
+  issue a stop. Check a conflicting completion before the surviving job’s reply.
 - In the delayed ID cases, start the email before the timer.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer

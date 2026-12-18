@@ -279,6 +279,7 @@ class CorrectionAdmissionTest {
     }
 
     private val revised = "Otto, actually, email Lee instead"
+    private val clarify = "I didn't stop or send anything. Say which request you want to change."
     private val stale = "I didn't apply that second change to the earlier request. Please say what you want now."
 
     /** Both changes are spoken before the first verdict at 11.15 s. The next verdict follows the stop. */
@@ -305,7 +306,7 @@ class CorrectionAdmissionTest {
             burooj.says(next, 8_000, 8_800)
         }
 
-    private fun checkQueued(next: String) {
+    private fun checkQueued(next: String, notice: String = stale) {
         val call = queued(next)
         call.run(untilMs = 50_000)
         assertEquals(listOf(7_350L, 11_150L), call.actions.filter {
@@ -316,12 +317,12 @@ class CorrectionAdmissionTest {
         call.checkDispatch(timer, original)
         assertEquals(mapOf("timer" to 1), call.backend.effects)
         assertEquals(listOf(timer, original, changed), call.localWords())
-        assertEquals(1, call.speaker.spoken.count { it.text == stale })
-        assertTrue(call.speaker.spoken.single { it.text == stale }.at >= 14_950L)
+        assertEquals(1, call.speaker.spoken.count { it.text == notice })
+        assertTrue(call.speaker.spoken.single { it.text == notice }.at >= 14_950L)
     }
 
     @Test fun `queued retry cannot repeat the email after the first stop settles`() = checkQueued(changed)
-    @Test fun `queued cancel cannot become a new job after the first stop settles`() = checkQueued("Otto, cancel that")
+    @Test fun `queued cancel cannot become a new job after the first stop settles`() = checkQueued("Otto, cancel that", clarify)
     @Test fun `queued revision cannot switch to the replacement after the first stop settles`() = checkQueued(revised)
 
     @Test fun `a queued change after a cancellation cannot revive the job or stop the timer`() {
@@ -329,9 +330,10 @@ class CorrectionAdmissionTest {
         val call = queued(revised, initial = cancel)
         call.run(untilMs = 50_000)
         assertEquals(listOf(timer, original), call.backend.received.map { it.text })
-        assertEquals(listOf("queue-turn-2"), call.backend.stopped.map { it.second })
+        // The ambiguous cancel holds both jobs. Only the subsequent email correction can stop one.
+        assertEquals(listOf(14_950L to "queue-turn-2"), call.backend.stopped)
         assertEquals(mapOf("timer" to 1), call.backend.effects)
-        assertEquals(1, call.speaker.spoken.count { it.text == stale })
+        assertEquals(1, call.speaker.spoken.count { it.text == clarify })
     }
 
     @Test fun `rejecting either correction leaves the other eligible without a stale warning`() {

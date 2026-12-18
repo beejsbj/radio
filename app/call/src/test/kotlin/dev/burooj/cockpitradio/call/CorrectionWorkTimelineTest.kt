@@ -514,6 +514,20 @@ class CorrectionWorkTimelineTest {
 
     @Test fun pendingApprovalSurvivesDelayedStart() = delayedStart(incoming = false, delay = 10_500)
     @Test fun incomingApprovalSurvivesStopTimeout() = delayedStart(incoming = true, delay = 14_000)
+    @Test fun beforeStartAConflictingCompletionCannotConsumeTheOtherJobsReply() {
+        val call = call()
+        call.backend.ignores("otto")
+        call.says("check the time", 1_000)
+        call.at(3_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "clock", "m", "It's noon.", true)) }
+        call.at(3_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "clock", "other", "success")) }
+        call.at(3_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "clock", "call-1-turn-1", "success")) }
+        call.at(3_300) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "clock", "call-1-turn-1")) }
+        call.run(untilMs = 10_000)
+        assertEquals(listOf("It's noon."), call.spoken())
+        assertTrue(call.speaker.spoken.single().at >= 3_200L)
+        assertTrue(call.stoppedTurns().isEmpty() && call.backend.effects.isEmpty())
+    }
+
     @Test fun completionIdentifiesJobBeforeDelayedStart() = delayedStart(incoming = false, delay = 10_500, done = true)
 
     private fun delayedStart(incoming: Boolean, delay: Long, done: Boolean = false) {
@@ -633,7 +647,7 @@ class CorrectionWorkTimelineTest {
         }
     }
 
-    @Test fun politeCancellationStopsOnlyTheLatestJob() {
+    @Test fun politeCancellationDoesNotGuessBetweenJobs() {
         val call = call()
         call.backend.works("otto", "older", effectAfterMs = 10_000)
         call.says("thank Sam for the report", 1_000)
@@ -642,9 +656,10 @@ class CorrectionWorkTimelineTest {
         call.backend.works("otto", "unwanted")
         call.says("cancel that, thank you", 5_000)
         call.run(untilMs = 25_000)
-        assertEquals(listOf("call-1-turn-2"), call.stoppedTurns())
+        assertTrue(call.stoppedTurns().isEmpty())
         assertEquals(listOf("thank Sam for the report", "set a timer"), call.sent())
-        assertEquals(mapOf("older" to 1), call.backend.effects)
+        assertEquals(mapOf("older" to 1, "latest" to 1), call.backend.effects)
+        assertTrue(call.spoken().any { "Say which request" in it })
     }
 
     @Test fun politeReplacementStillNamesTheOlderJob() {
