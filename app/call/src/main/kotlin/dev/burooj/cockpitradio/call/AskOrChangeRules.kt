@@ -121,12 +121,20 @@ object AskOrChangeRules {
         return when {
             // The bot receives the entire turn. A missed ask on either side
             // of a named instruction must not inherit its permission.
-            AskVerdict.Ask in verdicts -> if (verdicts.size == 1 && sentences.none(::optionalLookup))
-                AskVerdict.Ask else AskVerdict.Mixed
+            AskVerdict.Ask in verdicts -> {
+                // Speech recognition can split a short preface off the request.
+                // Only a known preface can accompany the final sentence.
+                val single = sentences.size == 1 || (sentences.size == 2 &&
+                    sentences.first().joinToString(" ") in PREFACES)
+                if (single && verdicts.last() == AskVerdict.Ask && sentences.none(::optionalLookup))
+                    AskVerdict.Ask else AskVerdict.Mixed
+            }
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
         }
     }
+
+    private val PREFACES = setOf("ok", "okay", "hey", "hi", "um", "uh", "oh", "well", "it's early", "it's late")
 
     // Talk is the default for unfamiliar words, including missed asks. Only a whole
     // conversational phrase can cross to a bot without a new request after Live loss.

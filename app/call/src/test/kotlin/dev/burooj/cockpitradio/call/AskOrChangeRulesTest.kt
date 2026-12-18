@@ -195,6 +195,9 @@ class AskOrChangeRulesTest {
             assertEquals(ending, AskVerdict.Mixed, decide("Otto, add milk$ending"))
             assertEquals(ending, AskVerdict.Mixed, decide("${ending.drop(1)} Otto, add milk."))
         }
+        for (lead in listOf("Okay. Get me a ticket.", "It’s late, get me a ticket.", "I have a condition.")) {
+            assertEquals(lead, AskVerdict.Mixed, decide("$lead Otto, add milk"))
+        }
         for (words in listOf("Otto, remind me at 5:30 to email Pat@example.com", "Otto, add 1.5 cups of rice.")) {
             assertEquals(words, AskVerdict.Ask, decide(words))
         }
