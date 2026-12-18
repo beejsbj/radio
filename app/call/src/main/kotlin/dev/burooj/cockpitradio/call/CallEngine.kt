@@ -1270,7 +1270,7 @@ class CallEngine(private val callId: String) {
      */
     private fun waitsForJudge(line: JudgeQueue.Line, current: CallBot): Boolean =
         gate?.open == false || AddressingRules.namesAnotherBot(line.text, current, roster) ||
-            (gate != null && (mode == CallMode.Live || line.farewell || working(current))) || mustBePlaced(line, current)
+            (gate != null && (mode == CallMode.Live || beganInLive(line) || line.farewell || working(current))) || mustBePlaced(line, current)
 
     /**
      * Whether, with the gate, [line] must be placed by the judge before it goes, because it doesn't call a bot by name
@@ -1614,11 +1614,12 @@ class CallEngine(private val callId: String) {
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         if (excludedAtFallback(turn)) return emptyList()
-        if (beganInLive(turn)) {
+        val liveAsk = if (beganInLive(turn)) {
             val names = (roster + to).map { it.name }
             val verdict = AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools)
             if (needsFreshRequest(verdict, turn.text)) return cue(Cue.RepeatRequest)
-        }
+            verdict == AskVerdict.Ask
+        } else false
         if (!inTranscript) interruptedQuestion?.let { (lostAt, name) ->
             val start = turn.spokenFrom ?: turn.spokenAt
             if (start > lostAt) interruptedQuestion = null
@@ -1635,6 +1636,12 @@ class CallEngine(private val callId: String) {
             val notice = "${to.name} may still be working. I didn't send that. Please ask again once the job finishes."
             lostResults.addLast(LostResult(to, notice, at))
             return nextReply(at)
+        }
+        // The speaker changed during recognition or admission. Keep an admitted Live
+        // job on its one-shot transport and reconcile its result under the same id.
+        if (liveAsk) {
+            val record = if (inTranscript) emptyList() else listOf(append(TranscriptLine(at, Speaker.Burooj, turn.text)))
+            return record + handOff(at, to, turn.text)
         }
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)
