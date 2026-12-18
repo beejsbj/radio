@@ -344,7 +344,9 @@ class Tools:
 
         def boundary(value: Any) -> tuple[str, datetime]:
             if isinstance(value, Mapping):
-                value = value.get("dateTime") or value.get("date")
+                if ("dateTime" in value) == ("date" in value):
+                    raise ToolUnavailable("expected one calendar time")
+                value = value["dateTime"] if "dateTime" in value else value["date"]
             if not isinstance(value, str):
                 raise ToolUnavailable("missing calendar time")
             try:
