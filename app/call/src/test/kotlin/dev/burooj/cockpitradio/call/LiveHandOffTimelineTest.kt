@@ -747,6 +747,26 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
+    fun `a hand-off sent before fallback also waits after stopping the first bot's Direct reply`() {
+        val call = call(cues = false)
+        call.liveVoice.answers("Checking.")
+        call.liveVoice.answers("Checking.")
+        call.backend.answers("otto", "The long route goes over the bridge, along the river and past the station.", afterMs = 6_000)
+        call.backend.answers("rose", "No mail.", afterMs = 7_000)
+        call.burooj.says("Otto, check the long route", 1_000, 2_000)
+        call.burooj.says("Rose, check my email", 4_000, 5_000)
+        call.at(7_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.burooj.says("stop", 9_800, 10_500)
+        call.run(untilMs = 30_000)
+
+        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        assertEquals(2, call.handOffs().count { it.at < 7_500 })
+        assertEquals(2, call.speaker.spoken.size)
+        assertEquals("No mail.", call.speaker.spoken.last().text)
+        assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
+    }
+
+    @Test
     fun `a failed hand-off stays behind an earlier result during card playback`() {
         val call = failureDuringCard(RunEvent.QuestionAsked("rose", "q_1", "Which list should I use?"))
         call.liveVoice.answers("Rose is on it.")
