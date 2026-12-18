@@ -44,8 +44,23 @@ enum class AskVerdict {
  * pass that to Otto?") or, for talk, nothing; a false [AskVerdict.Ask] costs one bot run, and needs his bot's name.
  */
 object AskOrChangeRules {
+    /** An explicit take-back anywhere in the line defeats the earlier verb, even when
+     *  recognition added no sentence break. Never use the withdrawn text for fallback. */
+    fun withdrawn(text: String): Boolean {
+        val words = sentences(text).flatten().filterNot { it == "," }
+        return words.indices.any { i -> TAKE_BACKS.any { phrase ->
+            i + phrase.size <= words.size && words.subList(i, i + phrase.size) == phrase
+        } }
+    }
+
+    private val TAKE_BACKS = listOf(
+        "no wait", "wait no", "actually no", "actually don't", "actually do not", "no don't",
+        "never mind", "nevermind", "scratch that", "on second thought", "on second thoughts",
+    ).map { it.split(' ') }
+
     /** [to]: the bot the turn is with. Only its name makes an ask its run; none given, any of [names] does. */
     fun decide(transcript: String, names: Collection<String> = emptyList(), to: String? = null): AskVerdict {
+        if (withdrawn(transcript)) return AskVerdict.Talk
         val called = names.map { it.lowercase() }.toSet()
         val mine = to?.lowercase()?.let { setOf(it) } ?: called
         val sentences = sentences(transcript)
@@ -116,6 +131,7 @@ object AskOrChangeRules {
             YES_LEADS.any { words.startsWith(*it) } -> Reply.Yes
             else -> return Confirmation(Reply.Neither, transcript.trim())
         }
+        if (reply == Reply.Yes && withdrawn(transcript)) return Confirmation(Reply.Changed, "")
         val leads = if (reply == Reply.Yes) YES_LEADS else NO_LEADS
         while (true) {
             // The line asked about, again, first: "send it to Otto" is longer than the yes "send it".

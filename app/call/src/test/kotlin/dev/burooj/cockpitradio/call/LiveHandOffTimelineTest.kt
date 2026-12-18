@@ -650,7 +650,7 @@ class LiveHandOffTimelineTest {
             "okay then, never mind", "sure, and actually don't", "ok, then forget it", "yeah, and wait, no",
             "okay, and hold on", "sure, then again maybe not", "sure, and scratch that", "yes, and don't",
             "okay, and no, don't", "yes, then wait", "yes plus no", "go ahead and don't", "yes and stop",
-            "yes, and cancel that", "yes, no wait", "yes. Never mind.",
+            "yes, and on second thought, cancel that", "yes, and cancel that", "yes, no wait", "yes. Never mind.",
         )) {
             val call = call()
             call.liveVoice.answers("Want me to pass that to Otto?")
@@ -663,6 +663,19 @@ class LiveHandOffTimelineTest {
             assertTrue(answer, call.handOffs().isEmpty() && call.backend.received.isEmpty())
             val note = call.noteFor(answer)!!
             assertTrue("$answer: $note", note.contains("NOT passed") && !note.contains("is working on it"))
+        }
+    }
+
+    @Test
+    fun aNamedRequestTakenBackInTheSameBreathNeverReachesABotEvenOnFallback() {
+        for (words in listOf("Otto, delete my notes? No wait", "Otto, delete my notes, actually don’t",
+            "Otto add milk no wait", "Otto, add milk. Never mind.")) {
+            val call = pushToTalkCall()
+            call.liveVoice.refuses()
+            call.pressAndSay(words, 500)
+            call.run(untilMs = 10_000)
+            assertTrue(words, call.backend.received.isEmpty())
+            assertTrue(words, call.noteFor(words).orEmpty().contains("passed nothing"))
         }
     }
 

@@ -720,7 +720,7 @@ class CallEngine(private val callId: String) {
             else -> AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId == to.id
         }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            mayTransfer = placed, listed = protectDirect && roster.any { it.id == to.id })
+            mayTransfer = placed && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         val names = (roster + to).map { it.name }
