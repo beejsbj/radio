@@ -193,7 +193,7 @@ class CallEngine(private val callId: String) {
     /** Recovered results and notices are spoken one at a time in the bot's voice. */
     private class LostResult(
         val bot: CallBot, val text: String, val sentAt: Long,
-        val messageId: String? = null, val refusal: String? = null,
+        val messageId: String? = null, val refusal: String? = null, val readingId: String? = null,
     )
     private val lostResults = ArrayDeque<LostResult>()
 
@@ -359,6 +359,9 @@ class CallEngine(private val callId: String) {
     private var handOffCount = 0
     // A restart or a success without words releases the queue, but repeating the same job is still unsafe.
     private val unconfirmedJobs = mutableSetOf<Pair<String, String>>()
+    // A completed job frees its bot, but not its own retry key. Keep it through
+    // fallback. A cut, failed or withdrawn reading may leave the caller unaware.
+    private val unreadJobs = mutableMapOf<String, Pair<String, String>>()
 
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
@@ -705,6 +708,8 @@ class CallEngine(private val callId: String) {
                 val said = TranscriptLine(at, Speaker.Hermes, live.text.trim())
                 val shown = append(said)
                 val turn = liveTurns.removeFirstOrNull()
+                // LiveSession reports local words only after the player drains.
+                if (turn?.relay?.reply != null && turn.heard && turn.text == live.text) unreadJobs.remove(turn.id)
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.let { q ->
@@ -780,7 +785,7 @@ class CallEngine(private val callId: String) {
             when {
                 // A refusal needs the same pause as a result. A cue during a phone hold is dropped.
                 relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
-                relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply.messageId))
+                relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply.messageId, readingId = turn.id))
                 relay != null -> lostResults.addLast(refusal(turn.bot, turn.id, turn.sentAt))
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> if (pending?.replyTo == turn.id && pending.line !== turn) {
@@ -987,9 +992,9 @@ class CallEngine(private val callId: String) {
     private fun jobKey(to: CallBot, text: String) = AskOrChangeRules.jobKey(to.name, text)
 
     private fun alreadySent(to: CallBot, text: String): Boolean {
-        if (unconfirmedJobs.isEmpty() && queuedHandOffs.isEmpty() && sentTurns.values.none { it.handOff }) return false
+        if (unconfirmedJobs.isEmpty() && unreadJobs.isEmpty() && queuedHandOffs.isEmpty() && sentTurns.values.none { it.handOff }) return false
         val key = jobKey(to, text)
-        return (to.id to key) in unconfirmedJobs ||
+        return (to.id to key) in unconfirmedJobs || (to.id to key) in unreadJobs.values ||
             sentTurns.values.any { it.bot.id == to.id && it.job != null && jobKey(it.bot, it.job) == key } ||
             queuedHandOffs.any { it.bot.id == to.id && jobKey(it.bot, it.text) == key }
     }
@@ -1010,6 +1015,7 @@ class CallEngine(private val callId: String) {
 
     private fun readResult(at: Long, result: LostResult): List<CallAction> {
         val reading = speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
+        result.readingId?.let { unreadJobs.remove(it) }?.let { unreadJobs[checkNotNull(playing)] = it }
         val id = result.refusal ?: return reading
         unanswered = result.bot
         unansweredTurn = id
@@ -1752,7 +1758,9 @@ class CallEngine(private val callId: String) {
             if (answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
         }
         if (alreadySent(to, turn.text)) {
-            lostResults.addLast(LostResult(to, checkFirst(to), at))
+            val notice = if ((to.id to jobKey(to, turn.text)) in unreadJobs.values)
+                "I didn't send that again. Please check the earlier result." else checkFirst(to)
+            lostResults.addLast(LostResult(to, notice, at))
             return nextReply(at)
         }
         // A Direct turn can interrupt the running job or overtake the next one while
@@ -2007,9 +2015,13 @@ class CallEngine(private val callId: String) {
         if (turn.handOff && mode == CallMode.Live) {
             unanswered = null
             lastActiveAt = at
-            return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + relay(at, to, message) + nextHandOff(at, to)
+            val reading = relay(at, to, message)
+            turn.job?.let { unreadJobs[liveTurns.last().id] = to.id to jobKey(to, it) }
+            return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + reading + nextHandOff(at, to)
         }
-        return speakReply(at, to, reply, turn.timing, turn.working) + nextHandOff(at, to)
+        val reading = speakReply(at, to, reply, turn.timing, turn.working)
+        turn.job?.let { unreadJobs[checkNotNull(playing)] = to.id to jobKey(to, it) }
+        return reading + nextHandOff(at, to)
     }
 
     /** Say [reply] in [to]'s voice, and put it in the transcript under its name unless it is there ([inTranscript]). */
@@ -2194,7 +2206,10 @@ class CallEngine(private val callId: String) {
                 // A yes can now be for this reply. Only the card's own reading
                 // can arm it, regardless of which mode the call started in.
                 cards.interveningReply(event.utteranceId)
-            } else playing = null
+            } else {
+                if (event.state == PlaybackState.Finished) unreadJobs.remove(event.utteranceId)
+                playing = null
+            }
         }
         cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.
