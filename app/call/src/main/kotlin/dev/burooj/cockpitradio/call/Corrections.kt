@@ -5,7 +5,7 @@ package dev.burooj.cockpitradio.call
  * stops that run by its id, and sends the line in its place only once it knows what the stop did.
  *
  *  - Signalled ([TurnStopOutcome.Stopping]): a request to stop, not proof of cancellation ([SIGNALLED]). The call
- *    sends the replacement. The stopped run's later words, its reply included, are never spoken.
+ *    holds the replacement until the job ends. If it succeeds anyway, report the outcome in context ([afterSignal]).
  *  - It had already finished ([TurnStopOutcome.AlreadyFinished], or its reply is in): the call says so ([FINISHED]),
  *    drops the stale reply, and sends the replacement.
  *  - Not known (a refusal, no network, or no answer within [CallEngine.STOP_WAIT_MS]): the call says it may still go
@@ -56,7 +56,13 @@ internal class Corrections {
     fun replacementEnded(clientTurnId: String): String? = replacements.remove(clientTurnId)
 
     companion object {
-        const val SIGNALLED = "I asked that one to stop. Anything already done stays done."
+        const val SIGNALLED = "I asked that one to stop. It may still go through."
+
+        // Identify the old result explicitly. Never resume its playback or read out a superseded long answer.
+        fun afterSignal(result: String?): String =
+            if (!result.isNullOrBlank() && result.length <= 160) "The original run finished. It reported, $result"
+            else "The original run finished. I can't tell which changes took effect."
+
         const val FAILED = "That run failed. I can't tell what it already did."
         const val STOPPED = "Stopped that one. Anything already done stays done."
         const val FINISHED = "That one had already finished before I could stop it."

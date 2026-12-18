@@ -99,6 +99,11 @@ class PlayingMixedClaimTimelineTest {
         "Otto, wait no" to null, "Otto, wait no, yes" to null,
     ))
 
+    @Test fun curlyApostrophesKeepTheWholeReplacementOverApproval() = checkApproval(listOf(
+        "Otto, never mind that, email Alex, I don’t want Sam" to "email Alex, I don’t want Sam",
+        "Otto, never mind that, don’t use Sam’s address" to "don’t use Sam’s address",
+    ))
+
     @Test fun neverMindThatOverApprovalChangesTheJob() = checkApproval(listOf(
         "Otto, never mind that, email Alex instead" to "email Alex instead",
         "Never mind that, Otto, email Alex instead" to "Otto, email Alex instead",
@@ -127,7 +132,7 @@ class PlayingMixedClaimTimelineTest {
             assertTrue(call.backend.cardAnswers.isEmpty())
             assertEquals(spoken, listOfNotNull(expected), call.backend.received.drop(1).map { it.text })
             assertEquals(spoken, if (change || cancel) listOf(5_200L to "negation-turn-1") else emptyList(), call.backend.stopped)
-            assertEquals(if (change) listOf(5_300L) else emptyList(), call.backend.received.drop(1).map { it.at })
+            assertEquals(if (change) listOf(5_350L) else emptyList(), call.backend.received.drop(1).map { it.at })
             assertEquals(if (change) mapOf("replacement" to 1) else emptyMap(), call.backend.effects)
         }
     }
@@ -143,7 +148,7 @@ class PlayingMixedClaimTimelineTest {
         }.run(untilMs = 13_000)
         assertEquals(listOf(7_100L), call.speaker.stoppedAt)
         assertEquals(listOf(9_850L to "negation-turn-1"), call.backend.stopped)
-        assertEquals(listOf(9_950L), call.backend.received.drop(2).map { it.at })
+        assertEquals(listOf(10_000L), call.backend.received.drop(2).map { it.at })
         assertEquals(mapOf("replacement" to 1), call.backend.effects)
         assertTrue(call.backend.cardAnswers.isEmpty())
     }
@@ -173,12 +178,12 @@ class PlayingMixedClaimTimelineTest {
         assertEquals(listOf(words), call.backend.received.drop(2).map { it.text })
         assertEquals(if (change) mapOf("next" to 1) else mapOf("original" to 1, "next" to 1), call.backend.effects)
         assertEquals(if (change) listOf("negation-turn-1") else emptyList(), call.backend.stopped.map { it.second })
-        if (change) assertTrue(call.backend.stopped.single().first + 100 <= call.backend.received.last().at)
+        if (change) assertTrue(call.backend.stopped.single().first + 150 <= call.backend.received.last().at)
     }
 
     @Test fun namedStopKeepsTheNegationAndTargetsOnlyTheOriginalJob() {
         val call = enrolled(3_700).apply {
-            backend.answers("otto", "Morning booked.", afterMs = 26_000)
+            backend.works("otto", "morning", reply = "Morning booked.", effectAfterMs = 25_000)
             backend.answers("otto", "The early train follows the river. The second train goes by the old station and the park.")
             burooj.says("Otto, book the morning train", 1_000, 1_800)
             burooj.says("Otto, explain the options", 3_500, 4_300)
@@ -189,5 +194,7 @@ class PlayingMixedClaimTimelineTest {
         call.run(untilMs = 13_000)
         assertEquals(listOf(CallAction.StopBotTurn(otto, "t_1")), call.actions.mapNotNull { it.value as? CallAction.StopBotTurn })
         assertEquals("don't book the morning train, use the evening instead", call.backend.received.last().text)
+        assertEquals(call.backend.stopped.single().first + 150, call.backend.received.last().at)
+        assertTrue(call.backend.effects.isEmpty())
     }
 }

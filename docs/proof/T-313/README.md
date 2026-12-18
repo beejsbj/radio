@@ -23,7 +23,9 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   “wait no”. The email and a later timer should each run once. Compare an unfinished
   pause with a real continuation. Over an approval, retain “no” in “wait, no more email”.
   Compare “never mind” with “never mind that” over an approval, alone and with a
-  replacement. Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” while
+  replacement. Keep every word of “email Alex, I don’t want Sam” after “never mind
+  that”. A bot name after a pause must not select a job.
+  Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” while
   work is running. Expect no new turn, card answer or email effect on cancellation.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer
@@ -33,9 +35,12 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   A locked start must never authorize a spoken answer. If a run finishes while a
   correction waits for a name, a claimed cancellation reports the end without sending
   anything. A claimed replacement goes once. Exercise silent and spoken completions.
-- `StopOutcomeTest` checks the runtime result. Require all three adapter tests in
+- `StopOutcomeTest` checks the runtime result. Require all five adapter cases in
   `test_correction_stop_hermes.py` to run. A signal cannot undo a completed effect.
-  If a stop is uncertain, a replacement must wait for the original job to finish.
+  Count a tool that commits after the signal before both success and cancellation.
+  On the call timeline the signal at 5.35 s must not release the second job. The
+  first effect lands at 8.25 s. Only the matching end at 9.27 s releases one
+  replacement. Check the original result, replay, mismatched IDs and a missing end.
 
 [Earlier red runs and mutation evidence](https://github.com/beejsbj/radio/tree/f9629ede84adf9e4ce588c74c445fbcf3255d61f/docs/proof/T-313)
 apply to that revision. Synthetic results cannot establish a real locked Bluetooth call.

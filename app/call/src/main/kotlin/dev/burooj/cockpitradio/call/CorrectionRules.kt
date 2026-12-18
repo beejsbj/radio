@@ -17,7 +17,8 @@ package dev.burooj.cockpitradio.call
  * that shares a word with a running request ("no, when is the report due?") is taken as a correction of it.
  */
 object CorrectionRules {
-    private val WORD = Regex("[\\p{L}\\p{N}']+")
+    // Match the original text before normalising values so playback keeps the same word offsets.
+    private val WORD = Regex("[\\p{L}\\p{N}'’]+")
     private val LEAD_INS = setOf("okay", "ok", "oh", "um", "uh", "er", "erm", "hmm", "hey", "sorry", "please", "so", "well")
     private val CANCELS = listOf("scratch that", "cancel that", "cancel it", "never mind that", "forget that", "forget it")
     private val PAUSES = listOf("no wait", "wait no")
@@ -32,7 +33,7 @@ object CorrectionRules {
         "could", "would", "will", "should", "now", "there", "here", "all", "some", "any", "not", "but", "so", "too",
     )
 
-    private fun tokens(text: String): List<String> = WORD.findAll(text.lowercase().replace('’', '\'')).map { it.value }.toList()
+    private fun tokens(text: String): List<String> = WORD.findAll(text).map { it.value.lowercase().replace('’', '\'') }.toList()
 
     private fun List<String>.startsWith(phrase: List<String>) = size >= phrase.size && subList(0, phrase.size) == phrase
 
@@ -109,7 +110,8 @@ object CorrectionRules {
     /** The index in [outstanding] (a bot's requests still going, oldest first, as said) of the one [text] corrects. */
     fun target(text: String, outstanding: List<String>, names: List<String>): Int? {
         if (outstanding.isEmpty()) return null
-        val (marker, rest) = marked(said(text, names)) ?: return null
+        val (marker, after) = marked(said(text, names)) ?: return null
+        val rest = if (marker in PAUSES) said(after.joinToString(" "), names) else after
         val strong = marker in STRONG
         if (rest.isEmpty() && marker !in CANCELS) return null
         if (marker in PAUSES && rest.joinToString(" ") in AFTER_PAUSE) return outstanding.lastIndex

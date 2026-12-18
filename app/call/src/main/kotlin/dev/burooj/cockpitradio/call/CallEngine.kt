@@ -1262,7 +1262,7 @@ class CallEngine(private val callId: String) {
 
     /**
      * [turn] corrects [target], a request of [to]'s still going (T-313): its cards leave voice, and its run is stopped
-     * by its id (one not yet started is stopped when it starts). What [turn] asks for goes once the stop is answered
+     * by its id (one not yet started is stopped when it starts). What [turn] asks for waits for that run to end
      * ([resolve]); a reply already in means the run is over.
      */
     private fun correct(at: Long, to: CallBot, turn: JudgeQueue.Line, target: String, inTranscript: Boolean): List<CallAction> {
@@ -1291,15 +1291,16 @@ class CallEngine(private val callId: String) {
         return actions + CallAction.ScheduleTick(at + STOP_WAIT_MS)
     }
 
-    /** What [correction]'s stop did: said, and then its replacement sent, unless the outcome isn't known (T-313). */
+    /** Only the service's record that the run is over can settle a correction here.
+     * A signal can arrive while a tool is still acting. Keep its run, cards and replacement tied together. */
     private fun resolve(at: Long, correction: Corrections.Pending, outcome: TurnStopOutcome): List<CallAction> {
         correction.outcome = outcome
-        if (outcome == TurnStopOutcome.Unknown) {
-            cards.tell(correction.bot, Corrections.UNKNOWN)
-            return emptyList()
+        when (outcome) {
+            TurnStopOutcome.AlreadyFinished -> return finishCorrection(at, correction, Corrections.FINISHED)
+            TurnStopOutcome.Stopping -> cards.tell(correction.bot, Corrections.SIGNALLED)
+            TurnStopOutcome.Unknown -> cards.tell(correction.bot, Corrections.UNKNOWN)
         }
-        val report = if (outcome == TurnStopOutcome.Stopping) Corrections.SIGNALLED else Corrections.FINISHED
-        return finishCorrection(at, correction, report)
+        return emptyList()
     }
 
     private fun finishCorrection(at: Long, correction: Corrections.Pending, report: String): List<CallAction> {
@@ -1572,12 +1573,21 @@ class CallEngine(private val callId: String) {
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
+        // A replay can identify a different job. Both ids must agree when both are present.
+        val matching = run.turnId?.let { corrections.byTurn(run.botId, it) }
+        if (matching != null && run.clientTurnId != null && run.clientTurnId != matching.target) return emptyList()
+        val expected = run.clientTurnId?.let { corrections.of(it) }?.turnId
+        if (expected != null && run.turnId != expected) return emptyList()
         val early = run.turnId?.let { earlyMessages.remove(it) }
         // NoAnswer ends the ordinary wait (and lets the call go idle). A pending correction
         // still knows the exact bot and run, even when its final message arrived after that.
-        val late = run.turnId?.let { corrections.byTurn(run.botId, it) }?.takeIf { it.target !in sentTurns }
+        val late = matching?.takeIf { it.target !in sentTurns }
         if (late != null) {
-            val report = if (run.outcome == "success") early ?: Corrections.FINISHED else stopReport(run.outcome)
+            val report = when {
+                run.outcome != "success" -> stopReport(run.outcome)
+                late.outcome == TurnStopOutcome.Stopping -> Corrections.afterSignal(early)
+                else -> early ?: Corrections.FINISHED
+            }
             return finishCorrection(at, late, report)
         }
         val client = run.clientTurnId?.takeIf { it in sentTurns } ?: run.turnId?.let { backendTurns[it] }
@@ -1596,6 +1606,8 @@ class CallEngine(private val callId: String) {
         return ready + when {
             run.outcome != "success" -> finishCorrection(at, correction, stopReport(run.outcome))
             correction.outcome == null -> resolve(at, correction, TurnStopOutcome.AlreadyFinished)
+            correction.outcome == TurnStopOutcome.Stopping ->
+                finishCorrection(at, correction, Corrections.afterSignal(replies[client]))
             else -> {
                 corrections.done(correction)
                 completed(at, run, client) + sendReplacement(at, correction)

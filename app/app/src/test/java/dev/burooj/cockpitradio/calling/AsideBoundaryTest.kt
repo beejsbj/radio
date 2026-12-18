@@ -37,6 +37,7 @@ class AsideBoundaryTest {
         private val engine = CallEngine("c_test")
         private val events = mutableListOf<CallEvent>()
         val actions = mutableListOf<CallAction>()
+        val sentAt = mutableListOf<Long>()
         // [guard]: the strict setting Burooj opts into with the judge off (WithoutJudge.NameOnly; T-312); off, today's
         // behaviour (WithoutJudge.Open) on T-298's path.
         val settings = CallSettings(handsFree = true, gateQuietMs = 60_000,
@@ -63,9 +64,8 @@ class AsideBoundaryTest {
         private suspend fun handle(event: CallEvent) {
             for (action in engine.handle(event).also { actions += it }) when (action) {
                 is CallAction.SendVoiceTurn -> {
+                    sentAt += event.at
                     fake.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
-                    // “Make it fifteen” corrects the timer. A replacement needs the original
-                    // run's id and its stop result, just as it does in CallRuntime.
                     val id = "t_${fake.voiceTurns.size}"
                     fake.turnStarted(action.bot.id, id, action.clientTurnId)
                     handle(CallEvent.Run(event.at, RunEvent.TurnStarted(action.bot.id, id, action.clientTurnId)))
@@ -100,6 +100,8 @@ class AsideBoundaryTest {
         // The network drops and comes back after the held line's time has run out.
         at(CallEvent.Connectivity(18_000, online = false))
         at(CallEvent.Connectivity(40_000, online = true))
+        // “Stopping” only acknowledged the request. The cancellation arrives on the resumed stream.
+        if (guard) at(CallEvent.Run(40_100, RunEvent.TurnCompleted("otto", "t_1", null, "cancelled")))
     }
 
     @Test fun `an aside reaches the plugin in no form, and the requests around it do, in order`() = runTest {
@@ -110,6 +112,7 @@ class AsideBoundaryTest {
         assertEquals("no turn, stored message or feedback carries it", emptyList<String>(), call.reached(aside))
         assertEquals(listOf("Otto, set a timer for ten minutes", "Otto, make it fifteen"), call.fake.voiceTurns.map { it.second })
         assertEquals(listOf("otto" to "t_1"), call.fake.turnStops)
+        assertEquals("no replacement until the cancellation", 40_100L, call.sentAt.last())
         assertEquals(call.fake.voiceTurns.map { it.second }, call.fake.history("otto", null, 100).messages.map { it.text })
         assertEquals("the mark still reached the intake", 1, call.fake.feedback.size)
     }

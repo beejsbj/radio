@@ -172,7 +172,7 @@ class CorrectionAdmissionTest {
             val stopAt = maxOf(25_150L, 2_350L + delay)
             assertEquals(listOf(stopAt to first), call.backend.stopped)
             assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
-            assertEquals(stopAt + STOP_ANSWER_MS, call.backend.received.last().at)
+            assertEquals(stopAt + 150L, call.backend.received.last().at)
             assertEquals(mapOf("timer" to 1, "replacement" to 1), call.backend.effects)
             assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
         }
@@ -289,7 +289,7 @@ class CorrectionAdmissionTest {
         assertEquals(listOf(11_150L to "queue-turn-2"), call.backend.stopped)
         assertEquals(listOf(timer, original, changed), sends.map { it.text })
         assertEquals(sends.map { it.text }, call.backend.received.map { it.text })
-        assertEquals(11_150L + STOP_ANSWER_MS, call.backend.received.last().at)
+        assertEquals(11_150L + 150L, call.backend.received.last().at)
         assertEquals(mapOf("timer" to 1, "email" to 1), call.backend.effects)
         assertEquals(listOf(timer, original, changed), call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
         assertEquals(1, call.speaker.spoken.count { it.text == stale })

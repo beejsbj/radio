@@ -31,7 +31,7 @@ class CorrectionWorkTimelineTest {
     private fun CallTimeline.spoken() = speaker.spoken.map { it.text }
     private fun CallTimeline.stoppedTurns() = backend.stopped.map { it.second }
 
-    private val signalled = "I asked that one to stop. Anything already done stays done."
+    private val signalled = "I asked that one to stop. It may still go through."
     private val stopped = "Stopped that one. Anything already done stays done."
     private val finished = "That one had already finished before I could stop it."
     private val unknown = "I couldn't stop that one, so it may still go through."
@@ -58,9 +58,9 @@ class CorrectionWorkTimelineTest {
         assertEquals("the job, stopped by its id as the correction came", listOf(5_250L to "call-1-turn-1"), call.backend.stopped)
         assertEquals("the stopped job did nothing", null, call.backend.effects["email Sam"])
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
-        assertEquals("the replacement went once the stop was answered", 5_350L, call.backend.received[1].at)
+        assertEquals("the replacement waited for the interruption to complete", 5_400L, call.backend.received[1].at)
         assertTrue(call.spoken().toString(), signalled in call.spoken())
-        assertFalse(stopped in call.spoken())
+        assertTrue(stopped in call.spoken())
         assertTrue(call.spoken().toString(), "Sending it to Alex instead." in call.spoken())
         assertFalse("its stopped run says nothing", call.actions.any { it.value is CallAction.NoAnswer })
     }
@@ -169,20 +169,39 @@ class CorrectionWorkTimelineTest {
 
     @Test
     fun `late words from a stopped job never play`() {
-        // "Stopping", but the run had got past its last check: its effect, reply and success still come.
+        // The signal at 5.35 s cannot prevent an in-flight effect at 8.25 s. Success arrives at 9.27 s.
         val call = call()
         call.emailSam(finishesAnyway = true)
-        call.backend.answers("otto", "Sending it to Alex instead.")
+        call.backend.works("otto", "email Alex", reply = "Sending it to Alex instead.", effectAfterMs = 100)
         call.says("actually, send it to Alex instead", pressAt = 4_000)
-
+        call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "retired", "call-1-turn-1", "cancelled")) }
+        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "another", "failure")) }
+        call.at(9_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
         call.run(untilMs = 30_000)
 
-        assertEquals("counted apart from speech", 1, call.backend.effects["email Sam"])
-        assertFalse("Sent the report to Sam." in call.spoken())
-        assertTrue("Sending it to Alex instead." in call.spoken())
-        assertTrue("the signal was real", signalled in call.spoken())
-        assertFalse("the run still had its effect", stopped in call.spoken())
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
+        assertEquals(9_270L, call.backend.received.last().at)
+        assertEquals(mapOf("email Sam" to 1, "email Alex" to 1), call.backend.effects)
+        val said = call.spoken()
+        assertFalse("never replay the stale reply as the new answer", "Sent the report to Sam." in said)
+        val report = "The original run finished. It reported, Sent the report to Sam."
+        assertEquals(1, said.count { it == report })
+        assertTrue(said.toString(), said.indexOf(signalled) in 0 until said.indexOf(report))
+        assertTrue(said.toString(), said.indexOf(report) < said.indexOf("Sending it to Alex instead."))
+        assertFalse(stopped in said)
+    }
+
+    @Test fun signalWithoutCompletionCannotReleaseWork() {
+        val call = call()
+        call.emailSam(finishesAnyway = true, streamLagMs = 500_000)
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(184_000) { CallEvent.Tick(it) }
+        call.says("try again", pressAt = 190_000)
+        call.at(200_000) { CallEvent.EndRequested(it) }
+        call.run(untilMs = 210_000)
+        assertTrue(signalled in call.spoken())
+        assertEquals(listOf("email Sam the report"), call.sent())
+        assertEquals(mapOf("email Sam" to 1), call.backend.effects)
     }
 
     @Test
@@ -197,7 +216,7 @@ class CorrectionWorkTimelineTest {
         assertEquals(null, call.backend.effects["email Sam"])
         assertEquals(listOf("email Sam the report"), call.sent())
         assertTrue(call.spoken().toString(), signalled in call.spoken())
-        assertFalse(stopped in call.spoken())
+        assertTrue(stopped in call.spoken())
     }
 
     // Criterion 3: a pending approval, replaced before it is answered.
@@ -378,7 +397,7 @@ class CorrectionWorkTimelineTest {
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
         assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
         assertEquals(1, call.spoken().count { it == signalled })
-        assertFalse(stopped in call.spoken())
+        assertEquals(1, call.spoken().count { it == stopped })
     }
 
     @Test fun `correcting one job keeps the other job's pending approval with the same bot`() {
