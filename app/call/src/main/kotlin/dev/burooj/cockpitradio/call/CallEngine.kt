@@ -1009,7 +1009,9 @@ class CallEngine(private val callId: String) {
 
     /** Whether [bot] still works on a turn of this call, or has hand-offs waiting already. */
     private fun handOffBusy(bot: CallBot): Boolean =
-        sentTurns.values.any { it.bot.id == bot.id } || queuedHandOffs.any { it.bot.id == bot.id }
+        sentTurns.values.any { it.bot.id == bot.id } || hasQueuedHandOff(bot)
+
+    private fun hasQueuedHandOff(bot: CallBot) = queuedHandOffs.any { it.bot.id == bot.id }
 
     /** [bot]'s turn has ended: start its next queued hand-off, if it has no other turn running. */
     private fun nextHandOff(at: Long, bot: CallBot): List<CallAction> {
@@ -1702,9 +1704,9 @@ class CallEngine(private val callId: String) {
             lostResults.addLast(LostResult(to, checkFirst(to), at))
             return nextReply(at)
         }
-        // An ordinary voice turn to a busy bot can interrupt the job the caller just asked
-        // to keep running. Do not promise automatic delivery, including on a later hang-up.
-        if (sentTurns.values.any { it.handOff && !it.parked && it.bot.id == to.id }) {
+        // A Direct turn can interrupt the running job or overtake the next one while
+        // the previous result waits for Talk to finish. Ask for a fresh request in both cases.
+        if (hasQueuedHandOff(to) || sentTurns.values.any { it.handOff && !it.parked && it.bot.id == to.id }) {
             if (turn.quiet) return emptyList()
             val notice = "${to.name} may still be working. I didn't send that. Please ask again once the job finishes."
             lostResults.addLast(LostResult(to, notice, at))
