@@ -7,6 +7,9 @@ import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.FallbackJudge
+import dev.burooj.cockpitradio.call.Judge
+import dev.burooj.cockpitradio.call.JudgeQuestion
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.take
@@ -84,8 +87,8 @@ class LiveSwitchTest {
         server.start()
     }
 
-    private fun startCall(backend: Backend) {
-        call.start(gateway = backend, live = { credential, listener ->
+    private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null)) {
+        call.start(gateway = backend, judge = judge, live = { credential, listener ->
             LiveSession(credential, player, object : LiveSession.Listener by listener {
                 override fun onSpeaking(stop: (() -> Unit)?) {
                     listener.onSpeaking(stop)
@@ -166,6 +169,44 @@ class LiveSwitchTest {
         call.waitFor("call ended") { call.runtime.state.value.phase == CallPhase.Ended }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("no second unsent notice", null, ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test fun endWhileAddressingAnAlreadyFollowedBotCannotPost() = endDuringAddressing(followed = true)
+    @Test fun endWhileAddressingAnUnsubscribedBotCannotPost() = endDuringAddressing(followed = false)
+
+    private fun endDuringAddressing(followed: Boolean) {
+        val judging = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val target = if (followed) "Otto" else "Rose"
+        val draft = "$target, send my draft to Sam"
+        startCall(gateway, Judge { question ->
+            if (question is JudgeQuestion.Addressed && question.transcript == draft) {
+                judging.complete(Unit)
+                release.await()
+            }
+            FallbackJudge(null).answer(question)
+        })
+        call.waitFor("both recipients in Live") {
+            call.runtime.state.value.let { it.mode == CallMode.Live && "rose" in it.botNames }
+        }
+        if (followed) {
+            // Otto's subscription was open before the switch. A backlogged POST
+            // could run immediately if End were to manufacture the missing verdict.
+            subscribed.complete(Unit)
+            rose.complete("rose-fixture")
+            call.says("Rose, how are you")
+            throughSpokenReply()
+        }
+        call.says(draft)
+        call.waitFor("address verdict outstanding") { judging.isCompleted }
+        call.runtime.end()
+        call.waitFor("End before address verdict") { call.runtime.state.value.phase == CallPhase.Ended }
+        release.complete(Unit)
+        subscribed.complete(Unit)
+        assertEquals(null, posts.poll(500, TimeUnit.MILLISECONDS))
+        assertTrue(frames.none { "draft" in it })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Call ended. 1 queued job was not sent.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test fun endBeforeSubscriptionCountsTheAttemptAndPreventsALatePost() {
