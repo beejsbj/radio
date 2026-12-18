@@ -18,6 +18,13 @@ import org.junit.Test
 
 /** The plugin's recorded reply stream, as the call engine sees it. */
 class RunEventsTest {
+    @Test fun aBadRunIdCannotCancelAMessageWithdrawal() {
+        val deleted = ContractCodec.decodeEvent(
+            """{"seq":3,"bot":"otto","type":"message.deleted","data":{"turn_id":false,"message_id":"withdrawn"}}""",
+        )
+        assertEquals(RunEvent.MessageDeleted("otto", "withdrawn"), deleted.toRunEvent())
+    }
+
     @Test fun blankRunIdsAreNotEvidenceForTheCall() {
         for (id in listOf("", " \t")) {
             assertEquals(null, ConversationEvent.TurnStarted(1, "otto", id, "job").toRunEvent())
