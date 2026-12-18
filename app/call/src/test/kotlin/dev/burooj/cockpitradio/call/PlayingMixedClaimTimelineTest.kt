@@ -115,6 +115,15 @@ class PlayingMixedClaimTimelineTest {
         "Otto, wait no, don't" to null, "Otto, no wait, stop" to null,
     ), cancel = true)
 
+    @Test fun aPoliteCancellationOverApprovalStartsNoNewWork() = checkApproval(listOf(
+        "Scratch that, Otto" to null, "Otto, cancel that, thanks" to null,
+        "Never mind that, Otto" to null, "Otto, forget it, never mind" to null,
+    ), cancel = true)
+
+    @Test fun aPoliteReplacementOverApprovalKeepsItsWords() = checkApproval(listOf(
+        "Otto, never mind that, email Alex instead, thanks" to "email Alex instead, thanks",
+    ))
+
     @Test fun playbackStopDoesNotCancelTheJob() = checkApproval(listOf(
         "Otto, stop" to null, "Otto, never mind" to null, "Otto, stop it" to null,
     ))

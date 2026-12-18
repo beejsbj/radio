@@ -4,14 +4,10 @@ package dev.burooj.cockpitradio.call
  * Corrections under way (T-313). Burooj changed a request while its run was still going ([CorrectionRules]): the call
  * stops that run by its id, and sends the line in its place only once it knows what the stop did.
  *
- *  - Signalled ([TurnStopOutcome.Stopping]): a request to stop, not proof of cancellation ([SIGNALLED]). The call
- *    holds the replacement until the job ends. If it succeeds anyway, report the outcome in context ([afterSignal]).
- *  - It had already finished ([TurnStopOutcome.AlreadyFinished], or its reply is in): the call says so ([FINISHED]),
- *    drops the stale reply, and sends the replacement.
- *  - Not known (a refusal, no network, or no answer within [CallEngine.STOP_WAIT_MS]): the call says it may still go
- *    through ([UNKNOWN]) and sends nothing else until that run ends. Its run is no longer stopped by the call: its
- *    reply is what happened, and is spoken; then the replacement goes. Nothing goes while the outcome is uncertain.
- *  - A completion settles it too: success, cancellation or failure. None proves that an effect was reversed.
+ * A signal ([SIGNALLED]) or missing stop answer ([UNKNOWN]) holds the replacement until the original ends.
+ * On completion or an already-finished response, identify the original result ([report]) before the next
+ * answer. A result already given to playback while waiting for a name gets only an acknowledgement.
+ * None of these outcomes proves that an effect was reversed.
  *
  * The replaced run's cards leave voice at once ([SpokenApprovals.replaced]). Only the matching request's run is
  * stopped, by its id (T-301's route): never the bot's session, another of its requests or another bot. The engine owns
@@ -59,7 +55,13 @@ internal class Corrections {
         const val SIGNALLED = "I asked that one to stop. It may still go through."
 
         // Identify the old result explicitly. Never resume its playback or read out a superseded long answer.
-        fun afterSignal(result: String?): String =
+        fun report(outcome: String, result: String?): String = when (outcome) {
+            "cancelled", "interrupted" -> STOPPED
+            "success" -> finished(result)
+            else -> FAILED
+        }
+
+        fun finished(result: String?): String =
             if (!result.isNullOrBlank() && result.length <= 160) "The original run finished. It reported, $result"
             else "The original run finished. I can't tell which changes took effect."
 

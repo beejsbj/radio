@@ -27,6 +27,8 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   that”. A bot name after a pause must not select a job.
   Test “no wait, cancel”, “no wait, stop” and “wait no, don’t” while
   work is running. Expect no new turn, card answer or email effect on cancellation.
+  “Scratch that, Otto”, “cancel that, thanks” and “forget it, never mind” must
+  stop one job without starting a new one. A real replacement keeps its words.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer
   can take a fresh answer. Count the timer effect for the backend-generated approval.
@@ -34,7 +36,12 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   after rejection. `SpokenAnswersTest` checks both card types and their run IDs.
   A locked start must never authorize a spoken answer. If a run finishes while a
   correction waits for a name, a claimed cancellation reports the end without sending
-  anything. A claimed replacement goes once. Exercise silent and spoken completions.
+  anything. A claimed replacement goes once. Never replay a result already given
+  to playback. A silent finish must leave the effects explicitly uncertain.
+- Compare success during admission with a final message at 5.30 s, just before
+  either the 5.31 s already-finished response or the 5.32 s completion. Require
+  one labelled original result or an uncertainty warning for a long or absent
+  result. Check the fake effects separately from what the bot says.
 - `StopOutcomeTest` checks the runtime result. Require all five adapter cases in
   `test_correction_stop_hermes.py` to run. A signal cannot undo a completed effect.
   Count a tool that commits after the signal before both success and cancellation.

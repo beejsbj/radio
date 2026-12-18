@@ -45,7 +45,7 @@ internal class AsideGuard {
     fun holdingTarget(client: String): Boolean = waiting.any { it.line.correction == client }
 
     /** A reply may play while we wait for a name. Remember the result, never the reply text. */
-    fun finished(client: String, result: RunEvent.TurnCompleted) {
+    fun finished(client: String, result: JudgeQueue.FinishedTarget) {
         for (held in waiting) if (held.line.correction == client) held.line.finishedTarget = result
     }
 

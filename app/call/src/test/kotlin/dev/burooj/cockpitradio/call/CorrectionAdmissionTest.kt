@@ -179,10 +179,11 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun `a real completion during admission reports finished before one replacement`() {
-        val call = deadline(start = 21_000, effect = 21_500)
+        val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.")
         call.run(untilMs = 45_000)
         assertTrue(call.backend.stopped.isEmpty())
-        assertTrue(call.speaker.spoken.any { it.text == Corrections.FINISHED })
+        assertEquals(1, call.speaker.spoken.count { it.text == "The original run finished. It reported, Sent to Sam." })
+        assertTrue(call.speaker.spoken.none { it.text == "Sent to Sam." })
         assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
         assertEquals(25_150L, call.backend.received.last().at)
         assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
@@ -192,7 +193,7 @@ class CorrectionAdmissionTest {
         val call = deadline(start = 21_000, effect = 21_500, reply = "")
         call.run(untilMs = 45_000)
         assertTrue(call.backend.stopped.isEmpty())
-        assertTrue(call.speaker.spoken.any { it.text == Corrections.FINISHED })
+        assertTrue(call.speaker.spoken.any { it.text == "The original run finished. I can't tell which changes took effect." })
         assertEquals(listOf(original, timer, changed), call.backend.received.map { it.text })
         assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
     }
@@ -365,7 +366,9 @@ class CorrectionAdmissionTest {
         call.run(untilMs = 10_900)
         assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
         assertEquals(listOf(original), call.backend.received.map { it.text })
-        assertTrue(call.speaker.spoken.none { it.text == Corrections.FINISHED })
+        val acknowledgement = if (reply.isEmpty()) "The original run finished. I can't tell which changes took effect."
+            else "That one had already finished before I could stop it."
+        assertTrue(call.speaker.spoken.none { it.text == acknowledgement })
         if (reply.isNotEmpty()) assertEquals(1, call.speaker.spoken.count { it.text == reply })
         else assertTrue(call.actions.any { it.value is CallAction.NoAnswer })
         call.run(untilMs = 25_000)
@@ -375,7 +378,8 @@ class CorrectionAdmissionTest {
         assertEquals(expected, call.backend.received.map { it.text })
         assertEquals(if (cancel) mapOf("original" to 1) else mapOf("original" to 1, "new" to 1), call.backend.effects)
         assertTrue(call.backend.stopped.isEmpty())
-        assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text == Corrections.FINISHED })
+        assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text == acknowledgement })
+        if (reply.isNotEmpty()) assertEquals(1, call.speaker.spoken.count { reply in it.text })
         if (!ordinary) assertEquals(listOf("Otto wants to set a timer. Approve it on the phone."),
             call.speaker.spoken.map { it.text }.filter { "wants to" in it })
         assertTrue(call.backend.cardAnswers.isEmpty())

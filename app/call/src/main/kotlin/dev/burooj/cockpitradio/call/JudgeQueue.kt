@@ -15,6 +15,9 @@ package dev.burooj.cockpitradio.call
  * of held ones: a line is sent at once only when nothing is held.
  */
 internal class JudgeQueue {
+    /** Remember a delivery to playback without retaining another copy of the bot's words. */
+    data class FinishedTarget(val run: RunEvent.TurnCompleted, val announced: Boolean)
+
     class Line(
         val text: String,
         val endedAt: Long,
@@ -32,7 +35,7 @@ internal class JudgeQueue {
         val correctionText: String = text,
     ) {
         /** A proven result outlives the reply only while a name can still claim its correction. */
-        var finishedTarget: RunEvent.TurnCompleted? = null
+        var finishedTarget: FinishedTarget? = null
 
         /** The last spoken word, before recognition and the end-of-turn wait. */
         val spokenAt: Long get() = speechEndedAt ?: endedAt

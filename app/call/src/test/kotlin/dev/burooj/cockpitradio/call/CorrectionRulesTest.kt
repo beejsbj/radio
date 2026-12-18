@@ -68,6 +68,17 @@ class CorrectionRulesTest {
         assertFalse(CorrectionRules.cancelOnly("actually, send it to Alex instead", names))
     }
 
+    @Test fun aCancellationDoesNotReplaceWorkWithAnAddressOrThanks() {
+        for (words in listOf("Scratch that, Otto", "Cancel that, thanks", "Forget it, never mind")) {
+            assertTrue(words, CorrectionRules.cancelOnly(words, names))
+            assertEquals(words, 1, target(words, listOf("Otto, never forget the thanks", "email Sam")))
+        }
+        for (words in listOf("Scratch that, email Alex instead, Otto", "Cancel that, email Alex instead, thanks")) {
+            assertFalse(words, CorrectionRules.cancelOnly(words, names))
+            assertEquals(words, 0, target(words, listOf("email Sam", "Otto, send thanks")))
+        }
+    }
+
     @Test fun aNameAfterAPauseIsAnAddressNotAJobMatch() {
         for (pause in listOf("no wait", "wait no")) {
             val cancel = "$pause, Otto, stop"

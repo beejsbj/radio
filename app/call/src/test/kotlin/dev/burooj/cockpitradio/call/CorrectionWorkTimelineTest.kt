@@ -33,7 +33,8 @@ class CorrectionWorkTimelineTest {
 
     private val signalled = "I asked that one to stop. It may still go through."
     private val stopped = "Stopped that one. Anything already done stays done."
-    private val finished = "That one had already finished before I could stop it."
+    private val uncertain = "The original run finished. I can't tell which changes took effect."
+    private val reported = "The original run finished. It reported, Sent the report to Sam."
     private val unknown = "I couldn't stop that one, so it may still go through."
     private val changed = "That request changed, so I didn't approve anything."
 
@@ -112,10 +113,55 @@ class CorrectionWorkTimelineTest {
         call.run(untilMs = 30_000)
 
         assertEquals("it happened", 1, call.backend.effects["email Sam"])
-        assertTrue(call.spoken().toString(), finished in call.spoken())
+        assertTrue(call.spoken().toString(), uncertain in call.spoken())
         assertFalse("no claim it was stopped", stopped in call.spoken())
         assertFalse("its reply is stale", "Sent the report to Sam." in call.spoken())
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
+    }
+
+    @Test fun successBeforeStopResponse() {
+        val call = call()
+        call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+        call.backend.works("otto", "Alex", effectAfterMs = 200)
+        call.says("actually, send it to Alex instead", pressAt = 4_000)
+        call.at(5_500) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+        call.run(untilMs = 30_000)
+        assertEquals(listOf(5_250L to "call-1-turn-1"), call.backend.stopped)
+        assertEquals(listOf(2_250L, 5_320L), call.backend.received.map { it.at })
+        assertEquals(mapOf("email Sam" to 1, "Alex" to 1), call.backend.effects)
+        assertEquals(1, call.spoken().count { it == reported })
+        assertTrue(call.spoken().none { it == signalled || it == stopped || it == "Sent the report to Sam." })
+    }
+
+    @Test fun resultStaysWithItsBotAcrossRestart() {
+        for (restart in listOf(false, true)) {
+            val call = call()
+            call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+            call.says("scratch that", 4_000)
+            if (restart) call.at(5_305) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            call.at(5_310) { CallEvent.Run(it, RunEvent.BotMessage("rose", "t_1", "m", "Other bot.", true)) }
+            call.run(untilMs = 30_000)
+            assertEquals(listOf(reported), call.spoken())
+            assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+            assertEquals(listOf("email Sam the report"), call.sent())
+        }
+    }
+
+    @Test fun resultBeforeAlreadyFinished() {
+        // The complete message at 5.30 s beats the stop answer, which beats the 5.32 s stream event.
+        for (result in listOf("I didn't send it.", "x".repeat(161), "")) {
+            val call = call()
+            call.backend.answers("otto", result, afterMs = 3_050)
+            call.says("email Sam the report", 1_000)
+            call.says("scratch that", 4_000)
+            call.at(5_310) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.AlreadyFinished) }
+            call.run(untilMs = 30_000)
+            val expected = if (result.startsWith("I")) "The original run finished. It reported, $result" else uncertain
+            assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+            assertEquals(listOf("email Sam the report"), call.sent())
+            assertTrue(call.backend.effects.isEmpty())
+            assertEquals(listOf(expected), call.spoken())
+        }
     }
 
     @Test
@@ -132,7 +178,7 @@ class CorrectionWorkTimelineTest {
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
         assertEquals("the replacement waited for the job's end", 9_270L, call.backend.received[1].at)
         val said = call.spoken()
-        assertTrue(said.toString(), said.indexOf(unknown) in 0 until said.indexOf("Sent the report to Sam."))
+        assertTrue(said.toString(), said.indexOf(unknown) in 0 until said.indexOf(reported))
         assertFalse(stopped in said)
     }
 
@@ -366,7 +412,7 @@ class CorrectionWorkTimelineTest {
         call.says("actually, send it to Alex instead", pressAt = 4_000)
         call.run(untilMs = 30_000)
 
-        assertTrue(finished in call.spoken())
+        assertEquals(1, call.spoken().count { it == "The original run finished. It reported, Stale reply." })
         assertTrue("Stale reply." !in call.spoken())
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
         assertTrue(call.stoppedTurns().isEmpty())
@@ -494,7 +540,7 @@ class CorrectionWorkTimelineTest {
         assertEquals(1, call.actions.count { it.value is CallAction.NoAnswer && it.at == 184_000L })
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead", "what's on my list"), call.sent())
         assertEquals(203_270L, call.backend.received[1].at)
-        assertTrue("Sent the report to Sam." in call.spoken())
+        assertTrue(reported in call.spoken())
         assertEquals(mapOf("email Sam" to 1), call.backend.effects)
     }
 
