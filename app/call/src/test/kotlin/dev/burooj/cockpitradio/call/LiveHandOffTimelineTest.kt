@@ -372,6 +372,31 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun anUnplacedAsideCannotReachTheProviderWhileABotWorks() {
+        val first = "Otto, check my route options"
+        val aside = "fixture porch is over there"
+        val call = CallTimeline(CallEngine("busy")).apply {
+            judge = FallbackJudge(null)
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
+                roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+            backend.answers("otto", "One route.", afterMs = 16_000)
+            liveVoice.answers("Checking.")
+            liveVoice.answers("Okay.")
+            burooj.says(first, 1_000, 2_000)
+            burooj.says(aside, 5_000, 5_800)
+            burooj.someoneElseSays("fixture parcel", 7_000, 7_800)
+            burooj.says("actually, include the other option too", 9_000, 10_000)
+            ticks(untilMs = 30_000)
+            run(28_000)
+        }
+        assertEquals(listOf(first), call.handOffs().map { it.value.text })
+        assertEquals(listOf(first), call.liveVoice.received.map { it.second })
+        assertEquals(1, call.transcript.count { it.text == "One route." })
+        assertTrue(call.actions.none { it.value !is CallAction.AskJudge && "fixture" in it.value.toString() })
+    }
+
     @Test fun cueEchoCannotReachABotOnRefusalOrTimeout() {
         for (silence in listOf(true, false)) {
             val call = call()
