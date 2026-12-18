@@ -190,6 +190,15 @@ class AskOrChangeRulesTest {
         assertEquals(AskVerdict.Ask, AskOrChangeRules.decide("Otto, add milk to my list", names, to = "Otto"))
     }
 
+    @Test fun anExtraSentenceCannotHideInsideANamedAsk() {
+        for (ending in listOf(".Cancel my appointment.", ". I have a condition.", ". Otto, add eggs.")) {
+            assertEquals(ending, AskVerdict.Mixed, decide("Otto, add milk$ending"))
+        }
+        for (words in listOf("Otto, remind me at 5:30 to email Pat@example.com", "Otto, add 1.5 cups of rice.")) {
+            assertEquals(words, AskVerdict.Ask, decide(words))
+        }
+    }
+
     @Test fun aLookupCannotBorrowAnotherSentencesRecipient() {
         for (tools in listOf(emptySet(), setOf("calendar", "todays_plan"))) {
             for (lookup in listOf("Check my calendar", "Check my plan", "Show me my calendar",
