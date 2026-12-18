@@ -117,6 +117,18 @@ class LiveSwitchTest {
         assertTrue(note, "trying to pass" in note && "has passed" !in note)
     }
 
+    @Test fun endCannotCountAnInFlightPostAsUnsentWhenItsReceiptIsLate() {
+        subscribed.complete(Unit)
+        rose.complete("rose-fixture")
+        throughReply()
+        call.says("Rose, add eggs to my list")
+        assertEquals("Rose, add eggs to my list", posts.poll(5, TimeUnit.SECONDS))
+        call.runtime.end()
+        call.waitFor("End while the POST is in flight") { call.runtime.state.value.phase == CallPhase.Ended }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(null, ShadowToast.getTextOfLatestToast())
+    }
+
     @Test fun endLeavesBothWaitingJobsUnsentAndShowsOnlyTheCount() {
         subscribed.complete(Unit)
         rose.complete("rose-fixture")
