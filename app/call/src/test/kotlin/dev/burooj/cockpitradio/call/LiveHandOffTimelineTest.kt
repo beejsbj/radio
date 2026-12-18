@@ -329,6 +329,9 @@ class LiveHandOffTimelineTest {
             "Otto, add milk. Cancel my appointment.",
             "Cancel my appointment. Otto, add milk.",
             "Otto, add milk. Otto, check my calendar.",
+            "Otto, add milk. Check my calendar.",
+            "Otto, add milk. Check my plan.",
+            "Check my plan. Otto, add milk.",
             "Otto, add milk, then cancel my appointment.",
         )) {
             val call = pushToTalkCall()
@@ -347,6 +350,25 @@ class LiveHandOffTimelineTest {
             lost.run(7_000)
             assertTrue(words, lost.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
             assertTrue(words, lost.backend.received.isEmpty())
+        }
+    }
+
+    @Test fun losingLiveNeverGivesABotPermissionForAnOptionalLookup() {
+        for (topic in listOf("calendar", "plan")) for (prefix in listOf("Otto, ", "")) {
+            for (failure in listOf("refused", "timeout", "recognizing")) {
+                val words = "${prefix}check my $topic"
+                val call = pushToTalkCall()
+                when (failure) {
+                    "refused" -> call.liveVoice.refuses()
+                    "timeout" -> call.liveVoice.ignores()
+                    else -> call.at(2_100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                }
+                call.pressAndSay(words, 500)
+                call.run(18_000)
+                assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+                assertEquals("$words / $failure", emptyList<String>(), call.backend.received.map { it.text })
+                assertTrue(call.handOffs().isEmpty())
+            }
         }
     }
 
