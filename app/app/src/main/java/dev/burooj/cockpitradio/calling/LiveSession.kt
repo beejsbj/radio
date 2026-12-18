@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Where the live voice's reply is played. Called from one thread at a time. */
 interface LivePlayer {
     /** Play [pcm16] after what was written before; may block while the buffer is full. */
-    fun write(pcm16: ByteArray)
+    fun write(pcm16: ByteArray, current: () -> Boolean = { true })
 
     /** Return only once everything written has played. An incomplete drain must throw. */
     fun drain()
@@ -65,6 +65,7 @@ class LiveSession(
     interface Listener {
         /** A stop for this audible reply only, or null when the voice falls quiet. */
         fun onSpeaking(stop: (() -> Unit)?)
+        fun onInterruptedBeforeStart()
         fun onSaid(text: String)
         fun onRefused(reason: LiveRefusal)
 
@@ -80,10 +81,16 @@ class LiveSession(
     // After the provider finishes, Talk still addresses the audible reply until playback drains.
     private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
     private var reply = Reply.Idle
+    // A server cancellation can finish before the player has left a blocked write.
+    // The next response needs both the socket and this player to be free.
+    private var stoppingPlayer = false
     private val playbackAllowed = MutableStateFlow(true)
     private val phoneHeld = MutableStateFlow(false)
     // One identity per queued answer, including all of its tool continuations.
     private var playback = 0L
+    // From admission of the first write until drain or stop, even if the engine hasn't
+    // processed the speaking callback. A requested reply with no audio still waits.
+    private var playing: Long? = null
     // Per response.create. A tool preamble cannot answer the continuation.
     private var hasAudio = false
     private var hasWords = false
@@ -134,7 +141,7 @@ class LiveSession(
         class Said(override val generation: Int, val text: String) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
         class End(override val generation: Int, val words: Boolean = true) : Op
-        class Stopped(override val generation: Int) : Op
+        class Stopped(override val generation: Int, val interrupted: Boolean) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
     }
 
@@ -234,9 +241,12 @@ class LiveSession(
     }
 
     /** The engine holds queued replies from a Talk press through the end of recognition. */
-    internal fun allowPlayback(allowed: Boolean) {
-        if (playbackAllowed.value == allowed) return
-        playbackAllowed.value = allowed
+    internal fun allowPlayback(allowed: Boolean, interrupt: Boolean) {
+        synchronized(lock) {
+            if (playbackAllowed.value == allowed) return
+            playbackAllowed.value = allowed
+            if (!allowed && interrupt) playing?.let { stop(expectedPlayback = it) }
+        }
         if (allowed) next()
     }
 
@@ -257,7 +267,9 @@ class LiveSession(
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop(expectedPlayback: Long? = null) {
         synchronized(lock) {
-            if (expectedPlayback != null && expectedPlayback != playback) return
+            if (expectedPlayback != null && expectedPlayback != playing) return
+            val interrupted = playing != null
+            playing = null
             toolCalls.clear()
             progressNs = null
             when (reply) {
@@ -271,8 +283,9 @@ class LiveSession(
             }
             // Invalidate queued playback before a racing response.done can start the next turn.
             val gen = generation.incrementAndGet()
+            stoppingPlayer = true
             player.stop()
-            queue.trySend(Op.Stopped(gen))
+            queue.trySend(Op.Stopped(gen, interrupted))
         }
         next()
     }
@@ -296,7 +309,7 @@ class LiveSession(
 
     private fun next() {
         synchronized(lock) {
-            if (finished || !open || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
+            if (finished || !open || stoppingPlayer || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
             val pending = waiting.removeFirst()
             playback++
@@ -361,19 +374,30 @@ class LiveSession(
     private suspend fun play(op: Op) {
         // A refusal is always reported: the engine must hear it even after a stop or a failure.
         if (op is Op.Refused) return reportRefusal(op.reason)
-        // A response requested just before Talk may still be on its way. Suspend the
-        // player, never the socket or the call, and recheck for a stop or close on wake.
-        // The phone can release the speaker while Talk still owns the microphone, or vice versa.
-        while (op is Op.Play && op.generation == generation.get()) {
-            if (phoneHeld.value) phoneHeld.first { !it }
-            else if (!speaking && !playbackAllowed.value) playbackAllowed.first { it }
-            else break
-        }
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {
-                player.write(op.pcm16)
-                if (op.generation != generation.get()) return
+                // Either Talk holds this frame, or Talk can stop this exact write. Never
+                // hold the session lock while the output device is blocking.
+                while (true) {
+                    val ready = synchronized(lock) {
+                        if (op.generation != generation.get()) return
+                        if (phoneHeld.value || !playbackAllowed.value) false else {
+                            playing = op.playback
+                            true
+                        }
+                    }
+                    if (ready) break
+                    phoneHeld.first { !it }
+                    playbackAllowed.first { it }
+                }
+                player.write(op.pcm16) { op.generation == generation.get() }
+                // Stop can also race a blocking write. Flush any remainder before the
+                // player thread is allowed to start the following reply.
+                if (op.generation != generation.get()) {
+                    player.stop()
+                    return
+                }
                 if (!speaking) {
                     speaking = true
                     val current = op.playback
@@ -386,7 +410,10 @@ class LiveSession(
                 if (speaking) player.drain()
                 // The hold can start while the last frame is draining.
                 if (phoneHeld.value) phoneHeld.first { !it }
-                if (op.generation != generation.get()) return
+                synchronized(lock) {
+                    if (op.generation != generation.get()) return
+                    playing = null
+                }
                 if (op.words) said?.let { listener.onSaid(it) }
                 said = null
                 if (speaking) {
@@ -404,7 +431,11 @@ class LiveSession(
                 if (speaking) {
                     speaking = false
                     listener.onSpeaking(null)
+                } else if (op.interrupted) listener.onInterruptedBeforeStart()
+                synchronized(lock) {
+                    if (op.generation == generation.get()) stoppingPlayer = false
                 }
+                next()
             }
             is Op.Refused -> Unit
         }

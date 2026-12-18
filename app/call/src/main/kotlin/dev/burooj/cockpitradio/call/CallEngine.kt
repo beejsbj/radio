@@ -651,13 +651,14 @@ class CallEngine(private val callId: String) {
                 // The transcript may arrive during playback. Only the audible end arms consent.
                 question?.takeIf { it.asked && it.finishedAt == null }?.finishedAt = at
                 if (liveLost) return switchToDirectIfLost(at)
-                // A reply that ended without its words (cut short): its turn is released, so the next reply's words
-                // go with the turn they answer. Burooj's line is still kept in Radio's conversation.
-                val cut = liveTurns.firstOrNull()?.takeIf { it.heard } ?: return emptyList()
-                liveTurns.removeFirst()
-                // A relay that was cut has no line of Burooj's: the bot's result is already in the transcript.
-                if (cut.relay != null) return emptyList()
-                listOf(CallAction.KeepLiveExchange(cut.id, listOf(TranscriptLine(cut.timing?.turnEndedAt ?: cut.sentAt, Speaker.Burooj, cut.text))))
+                if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
+            }
+            LiveVoiceEvent.InterruptedBeforeStart -> {
+                if (mode != CallMode.Live) return emptyList()
+                question?.asked = false
+                cards.interveningReply()
+                liveQuietSince = at
+                releaseInterruptedTurn()
             }
             is LiveVoiceEvent.Said -> {
                 if (mode != CallMode.Live || live.text.isBlank()) return emptyList()
@@ -678,6 +679,14 @@ class CallEngine(private val callId: String) {
             }
             is LiveVoiceEvent.Refused -> liveLost(at)
         }
+    }
+
+    /** Keep the caller's line but never arm a question or credit the next reply to this turn. */
+    private fun releaseInterruptedTurn(): List<CallAction> {
+        val cut = liveTurns.removeFirstOrNull() ?: return emptyList()
+        if (cut.relay != null) return emptyList() // The result is already in the transcript.
+        val line = TranscriptLine(cut.timing?.turnEndedAt ?: cut.sentAt, Speaker.Burooj, cut.text)
+        return listOf(CallAction.KeepLiveExchange(cut.id, listOf(line)))
     }
 
     /** The live voice is lost: switch to direct mode now if it is quiet, else when its sentence ends. */

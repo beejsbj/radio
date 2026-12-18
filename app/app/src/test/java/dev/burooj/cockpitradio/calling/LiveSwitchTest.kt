@@ -40,7 +40,7 @@ class LiveSwitchTest {
     private val posts = LinkedBlockingQueue<String>()
     private val second = CompletableDeferred<Unit>()
     private val gateway = object : Backend by call.backend {
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
+        override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt {
             posts.add(transcript)
             if ("eggs" in transcript) second.await()
             return call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
@@ -53,7 +53,7 @@ class LiveSwitchTest {
         }
     }
     private val player = object : LivePlayer {
-        override fun write(pcm16: ByteArray) = Unit
+        override fun write(pcm16: ByteArray, current: () -> Boolean) = Unit
         override fun drain() = Unit
         override fun stop() = Unit
         override fun close() = Unit

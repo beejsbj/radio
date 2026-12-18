@@ -41,6 +41,7 @@ class LiveSessionEngineTest {
     private val provider = Provider()
     private val heard = LinkedBlockingQueue<LiveVoiceEvent>()
     private val starts = LinkedBlockingQueue<() -> Unit>()
+    private val started = CountDownLatch(1)
     private var stopLivePlayback: (() -> Unit)? = null
     private val player = NullPlayer()
     private val tool = CountDownLatch(1)
@@ -63,7 +64,9 @@ class LiveSessionEngineTest {
             override fun onSpeaking(stop: (() -> Unit)?) {
                 if (stop != null) starts.put(stop)
                 heard.put(LiveVoiceEvent.Speaking(stop != null))
+                if (stop != null) started.countDown()
             }
+            override fun onInterruptedBeforeStart() = heard.put(LiveVoiceEvent.InterruptedBeforeStart)
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
             override fun onRefused(reason: LiveRefusal) = heard.put(LiveVoiceEvent.Refused(reason))
         }, OkHttpClient())
@@ -410,7 +413,7 @@ class LiveSessionEngineTest {
         provider.takeTurn()
         provider.send(audio())
         if (blocked) check(player.writing.await(5, TimeUnit.SECONDS))
-        else check(heard.poll(5, TimeUnit.SECONDS)?.also { heard.add(it) } == LiveVoiceEvent.Speaking(true))
+        else check(started.await(5, TimeUnit.SECONDS))
         // Neither the engine nor its stop callback knows about this playback yet.
         handle(CallEvent.TalkPressed(++now))
         player.release.countDown()
@@ -559,7 +562,7 @@ class LiveSessionEngineTest {
         var blockWrite = false
         var failWrite = false
         var failDrain = false
-        override fun write(pcm16: ByteArray) {
+        override fun write(pcm16: ByteArray, current: () -> Boolean) {
             check(!failWrite)
             writes++
             if (blockWrite) {

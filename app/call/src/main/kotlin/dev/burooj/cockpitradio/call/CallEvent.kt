@@ -231,6 +231,9 @@ sealed interface LiveVoiceEvent {
     /** Its reply's audio began to play ([started]), or the last of it finished or was cut. */
     data class Speaking(val started: Boolean) : LiveVoiceEvent
 
+    /** Talk cut the first audio write before any playback could be confirmed. */
+    data object InterruptedBeforeStart : LiveVoiceEvent
+
     /** What it said in its reply, in full (the provider's transcript of its own audio). */
     data class Said(val text: String) : LiveVoiceEvent
 

@@ -23,9 +23,11 @@ class LiveTrackPlayer(
     /** Frames owed by this reply, including the current blocking write. */
     private var frames = 0L
 
-    override fun write(pcm16: ByteArray) {
+    override fun write(pcm16: ByteArray, current: () -> Boolean) {
         check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
         val t = synchronized(lock) {
+            // Check under the same lock as stop and play. Keep the blocking write outside.
+            if (!current()) return
             check(!held && !interrupted) { "phone interrupted a live write" }
             val t = track ?: newTrack().also { track = it }
             if (frames == 0L) t.play()

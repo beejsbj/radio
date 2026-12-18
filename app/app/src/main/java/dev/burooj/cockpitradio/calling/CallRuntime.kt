@@ -334,6 +334,7 @@ class CallRuntime(
                 CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(stop != null))
             }
         }
+        override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
         override fun onToolCall(callId: String, name: String, arguments: String) = liveTool(callId, name, arguments)
@@ -1002,6 +1003,6 @@ class CallRuntime(
 /** Close the session's queue before a playback stop can advance it, and before opening the microphone. */
 internal fun CallEngine.handleWithLive(event: CallEvent, live: LiveSession?, phoneHeld: Boolean = false): List<CallAction> =
     handle(event).also {
-        live?.allowPlayback(livePlaybackAllowed)
+        live?.allowPlayback(livePlaybackAllowed, interrupt = event is CallEvent.TalkPressed)
         if (event is CallEvent.PhoneHold) live?.phoneHold(event.held || phoneHeld)
     }

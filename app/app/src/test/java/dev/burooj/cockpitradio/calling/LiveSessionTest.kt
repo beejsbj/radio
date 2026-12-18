@@ -35,6 +35,7 @@ class LiveSessionTest {
     private val heard = LinkedBlockingQueue<String>()
     private val listener = object : LiveSession.Listener {
         override fun onSpeaking(stop: (() -> Unit)?) { heard.put(if (stop != null) "speaking" else "quiet") }
+        override fun onInterruptedBeforeStart() = Unit
         override fun onSaid(text: String) { heard.put("said: $text") }
         override fun onRefused(reason: LiveRefusal) { heard.put("refused: ${reason.name.lowercase()}") }
         override fun onToolCall(callId: String, name: String, arguments: String) {
@@ -637,20 +638,22 @@ class LiveSessionTest {
         @Volatile var failing = false
         /** When set, the next write waits for it. */
         @Volatile var gate: java.util.concurrent.CountDownLatch? = null
+        val atWrite = java.util.concurrent.CountDownLatch(1)
         @Volatile var waiting = 0
         /** When set, the next write blocks until [stop] is called from another thread, then fails, as an output stopped mid-write may. */
         @Volatile var failWriteWhenStopped = false
         private val stoppedLatch = java.util.concurrent.atomic.AtomicReference(java.util.concurrent.CountDownLatch(1))
         val writeFailures = java.util.concurrent.CountDownLatch(1)
 
-        override fun write(pcm16: ByteArray) {
+        override fun write(pcm16: ByteArray, current: () -> Boolean) {
             if (failWriteWhenStopped) {
                 waiting++
                 stoppedLatch.get().await(5, TimeUnit.SECONDS)
                 writeFailures.countDown()
                 throw IllegalStateException("the live voice's audio write failed (-6)")
             }
-            gate?.let { gate = null; waiting++; it.await(5, TimeUnit.SECONDS) }
+            gate?.let { gate = null; waiting++; atWrite.countDown(); it.await(5, TimeUnit.SECONDS) }
+            if (!current()) return
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())
         }
