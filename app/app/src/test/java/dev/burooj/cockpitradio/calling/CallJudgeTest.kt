@@ -3,8 +3,10 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.backend.Addressing
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.Fallback
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.JudgeQuestion
 import kotlinx.coroutines.test.runTest
@@ -23,6 +25,21 @@ class CallJudgeTest {
         override suspend fun judgeAddressed(transcript: String, currentBotId: String) = judge(transcript, currentBotId)
     }
 
+    @Test fun malformedIntentFallsBackWithoutTrustingAReportedName() = runTest {
+        fun judge(field: String) = callJudge(backend { _, _ ->
+            ContractCodec.decodeJudgeAddressed("""{"provider":"synthetic","bot":"otto"$field}""")
+        })
+        val plain = JudgeQuestion.Addressed("check the blue parcel", "otto", bots)
+        for (value in listOf(null, "null", "1", "{}", "[]", "\"true\"", "\"false\"")) {
+            val malformed = judge(value?.let { ""","addressed_to_bot":$it""" }.orEmpty())
+            assertEquals(JudgeAnswer.Addressed(null, fallback = Fallback.Failed), malformed.answer(plain))
+            assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.Failed), malformed.answer(roseForDinner))
+        }
+        for (flag in listOf(true, false)) {
+            assertEquals(JudgeAnswer.Addressed("otto", flag), judge(""","addressed_to_bot":$flag""").answer(plain))
+        }
+    }
+
     @Test fun `the plugin's answer is the answer, however unsure`() = runTest {
         val logged = mutableListOf<String>()
         val judge = callJudge(backend { _, _ -> Addressing(true, null, 0.2, "gemini-free") }, logged::add)
@@ -35,23 +52,33 @@ class CallJudgeTest {
         val logged = mutableListOf<String>()
         val judge = callJudge(backend { _, _ -> throw BackendException.NoJudge("off") }, logged::add)
 
-        assertEquals("rose", (judge.answer(roseForDinner) as JudgeAnswer.Addressed).botId)
-        assertEquals(listOf("judge: the phone's rules decide (NoJudge)"), logged)
+        assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.NoJudge), judge.answer(roseForDinner))
+        assertEquals(listOf("judge: the phone's rules decide (JudgeOff)"), logged)
     }
 
     @Test fun `with the plugin unreachable, the phone's rules decide, and the line is never logged`() = runTest {
         val logged = mutableListOf<String>()
         val judge = callJudge(backend { _, _ -> throw BackendException.Unreachable(IOException("Rose, what's for dinner")) }, logged::add)
 
-        assertEquals("rose", (judge.answer(roseForDinner) as JudgeAnswer.Addressed).botId)
+        assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.Failed), judge.answer(roseForDinner))
         assertTrue(logged.none { "dinner" in it })
+    }
+
+    @Test fun `when every provider failed, the phone's rules decide as the chain on and failing, and the next line asks again`() = runTest {
+        var asked = 0
+        val judge = callJudge(backend { _, _ -> asked++; throw BackendException.JudgeFailed("every provider failed") })
+
+        // judge_failed comes only from a chain that is on, so it is told apart from an unreachable plugin (#48 round 2).
+        repeat(2) { assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.ChainFailed), judge.answer(roseForDinner)) }
+
+        assertEquals("a chain that failed this time may answer next time (T-312)", 2, asked)
     }
 
     @Test fun `once the backend says it has no judge, the call stops asking it`() = runTest {
         var asked = 0
         val judge = callJudge(backend { _, _ -> asked++; throw BackendException.NoJudge("off") })
 
-        repeat(3) { assertEquals("rose", (judge.answer(roseForDinner) as JudgeAnswer.Addressed).botId) }
+        repeat(3) { assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.NoJudge), judge.answer(roseForDinner)) }
 
         assertEquals("one round trip learns the chain is off; the rest of the call uses the rules at once", 1, asked)
     }

@@ -271,9 +271,13 @@ sealed class BackendException(message: String) : Exception(message) {
      * card is still open and the bot's run still waiting, for an answer given where it was asked.
      */
     class NotPermitted(message: String) : BackendException(message) { override val retryable = false }
-    /** The backend has no judge to ask (T-215): its chain is off, or every provider failed. The
-     *  phone's rules decide instead; asking again won't help until the backend's config changes. */
+    /** The backend has no judge to ask (T-215): its chain is off. The phone's rules decide instead;
+     *  asking again won't help until the backend's config changes. A backend from before T-312 also
+     *  says this when every provider failed. */
     class NoJudge(message: String) : BackendException(message) { override val retryable = false }
+    /** The backend's judge chain is on, but every provider in it failed this time (T-312). The next
+     *  line may get an answer. */
+    class JudgeFailed(message: String) : BackendException(message) { override val retryable = true }
     class Unreachable(cause: Throwable) : BackendException("Can't reach the backend: ${cause.message}") { override val retryable = true }
 
     /**
