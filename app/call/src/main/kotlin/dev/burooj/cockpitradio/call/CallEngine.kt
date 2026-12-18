@@ -1095,7 +1095,9 @@ class CallEngine(private val callId: String) {
         val barged = listening && bargeIn.owns(event)
         gate?.let { g ->
             if (!g.admitted(event.ownVoice)) {
-                if (event.transcript.isNotBlank()) question?.retire()
+                // A speaker can ask a question even when recognition returned no words.
+                question?.retire()
+                cards.otherVoice()
                 // Another voice over the reply: the volume comes back, and nothing is asked.
                 val resumed = if (barged) restore() else emptyList()
                 // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
@@ -1227,6 +1229,9 @@ class CallEngine(private val callId: String) {
         if (text.isEmpty()) return emptyList()
         // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
         replyHold.turn(spokenFrom ?: at, at)
+        // The caller may be answering the other speaker. Keep this turn out of
+        // the transcript, feedback, the judge and both send paths, even after fallback.
+        cards.reaskAfterRoomSpeech(at)?.let { return it }
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).
         if (Goodbye.isGoodbye(text, to, roster)) {

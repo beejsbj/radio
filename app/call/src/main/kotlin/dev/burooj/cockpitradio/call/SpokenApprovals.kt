@@ -70,6 +70,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         /** When the reading was cut, and whether the call has asked to be woken when it may be read again. */
         var cutAt: Long? = null
         var rereadAsked = false
+        /** The next turn may answer someone in the room, even if playback later finishes. */
+        var roomSpeech = false
     }
     private class Judging(val questionId: String, val transcript: String, val askedAt: Long)
 
@@ -151,6 +153,18 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         asking = a
         lines.addLast(Line(card.bot, text, cue, reading = a, cardId = card.id))
         return emptyList()
+    }
+
+    /** A failed voice check breaks the link between an audible question and the caller's next turn. */
+    internal fun otherVoice() {
+        asking?.takeIf { it.readAt != null && it.judging == null }?.roomSpeech = true
+    }
+
+    /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
+    internal fun reaskAfterRoomSpeech(at: Long): List<CallAction>? {
+        val a = asking?.takeIf { it.roomSpeech } ?: return null
+        if (a.card.bot.id in heldBots) return emptyList()
+        return askAgain(at, a, a.question)
     }
 
     /**
@@ -252,6 +266,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** Read the card again as [text], to be answered after it; or, past [MAX_REASKS], leave it on the phone. */
     private fun askAgain(at: Long, a: Asking, text: String): List<CallAction> {
+        a.roomSpeech = false
         a.readAt = null
         a.heardAt = null
         a.readId = null
@@ -285,7 +300,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun quiet(at: Long): List<CallAction> {
         // A reading that wasn't heard, and that no answer of his has asked again: read it again once the pause is over
         // (the call is woken for it then), so it doesn't talk over the prompt that cut it.
-        val cutReading = asking?.takeIf { a -> a.cut && lines.none { it.reading === a } }
+        val cutReading = asking?.takeIf { a -> a.cut && !a.roomSpeech && lines.none { it.reading === a } }
         if (cutReading != null) {
             val due = (cutReading.cutAt ?: at) + REREAD_PAUSE_MS
             if (at < due) {
