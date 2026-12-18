@@ -95,10 +95,14 @@ class LiveSessionEngineTest {
     private fun handle(event: CallEvent) {
         for (action in engine.handleWithLive(event, session)) when (action) {
             is CallAction.SendToLiveVoice -> {
-                val note = requireNotNull(action.note)
+                val note = action.note
+                assertEquals("only a local question omits the note", action.route.question != null, note == null)
                 // Negative controls deliberately simulate losing the route at the adapter.
                 val route = action.route.takeUnless { omitLocalRoute }
-                if (route?.question == null) provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(action.text))
+                if (route?.question == null) {
+                    val context = listOfNotNull(note?.let { LiveProtocol.context(it) })
+                    provider.expect(context + LiveProtocol.say(action.text))
+                }
                 session.say(action.text, note, route)
             }
             is CallAction.PlayCue -> cues += action.cue
