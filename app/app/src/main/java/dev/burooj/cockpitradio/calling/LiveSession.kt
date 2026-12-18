@@ -363,8 +363,12 @@ class LiveSession(
         if (op is Op.Refused) return reportRefusal(op.reason)
         // A response requested just before Talk may still be on its way. Suspend the
         // player, never the socket or the call, and recheck for a stop or close on wake.
-        if (op is Op.Play && !speaking && !playbackAllowed.value) playbackAllowed.first { it }
-        if (op is Op.Play && phoneHeld.value) phoneHeld.first { !it }
+        // The phone can release the speaker while Talk still owns the microphone, or vice versa.
+        while (op is Op.Play && op.generation == generation.get()) {
+            if (phoneHeld.value) phoneHeld.first { !it }
+            else if (!speaking && !playbackAllowed.value) playbackAllowed.first { it }
+            else break
+        }
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {

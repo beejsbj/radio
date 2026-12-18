@@ -289,10 +289,11 @@ class LiveSessionEngineTest {
     @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")
 
     @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
+    @Test fun phoneHoldEndingWithTalkOpenKeepsTheResultWaiting() = resultRelay("completed", hold = Hold.ThenTalk)
     @Test fun phoneHoldBetweenResultFrames() = resultRelay("completed", hold = Hold.BetweenFrames)
     @Test fun phoneHoldDuringTheResultDrain() = resultRelay("completed", hold = Hold.DuringDrain)
 
-    private enum class Hold { BeforeAudio, BetweenFrames, DuringDrain }
+    private enum class Hold { BeforeAudio, ThenTalk, BetweenFrames, DuringDrain }
 
     private fun resultRelay(outcome: String, hold: Hold? = null) {
         says("Otto, add milk to my list")
@@ -311,7 +312,8 @@ class LiveSessionEngineTest {
                 reply("Otto says he added milk.")
                 relay(3)
             } else {
-                if (hold != Hold.BeforeAudio) {
+                val beforeAudio = hold == Hold.BeforeAudio || hold == Hold.ThenTalk
+                if (!beforeAudio) {
                     player.block = hold == Hold.DuringDrain
                     if (player.block) reply("Otto says he added milk.") else provider.send(audio())
                     relay(1)
@@ -328,9 +330,15 @@ class LiveSessionEngineTest {
                 now += CallEngine.LIVE_REPLY_TIMEOUT_MS + 1_000
                 handle(CallEvent.Tick(now))
                 assertTrue(direct.isEmpty())
+                if (hold == Hold.ThenTalk) handle(CallEvent.TalkPressed(++now))
                 handle(CallEvent.PhoneHold(++now, held = false))
                 handle(CallEvent.Tick(++now))
-                relay(if (hold == Hold.BeforeAudio) 3 else 2)
+                if (hold == Hold.ThenTalk) {
+                    assertEquals("phone resume bypassed Talk", null, heard.poll(250, TimeUnit.MILLISECONDS))
+                    handle(CallEvent.TalkReleased(++now))
+                    handle(CallEvent.EndOfTurn(++now))
+                }
+                relay(if (beforeAudio) 3 else 2)
                 assertEquals(before + if (hold == Hold.DuringDrain) 0 else 1, player.writes)
             }
             assertEquals(listOf("Checking.", "Otto says he added milk."), answers)
