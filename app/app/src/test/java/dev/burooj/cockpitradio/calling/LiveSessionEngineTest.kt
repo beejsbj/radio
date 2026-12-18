@@ -165,7 +165,7 @@ class LiveSessionEngineTest {
     }
 
     @Test fun aDamagedSecondChunkCannotAuthorizeWork() = twoChunkPrompt(damaged = true)
-    @Test fun aCompleteTwoChunkQuestionStillAcceptsYes() = twoChunkPrompt(damaged = false)
+    @Test fun aProviderTranscriptWithTwoValidSamplesCannotAuthorizeWork() = twoChunkPrompt(damaged = false)
 
     private fun twoChunkPrompt(damaged: Boolean) {
         says("Cancel my appointment")
@@ -179,7 +179,7 @@ class LiveSessionEngineTest {
         relay(2)
         says("yes")
         assertEquals(if (damaged) 1 else 2, player.writes)
-        assertEquals(if (damaged) emptyList() else listOf("Cancel my appointment"), jobs.map { it.text })
+        assertEquals(emptyList<String>(), jobs.map { it.text })
         assertEquals(emptyList<String>(), sentToBot)
         assertEquals(if (damaged) emptyList() else listOf(prompt), answers)
     }
@@ -250,7 +250,7 @@ class LiveSessionEngineTest {
 
     @Test fun aSilentContinuationCannotBorrowThePreamblesAudio() = continuationPrompt(audible = false)
     @Test fun aWordlessContinuationCannotBorrowThePreamblesQuestion() = continuationPrompt(transcribed = false)
-    @Test fun anAudibleContinuationCanAskForConsent() = continuationPrompt()
+    @Test fun anAudibleProviderContinuationCannotAuthorizeWork() = continuationPrompt()
 
     private fun continuationPrompt(audible: Boolean = true, transcribed: Boolean = true) {
         val prompt = "Should I pass that on to Otto?"
@@ -273,7 +273,7 @@ class LiveSessionEngineTest {
         says("yes")
         assertEquals(if (audible) 2 else 1, player.writes)
         val complete = audible && transcribed
-        assertEquals(if (complete) listOf("Cancel my appointment") else emptyList(), jobs.map { it.text })
+        assertEquals(emptyList<String>(), jobs.map { it.text })
         assertEquals(emptyList<String>(), sentToBot)
         assertEquals(if (complete) listOf("$preamble $prompt") else emptyList(), answers)
     }

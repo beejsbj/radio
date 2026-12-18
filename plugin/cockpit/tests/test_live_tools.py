@@ -138,6 +138,15 @@ def test_plan_discloses_an_omitted_task_without_revealing_it(count, partial):
     assert result.get("possibly_incomplete", False) is partial
 
 
+@pytest.mark.parametrize("minute", [True, False, -1, 1440, 1500, 1.5, "480"])
+def test_plan_rejects_an_invalid_minute(minute):
+    async def plan(url, params, headers):
+        return {"date": params["date"], "plan": {"items": [{"start_minute": minute}]}}
+
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(live_tools.Tools(CONFIGURED, now=lambda: NOW, fetch=plan, token=Sources().token), "todays_plan")
+
+
 def test_each_source_is_reached_read_only():
     sources = Sources()
     tools = sources.tools()
