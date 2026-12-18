@@ -456,7 +456,7 @@ class WaitTimelineTest {
             judgeLatencyFor = { 2_500 }
             burooj.handsFree = true
             burooj.checksVoice = true
-            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000), roster = listOf(otto), ownVoice = true) }
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, gateQuietMs = 10_000, admission = Admission.Fast), roster = listOf(otto), ownVoice = true) }
             ticks(untilMs = 30_000)
         }
         call.backend.answers("otto", "Sure.", afterMs = 1_200)

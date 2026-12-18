@@ -4,7 +4,7 @@
 #   app/install-on-phone.sh APK [KEYFILE]
 #
 # Run it on bjslab, under the phone lock:
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/install-on-phone.sh APK KEYFILE
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/install-on-phone.sh APK KEYFILE
 #
 # The key goes from KEYFILE into the app's private files directory through `run-as`, which only
 # works on debug builds. The app moves it into its keystore-backed vault on start and deletes the

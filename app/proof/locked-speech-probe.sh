@@ -2,7 +2,7 @@
 # T-231: time spoken replies inside a real call while the phone is locked, and record where
 # Android runs Radio meanwhile.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock \
 #     app/proof/locked-speech-probe.sh APK|- PLAN OUT_DIR
 #
 # Run it on bjslab under the phone lock, as one script. APK is a debug build signed with bjslab's

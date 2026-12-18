@@ -119,9 +119,9 @@ sealed interface Speaker {
 
 /**
  * What Burooj can hear without looking (T-219): "heard you", "working", "done", "switching to
- * <bot>", "needs a yes or no", "switching to direct mode" and "no signal".
+ * <bot>", "needs a yes or no", "switching to direct mode", "no signal" and the two admission prompts (T-312).
  */
-enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal }
+enum class Cue { HeardYou, Working, Done, Switching, NeedsYesOrNo, SwitchedToDirect, NoSignal, WhoFor, RepeatRequest }
 
 /** The words Hermes says for this cue (T-219); [botName] is who "switching to" names. */
 fun Cue.phrase(botName: String? = null): String = when (this) {
@@ -132,6 +132,9 @@ fun Cue.phrase(botName: String? = null): String = when (this) {
     Cue.NeedsYesOrNo -> "Needs a yes or no."
     Cue.SwitchedToDirect -> "Switching to direct mode."
     Cue.NoSignal -> "No signal."
+    // T-312: a line held back because nothing said it was for a bot. A bot's name sends it.
+    Cue.WhoFor -> "Who was that for?"
+    Cue.RepeatRequest -> "Please repeat the request with the bot’s name."
 }
 
 /**

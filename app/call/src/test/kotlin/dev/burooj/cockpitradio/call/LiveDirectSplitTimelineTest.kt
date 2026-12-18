@@ -15,7 +15,8 @@ import org.junit.Test
  * take the take-back path: there is never a run sent at once to stop.
  *
  * Same call in each test: hands-free, Burooj's voice enrolled, the judge's chain answering [JUDGE_MS] after it is
- * asked. A line said from 1.0 s to 2.5 s ends at [endsAt].
+ * asked, and [Admission.Fast], T-298's path: under the default, [Admission.Isolated] (T-312), a direct call's unnamed
+ * line waits for the verdict instead ([AsidesTimelineTest]). A line said from 1.0 s to 2.5 s ends at [endsAt].
  */
 class LiveDirectSplitTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
@@ -40,7 +41,7 @@ class LiveDirectSplitTimelineTest {
         burooj.handsFree = true
         burooj.checksVoice = true
         at(0) {
-            CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true, gateQuietMs = 30_000),
+            CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true, gateQuietMs = 30_000, admission = Admission.Fast),
                 roster = roster, ownVoice = true)
         }
         ticks(untilMs = 60_000)
