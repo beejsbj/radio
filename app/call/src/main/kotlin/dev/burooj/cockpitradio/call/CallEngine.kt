@@ -758,7 +758,7 @@ class CallEngine(private val callId: String) {
             else -> AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId == to.id
         }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            mayTransfer = placed && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
+            mayTransfer = placed && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         val names = (roster + to).map { it.name }
@@ -1771,7 +1771,12 @@ class CallEngine(private val callId: String) {
             earlyMessages.remove(run.botId to run.turnId)?.let { replies[client] = it }
         }
         val reply = replies[client]
-        if (run.outcome != "success") return noAnswer(at, client)
+        if (run.outcome != "success") {
+            // A run may have changed something before failing or being cancelled.
+            // Only an explicit refusal before a run began establishes no dispatch.
+            val unknownEffect = turn.handOff && run.turnId != null
+            return noAnswer(at, client, if (unknownEffect) MissingResult.Unconfirmed else MissingResult.Failed)
+        }
         // A successful run can outlive both the send response and its message. Release the bot,
         // but don't invent the result or invite a repeat.
         if (reply.isNullOrBlank()) {
@@ -1962,7 +1967,7 @@ class CallEngine(private val callId: String) {
             val warning = if (warned) emptyList() else warn(at, to)
             return warning + nextHandOff(at, to)
         }
-        // A hand-off that didn't finish: the live voice tells Burooj it isn't done (T-226).
+        // Only a definitive refusal before a hand-off started reaches this branch.
         if (handOff && mode == CallMode.Live) return relay(at, to, reply = null) + nextHandOff(at, to)
         unanswered = to
         unansweredTurn = client

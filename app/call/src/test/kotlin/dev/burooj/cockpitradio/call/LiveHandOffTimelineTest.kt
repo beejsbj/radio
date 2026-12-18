@@ -107,7 +107,7 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `a claimed action with no run behind it is never reported as done`() {
+    fun `a provider claim without a run has no bot attribution or done cue`() {
         // The judge hears small talk; the live voice claims the job anyway.
         val call = call()
         call.liveVoice.answers("Done! I've added cat food to your list.")
@@ -299,6 +299,21 @@ class LiveHandOffTimelineTest {
         assertTrue(call.noteFor("add milk to list")!!.startsWith("The app has passed nothing"))
     }
 
+    @Test fun cueEchoCannotReachABotOnRefusalOrTimeout() {
+        for (silence in listOf(true, false)) {
+            val call = call()
+            if (silence) call.liveVoice.ignores() else call.liveVoice.refuses(LiveRefusal.Network)
+            call.at(1_000) { CallEvent.CueSounding(it, true, "Working.") }
+            call.at(1_900) { CallEvent.CueSounding(it, false, "Working.") }
+            call.burooj.stretch("add milk to list", 1_100, 1_800).forEach { (t, make) -> call.at(t, make) }
+            call.run(22_000)
+            assertTrue(call.noteFor("add milk to list")!!.startsWith("The app has passed nothing"))
+            assertEquals(1, call.actions.count { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertTrue("silence=$silence", call.backend.received.isEmpty())
+            assertTrue(call.handOffs().isEmpty())
+        }
+    }
+
     @Test fun onlyAnAudibleInterruptionDisarmsThePassQuestion() {
         for (spoken in listOf(false, true)) {
             val call = call()
@@ -364,17 +379,17 @@ class LiveHandOffTimelineTest {
     // A failed run and an accepted job with a missing stream are different (T-356).
 
     @Test
-    fun `a failed run is told to the live voice as not done, never as finished`() {
+    fun `a failed run with unknown effects warns before a repeat`() {
         val call = call()
         call.liveVoice.answers("Passing that to Otto.")
         call.backend.fails("otto")
-        call.liveVoice.answers("Sorry, Otto couldn't do that.")
+        call.liveVoice.answers("Please check before repeating it.")
         call.burooj.says("Otto, add milk to the list", fromMs = 1_000, toMs = 2_000)
 
         call.run(untilMs = 20_000)
 
         val told = call.liveVoice.contexts.filter { it.third }.map { it.second }
-        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told)
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), told)
         assertTrue(call.liveVoice.contexts.none { "has finished" in it.second })
     }
 
@@ -395,18 +410,18 @@ class LiveHandOffTimelineTest {
 
     @Test
     fun `a failed run whose word live mode lost before saying it is told in direct mode`() {
-        // Opus 5: the voice never said "not done", then live mode was lost, and Burooj heard nothing of it.
+        // Opus 5: the voice never gave the warning, then live mode was lost, and Burooj heard nothing of it.
         val call = call()
         call.liveVoice.answers("Passing that to Otto.")
         call.backend.fails("otto", afterMs = 3_000)
-        call.liveVoice.ignores() // the "not done" is never said
+        call.liveVoice.ignores() // the warning is never said
         call.burooj.says("Otto, add milk to the list", fromMs = 1_000, toMs = 2_000)
 
         call.run(untilMs = 30_000)
 
         assertTrue("live mode was lost", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
-        assertTrue("Burooj hears the no-answer cue", call.cues().any { it.value == Cue.NoSignal })
-        assertTrue("the call says Otto didn't answer", call.actions.any { (it.value as? CallAction.NoAnswer)?.bot == otto })
+        assertTrue(call.speaker.spoken.single().text.contains("check before repeating"))
+        assertTrue(call.actions.none { it.value is CallAction.NoAnswer })
     }
 
     // Codex and CodeRabbit, round 5: two results live mode lost before saying them are said one after the other, each
@@ -897,7 +912,7 @@ class LiveHandOffTimelineTest {
 
     // Opus's merge check, the sibling: a run that fails while Talk is held is told once Talk is released, as a result is.
     @Test
-    fun `in push-to-talk, a run that fails while Talk is held is told as not done once it is released`() {
+    fun `in push-to-talk, a failure while Talk is held warns after release`() {
         val call = pushToTalkCall()
         call.liveVoice.answers("Otto's on it.")
         call.backend.fails("otto", afterMs = 7_000)
@@ -908,13 +923,13 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 30_000)
 
         val told = call.liveVoice.contexts.filter { it.third }
-        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told.map { it.second })
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), told.map { it.second })
         assertEquals(11_000 + call.burooj.sttMs, told.single().first)
     }
 
     // T-374: the direct speaker is reading a card while the live voice is idle.
     private val approval = RunEvent.ApprovalRequested("otto", "a_1", "save the list")
-    private val failure = "Otto could not finish that job. It is not done; tell Burooj so."
+    private val failure = "I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."
 
     private fun failureDuringCard(card: RunEvent, locked: Boolean = true) = pushToTalkCall(locked).apply {
         liveVoice.answers("Otto's on it.")
@@ -1008,14 +1023,15 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `the no signal cue for a hand-off that fails after fallback waits for the card`() {
+    fun `the warning for a hand-off that fails after fallback waits for the card`() {
         val call = failureDuringCard(approval)
         call.at(7_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         call.run(untilMs = 22_000)
 
-        val end = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Finished }.at
-        assertTrue(call.completedAt() in call.speaker.spoken.single().at until end)
-        assertEquals(end, call.cues().single { it.value == Cue.NoSignal }.at)
+        val end = call.events.filterIsInstance<CallEvent.Playback>().first { it.state == PlaybackState.Finished }.at
+        assertTrue(call.completedAt() in call.speaker.spoken.first().at until end)
+        val check = call.speaker.spoken.single { it.text.contains("check before repeating") }
+        assertEquals(end + call.speaker.firstAudioMs, check.at)
         assertTrue(call.liveVoice.contexts.none { it.third } && call.backend.cardAnswers.isEmpty())
     }
 
@@ -1039,13 +1055,9 @@ class LiveHandOffTimelineTest {
 
         val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
         assertEquals(2, call.handOffs().count { it.at < 7_500 })
-        if (failed) {
-            assertEquals(cut + StopHold.HOLD_MS, call.cues().single { it.value == Cue.NoSignal }.at)
-            assertEquals(1, call.speaker.spoken.size)
-            return
-        }
         assertEquals(2, call.speaker.spoken.size)
-        assertEquals("No mail.", call.speaker.spoken.last().text)
+        if (failed) assertTrue(call.speaker.spoken.last().text.contains("check before repeating"))
+        else assertEquals("No mail.", call.speaker.spoken.last().text)
         assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
     }
 
@@ -1109,7 +1121,7 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 30_000)
 
         val told = call.liveVoice.contexts.filter { it.third }.single()
-        assertEquals("Otto could not finish that job. It is not done; tell Burooj so.", told.second)
+        assertEquals("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it.", told.second)
         assertEquals(11_000 + call.burooj.sttMs, told.first)
         assertTrue(call.transcript.none { it.text == "Added eggs." })
     }

@@ -91,7 +91,27 @@ class HandOffSendTest {
         report(lost)
         assertEquals(emptyList<String>(), spoken)
         finish("failure")
-        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), spoken)
+        assertTrue(spoken.single().contains("check before repeating"))
+    }
+
+    @Test fun aFailedRunCannotInviteASecondWrite() = checkUnknownEffect("failure")
+    @Test fun aCancelledRunCannotInviteASecondWrite() = checkUnknownEffect("cancelled")
+
+    private fun checkUnknownEffect(outcome: String) {
+        report(send())
+        start()
+        message("Added milk.")
+        finish(outcome)
+        assertTrue(spoken.single().contains("check before repeating"))
+        assertTrue(spoken.none { "Added milk" in it || "not done" in it })
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Check first.")))
+        ask("milk")
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        ask("milk")
+        step(CallEvent.EndRequested(++now))
+        assertEquals(1, sends.size)
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn })
+        assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
     }
 
     @Test fun wrongBotOrRunCannotSupplyTheResultOrReleaseTheQueue() {
@@ -425,7 +445,7 @@ class HandOffSendTest {
         step(CallEvent.Playback(++now, id, PlaybackState.Finished))
         assertTrue(spoken.isEmpty())
         finish("failure")
-        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), spoken)
+        assertTrue(spoken.single().contains("check before repeating"))
     }
 
     @Test fun explicitRefusalAndLaterCompletionKeepTheirOrderAcrossQuestionAndTalk() {

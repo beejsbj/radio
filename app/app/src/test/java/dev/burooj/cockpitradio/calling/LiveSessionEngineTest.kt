@@ -125,6 +125,24 @@ class LiveSessionEngineTest {
         relay(2) // the refusal and the voice's stop, in the session's order
     }
 
+    // Characterization of an open acceptance failure. Audio can already be in the
+    // player when the provider's unsupported words arrive. No real audio is used.
+    @Test fun unverifiedProviderAudioCanReachThePlayerBeforeItsTranscript() {
+        says("cat food, we're out")
+        provider.takeTurn()
+        provider.send(audio())
+        relay(1)
+        assertEquals(1, player.writes)
+        assertEquals(emptyList<String>(), answers)
+        assertEquals(0, jobs.size)
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Done! I added cat food."}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(2)
+        assertEquals(listOf("Done! I added cat food."), answers)
+        assertEquals(0, jobs.size)
+        assertEquals(emptyList<String>(), sentToBot)
+    }
+
     @Test fun `a dropped connection mid-reply loses no turn`() {
         threeTurnsThenTheSecondIsCut { provider.socket.close(1011, null) }
 
@@ -245,7 +263,8 @@ class LiveSessionEngineTest {
     }
 
     private class NullPlayer : LivePlayer {
-        override fun write(pcm16: ByteArray) = Unit
+        var writes = 0
+        override fun write(pcm16: ByteArray) { writes++ }
         val draining = CountDownLatch(1)
         val release = CountDownLatch(1)
         var block = false
