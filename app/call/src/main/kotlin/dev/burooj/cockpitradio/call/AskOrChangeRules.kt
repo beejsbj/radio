@@ -362,36 +362,28 @@ object AskOrChangeRules {
         return IN_VALUE.replace(words) { it.value.dropLast(1) + " " }
     }
 
-    // Use the same opening as admission. Never rebuild the request from tokens:
-    // prices, signs and names inside the job must survive the comparison.
+    // Compare pauses consistently without collapsing prices, times, signs or email addresses.
+    private val JOB_PAUSE = Regex("""(?<!\d),|,(?!\d)|[!?;—–]+|[.:]+(?=\s|$)|(?<!\S)-+(?!\S)""")
+
     internal fun jobKey(recipient: String, text: String): String {
-        val name = recipient.trim().lowercase()
-        val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase().replace('’', '\'')
-        // Recognition may split an accepted preface off with a full stop.
-        // Skip only that preface. A preceding instruction belongs to the job.
-        val parts = pauses(line).split(END, limit = 3)
-        val first = WORD.findAll(parts.first()).toList()
-        val tail = if (parts.size == 1) first else WORD.findAll(parts.last()).toList()
-        val tailOffset = line.length - parts.last().length
-        val skip = parts.size == 2 && isPreface(first.map { it.value })
-        val tokens = if (skip) tail else first
-        val names = setOf(name)
-        val opening = open(tokens.map { it.value }, names)
-        // A confirmed request need not begin with an action verb. Keep the
-        // entire payload, including “don't forget” and any signed amount.
-        val offset = if (skip) tailOffset else 0
-        val start = if (opening.payloadAt in 1 until tokens.size) {
-            val before = tokens[opening.payloadAt - 1].range.last + 1
-            val part = if (skip) parts.last() else parts.first()
-            offset + before + part.substring(before).takeWhile { it.isWhitespace() }.length
-        } else offset
-        // Compare the same payload whether a retry keeps the courtesy, the
-        // address, both or neither. Never trim a later sentence as a preface.
-        val last = tail.map { it.value }
-        val cut = last.closingPause(names, allowCompound = true) ?: last.withoutCourtesy().size
-        val end = tail.getOrNull(cut)?.let { tailOffset + it.range.first }
-        return line.substring(start, end?.takeIf { it > start } ?: line.length)
-            .trim().replace(Regex(""",?\s+"""), " ")
+        val names = setOf(recipient.trim().lowercase())
+        val line = text.trim().lowercase().replace('’', '\'')
+        // Only for comparison, a sentence break and a comma mark the same pause.
+        // Scan the whole utterance so “Otto. Please.” can't leave a name or
+        // separator behind. Admission still checks each sentence separately.
+        val scan = END.replace(pauses(line)) { ",".padEnd(it.value.length) }
+        val tokens = WORD.findAll(scan).toList()
+        val words = tokens.map { it.value }
+        val pause = words.indexOf(",")
+        val skip = if (pause > 0 && isPreface(words.take(pause))) pause + 1 else 0
+        val first = skip + open(words.drop(skip), names).payloadAt
+        val start = if (first in 1 until tokens.size) {
+            val before = tokens[first - 1].range.last + 1
+            before + scan.substring(before).takeWhile { it.isWhitespace() }.length
+        } else 0
+        val cut = words.closingPause(names, allowCompound = true) ?: words.withoutCourtesy().size
+        val end = tokens.getOrNull(cut)?.range?.first?.takeIf { it > start } ?: line.length
+        return line.substring(start, end).replace(JOB_PAUSE, " ").trim().replace(Regex("""\s+"""), " ")
     }
 
     /** Each sentence's words and commas, lower case. */
