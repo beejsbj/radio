@@ -481,7 +481,7 @@ class FeedbackStore:
         self.own_root = own_root  # False for a configured folder: its own mode is left as it is
         self.retention_days = retention_days
         self._clock = clock
-        if self.root.is_symlink() or not self.root.is_dir():
+        if not self.root.is_dir():
             return
         try:
             with self._locked():
@@ -533,7 +533,9 @@ class FeedbackStore:
     @contextmanager
     def _locked(self) -> Iterator[None]:
         """Serialize check and replace across gateway processes. Never write without the lock."""
-        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        # The configured root may itself be a link. Lock its destination, leaving
+        # its permissions alone. Day folders and entries below it never follow links.
+        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
