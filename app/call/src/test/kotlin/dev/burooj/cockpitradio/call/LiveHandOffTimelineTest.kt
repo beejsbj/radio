@@ -331,6 +331,8 @@ class LiveHandOffTimelineTest {
             "Otto, add milk. Otto, check my calendar.",
             "Otto, add milk. Check my calendar.",
             "Otto, add milk. Check my plan.",
+            "Otto, add milk. Show me my calendar.",
+            "Pull up my plan. Otto, add milk.",
             "Check my plan. Otto, add milk.",
             "Otto, add milk, then cancel my appointment.",
         )) {
@@ -355,7 +357,8 @@ class LiveHandOffTimelineTest {
 
     @Test fun losingLiveNeverGivesABotPermissionForAnUnconfirmedRequest() {
         for (words in listOf("check my calendar", "Otto, check my calendar", "check my plan",
-            "Otto, check my plan", "Cancel my appointment", "Otto, cancel that")) {
+            "Otto, check my plan", "Show me my calendar", "Pull up my plan",
+            "Cancel my appointment", "Otto, cancel that")) {
             for (failure in listOf("refused", "timeout", "recognizing")) {
                 val call = pushToTalkCall()
                 when (failure) {
@@ -372,7 +375,10 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun anUnplacedAsideCannotReachTheProviderWhileABotWorks() {
+    @Test fun anUnplacedAsideCannotReachTheProviderWhileABotWorks() = asideDuringWork(false)
+    @Test fun finishingDuringAdmissionCannotReleaseAnAside() = asideDuringWork(true)
+
+    private fun asideDuringWork(finishDuringAdmission: Boolean) {
         val first = "Otto, check my route options"
         val aside = "fixture porch is over there"
         val call = CallTimeline(CallEngine("busy")).apply {
@@ -381,16 +387,25 @@ class LiveHandOffTimelineTest {
             burooj.checksVoice = true
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
                 roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
-            backend.answers("otto", "One route.", afterMs = 16_000)
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == aside) 2_000L else null }
+            backend.answers("otto", "One route.", afterMs = if (finishDuringAdmission) 4_100 else 16_000)
             liveVoice.answers("Checking.")
             liveVoice.answers("Okay.")
             burooj.says(first, 1_000, 2_000)
             burooj.says(aside, 5_000, 5_800)
-            burooj.someoneElseSays("fixture parcel", 7_000, 7_800)
-            burooj.says("actually, include the other option too", 9_000, 10_000)
+            if (!finishDuringAdmission) {
+                burooj.someoneElseSays("fixture parcel", 7_000, 7_800)
+                burooj.says("actually, include the other option too", 9_000, 10_000)
+            }
             ticks(untilMs = 30_000)
             run(28_000)
         }
+        val asked = call.actions.single { ((it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed)?.transcript == aside }
+        val answered = call.events.filterIsInstance<CallEvent.JudgeAnswered>().single {
+            it.questionId == (asked.value as CallAction.AskJudge).questionId
+        }
+        val done = call.events.filterIsInstance<CallEvent.Run>().single { it.event is RunEvent.TurnCompleted }
+        assertEquals(finishDuringAdmission, done.at in asked.at until answered.at)
         assertEquals(listOf(first), call.handOffs().map { it.value.text })
         assertEquals(listOf(first), call.liveVoice.received.map { it.second })
         assertEquals(1, call.transcript.count { it.text == "One route." })

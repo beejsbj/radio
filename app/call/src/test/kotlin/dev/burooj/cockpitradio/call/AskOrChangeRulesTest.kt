@@ -192,7 +192,8 @@ class AskOrChangeRulesTest {
 
     @Test fun aLookupCannotBorrowAnotherSentencesRecipient() {
         for (tools in listOf(emptySet(), setOf("calendar", "todays_plan"))) {
-            for (lookup in listOf("Check my calendar", "Check my plan", "What's on my calendar today?")) {
+            for (lookup in listOf("Check my calendar", "Check my plan", "Show me my calendar",
+                "Pull up my plan", "What's on my calendar today?")) {
                 assertEquals(AskVerdict.Talk, AskOrChangeRules.decide(lookup, names, "Otto", tools))
                 assertEquals(AskVerdict.Mixed, AskOrChangeRules.decide("Otto, add milk. $lookup", names, "Otto", tools))
             }
