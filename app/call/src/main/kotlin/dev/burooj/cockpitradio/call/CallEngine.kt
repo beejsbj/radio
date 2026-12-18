@@ -885,7 +885,7 @@ class CallEngine(private val callId: String) {
             }
             AskOrChangeRules.Reply.No -> "Burooj said no: the app has passed nothing from his earlier line to $bot. " +
                 "Don't say anything will be done about it.${then()}"
-            AskOrChangeRules.Reply.Changed -> "Burooj didn't give a plain yes: he took it back, or changed what he asked. " +
+            AskOrChangeRules.Reply.Changed -> "Burooj didn't give a plain yes. " +
                 "The app has NOT passed his earlier line to $bot, nor anything he said now. Tell him so in a few words, " +
                 "and that he can say it again, naming $bot."
             AskOrChangeRules.Reply.Neither -> "Burooj didn't say yes: the app has NOT passed his earlier line to $bot, " +
@@ -900,7 +900,8 @@ class CallEngine(private val callId: String) {
      */
     private fun unasked(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String? {
         val (reply, rest) = AskOrChangeRules.confirmation(live.text, asked.bot.name)
-        if (reply == AskOrChangeRules.Reply.No) return answered(at, asked, live, names, actions)
+        if (reply == AskOrChangeRules.Reply.No || reply == AskOrChangeRules.Reply.Changed)
+            return answered(at, asked, live, names, actions)
         if (reply == AskOrChangeRules.Reply.Neither) return null
         live.handedOff = true
         return "Burooj said yes, but not to the app's question (\"Want me to pass that to ${asked.bot.name}?\"), so the app " +

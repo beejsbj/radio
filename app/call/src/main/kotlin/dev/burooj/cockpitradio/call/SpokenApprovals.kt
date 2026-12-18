@@ -209,8 +209,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** Ask the judge whether [text] is a clear yes or no. */
     private fun askJudge(at: Long, a: Asking, text: String): List<CallAction> {
-        // The judge can lose quotation marks. Read again before accepting a fresh yes or no.
-        if (AddressingRules.unquoted(text) != text) return askAgain(at, a, a.question)
+        // The judge can lose punctuation. Read again before accepting a fresh yes or no.
+        if (YesOrNoRules.questionOrQuote(text)) return askAgain(at, a, a.question)
         val questionId = "$callId-card-${++judgeCount}"
         a.judging = Judging(questionId, text, at)
         return listOf(CallAction.AskJudge(questionId, JudgeQuestion.YesOrNo(text)), CallAction.ScheduleTick(at + CallEngine.JUDGE_TIMEOUT_MS))
@@ -616,13 +616,18 @@ object YesOrNoRules {
     private const val MAX_WORDS = 6
     private val WORD = Regex("[\\p{L}\\p{N}']+")
 
+    /** Check the original words before a judge or the phone can reduce “Yes?” to “yes”. */
+    internal fun questionOrQuote(text: String) =
+        text.any { it in "?？؟¿⁇⁈⁉‽﹖" } || AddressingRules.unquoted(text) != text
+
     fun judge(transcript: String): JudgeAnswer.YesOrNo {
+        if (questionOrQuote(transcript)) return JudgeAnswer.YesOrNo.Unclear
         val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
         // "oh, okay", "hmm okay": as often "I see" as "go ahead" (provisional, T-218: drop this line to take them as yes).
         val firstOkay = said.indexOfFirst { it in OKAY }
         if (firstOkay > 0 && said.take(firstOkay).any { it in FILLERS }) return JudgeAnswer.YesOrNo.Unclear
         val words = said.filter { it !in FILLERS }
-        if (words.isEmpty() || words.size > MAX_WORDS || '?' in transcript) return JudgeAnswer.YesOrNo.Unclear
+        if (words.isEmpty() || words.size > MAX_WORDS) return JudgeAnswer.YesOrNo.Unclear
         var yes = false
         var no = false
         var i = 0

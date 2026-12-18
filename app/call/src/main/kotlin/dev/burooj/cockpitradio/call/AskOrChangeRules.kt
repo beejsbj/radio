@@ -125,7 +125,7 @@ object AskOrChangeRules {
     enum class Reply {
         Yes, No,
 
-        /** A yes he took back or changed ("yeah no", "sure, but wait", "yes, send it to Rose"): nothing passes. */
+        /** A questioned, quoted, withdrawn or changed answer. Nothing passes. */
         Changed,
 
         /** Not an answer: a line of its own. */
@@ -164,7 +164,9 @@ object AskOrChangeRules {
             YES_LEADS.any { words.startsWith(*it) } -> Reply.Yes
             else -> return Confirmation(Reply.Neither, transcript.trim())
         }
-        if (AddressingRules.unquoted(transcript) != transcript) return Confirmation(Reply.Changed, "")
+        // Keep an answer like “Send it?” tied to this offer even on fallback. Other
+        // questions without an answer lead remain independent conversation above.
+        if (YesOrNoRules.questionOrQuote(transcript)) return Confirmation(Reply.Changed, "")
         if (reply == Reply.Yes && withdrawn(transcript)) return Confirmation(Reply.Changed, "")
         val leads = if (reply == Reply.Yes) YES_LEADS else NO_LEADS
         while (true) {
