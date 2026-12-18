@@ -334,21 +334,28 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun yesAfterAnotherBotsResultNeedsAFreshReadingOfTheApproval() {
+        for (fallback in listOf(false, true)) checkCardAfterRelay(fallback)
+    }
+
+    private fun checkCardAfterRelay(fallback: Boolean) {
         val call = pushToTalkCall(locked = false)
         call.liveVoice.answers("Checking.")
         call.liveVoice.answers("Hello.")
         call.liveVoice.answers("Two invoices. Want the dates?")
-        call.backend.answers("otto", "Two invoices.", afterMs = 7_000)
+        call.backend.answers("otto", "Two invoices. Want the dates?", afterMs = 7_000)
         call.pressAndSay("Otto, check my email", 500)
         call.pressAndSay("Rose, hello", 4_000)
         call.at(8_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("rose", "save", "save the list")) }
+        if (fallback) call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         call.pressAndSay("yes", 16_000)
         call.run(23_000)
         val first = call.speaker.spoken.first()
         assertTrue(first.text.contains("Rose") && first.text.contains("Yes or no?"))
-        assertTrue(call.liveVoice.contexts.single { it.third }.first in first.at until 16_000)
+        val relayAt = if (fallback) call.speaker.spoken.single { "Two invoices" in it.text }.at
+            else call.liveVoice.contexts.single { it.third }.first
+        assertTrue(relayAt in first.at until 16_000)
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
-        assertEquals(listOf(first.text, first.text), call.speaker.spoken.map { it.text })
+        assertEquals(2, call.speaker.spoken.count { it.text == first.text })
         call.pressAndSay("yes", 24_000)
         call.run(32_000)
         assertEquals(listOf(CallAction.AnswerApproval("rose", "save", true)), call.backend.cardAnswers)

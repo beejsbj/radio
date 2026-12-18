@@ -1987,8 +1987,11 @@ class CallEngine(private val callId: String) {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
         if (event.utteranceId == playing) {
-            if (event.state == PlaybackState.Started) question?.asked = false
-            else playing = null
+            if (event.state == PlaybackState.Started) {
+                question?.asked = false
+                // A Live result may also arrive in a bot's voice after fallback.
+                if (liveCount > 0) cards.interveningReply()
+            } else playing = null
         }
         cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.
