@@ -105,6 +105,13 @@ def test_forecast_requires_a_complete_row_for_each_requested_day(monkeypatch):
         _call(tools, "weather", {"days": 2})
 
 
+@pytest.mark.parametrize("second", ["2026-12-15", "2026-12-14", "2026-12-17", "not-a-date", None])
+def test_forecast_requires_distinct_consecutive_dates(monkeypatch, second):
+    monkeypatch.setitem(FORECAST["daily"], "time", ["2026-12-15", second])
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather", {"days": 2})
+
+
 def test_the_read_tools_return_data():
     sources = Sources()
     tools = sources.tools()
