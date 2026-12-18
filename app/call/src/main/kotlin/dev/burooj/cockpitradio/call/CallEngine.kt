@@ -404,8 +404,12 @@ class CallEngine(private val callId: String) {
                 // Turns that are due to end or be sent go first, so they count as activity; only then is the call
                 // asked whether ten minutes have passed with nothing happening (T-220). Once one of them has ended the
                 // call ("bye"), nothing more is due: no turn goes unanswered after the end (CodeRabbit, PR #8).
-                val due = tick(event.at).let { if (ended) it else it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at) + stopsUnanswered(event.at) + nextReply(event.at) }
-                    .let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
+                val due = tick(event.at).let {
+                    if (ended) return@let it
+                    val actions = it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at)
+                    stopsUnanswered(event.at)
+                    actions + nextReply(event.at)
+                }.let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
             is CallEvent.SettingsChanged -> settingsChanged(event)
@@ -417,7 +421,7 @@ class CallEngine(private val callId: String) {
             }
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
             is CallEvent.TurnStopped ->
-                corrections.byTurn(event.botId, event.turnId)?.takeIf { it.outcome == null }?.let { resolve(event.at, it, event.outcome) }.orEmpty()
+                corrections.byTurn(event.botId, event.turnId)?.takeUnless { it.answered }?.let { resolve(event.at, it, event.outcome) }.orEmpty()
             is CallEvent.LiveVoice -> liveVoice(event)
         }
         return actions + whenQuiet(event.at)
@@ -1293,10 +1297,13 @@ class CallEngine(private val callId: String) {
     /** Only the service's record that the run is over can settle a correction here.
      * A signal can arrive while a tool is still acting. Keep its run, cards and replacement tied together. */
     private fun resolve(at: Long, correction: Corrections.Pending, outcome: TurnStopOutcome): List<CallAction> {
-        correction.outcome = outcome
+        correction.answered = true
+        if (correction.timedOut && outcome != TurnStopOutcome.AlreadyFinished) return emptyList()
         when (outcome) {
-            TurnStopOutcome.AlreadyFinished ->
-                return finishCorrection(at, correction, Corrections.finished(replies[correction.target]))
+            TurnStopOutcome.AlreadyFinished -> {
+                val early = correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
+                return finishCorrection(at, correction, Corrections.finished(replies[correction.target] ?: early))
+            }
             TurnStopOutcome.Stopping -> cards.tell(correction.bot, Corrections.SIGNALLED)
             TurnStopOutcome.Unknown -> cards.tell(correction.bot, Corrections.UNKNOWN)
         }
@@ -1304,7 +1311,7 @@ class CallEngine(private val callId: String) {
     }
 
     private fun finishCorrection(at: Long, correction: Corrections.Pending, report: String): List<CallAction> {
-        cards.tell(correction.bot, report)
+        cards.tell(correction.bot, report, beforeReply = correction.replacement != null)
         // Its run's later words, its reply included, are never spoken.
         val timing = sentTurns[correction.target]?.timing
         forget(correction.target)
@@ -1322,8 +1329,12 @@ class CallEngine(private val callId: String) {
     }
 
     /** Stops with no answer after [STOP_WAIT_MS]: their outcome isn't known (T-313). */
-    private fun stopsUnanswered(at: Long): List<CallAction> =
-        corrections.overdue(at, STOP_WAIT_MS).flatMap { resolve(at, it, TurnStopOutcome.Unknown) }
+    private fun stopsUnanswered(at: Long) {
+        for (pending in corrections.overdue(at, STOP_WAIT_MS)) {
+            pending.timedOut = true
+            cards.tell(pending.bot, Corrections.UNKNOWN)
+        }
+    }
 
     /** A watched line is decided (T-298): one the gate turns away is taken back; one it lets through is acknowledged
      *  now ("heard you" waited for this, so it never plays for a line taken back), and has its reply spoken if that
@@ -1510,7 +1521,7 @@ class CallEngine(private val callId: String) {
                     untrackedStarts[client] = run.turnId
                 }
                 // Even after NoAnswer, issue the first stop and exclude the run's late cards.
-                // Only the original run's completion can then settle an uncertain outcome.
+                // A late already-finished answer or the matching completion can still settle it.
                 client?.let { corrections.of(it) }?.takeIf { it.turnId == null && it.bot.id == run.botId }?.let { correction ->
                     correction.turnId = run.turnId
                     return cards.replaced(event.at, run.botId, run.turnId) + CallAction.StopBotTurn(correction.bot, run.turnId)
@@ -1625,15 +1636,15 @@ class CallEngine(private val callId: String) {
     private fun speakReply(at: Long, client: String): List<CallAction> {
         val reply = replies[client] ?: return emptyList()
         val held = heldBack(at, client)
-        if (playing != null || talking() || held || awaitingAdmission(client)) {
+        if (playing != null || talking() || held || awaitingAdmission(client) || reportPending(client)) {
             sentTurns[client]?.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
             return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
         val worked = sentTurns[client]?.working == true
         val timing = sentTurns[client]?.timing
-        val to = forget(client, announced = true) ?: return emptyList()
         val utteranceId = "$callId-say-${++utteranceCount}"
+        val to = forget(client, utteranceId) ?: return emptyList()
         playing = utteranceId
         unanswered = null
         lastActiveAt = at
@@ -1761,9 +1772,9 @@ class CallEngine(private val callId: String) {
     }
 
     /** Stops tracking [client]'s turn; anything that arrives for it later is ignored. */
-    private fun forget(client: String, announced: Boolean = false): CallBot? {
+    private fun forget(client: String, utteranceId: String? = null): CallBot? {
         val turn = sentTurns.remove(client) ?: return null
-        turn.completion?.let { asides.finished(client, JudgeQueue.FinishedTarget(it, announced)) }
+        turn.completion?.let { asides.finished(client, JudgeQueue.FinishedTarget(it, utteranceId)) }
         backendTurns.values.removeAll { it == client }
         replies.remove(client)
         return turn.bot
@@ -1772,7 +1783,10 @@ class CallEngine(private val callId: String) {
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
-        if (event.state != PlaybackState.Started && event.utteranceId == playing) playing = null
+        if (event.utteranceId == playing) {
+            asides.playback(event)
+            if (event.state != PlaybackState.Started) playing = null
+        }
         cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.
         val recorded = awaitingAudio.remove(event.utteranceId)?.let { timing ->
@@ -1788,12 +1802,16 @@ class CallEngine(private val callId: String) {
      *  him; the ones in wait until [endOfTurn] (T-342, N4). Hands-free is not held: its gate stays open the whole call, and a playing reply is ducked when he speaks (T-217). */
     private fun talking(): Boolean = !settings.handsFree && (gateOpen || windowOpenedAt != null)
 
+    // A replacement can finish while the stop warning is playing. Its answer cannot
+    // overtake the original outcome, or “that run failed” sounds like the new job.
+    private fun reportPending(client: String) = sentTurns[client]?.let { cards.reportPending(it.bot.id) } == true
+
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
         while (playing == null && !talking()) {
             // One held back by a stop keeps its place; a later one may play first (T-355).
             val client = readyReplies.firstOrNull { id ->
-                id !in sentTurns || (!heldBack(at, id) && !awaitingAdmission(id))
+                id !in sentTurns || (!heldBack(at, id) && !awaitingAdmission(id) && !reportPending(id))
             } ?: break
             readyReplies.remove(client)
             if (sentTurns[client]?.silentOutcome != null) return noAnswer(at, client)

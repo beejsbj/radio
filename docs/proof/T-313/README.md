@@ -29,6 +29,10 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   work is running. Expect no new turn, card answer or email effect on cancellation.
   “Scratch that, Otto”, “cancel that, thanks” and “forget it, never mind” must
   stop one job without starting a new one. A real replacement keeps its words.
+  Start “thank Sam” and a timer. “Cancel that, thank you” stops only the timer.
+  Reverse the jobs and check “cancel that, email Alex instead, thank you” keeps
+  its last two words without selecting a newer job containing “thank”.
+  Check “no wait, stop, thank you” during playback over a pending approval.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer
   can take a fresh answer. Count the timer effect for the backend-generated approval.
@@ -36,8 +40,9 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   after rejection. `SpokenAnswersTest` checks both card types and their run IDs.
   A locked start must never authorize a spoken answer. If a run finishes while a
   correction waits for a name, a claimed cancellation reports the end without sending
-  anything. A claimed replacement goes once. Never replay a result already given
-  to playback. A silent finish must leave the effects explicitly uncertain.
+  anything. A claimed replacement goes once. Never replay the old result.
+  Check a silent finish, a reply cut short and playback finishing without a start.
+  Each must leave the effects explicitly uncertain.
 - Compare success during admission with a final message at 5.30 s, just before
   either the 5.31 s already-finished response or the 5.32 s completion. Require
   one labelled original result or an uncertainty warning for a long or absent
@@ -48,6 +53,12 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   On the call timeline the signal at 5.35 s must not release the second job. The
   first effect lands at 8.25 s. Only the matching end at 9.27 s releases one
   replacement. Check the original result, replay, mismatched IDs and a missing end.
+  Let the replacement answer while the signal warning still plays. Check the
+  caller hears the original failure or cancellation before the new answer,
+  with one replacement effect and unchanged send times.
+  Separately, withhold the stream end until 29.27 s. After the warning at 8.25 s,
+  only the matching already-finished reply at 9 s may release the change. A repeat
+  at 9.2 s and the stream end cannot send it again. Confirm the next request works.
 
 [Earlier red runs and mutation evidence](https://github.com/beejsbj/radio/tree/f9629ede84adf9e4ce588c74c445fbcf3255d61f/docs/proof/T-313)
 apply to that revision. Synthetic results cannot establish a real locked Bluetooth call.

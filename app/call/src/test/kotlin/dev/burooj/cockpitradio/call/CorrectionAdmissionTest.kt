@@ -343,7 +343,9 @@ class CorrectionAdmissionTest {
     }
 
     // The original finishes before the name claim, either before or after the name prompt.
-    private fun claimAfterDone(words: String, reply: String, ordinary: Boolean = false, delay: Long = 100) {
+    private fun claimAfterDone(
+        words: String, reply: String, ordinary: Boolean = false, delay: Long = 100, failure: ScriptedSpeaker.Failure? = null,
+    ) {
         val call = CallTimeline(CallEngine("finished")).apply {
             judge = FallbackJudge(null)
             judgeLatencyMs = 100
@@ -353,6 +355,7 @@ class CorrectionAdmissionTest {
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, cues = true),
                 roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
             ticks(untilMs = 25_000)
+            if (failure != null) speaker.fails(failure) { it == reply }
             backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
             backend.works("otto", "new", effectAfterMs = 300)
             burooj.says(original, 1_000, 1_800)
@@ -366,10 +369,11 @@ class CorrectionAdmissionTest {
         call.run(untilMs = 10_900)
         assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
         assertEquals(listOf(original), call.backend.received.map { it.text })
-        val acknowledgement = if (reply.isEmpty()) "The original run finished. I can't tell which changes took effect."
+        val acknowledgement = if (reply.isEmpty() || failure != null) "The original run finished. I can't tell which changes took effect."
             else "That one had already finished before I could stop it."
         assertTrue(call.speaker.spoken.none { it.text == acknowledgement })
-        if (reply.isNotEmpty()) assertEquals(1, call.speaker.spoken.count { it.text == reply })
+        val plays = if (failure == ScriptedSpeaker.Failure.FinishedUnheard) 0 else 1
+        if (reply.isNotEmpty()) assertEquals(plays, call.speaker.spoken.count { it.text == reply })
         else assertTrue(call.actions.any { it.value is CallAction.NoAnswer })
         call.run(untilMs = 25_000)
         val cancel = words == "scratch that"
@@ -379,12 +383,14 @@ class CorrectionAdmissionTest {
         assertEquals(if (cancel) mapOf("original" to 1) else mapOf("original" to 1, "new" to 1), call.backend.effects)
         assertTrue(call.backend.stopped.isEmpty())
         assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text == acknowledgement })
-        if (reply.isNotEmpty()) assertEquals(1, call.speaker.spoken.count { reply in it.text })
+        if (reply.isNotEmpty()) assertEquals(plays, call.speaker.spoken.count { reply in it.text })
         if (!ordinary) assertEquals(listOf("Otto wants to set a timer. Approve it on the phone."),
             call.speaker.spoken.map { it.text }.filter { "wants to" in it })
         assertTrue(call.backend.cardAnswers.isEmpty())
     }
 
+    @Test fun heldChangeAfterUnheardReply() = claimAfterDone(correction, "Sent.", failure = ScriptedSpeaker.Failure.FinishedUnheard)
+    @Test fun heldChangeAfterCutReply() = claimAfterDone(correction, "I sent the report to Sam.", failure = ScriptedSpeaker.Failure.CutOff)
     @Test fun heldCancelAfterReply() = claimAfterDone("scratch that", "Sent.")
     @Test fun heldCancelAfterSilentCompletion() = claimAfterDone("scratch that", "")
     @Test fun heldChangeAfterReply() = claimAfterDone(correction, "Sent.")

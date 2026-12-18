@@ -15,8 +15,11 @@ package dev.burooj.cockpitradio.call
  * of held ones: a line is sent at once only when nothing is held.
  */
 internal class JudgeQueue {
-    /** Remember a delivery to playback without retaining another copy of the bot's words. */
-    data class FinishedTarget(val run: RunEvent.TurnCompleted, val announced: Boolean)
+    /** Track only the matching playback while a correction waits for a name. Never retain the reply text. */
+    class FinishedTarget(val run: RunEvent.TurnCompleted, val utteranceId: String?) {
+        var started = false
+        var announced = false
+    }
 
     class Line(
         val text: String,

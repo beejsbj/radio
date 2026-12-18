@@ -69,10 +69,15 @@ class CorrectionRulesTest {
     }
 
     @Test fun aCancellationDoesNotReplaceWorkWithAnAddressOrThanks() {
-        for (words in listOf("Scratch that, Otto", "Cancel that, thanks", "Forget it, never mind")) {
+        for (words in listOf("Scratch that, Otto", "Cancel that, thanks", "Forget it, never mind",
+            "Cancel that, thank you very much", "Forget that, thanks a lot", "Wait no, stop, please",
+            "Scratch that, never mind that", "Forget it, it's fine", "Scratch that, my mistake", "Cancel that, that's all",
+            "No wait, Otto, cancel that, no worries", "Cancel it, thank you, Otto")) {
             assertTrue(words, CorrectionRules.cancelOnly(words, names))
             assertEquals(words, 1, target(words, listOf("Otto, never forget the thanks", "email Sam")))
         }
+        assertFalse(CorrectionRules.cancelOnly("cancel that, thank Sam instead", names))
+        assertTrue(CorrectionRules.incompleteChange("no wait, thank you", names))
         for (words in listOf("Scratch that, email Alex instead, Otto", "Cancel that, email Alex instead, thanks")) {
             assertFalse(words, CorrectionRules.cancelOnly(words, names))
             assertEquals(words, 0, target(words, listOf("email Sam", "Otto, send thanks")))

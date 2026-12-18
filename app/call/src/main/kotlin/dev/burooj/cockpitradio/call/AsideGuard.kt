@@ -49,6 +49,16 @@ internal class AsideGuard {
         for (held in waiting) if (held.line.correction == client) held.line.finishedTarget = result
     }
 
+    /** The phone can finish without playing any audio, or lose its output partway through. */
+    fun playback(event: CallEvent.Playback) {
+        for (held in waiting) {
+            val result = held.line.finishedTarget ?: continue
+            if (result.utteranceId != event.utteranceId) continue
+            if (event.state == PlaybackState.Started) result.started = true
+            if (event.state == PlaybackState.Finished && result.started) result.announced = true
+        }
+    }
+
     /** Hold [line] at [at]; true when it is the first of a run, so Radio asks once. */
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
         if (retired(line.spokenAt, line.endedAt)) return false

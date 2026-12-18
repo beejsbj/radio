@@ -557,6 +557,82 @@ class CorrectionWorkTimelineTest {
         assertEquals(202_270L, call.backend.received[1].at)
     }
 
+    @Test fun originalOutcomePrecedesAFastAnswerQueuedDuringTheWarning() {
+        val failed = "That run failed. I can't tell what it already did."
+        val answer = "Sent the report to Alex."
+        for ((outcome, notice) in listOf("failure" to failed, "cancelled" to stopped)) {
+            val call = call()
+            call.backend.fails("otto", outcome, afterMs = 4_000)
+            call.says("email Sam the report", 1_000)
+            call.backend.works("otto", "new", reply = answer, effectAfterMs = 250)
+            call.says("actually, send it to Alex instead", 4_000)
+            call.run(untilMs = 20_000)
+            assertEquals(listOf(2_250L, 6_250L), call.backend.received.map { it.at })
+            assertEquals(mapOf("new" to 1), call.backend.effects)
+            assertEquals(listOf(signalled, notice, answer), call.spoken())
+        }
+    }
+
+    @Test fun politeCancellationStopsOnlyTheLatestJob() {
+        val call = call()
+        call.backend.works("otto", "older", effectAfterMs = 10_000)
+        call.says("thank Sam for the report", 1_000)
+        call.backend.works("otto", "latest")
+        call.says("set a timer", 3_000)
+        call.backend.works("otto", "unwanted")
+        call.says("cancel that, thank you", 5_000)
+        call.run(untilMs = 25_000)
+        assertEquals(listOf("call-1-turn-2"), call.stoppedTurns())
+        assertEquals(listOf("thank Sam for the report", "set a timer"), call.sent())
+        assertEquals(mapOf("older" to 1), call.backend.effects)
+    }
+
+    @Test fun politeReplacementStillNamesTheOlderJob() {
+        val call = call()
+        call.emailSam(effectAfterMs = 15_000)
+        call.backend.works("otto", "thanks")
+        call.says("thank Pat for dinner", 3_000)
+        call.backend.works("otto", "replacement")
+        val change = "cancel that, email Alex instead, thank you"
+        call.says(change, 5_000)
+        call.run(untilMs = 25_000)
+        assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
+        assertEquals(listOf("email Sam the report", "thank Pat for dinner", change), call.sent())
+        assertEquals(mapOf("thanks" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun onlyTheMatchingLateFinishedAnswerCanReleaseTheChangeOnce() {
+        val call = call()
+        call.backend.stopAnswerLost = true
+        call.emailSam(effectAfterMs = 1_000, streamLagMs = 25_000)
+        call.backend.works("otto", "replacement", effectAfterMs = 1_000)
+        call.says("actually, email Alex instead", 4_000)
+        call.at(8_500) { CallEvent.TurnStopped(it, "rose", "t_1", TurnStopOutcome.AlreadyFinished) }
+        call.at(8_600) { CallEvent.TurnStopped(it, "otto", "t_9", TurnStopOutcome.AlreadyFinished) }
+        for (time in listOf(9_000L, 9_200L)) call.at(time) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.AlreadyFinished) }
+        call.says("what time is it", 20_000)
+        call.run(untilMs = 42_000)
+        assertEquals(listOf(2_250L, 9_000L, 21_250L), call.backend.received.map { it.at })
+        assertEquals(mapOf("email Sam" to 1, "replacement" to 1), call.backend.effects)
+        assertEquals(1, call.spoken().count { it == unknown })
+        assertEquals(1, call.spoken().count { it == uncertain })
+    }
+
+    @Test fun lateSignalOrUnknownStillWaitsForCompletion() {
+        for (answer in listOf(TurnStopOutcome.Unknown, TurnStopOutcome.Stopping)) {
+            val call = call()
+            call.backend.stopAnswerLost = true
+            call.emailSam(finishesAnyway = true, effectAfterMs = 13_000)
+            call.says("actually, email Alex instead", 4_000)
+            call.at(9_000) { CallEvent.TurnStopped(it, "otto", "t_1", answer) }
+            call.says("try again", 11_000)
+            call.run(untilMs = 30_000)
+            assertEquals(listOf(2_250L, 16_270L), call.backend.received.map { it.at })
+            assertEquals(1, call.spoken().count { it == unknown })
+            assertEquals(1, call.spoken().count { it == reported })
+        }
+    }
+
     @Test fun cancelAfterNoWait() = cancelAfterPause("Otto, no wait, cancel")
     @Test fun stopAfterNoWait() = cancelAfterPause("Otto, no wait, stop")
     @Test fun refusalAfterWaitNo() = cancelAfterPause("Otto, wait no, don’t")

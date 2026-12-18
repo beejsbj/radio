@@ -6,7 +6,7 @@ package dev.burooj.cockpitradio.call
  *
  * A signal ([SIGNALLED]) or missing stop answer ([UNKNOWN]) holds the replacement until the original ends.
  * On completion or an already-finished response, identify the original result ([report]) before the next
- * answer. A result already given to playback while waiting for a name gets only an acknowledgement.
+ * answer. A result played to the end while waiting for a name gets only an acknowledgement.
  * None of these outcomes proves that an effect was reversed.
  *
  * The replaced run's cards leave voice at once ([SpokenApprovals.replaced]). Only the matching request's run is
@@ -18,7 +18,9 @@ internal class Corrections {
     class Pending(val target: String, val bot: CallBot, val replacement: JudgeQueue.Line?, val since: Long) {
         /** The target's run, once it has an id: the stop goes to it. */
         var turnId: String? = null
-        var outcome: TurnStopOutcome? = null
+        // A local warning is not an answer. The first response can arrive after it.
+        var timedOut = false
+        var answered = false
     }
 
     private val pending = mutableListOf<Pending>()
@@ -38,7 +40,7 @@ internal class Corrections {
     fun waitingFor(botId: String): Boolean = pending.any { it.bot.id == botId }
 
     /** Corrections whose stop has had no answer for [waitMs]. */
-    fun overdue(at: Long, waitMs: Long): List<Pending> = pending.filter { it.outcome == null && at - it.since >= waitMs }
+    fun overdue(at: Long, waitMs: Long): List<Pending> = pending.filter { !it.answered && !it.timedOut && at - it.since >= waitMs }
 
     fun done(correction: Pending) {
         pending.remove(correction)

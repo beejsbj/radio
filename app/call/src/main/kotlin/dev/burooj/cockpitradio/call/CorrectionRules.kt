@@ -21,6 +21,10 @@ object CorrectionRules {
     private val WORD = Regex("[\\p{L}\\p{N}'’]+")
     private val LEAD_INS = setOf("okay", "ok", "oh", "um", "uh", "er", "erm", "hmm", "hey", "sorry", "please", "so", "well")
     private val CANCELS = listOf("scratch that", "cancel that", "cancel it", "never mind that", "forget that", "forget it")
+    private val ENDINGS = listOf(
+        "please", "thanks", "thank you", "thank you very much", "thanks a lot", "no worries",
+        "never mind", "my mistake", "that's all", "it's fine",
+    )
     private val PAUSES = listOf("no wait", "wait no")
     private val AFTER_PAUSE = CANCELS + listOf("cancel", "stop", "don't", "dont", "do not", "don't do that", "don't do it")
     private val STRONG = CANCELS + PAUSES + listOf("not that", "i meant", "i mean", "make it", "change it", "change that")
@@ -54,13 +58,15 @@ object CorrectionRules {
 
     // Only for deciding whether a cancellation replaces work and which job it names.
     // Keep the caller’s literal words for addressing and delivery.
-    private fun afterCancel(rest: List<String>, names: List<String>): List<String> {
-        val endings = (names + listOf("thanks", "never mind")).map(::tokens).filter { it.isNotEmpty() }.sortedByDescending { it.size }
+    private fun instructions(marker: String, rest: List<String>, names: List<String>): List<String> {
+        if (marker !in CANCELS && marker !in PAUSES) return rest
+        val endings = (names + ENDINGS).map(::tokens).filter { it.isNotEmpty() }.sortedByDescending { it.size }
         var words = said(rest.joinToString(" "), names)
         while (true) {
-            val tail = endings.firstOrNull { words.takeLast(it.size) == it } ?: return words
+            val tail = endings.firstOrNull { words.takeLast(it.size) == it } ?: break
             words = words.dropLast(tail.size)
         }
+        return if (marker in CANCELS && words.joinToString(" ") in CANCELS) emptyList() else words
     }
 
     /** Splitting "Otto, stop, don't" from its continuation can turn a refusal into an instruction. */
@@ -85,7 +91,8 @@ object CorrectionRules {
     internal fun incompleteChange(text: String, names: List<String>): Boolean {
         val (marker, rest) = marked(said(text, names)) ?: return false
         if (marker !in STRONG || marker in CANCELS) return false
-        val request = said(rest.joinToString(" "), names).joinToString(" ")
+        val request = if (marker in PAUSES) instructions(marker, rest, names).joinToString(" ")
+            else said(rest.joinToString(" "), names).joinToString(" ")
         return request.isEmpty() || (marker in PAUSES && answerOnly(marker, request))
     }
 
@@ -97,9 +104,9 @@ object CorrectionRules {
         val words = said(text, names)
         val (marker, _) = marked(words) ?: return null
         if (marker !in STRONG) return null
-        if (marker !in CANCELS && (stripped.isNotEmpty() || !cancelOnly(text, names))) return Playback(marker, stripped)
-        // “Never mind that, Otto” is a cancellation, not a bare name claiming held speech.
-        val only = marker in CANCELS && cancelOnly(text, names)
+        // A stop can eat the verb in “no wait, stop, thank you”. Keep the whole cancellation.
+        val only = cancelOnly(text, names)
+        if (marker !in CANCELS && !only) return Playback(marker, stripped)
         val count = if (only) words.size else words.size - marker.split(' ').size
         val first = WORD.findAll(text).toList().takeLast(count).first()
         return Playback(marker.takeUnless { only }, text.substring(first.range.first))
@@ -113,7 +120,8 @@ object CorrectionRules {
 
     /** A name after the stop belongs to addressing. Matching it could pick any of that bot's jobs. */
     internal fun playbackRequest(marker: String, text: String, names: List<String>): String? {
-        val rest = said(afterMarker(marker, text), names).joinToString(" ")
+        val words = said(afterMarker(marker, text), names)
+        val rest = instructions(marker, words, names).joinToString(" ")
         if (rest.isEmpty()) return marker.takeIf { it in CANCELS }
         if (answerOnly(marker, rest)) return null
         return "$marker, $rest"
@@ -123,11 +131,7 @@ object CorrectionRules {
     fun target(text: String, outstanding: List<String>, names: List<String>): Int? {
         if (outstanding.isEmpty()) return null
         val (marker, after) = marked(said(text, names)) ?: return null
-        val rest = when (marker) {
-            in CANCELS -> afterCancel(after, names)
-            in PAUSES -> said(after.joinToString(" "), names)
-            else -> after
-        }
+        val rest = instructions(marker, after, names)
         val strong = marker in STRONG
         if (rest.isEmpty() && marker !in CANCELS) return null
         if (marker in PAUSES && rest.joinToString(" ") in AFTER_PAUSE) return outstanding.lastIndex
@@ -142,7 +146,7 @@ object CorrectionRules {
     /** Whether [text] only cancels ("scratch that"), asking for nothing in its place. */
     fun cancelOnly(text: String, names: List<String>): Boolean {
         val (marker, rest) = marked(said(text, names)) ?: return false
-        if (marker in CANCELS) return afterCancel(rest, names).isEmpty()
-        return marker in PAUSES && said(rest.joinToString(" "), names).joinToString(" ") in AFTER_PAUSE
+        val request = instructions(marker, rest, names)
+        return (marker in CANCELS && request.isEmpty()) || (marker in PAUSES && request.joinToString(" ") in AFTER_PAUSE)
     }
 }

@@ -74,7 +74,10 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     private class Judging(val questionId: String, val transcript: String, val askedAt: Long)
 
     /** A line waiting for quiet. [reading] is the card it reads out, if it is a reading; [cardId] ties it to a card. */
-    private class Line(val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null, val cardId: String? = null)
+    private class Line(
+        val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
+        val cardId: String? = null, val beforeReply: Boolean = false,
+    )
 
     /** An answer sent, waiting for the stream to say its card closed. */
     private data class Sent(val card: Card, val at: Long)
@@ -312,7 +315,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         val again = cutReading?.let { askAgain(at, it, it.question) }.orEmpty()
         // A card's line waits out a stop's hold, even one queued before it (T-355); the call is woken at its end.
         // A phone-only notice can already be queued when the correction starts.
-        val line = lines.firstOrNull { it.cardId == null || it.bot.id !in awaitingRunId } ?: return again
+        // A held card cannot bury a correction report. Keep earlier notices in order.
+        val reportDue = lines.any { it.beforeReply }
+        val line = lines.firstOrNull { it.cardId == null || (!reportDue && it.bot.id !in awaitingRunId) } ?: return again
         if (line.cardId != null && hold.holds(at)) {
             if (holdTickFor == hold.until) return again
             holdTickFor = hold.until
@@ -503,9 +508,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     }
 
     /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
-    internal fun tell(bot: CallBot, text: String) {
-        lines.addLast(Line(bot, text))
+    internal fun tell(bot: CallBot, text: String, beforeReply: Boolean = false) {
+        lines.addLast(Line(bot, text, beforeReply = beforeReply))
     }
+
+    internal fun reportPending(botId: String) = lines.any { it.beforeReply && it.bot.id == botId }
 
     /** Retire the reading and any answer still with the judge. On rejection only a fresh
      *  reading of a still-open card can take an answer. On acceptance [replaced] removes it. */

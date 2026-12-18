@@ -96,7 +96,7 @@ class PlayingMixedClaimTimelineTest {
     ))
 
     @Test fun waitNoAloneCannotAnswerAnApproval() = checkApproval(listOf(
-        "Otto, wait no" to null, "Otto, wait no, yes" to null,
+        "Otto, no wait, yes, thank you" to null, "Otto, wait no" to null, "Otto, wait no, yes" to null,
     ))
 
     @Test fun curlyApostrophesKeepTheWholeReplacementOverApproval() = checkApproval(listOf(
@@ -120,7 +120,18 @@ class PlayingMixedClaimTimelineTest {
         "Never mind that, Otto" to null, "Otto, forget it, never mind" to null,
     ), cancel = true)
 
+    @Test fun cancellingPolitelyOverApproval() = checkApproval(listOf(
+        "Otto, cancel that, thank you" to null, "Otto, forget it, no worries" to null,
+        "Otto, scratch that, thank you, Otto" to null,
+    ), cancel = true)
+
+    @Test fun cancellingPolitelyAfterAPauseOverApproval() = checkApproval(listOf(
+        "Otto, no wait, stop, thank you" to null, "Otto, wait no, cancel that, thanks" to null,
+        "Otto, no wait, cancel, thank you" to null,
+    ), cancel = true)
+
     @Test fun aPoliteReplacementOverApprovalKeepsItsWords() = checkApproval(listOf(
+        "Otto, never mind that, email Alex instead, thank you" to "email Alex instead, thank you",
         "Otto, never mind that, email Alex instead, thanks" to "email Alex instead, thanks",
     ))
 
