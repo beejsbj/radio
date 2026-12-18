@@ -16,7 +16,8 @@ class LiveTrackPlayer(
     attributes: AudioAttributes = CallAudio.PLAYBACK,
     private val newTrack: () -> AudioTrack = { streamingTrack(attributes) },
 ) : LivePlayer {
-    private val lock = Any()
+    private val lock = Object()
+    private var held = false
     private var track: AudioTrack? = null
     /** Frames owed by this reply, including the current blocking write. */
     private var frames = 0L
@@ -24,6 +25,7 @@ class LiveTrackPlayer(
     override fun write(pcm16: ByteArray) {
         check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
         val t = synchronized(lock) {
+            check(!held) { "phone took the audio before a write" }
             val t = track ?: newTrack().also { track = it }
             if (frames == 0L) t.play()
             else check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped during a reply" }
@@ -40,15 +42,32 @@ class LiveTrackPlayer(
         val (t, written) = synchronized(lock) { checkNotNull(track) to frames }
         check(written > 0) { "no live frames to drain" }
         // A deadline bounds the wait. Only the playback head can confirm the whole question played.
-        val deadline = SystemClock.elapsedRealtime() + written * 1_000 / LiveProtocol.SAMPLE_RATE + DRAIN_MARGIN_MS
+        var deadline = SystemClock.elapsedRealtime() + written * 1_000 / LiveProtocol.SAMPLE_RATE + DRAIN_MARGIN_MS
         while (true) {
-            check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped before drain" }
-            val played = t.playbackHeadPosition.toLong() and 0xffffffffL
+            val played = synchronized(lock) {
+                if (held) {
+                    val since = SystemClock.elapsedRealtime()
+                    while (held && frames > 0) lock.wait()
+                    deadline += SystemClock.elapsedRealtime() - since
+                }
+                check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped before drain" }
+                t.playbackHeadPosition.toLong() and 0xffffffffL
+            }
             if (played == written) break
             check(played < written && SystemClock.elapsedRealtime() < deadline) { "live playback did not drain" }
             Thread.sleep(POLL_MS)
         }
         reset()
+    }
+
+    override fun phoneHold(held: Boolean) = synchronized(lock) {
+        if (this.held == held) return
+        this.held = held
+        if (frames > 0) {
+            // A failed pause or resume invalidates the drain. Do not count unheard audio.
+            runCatching { if (held) track?.pause() else track?.play() }.onFailure { reset() }
+        }
+        if (!held) lock.notifyAll()
     }
 
     override fun stop() = reset()
@@ -63,6 +82,7 @@ class LiveTrackPlayer(
     private fun reset() = synchronized(lock) {
         track?.let { runCatching { it.pause(); it.flush(); it.stop() } }
         frames = 0
+        lock.notifyAll()
     }
 
     private companion object {

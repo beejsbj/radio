@@ -81,6 +81,7 @@ class LiveSession(
     private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
     private var reply = Reply.Idle
     private val playbackAllowed = MutableStateFlow(true)
+    private val phoneHeld = MutableStateFlow(false)
     // One identity per queued answer, including all of its tool continuations.
     private var playback = 0L
     // Per response.create. A tool preamble cannot answer the continuation.
@@ -93,7 +94,7 @@ class LiveSession(
     internal fun checkProgress(nowNs: Long = System.nanoTime()) {
         synchronized(lock) {
             val last = progressNs ?: return
-            if (!finished && nowNs - last >= TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS)) {
+            if (!finished && !phoneHeld.value && nowNs - last >= TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS)) {
                 refuse(LiveRefusal.Network)
             }
         }
@@ -237,6 +238,20 @@ class LiveSession(
         if (allowed) next()
     }
 
+    /** A phone call also suspends audio already playing. Only resume after the engine knows. */
+    internal fun phoneHold(held: Boolean) {
+        synchronized(lock) {
+            if (phoneHeld.value == held || (finished && held)) return
+            if (held) phoneHeld.value = true
+            player.phoneHold(held)
+            if (!held) {
+                if (progressNs != null) progressNs = System.nanoTime()
+                phoneHeld.value = false
+            }
+        }
+        if (!held) next()
+    }
+
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop(expectedPlayback: Long? = null) {
         synchronized(lock) {
@@ -270,14 +285,15 @@ class LiveSession(
         }
         ws?.close(1000, null)
         generation.incrementAndGet()
-        playbackAllowed.value = true // release a suspended first frame only after invalidating it
+        playbackAllowed.value = true // release suspended frames only after invalidating them
+        phoneHeld.value = false
         player.stop()
         queue.close()
     }
 
     private fun next() {
         synchronized(lock) {
-            if (finished || !open || !playbackAllowed.value || reply != Reply.Idle || waiting.isEmpty()) return
+            if (finished || !open || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
             val pending = waiting.removeFirst()
             playback++
@@ -345,6 +361,7 @@ class LiveSession(
         // A response requested just before Talk may still be on its way. Suspend the
         // player, never the socket or the call, and recheck for a stop or close on wake.
         if (op is Op.Play && !speaking && !playbackAllowed.value) playbackAllowed.first { it }
+        if (op is Op.Play && phoneHeld.value) phoneHeld.first { !it }
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Play -> {
@@ -360,6 +377,8 @@ class LiveSession(
             is Op.Said -> said = said?.let { "$it ${op.text}" } ?: op.text
             is Op.End -> {
                 if (speaking) player.drain()
+                // The hold can start while the last frame is draining.
+                if (phoneHeld.value) phoneHeld.first { !it }
                 if (op.generation != generation.get()) return
                 if (op.words) said?.let { listener.onSaid(it) }
                 said = null

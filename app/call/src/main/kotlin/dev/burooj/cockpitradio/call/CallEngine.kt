@@ -750,7 +750,7 @@ class CallEngine(private val callId: String) {
 
     /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
     private fun liveTimedOut(at: Long): List<CallAction> {
-        if (talking()) return emptyList()
+        if (talking() || heldSince != null) return emptyList()
         val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)
@@ -1972,6 +1972,7 @@ class CallEngine(private val callId: String) {
             // Talk-on's ceiling counts live time only: the part of the hold since the press doesn't count.
             talkOnFrom += (event.at - maxOf(since, talkOnFrom)).coerceAtLeast(0)
             heldSince = null
+            liveQuietSince = event.at
         }
         return emptyList()
     }

@@ -204,7 +204,7 @@ class CallRuntime(
     // The bots whose streams this call follows: its own, and each one it has moved to.
     private val followed = mutableMapOf<String, BotStreamFollower>()
     // The live voice, while the call is in live mode (T-225).
-    private var live: LiveSession? = null
+    @Volatile private var live: LiveSession? = null
     // Only the serial queue touches a switch. Identity also distinguishes Rose -> Otto -> Rose.
     private class LiveSwitch(val to: CallBot) {
         val waiting = mutableListOf<(LiveSession, String?) -> Unit>()
@@ -413,6 +413,8 @@ class CallRuntime(
             callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
                 .copy(liveReadTools = readTools)
         }
+        // The phone may already have taken the audio while the credential was being fetched.
+        post { if (phoneHeld) CallEvent.PhoneHold(now(), held = true) else null }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
         post { if (endWanted) CallEvent.EndRequested(now()) else null }
         scope.launch { learnRoster() }
@@ -547,6 +549,7 @@ class CallRuntime(
     /** A phone call took this call's audio: the idle end stops counting until [resumeAfterHold]. */
     fun holdBegan() {
         phoneHeld = true
+        live?.phoneHold(true) // stop buffered audio without waiting for the serial queue
         _state.update { it.copy(held = true) }
         post { CallEvent.PhoneHold(now(), held = true) }
     }
@@ -580,7 +583,7 @@ class CallRuntime(
 
     private fun handle(event: CallEvent?) {
         if (event is CallEvent.Tick) live?.checkProgress()
-        if (event != null) for (action in engine.handleWithLive(event, live)) perform(action)
+        if (event != null) for (action in engine.handleWithLive(event, live, phoneHeld)) perform(action)
     }
 
     private fun perform(action: CallAction) {
@@ -989,5 +992,8 @@ class CallRuntime(
 }
 
 /** Close the session's queue before a playback stop can advance it, and before opening the microphone. */
-internal fun CallEngine.handleWithLive(event: CallEvent, live: LiveSession?): List<CallAction> =
-    handle(event).also { live?.allowPlayback(livePlaybackAllowed) }
+internal fun CallEngine.handleWithLive(event: CallEvent, live: LiveSession?, phoneHeld: Boolean = false): List<CallAction> =
+    handle(event).also {
+        live?.allowPlayback(livePlaybackAllowed)
+        if (event is CallEvent.PhoneHold) live?.phoneHold(event.held || phoneHeld)
+    }
