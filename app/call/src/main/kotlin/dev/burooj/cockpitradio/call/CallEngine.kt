@@ -998,7 +998,7 @@ class CallEngine(private val callId: String) {
         "The app has passed nothing from this line of Burooj's to ${to.name}. Don't say you are passing it on, or that " +
             "anything will be done."
 
-    private fun notDoneYet(to: CallBot) = "Never say it is done: the app tells you when ${to.name} has finished."
+    private fun notDoneYet(to: CallBot) = "Never say it is done. Only the phone reads ${to.name}'s result. You have no final status."
 
     private fun refused(to: CallBot) = "${to.name} didn't accept that job. It didn't start."
 
