@@ -154,6 +154,18 @@ class AskOrChangeRulesTest {
         }
     }
 
+    @Test fun theSameAddressAfterAnOpeningPhraseStillBelongsToTheSameJob() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        for (lead in listOf("Please", "Well, please", "Okay", "Now", "I need you to", "Go ahead and", "Could you please")) {
+            val request = "send my draft to Sam"
+            val line = "$lead, Otto, $request"
+            assertEquals(line, AskVerdict.Ask, decide(line))
+            assertEquals(line, key("$lead $request"), key(line))
+        }
+        assertTrue(key("Tell Sam to log -3.50") != key("Tell Pat to log -3.50"))
+        assertTrue(key("Send Otto the address") != key("Send the address"))
+    }
+
     @Test fun aModalQuestionNeedsConfirmationEvenWhenAddressed() {
         for (line in listOf("Otto, can you move the dentist to thursday", "Otto, could you cancel tomorrow's run",
             "Otto, would you delete a draft?", "Otto, will you cancel my reservation", "can you ask Otto whether the parcel came",

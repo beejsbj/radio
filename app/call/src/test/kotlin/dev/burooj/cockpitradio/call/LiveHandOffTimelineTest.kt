@@ -1341,14 +1341,17 @@ class LiveHandOffTimelineTest {
         val other = "Send my draft to Otto"
         for (line in listOf(original, "Hey Otto send my draft to Sam.", "Send my draft to Sam, Otto",
             "Otto — send my draft to Sam", "Otto–send my draft to Sam", "Otto - send my draft to Sam",
-            "Otto,send my draft to Sam", "Send my draft to Sam — Otto")) {
+            "Otto,send my draft to Sam", "Send my draft to Sam — Otto",
+            "Please, Otto, send my draft to Sam", "Okay, please Otto send my draft to Sam",
+            "Otto, please send my draft to Sam")) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Checking.")
             call.backend.fails("otto")
             call.liveVoice.answers("Please check before repeating it.")
             call.pressAndSay(line, 500)
             call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-            call.pressAndSay("Send my draft to Sam.", 10_000)
+            val retry = if ("please" in line.lowercase()) "Please send my draft to Sam." else "Send my draft to Sam."
+            call.pressAndSay(retry, 10_000)
             call.pressAndSay(other, 16_000)
             call.run(25_000)
             assertEquals(line, listOf(line), call.handOffs().map { it.value.text })

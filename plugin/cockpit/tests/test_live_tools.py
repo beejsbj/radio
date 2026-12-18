@@ -211,6 +211,11 @@ def test_calendar_includes_overlapping_and_all_day_events():
 @pytest.mark.parametrize("start,end", [
     ("2026-12-14", "2026-12-15"), ("2026-12-16", "2026-12-17"),
     ("2026-12-15T09:00:00", "2026-12-15T10:00:00"), (None, None),
+    ({"dateTime": "2026-12-15"}, {"dateTime": "2026-12-16"}),
+    ({"date": "2026-12-15T09:00:00-05:00"}, {"date": "2026-12-15T10:00:00-05:00"}),
+    ({"date": "2026-12-15"}, EVENTS[0]["end"]),
+    (EVENTS[0]["start"], {"date": "2026-12-16"}),
+    ({"dateTime": "2026-12-15T09:00:00"}, EVENTS[0]["end"]),
     ({"dateTime": "2026-12-15T09:00:00-05:00", "date": "2026-12-17"}, EVENTS[0]["end"]),
     (EVENTS[0]["start"], {"dateTime": "2026-12-15T17:00:00-05:00", "date": "2026-12-14"}),
 ])
