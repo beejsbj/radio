@@ -10,9 +10,8 @@ import org.junit.Test
  * In a live call the live voice chats, and the call engine decides when there is work: before a turn reaches the
  * live voice, the phone's rules say whether it is an ask, talk, or unsure, and the turn goes with a silent note of
  * that. An ask starts exactly one run of the bot, from the engine (ADR 0002), through a hand-off target (today a bot);
- * when unsure, the live voice asks, and Burooj's yes makes the engine start it. The run's progress reaches the live
- * voice silently; its result is given to the live voice to say only once the run has finished. Whatever the live
- * voice says on its own, with no run behind it, is never reported as done.
+ * when unsure, the phone reads a question. Progress reaches the live voice silently. The phone reads the
+ * result once the run has finished. A free-form reply can still make an unsupported claim.
  */
 class LiveHandOffTimelineTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
@@ -69,7 +68,7 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `the result is given to the live voice to say only after the run has finished`() {
+    fun `the phone gets the reading only after the run has finished`() {
         val call = call()
         call.liveVoice.answers("Otto's on it.")
         call.backend.answers("otto", "Moved the dentist to Thursday at 3.", afterMs = 4_000, tools = listOf("calendar_update"))
@@ -80,7 +79,7 @@ class LiveHandOffTimelineTest {
 
         val finished = call.completedAt()
         val (spokenAt, said, _) = call.liveVoice.contexts.single { it.third }
-        assertTrue("the result went to the live voice at the run's end ($spokenAt ms), not before ($finished ms)", spokenAt >= finished)
+        assertTrue("the phone got the reading at the run's end ($spokenAt ms), not before ($finished ms)", spokenAt >= finished)
         assertTrue("with the bot's own result: $said", "Moved the dentist to Thursday at 3." in said)
         assertTrue("the live voice spoke only after that",
             call.events.filterIsInstance<CallEvent.LiveVoice>().filter { (it.event as? LiveVoiceEvent.Said)?.text?.startsWith("All set") == true }
@@ -191,10 +190,12 @@ class LiveHandOffTimelineTest {
         assertEquals("the yes went to the card, not to the live voice or a bot",
             listOf("Otto, add buy cat food to my list"), call.liveVoice.received.map { it.second })
         assertEquals(1, call.backend.received.size)
-        // The result reaches the live voice to say only after the run finished.
+        // Only the finished run supplies a reading.
         val relay = call.actions.single { (it.value as? CallAction.PassContextToLiveVoice)?.spoken == true }
         assertTrue(relay.at >= 16_020)
-        assertEquals("Otto has finished, and says: Added buy cat food.", (relay.value as CallAction.PassContextToLiveVoice).text)
+        val action = relay.value as CallAction.PassContextToLiveVoice
+        assertEquals("Otto says: Added buy cat food.", action.pendingResult?.reading)
+        assertEquals(action.pendingResult?.reading, action.text)
     }
 
     // PR #45 round 2 (Opus 1, blocking): the engine decides before the turn reaches the live voice, and tells it.
@@ -715,8 +716,8 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 20_000)
 
         val told = call.liveVoice.contexts.filter { it.third }.map { it.second }
-        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), told)
-        assertTrue(call.liveVoice.contexts.none { "has finished" in it.second })
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Please check before repeating it."), told)
+        assertTrue(call.liveVoice.contexts.none { "says:" in it.second })
     }
 
     @Test
@@ -730,7 +731,7 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 2_000 + CallEngine.TURN_START_TIMEOUT_MS + 5_000)
 
         val told = call.liveVoice.contexts.filter { it.third }
-        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), told.map { it.second })
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Please check before repeating it."), told.map { it.second })
         assertTrue("only once the run's time was up", told.single().first >= 2_000 + CallEngine.TURN_START_TIMEOUT_MS)
     }
 
@@ -977,7 +978,7 @@ class LiveHandOffTimelineTest {
         val firstDone = call.events.filterIsInstance<CallEvent.Run>().first { it.event is RunEvent.TurnCompleted }.at
         assertTrue("the second waits for the first: ${handOffs[1].at} >= $firstDone", handOffs[1].at >= firstDone)
         assertTrue(call.noteFor("Otto, add eggs to my list")!!.contains("once the job before it is done"))
-        assertEquals(listOf("Otto has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."),
+        assertEquals(listOf("Otto says: Added milk.", "Otto says: Added eggs."),
             call.liveVoice.contexts.filter { it.third }.map { it.second })
     }
 
@@ -1691,7 +1692,7 @@ class LiveHandOffTimelineTest {
             call.run(8_000)
             val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
             assertEquals(listOf(6_270L, 6_670L), done.map { it.at })
-            assertEquals("tick=$tick", listOf("Otto has finished, and says: Milk.", "Rose has finished, and says: Eggs."),
+            assertEquals("tick=$tick", listOf("Otto says: Milk.", "Rose says: Eggs."),
                 call.liveVoice.contexts.filter { it.third }.map { it.second })
         }
     }
@@ -1709,7 +1710,7 @@ class LiveHandOffTimelineTest {
         call.run(20_000)
         val relays = call.liveVoice.contexts.filter { it.third }
         assertEquals(2, relays.size)
-        assertTrue(relays.all { it.first < 7_200 } && "not done" in relays.last().second)
+        assertTrue(relays.all { it.first < 7_200 } && "didn't accept" in relays.last().second)
         assertEquals(listOf("Otto, add milk"), call.backend.received.map { it.text })
         val milkEnd = call.events.filterIsInstance<CallEvent.Playback>().first { it.state == PlaybackState.Finished }.at
         assertEquals(milkEnd, call.actions.single { it.value is CallAction.NoAnswer }.at)
@@ -1750,8 +1751,8 @@ class LiveHandOffTimelineTest {
                 assertEquals("tick=$tick", listOf("Milk.", "Eggs."), call.speaker.spoken.map { it.text })
                 assertEquals(10_500 + call.speaker.firstAudioMs, call.speaker.spoken.first().at)
             } else {
-                val first = if (failed) failure else "Otto has finished, and says: Milk."
-                assertEquals("tick=$tick", listOf(first, "Rose has finished, and says: Eggs."), relayed.map { it.second })
+                val first = if (failed) failure else "Otto says: Milk."
+                assertEquals("tick=$tick", listOf(first, "Rose says: Eggs."), relayed.map { it.second })
                 assertEquals(listOf(10_500L, 10_670L), relayed.map { it.first })
             }
         }
@@ -1855,7 +1856,7 @@ class LiveHandOffTimelineTest {
         val spoken = call.liveVoice.contexts.filter { it.third }.map { it.second }
         assertEquals(3, spoken.size)
         assertTrue("unknown until completion: $spoken", "check before repeating" in spoken.first())
-        assertEquals(listOf("Otto has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."), spoken.drop(1))
+        assertEquals(listOf("Otto says: Added milk.", "Otto says: Added eggs."), spoken.drop(1))
     }
 
     // Codex, round 5: in push-to-talk, pressing Talk over the live voice cuts it, as it cuts a direct reply.
@@ -1915,7 +1916,7 @@ class LiveHandOffTimelineTest {
             assertEquals(listOf("rose", "otto"), done.map { it.event.botId })
             assertTrue("ended at $endAt: both finished while Talk was held: $done", done.all { it.at in 8_000..11_000 })
             val relayed = call.liveVoice.contexts.filter { it.third }
-            assertEquals("ended at $endAt", listOf("Rose has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."),
+            assertEquals("ended at $endAt", listOf("Rose says: Added milk.", "Otto says: Added eggs."),
                 relayed.map { it.second })
             assertEquals(List(2) { 11_000 + call.burooj.sttMs }, relayed.map { it.first })
         }
@@ -1934,13 +1935,13 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 30_000)
 
         val told = call.liveVoice.contexts.filter { it.third }
-        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), told.map { it.second })
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Please check before repeating it."), told.map { it.second })
         assertEquals(11_000 + call.burooj.sttMs, told.single().first)
     }
 
     // T-374: the direct speaker is reading a card while the live voice is idle.
     private val approval = RunEvent.ApprovalRequested("otto", "a_1", "save the list")
-    private val failure = "I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."
+    private val failure = "I can't confirm whether Otto finished that job. Please check before repeating it."
 
     private fun failureDuringCard(card: RunEvent, locked: Boolean = true) = pushToTalkCall(locked).apply {
         liveVoice.answers("Otto's on it.")
@@ -2087,7 +2088,7 @@ class LiveHandOffTimelineTest {
         val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
         assertEquals(listOf("rose", "otto"), done.map { it.event.botId })
         assertTrue(done.all { it.at in call.speaker.spoken.single().at until end.at })
-        assertEquals(listOf(Triple(end.at, "Rose has finished, and says: Added milk.", true), Triple(end.at, failure, true)),
+        assertEquals(listOf(Triple(end.at, "Rose says: Added milk.", true), Triple(end.at, failure, true)),
             call.liveVoice.contexts.filter { it.third })
     }
 
@@ -2132,7 +2133,7 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 30_000)
 
         val told = call.liveVoice.contexts.filter { it.third }.single()
-        assertEquals("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it.", told.second)
+        assertEquals("I can't confirm whether Otto finished that job. Please check before repeating it.", told.second)
         assertEquals(11_000 + call.burooj.sttMs, told.first)
         assertTrue(call.transcript.none { it.text == "Added eggs." })
     }

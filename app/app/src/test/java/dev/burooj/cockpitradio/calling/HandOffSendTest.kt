@@ -40,7 +40,11 @@ class HandOffSendTest {
     private val actions = mutableListOf<CallAction>()
     private var now = 0L
     private val sends get() = actions.filterIsInstance<CallAction.StartHandOff>()
-    private val spoken get() = actions.filterIsInstance<CallAction.PassContextToLiveVoice>().filter { it.spoken }.map { it.text }
+    private val spoken get() = actions.filterIsInstance<CallAction.PassContextToLiveVoice>().filter { it.spoken }.map {
+        val reading = requireNotNull(it.pendingResult).reading
+        assertEquals(reading, it.text)
+        reading
+    }
     private val first get() = sends.first().clientTurnId
 
     init {
@@ -138,8 +142,8 @@ class HandOffSendTest {
         testScheduler.runCurrent()
         follower.cancel()
         assertEquals(if (opens) listOf(eggs.clientTurnId) else emptyList(), delivered)
-        val expected = if (opens) "Rose has finished, and says: Added eggs."
-            else "Rose could not finish that job. It is not done; tell Burooj so."
+        val expected = if (opens) "Rose says: Added eggs."
+            else "Rose didn't accept that job. It didn't start."
         assertEquals(listOf(expected), spoken)
         assertEquals(listOf(eggs.text, "Rose, add bread to the list"), sends.drop(1).map { it.text })
     }
@@ -152,7 +156,7 @@ class HandOffSendTest {
         message("Added milk.")
         assertEquals(emptyList<String>(), spoken)
         finish()
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(listOf("Otto, add milk to the list", "Otto, add eggs to the list"), sends.map { it.text })
     }
 
@@ -241,7 +245,7 @@ class HandOffSendTest {
         start()
         message("Added milk.")
         repeat(2) { wireCompletion(""""outcome":"success","outcome_confirmed":true""") }
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
     }
 
     @Test fun provisionalOutcomeAfterFallbackStillBelongsToTheHandOff() {
@@ -279,7 +283,7 @@ class HandOffSendTest {
         message("Added milk.")
         complete()
         assertTrue(spoken.single().contains("check before repeating"))
-        assertTrue(spoken.none { "Added milk" in it || "not done" in it })
+        assertTrue(spoken.none { "Added milk" in it || "didn't accept" in it })
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Check first.")))
         ask("milk")
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
@@ -305,7 +309,7 @@ class HandOffSendTest {
         message("Added milk.")
         message("Wrong bot.", bot = "rose")
         finish()
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(2, sends.size)
     }
 
@@ -324,7 +328,7 @@ class HandOffSendTest {
         step(CallEvent.TalkReleased(++now))
         step(CallEvent.EndOfTurn(++now))
         finish()
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
     }
 
     @Test fun slowSendStaysTrackedPastTheStartTimeoutWithoutInvitingARetry() {
@@ -335,11 +339,11 @@ class HandOffSendTest {
         report(lost)
         step(CallEvent.Tick(++now))
         assertEquals(1, sends.size)
-        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), spoken)
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Please check before repeating it."), spoken)
         start()
         message("Added milk.")
         finish()
-        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals("Otto says: Added milk.", spoken.last())
         assertEquals(2, sends.size)
     }
 
@@ -403,7 +407,7 @@ class HandOffSendTest {
             start()
             message("Added milk.")
             finish()
-            assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+            assertEquals(listOf("Otto says: Added milk."), spoken)
             assertEquals(1, server.requestCount)
         }
     }
@@ -420,7 +424,7 @@ class HandOffSendTest {
             start()
             message("Added milk.")
             finish()
-            assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+            assertEquals(listOf("Otto says: Added milk."), spoken)
         }
     }
 
@@ -432,7 +436,7 @@ class HandOffSendTest {
         finish(client = first)
         start()
         finish(client = first)
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
         assertEquals(1, sends.size)
     }
@@ -447,7 +451,7 @@ class HandOffSendTest {
         message("Added milk.")
         report(botWords("false").toRunEvent())
         finish()
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(1, sends.size)
     }
 
@@ -462,7 +466,7 @@ class HandOffSendTest {
         assertEquals(1, spoken.size)
         report(botWords(""""42"""").toRunEvent())
         assertEquals(2, spoken.size)
-        assertEquals("Otto has finished, and says: 42", spoken.last())
+        assertEquals("Otto says: 42", spoken.last())
         assertEquals(1, sends.size)
     }
 
@@ -493,7 +497,7 @@ class HandOffSendTest {
         val valid = "\"$raw\""
         event("message.completed", valid, """"message_id":"milk","text":"Added milk."""")
         event("turn.completed", valid, success)
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(1, sends.size)
     }
 
@@ -514,7 +518,7 @@ class HandOffSendTest {
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
         message("Added milk.")
         finish(client = first)
-        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals("Otto says: Added milk.", spoken.last())
         assertEquals(2, spoken.size)
         assertEquals(1, sends.size)
     }
@@ -523,7 +527,7 @@ class HandOffSendTest {
         report(loseResponse())
         message("Added milk.")
         finish(client = first)
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
     }
 
     @Test fun aJobWaitingBehindAnUnconfirmedSendIsNeverPromisedAsRunning() {
@@ -572,7 +576,7 @@ class HandOffSendTest {
         step(CallEvent.EndOfTurn(++now))
         message("Added milk.")
         finish()
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
     }
 
     @Test fun resumedWorkKeepsTheNextJobQueuedUntilTheRealCompletion() = resumedWork(completes = true)
@@ -594,7 +598,7 @@ class HandOffSendTest {
         assertEquals("eggs still queued", 1, sends.size)
         if (completes) {
             finish()
-            assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+            assertEquals("Otto says: Added milk.", spoken.last())
             assertEquals(2, spoken.size)
         } else {
             now += CallEngine.TURN_QUIET_TIMEOUT_MS
@@ -638,7 +642,7 @@ class HandOffSendTest {
         message("Added milk.")
         finish()
         finish()
-        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals("Otto says: Added milk.", spoken.last())
         assertEquals(2, spoken.size)
     }
 
@@ -662,7 +666,7 @@ class HandOffSendTest {
         message("Replayed.")
         finish()
         assertEquals(2, spoken.size)
-        assertEquals("Otto has finished, and says: Recovered.", spoken.last())
+        assertEquals("Otto says: Recovered.", spoken.last())
         assertEquals(1, sends.size)
     }
 
@@ -711,7 +715,7 @@ class HandOffSendTest {
         assertTrue(spoken.isEmpty())
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(false)))
         step(CallEvent.Tick(++now))
-        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
     }
 
     @Test fun losingLiveDuringRecognitionStillTracksTheJobThroughALostReceipt() {
@@ -763,7 +767,7 @@ class HandOffSendTest {
     @Test fun knownRefusalStillFailsImmediately() {
         backend.failNextSend = BackendException.NotRouted("otto")
         report(send())
-        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), spoken)
+        assertEquals(listOf("Otto didn't accept that job. It didn't start."), spoken)
         ask("eggs")
         assertEquals(2, sends.size)
     }
@@ -826,7 +830,7 @@ class HandOffSendTest {
         start()
         message("Added milk.")
         finish()
-        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals("Otto says: Added milk.", spoken.last())
         assertEquals(2, sends.size)
     }
 
@@ -856,8 +860,8 @@ class HandOffSendTest {
         assertTrue(spoken.isEmpty())
         cutWithTalk(id)
         assertEquals(listOf(
-            "Rose could not finish that job. It is not done; tell Burooj so.",
-            "Otto has finished, and says: Added milk.",
+            "Rose didn't accept that job. It didn't start.",
+            "Otto says: Added milk.",
         ), spoken)
     }
 
@@ -875,8 +879,8 @@ class HandOffSendTest {
         assertTrue(spoken.isEmpty())
         step(CallEvent.Playback(++now, id, PlaybackState.Finished))
         assertEquals(listOf(
-            "Rose has finished, and says: Added eggs.",
-            "I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it.",
+            "Rose says: Added eggs.",
+            "I can't confirm whether Otto finished that job. Please check before repeating it.",
         ), spoken)
     }
 
