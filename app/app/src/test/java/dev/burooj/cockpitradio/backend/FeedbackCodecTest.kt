@@ -164,6 +164,15 @@ class FeedbackCodecTest {
         assertEquals("/cockpit/v0/feedback/words", server.takeRequest().url.encodedPath)
     }
 
+    @Test fun aServerAskingForAnImmediateRetryCannotReplayWords() = runTest {
+        answer(modern)
+        server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0").body("{}").build())
+        answer(receipt.dropLast(1) + ""","words_attached":true}""")
+        val eligible = markerT310.copy(transcript = marker.transcript.take(2))
+        assertEquals(FeedbackWords.UNKNOWN, FeedbackWords.attach(backend, eligible))
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun neverRedirectAnAttachmentOrItsKey() = runTest {
         answer(modern)
         server.enqueue(MockResponse.Builder().code(307).addHeader("Location", server.url("/elsewhere")).build())

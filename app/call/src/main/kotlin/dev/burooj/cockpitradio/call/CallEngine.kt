@@ -335,7 +335,8 @@ class CallEngine(private val callId: String) {
         if (flush) pendingMark = null
         val actions = waits.saw(event, rules(event))
         if (flush) return listOfNotNull(prior) + deferMark(event, actions)
-        if (ended && pendingMark != null) {
+        // Mark first so a switch invalidates its words target even if its spotter timer was pending.
+        if (pendingMark != null && (ended || actions.any { it is CallAction.SwitchMode || it is CallAction.SwitchBot })) {
             pendingMark = null
             return listOfNotNull(prior) + actions
         }
@@ -740,10 +741,9 @@ class CallEngine(private val callId: String) {
         val verified = gate != null && event.ownVoice == OwnVoice.Burooj
         val standalone = !quoting && handsFree.pending().isBlank()
         val include = FeltOff.includeWords(event.transcript)
-        val overOtto = gate?.open == true && !placementPending &&
-            (liveSpeaking || playing != null && playingLine?.let {
-                it.turnId != null && it.speaker == Speaker.Bot("otto") && it.at <= event.startedAt
-            } == true)
+        val overOtto = gate?.open == true && !placementPending && waits.replyAt(event.startedAt)?.let { id ->
+            mode == CallMode.Live || (playingLine?.turnId == id && playingLine?.speaker == Speaker.Bot("otto"))
+        } == true
         val complaint = verified && standalone && bot?.id == "otto" &&
             FeltOff.complaint(event.transcript, overOtto)
         if (include && !listening) {

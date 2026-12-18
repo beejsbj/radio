@@ -19,11 +19,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -262,7 +264,14 @@ class HermesBackend(
             throw BackendException.NotPermitted("Could not confirm this mark.")
         }
         if (!supported) throw BackendException.Http(404, "This plugin cannot attach words.")
-        val body = FeedbackCodec.encodeWords(marker).toRequestBody(JSON)
+        // A 503 with Retry-After: 0 can prompt an HTTP follow-up even with connection retries off.
+        val payload = FeedbackCodec.encodeWords(marker).encodeToByteArray()
+        val body = object : RequestBody() {
+            override fun contentType() = JSON
+            override fun contentLength() = payload.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(payload) }
+        }
         val call = feedbackHttp.newCall(request("feedback", "words").post(body).build())
         exchange(call, null) { FeedbackCodec.receipt(it, marker, words = true) }
         Unit

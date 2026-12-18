@@ -220,6 +220,26 @@ class PrivateFeelTest {
         }
     }
 
+    @Test fun aReplyStartingAfterAnAsideBeganCannotMakeItAComplaint() {
+        val call = call(CallMode.Live)
+        call.liveVoice.ignores()
+        call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+        call.burooj.says("You keep cutting me off", 6_000, 7_000)
+        call.at(6_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+        call.run(untilMs = 10_000)
+        assertTrue(call.marks.isEmpty())
+    }
+
+    @Test fun aPendingPrivateMarkCannotBecomeAWordsTargetAfterFallback() {
+        val call = call(CallMode.Live)
+        call.burooj.says("Radio, that felt off", 1_000, 2_000)
+        call.at(2_800) { CallEvent.Credit(it, liveAvailable = false) }
+        call.run(untilMs = 5_000)
+        val mark = call.actions.indexOfFirst { it.value is CallAction.MarkFeltOff }
+        assertTrue(mark >= 0 && mark < call.actions.indexOfFirst { it.value is CallAction.SwitchMode })
+        assertEquals(CallMode.Live, call.marks.single().mode)
+    }
+
     @Test fun bystanderDuringOttosReplyCannotYieldOrMark() {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
             val call = call(mode)
