@@ -664,7 +664,9 @@ class CallRuntime(
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
             is CallAction.StartHandOff -> startHandOff(action)
             // A hand-off's progress or result (T-226). Words only, never logged.
-            is CallAction.PassContextToLiveVoice -> sendLive { session, _ -> session.context(action.text, action.spoken) }
+            is CallAction.PassContextToLiveVoice -> sendLive { session, _ ->
+                session.context(action.text, action.spoken, action.pendingResult)
+            }
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }

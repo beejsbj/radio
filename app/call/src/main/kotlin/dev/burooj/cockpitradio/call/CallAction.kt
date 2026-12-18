@@ -1,5 +1,15 @@
 package dev.burooj.cockpitradio.call
 
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Shared by exactly one message relay and its queued socket request. Withdrawal and
+ *  submission can race on different threads. Only one may take the pending result. */
+class PendingLiveResult internal constructor() {
+    private val pending = AtomicBoolean(true)
+    internal fun withdraw() = pending.getAndSet(false)
+    fun beginSending() = pending.getAndSet(false)
+}
+
 /**
  * Everything the call engine asks the rest of the app to do (spec: Call engine). The engine only
  * decides; adapters act: the audio front, the speaker, the backend client, the live-voice client,
@@ -52,7 +62,9 @@ sealed interface CallAction {
      * retry the same append.
      */
     data class KeepLiveExchange(val exchangeId: String, val lines: List<TranscriptLine>) : CallAction
-    data class PassContextToLiveVoice(val text: String, val spoken: Boolean) : CallAction
+    data class PassContextToLiveVoice(
+        val text: String, val spoken: Boolean, val pendingResult: PendingLiveResult? = null,
+    ) : CallAction
 
     /**
      * Say [text] aloud in [voice]. Playback reports back with [utteranceId]. [cutIfDucked]: a card's reading, which

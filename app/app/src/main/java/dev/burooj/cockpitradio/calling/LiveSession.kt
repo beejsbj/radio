@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.LiveRefusal
+import dev.burooj.cockpitradio.call.PendingLiveResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -113,7 +114,7 @@ class LiveSession(
     /** What waits to be said, each as the frames that send it. */
     private val waiting = ArrayDeque<Pending>()
 
-    private class Pending(val chars: Int, val frames: List<String>)
+    private class Pending(val chars: Int, val frames: List<String>, val result: PendingLiveResult? = null)
 
     /** Silent context given before the session opened: sent as it opens. */
     private val early = mutableListOf<String>()
@@ -188,13 +189,13 @@ class LiveSession(
 
     /** Context from the call (T-226). [spoken]: the live voice says it, in turn after what waits; otherwise it only
      *  knows it, at once. */
-    fun context(text: String, spoken: Boolean) {
+    fun context(text: String, spoken: Boolean, pendingResult: PendingLiveResult? = null) {
         val frame = LiveProtocol.context(text)
         val ws = synchronized(lock) {
             if (finished) return
             when {
                 spoken -> {
-                    waiting.addLast(Pending(text.length, listOf(frame, LiveProtocol.reply())))
+                    waiting.addLast(Pending(text.length, listOf(frame, LiveProtocol.reply()), pendingResult))
                     null
                 }
                 !open -> {
@@ -311,7 +312,11 @@ class LiveSession(
         synchronized(lock) {
             if (finished || !open || stoppingPlayer || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
-            val pending = waiting.removeFirst()
+            // A message may have been deleted while a preceding reply was playing.
+            var pending: Pending
+            do {
+                pending = waiting.removeFirstOrNull() ?: return
+            } while (pending.result?.beginSending() == false)
             playback++
             reply = Reply.Receiving
             hasAudio = false

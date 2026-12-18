@@ -93,7 +93,7 @@ class LiveSessionEngineTest {
             is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
                 if (action.spoken) provider.expect(listOf(LiveProtocol.context(action.text), LiveProtocol.reply()))
-                session.context(action.text, action.spoken)
+                session.context(action.text, action.spoken, action.pendingResult)
             }
             CallAction.StopPlayback -> stopLivePlayback?.invoke()
             is CallAction.SendVoiceTurn -> sentToBot += action.text

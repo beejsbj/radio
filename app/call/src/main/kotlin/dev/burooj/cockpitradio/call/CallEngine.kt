@@ -320,7 +320,9 @@ class CallEngine(private val callId: String) {
     )
 
     /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
-    private class Relay(val reply: RunEvent.BotMessage?, val uncertain: Boolean)
+    private class Relay(val reply: RunEvent.BotMessage?, val uncertain: Boolean) {
+        val pending = reply?.let { PendingLiveResult() }
+    }
 
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
@@ -1037,8 +1039,9 @@ class CallEngine(private val callId: String) {
             reply != null -> "${to.name} has finished, and says: ${reply.text}"
             else -> "${to.name} could not finish that job. It is not done; tell Burooj so."
         }
-        liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = Relay(reply, uncertain)))
-        return listOf(CallAction.PassContextToLiveVoice(text, spoken = true))
+        val relay = Relay(reply, uncertain)
+        liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = relay))
+        return listOf(CallAction.PassContextToLiveVoice(text, spoken = true, pendingResult = relay.pending))
     }
 
     private fun talkPressed(event: CallEvent.TalkPressed): List<CallAction> {
@@ -1791,6 +1794,12 @@ class CallEngine(private val callId: String) {
                 fun matches(m: RunEvent.BotMessage) = m.botId == run.botId && m.messageId == run.messageId
                 earlyMessages.values.removeAll(::matches)
                 replies.values.removeAll(::matches)
+                // Drop the expected answer only if the session hasn't taken it. Otherwise
+                // that response still owns its place ahead of the next turn.
+                liveTurns.removeAll { turn ->
+                    val relay = turn.relay
+                    relay?.reply?.let(::matches) == true && relay.pending?.withdraw() == true
+                }
                 emptyList()
             }
             is RunEvent.BotMessage -> {
