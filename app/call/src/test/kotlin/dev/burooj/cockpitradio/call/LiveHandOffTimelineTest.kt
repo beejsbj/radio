@@ -1137,6 +1137,31 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun theFirstRosterCanCancelWaitingWorkButCannotRecallASentJob() {
+        for (fallback in listOf(false, true)) {
+            val call = CallTimeline(CallEngine("early")).apply {
+                judge = FallbackJudge(chain = null)
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live) }
+                ticks(untilMs = 30_000)
+                liveVoice.answers("Checking.")
+                liveVoice.answers("The next job is waiting.")
+                liveVoice.answers("No mail.")
+                backend.answers("otto", "No mail.", afterMs = 12_000)
+                pressAndSay("Otto, check my email", 500)
+                pressAndSay("Otto, send my draft", 5_000)
+                if (fallback) at(8_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                at(9_000) { CallEvent.Roster(it, listOf(rose)) }
+                at(10_000) { CallEvent.Roster(it, listOf(otto, rose)) }
+                run(30_000)
+            }
+            assertTrue(call.noteFor("Otto, send my draft").orEmpty().contains("queued"))
+            assertEquals(listOf("Otto, check my email"), call.backend.received.map { it.text })
+            assertEquals(1, call.speaker.spoken.count { it.text.contains("didn't send") })
+            assertEquals(1, call.transcript.count { it.speaker == Speaker.Bot(otto.id) && it.text == "No mail." })
+            assertEquals(fallback, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        }
+    }
+
     @Test fun anOfferCannotOutliveItsListedRecipientInTalk() {
         for (returning in listOf(false, true)) for (answer in listOf("yes", "yes, and Otto, add eggs")) {
             val call = pushToTalkCall()
