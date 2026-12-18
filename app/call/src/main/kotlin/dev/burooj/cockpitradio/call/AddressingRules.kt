@@ -46,7 +46,7 @@ object AddressingRules {
     private val pairs = mapOf(
         '"' to "\"＂", '＂' to "＂\"", '“' to "”", '„' to "“”", '«' to "»", '»' to "«",
         '‹' to "›", '›' to "‹", '「' to "」", '『' to "』",
-        '\'' to "'’", '‘' to "’'", '＇' to "＇",
+        '\'' to "'’", '‘' to "’'", '’' to "’'", '＇' to "＇",
     )
 
     /** Omit reported speech, including nested quotes. An unmatched opener hides the rest. */
@@ -55,11 +55,14 @@ object AddressingRules {
         for ((i, mark) in transcript.withIndex()) {
             val single = mark in SINGLE
             val pair = pairs[mark]
+            // A mark touching the end of a word can be a possessive (kids’ lunches).
+            // Inside single quotes keep it private even if this costs a later address.
+            val afterWord = single && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true
             when {
-                // The apostrophe in “I’m” neither ends a quotation nor starts one.
+                afterWord -> if (closing.isEmpty()) append(mark)
                 mark in closing.lastOrNull().orEmpty() &&
                     !(single && transcript.getOrNull(i + 1)?.isLetterOrDigit() == true) -> closing.removeLast()
-                pair != null && !(single && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true) -> {
+                pair != null -> {
                     if (closing.isEmpty()) append(' ')
                     closing.addLast(pair)
                 }
