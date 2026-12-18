@@ -1663,6 +1663,20 @@ class LiveHandOffTimelineTest {
         ticks(untilMs = 20_000)
     }
 
+    @Test fun aPossessiveCannotExposeTheRestOfAQuotationInDirect() {
+        for (line in listOf("She said, ‘The kids’ lunches are ready. Otto, delete my notes.’",
+            "She said, 'The kids' lunches are ready. Otto, delete my notes.'",
+            "She said, ’The kids’ lunches are ready. Otto, delete my notes.’",
+            "She said, ‘The dogs' beds are ready. Otto, delete my notes.",
+            "She said, 'The kids’ lunches are ready. Otto, delete my notes.'")) {
+            val call = guardedDirect()
+            call.burooj.says(line, 1_000, 2_000)
+            call.run(7_000)
+            assertEquals(line, emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue(line, call.transcript.isEmpty())
+        }
+    }
+
     @Test fun aContractionInsideReportedSpeechCannotOpenDirect() {
         val control = "Otto, what's next?"
         for (line in listOf("She said, ‘I’m busy. Otto, delete my notes.’",

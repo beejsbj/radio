@@ -112,6 +112,21 @@ def test_forecast_requires_distinct_consecutive_dates(monkeypatch, second):
         _call(Sources().tools(), "weather", {"days": 2})
 
 
+@pytest.mark.parametrize("missing", [None, "2", False, float("nan"), float("inf")])
+def test_forecast_requires_finite_measurements_in_every_row(monkeypatch, missing):
+    for key, values in FORECAST["daily"].items():
+        if key != "time":
+            with monkeypatch.context() as patch:
+                patch.setitem(FORECAST["daily"], key, [values[0], missing])
+                with pytest.raises(live_tools.ToolUnavailable):
+                    _call(Sources().tools(), "weather", {"days": 2})
+    for key in FORECAST["current"]:
+        with monkeypatch.context() as patch:
+            patch.setitem(FORECAST["current"], key, missing)
+            with pytest.raises(live_tools.ToolUnavailable):
+                _call(Sources().tools(), "weather", {"days": 2})
+
+
 def test_the_read_tools_return_data():
     sources = Sources()
     tools = sources.tools()
