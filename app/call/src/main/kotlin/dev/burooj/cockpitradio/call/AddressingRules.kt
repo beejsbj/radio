@@ -57,7 +57,7 @@ object AddressingRules {
             val pair = pairs[mark]
             // A mark touching the end of a word can be a possessive (kids’ lunches).
             // Inside single quotes keep it private even if this costs a later address.
-            val afterWord = single && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true
+            val afterWord = single && mark != '‘' && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true
             when {
                 afterWord -> if (closing.isEmpty()) append(mark)
                 mark in closing.lastOrNull().orEmpty() &&

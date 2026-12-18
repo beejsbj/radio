@@ -1666,6 +1666,7 @@ class LiveHandOffTimelineTest {
     @Test fun aPossessiveCannotExposeTheRestOfAQuotationInDirect() {
         for (line in listOf("She said, ‘The kids’ lunches are ready. Otto, delete my notes.’",
             "She said, 'The kids' lunches are ready. Otto, delete my notes.'",
+            "She said‘Wait. Otto, delete my notes.’",
             "She said, ’The kids’ lunches are ready. Otto, delete my notes.’",
             "She said, ‘The dogs' beds are ready. Otto, delete my notes.",
             "She said, 'The kids’ lunches are ready. Otto, delete my notes.'")) {
