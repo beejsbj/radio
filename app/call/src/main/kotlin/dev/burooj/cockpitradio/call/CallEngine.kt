@@ -654,6 +654,10 @@ class CallEngine(private val callId: String) {
         return switchToDirectIfLost(at)
     }
 
+    private fun answersPassQuestion(text: String, name: String) =
+        AskOrChangeRules.confirmation(text, name).reply != AskOrChangeRules.Reply.Neither ||
+            AskOrChangeRules.withdrawn(text)
+
     /** Between turns, transfer unanswered Live requests once. A guess that was good enough for Live cannot
      *  authorize a bot or enter a later Direct mark. The original Live exchange cannot be withdrawn. */
     private fun switchToDirectIfLost(at: Long): List<CallAction> {
@@ -662,13 +666,17 @@ class CallEngine(private val callId: String) {
         mode = CallMode.Direct
         settings = effective(settings)
         handsFree.settings = settings
-        // The starting bot can predate the roster. A listed target that left it cannot receive the turn.
-        // Recognition can finish after the socket drops. Never dispatch the original ask
-        // ahead of a possible withdrawal, or send the answer itself as a fresh Direct turn.
-        if (talking() || handsFree.inProgress || verdicts.holding) question?.let {
-            it.line.retired = true
-            interruptedQuestion = at to it.line.bot.name
+        // Recognition can finish after the socket drops. A pending verdict already
+        // has words, so an unrelated aside cannot retire an authorized request.
+        question?.let { pending ->
+            val name = pending.line.bot.name
+            val answering = verdicts.all.any { it.sent == null && !it.quiet && answersPassQuestion(it.text, name) }
+            if (talking() || handsFree.inProgress || answering) {
+                pending.line.retired = true
+                interruptedQuestion = at to name
+            }
         }
+        // The starting bot can predate the roster. A listed target that left it cannot receive the turn.
         val (unanswered, skipped) = liveTurns.filterNot { it.retired }.partition { turn ->
             turn.mayTransfer && (!turn.listed || roster.any { it.id == turn.bot.id })
         }
@@ -1525,10 +1533,8 @@ class CallEngine(private val callId: String) {
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         interruptedQuestion?.let { (lostAt, name) ->
-            interruptedQuestion = null
-            if ((turn.spokenFrom ?: turn.spokenAt) <= lostAt &&
-                AskOrChangeRules.confirmation(turn.text, name).reply != AskOrChangeRules.Reply.Neither
-            ) return emptyList()
+            if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null
+            else if (!inTranscript && answersPassQuestion(turn.text, name)) return emptyList()
         }
         // An ordinary voice turn to a busy bot can interrupt the job the caller just asked
         // to keep running. Do not promise automatic delivery, including on a later hang-up.
