@@ -8,6 +8,8 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 Queue `app/build.sh --offline :call:test --tests '*LiveHandOffTimelineTest' --tests '*LiveDirectSplitTimelineTest' :app:testDebugUnitTest --tests '*HandOffSendTest'` on the Android build host.
 
+- Lose Live between Talk release and recognition of “Otto, add milk.” The admitted request must use a single hand-off. Drop its receipt after delivery and repeat the words with a final period. Expect a warning and one matching result, even after replay. In the hands-free Fast control a rejected address must produce no send at all.
+- Play “Sure.” before a fake time lookup. Send the question transcript without any further audio. The following yes must reach neither send path. Repeat with audio for the question itself and expect one hand-off. This establishes frame timing only. It cannot establish that a frame contains the words the provider reported.
 - A short cue echo and a withdrawn request reach neither bot send path if Live drops during recognition, during the addressing decision or just after it. An ordinary Direct call retains its own admission rules.
 - “Otto, add milk. Cancel my appointment.” and a named ask followed by a disabled calendar lookup each need confirmation. A fresh yes sends the complete original line once. Losing Live before that answer sends neither instruction. The rules recognize a limited set of verbs and joins. They cannot establish who heard every clause of natural speech.
 - A named lookup with an unavailable calendar or plan tool offers a hand-off. An unnamed lookup grants no such authority. A failed or cancelled job may already have changed something, so an identical request is suppressed for the rest of that call.
