@@ -341,9 +341,9 @@ object AskOrChangeRules {
     private val POLITE = listOf("please", "thanks", "thank you", "cheers")
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
-    /** What joins a new line to a yes ("yes, and add eggs too"). Not "but": "yes, but…" changes the yes. */
     private val CONFIRMATION_TOKEN = Regex("""[\p{L}\p{N}'’]+|,|[.?!;:]+""")
 
+    /** What joins a new line to a yes ("yes, and add eggs too"). Not "but": "yes, but…" changes the yes. */
     private val YES_JOINERS = listOf("and also", "and then", "and", "also", "plus", "then")
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 

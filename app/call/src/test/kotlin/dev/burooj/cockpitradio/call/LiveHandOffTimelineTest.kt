@@ -396,8 +396,10 @@ class LiveHandOffTimelineTest {
         call.liveVoice.answers("Checking.")
         call.liveVoice.answers("That too.")
         repeat(2) { call.liveVoice.ignores() }
-        call.backend.answers("otto", first, afterMs = 2_000)
-        call.backend.answers("otto", "No mail.", afterMs = 2_000)
+        // Finish both runs after the second acknowledgement and before the connection drops.
+        // Otherwise the scripted voice consumes that acknowledgement as the first job's result.
+        call.backend.answers("otto", first, afterMs = 4_300)
+        call.backend.answers("otto", "No mail.", afterMs = 1_500)
         call.burooj.says("Otto, check the route", 1_000, 2_000)
         call.burooj.says("Otto, check my email", 4_000, 5_000)
         call.at(10_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
@@ -407,8 +409,9 @@ class LiveHandOffTimelineTest {
         val completed = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
         assertEquals(2, completed.count { it.at < 10_000 })
         assertEquals(2, call.liveVoice.contexts.count { it.third && it.first < 10_000 })
-        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        assertEquals(listOf("Checking.", "That too."), call.transcript.filter { it.speaker == Speaker.Hermes }.map { it.text })
         assertEquals(listOf(first, "No mail."), call.speaker.spoken.map { it.text })
+        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
         assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
         assertEquals(1, call.transcript.count { it.text == "No mail." })
         assertEquals(2, call.backend.received.size)
