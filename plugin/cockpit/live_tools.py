@@ -285,6 +285,9 @@ class Tools:
                                               "precipitation_probability_max", "weather_code")]
             if any(not isinstance(column, list) or len(column) != days for column in columns):
                 raise ToolUnavailable("incomplete forecast")
+            dates = [date.fromisoformat(day) for day in columns[0]]
+            if any((later - earlier).days != 1 for earlier, later in zip(dates, dates[1:])):
+                raise ToolUnavailable("incomplete forecast")
             return {
                 "place": place.name,
                 "now": {"temperature_c": current["temperature_2m"], "feels_like_c": current["apparent_temperature"],
@@ -294,7 +297,7 @@ class Tools:
                           "sky": WEATHER_WORDS.get(code, "unknown")}
                          for d, hi, lo, p, code in zip(*columns)],
             }
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, ValueError):
             raise ToolUnavailable("unexpected forecast") from None
 
     async def _place(self, named: Optional[str]) -> Place:
