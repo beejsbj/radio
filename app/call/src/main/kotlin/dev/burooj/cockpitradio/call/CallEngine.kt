@@ -1670,14 +1670,12 @@ class CallEngine(private val callId: String) {
     }
 
     /**
-     * The call is ending: every line still waiting is settled now. A watched line whose verdict is in but not yet
-     * applied is taken back if the gate turns it away (N3); one with no verdict keeps its place. A held line goes by its
-     * verdict if that is in, though not yet applied (round 5, Opus N3), else where the phone's rules say it calls, or
-     * else to the call's bot.
+     * Settle Direct lines as before. End cannot supply a missing Live address verdict
+     * or hand a new job to the sender. Return the number of named jobs left unsent.
      */
-    private fun settleForTheEnd(at: Long): List<CallAction> {
-        val current = bot ?: return emptyList()
-        val actions = mutableListOf<CallAction>()
+    private fun settleForTheEnd(at: Long, actions: MutableList<CallAction>): Int {
+        val current = bot ?: return 0
+        var unsent = 0
         var awaitingName = asides.holding
         for (line in verdicts.all.toList()) {
             val sent = line.sent
@@ -1705,12 +1703,18 @@ class CallEngine(private val callId: String) {
                 continue
             }
             val botId = answer.botId
-            actions += dispatch(at, roster.firstOrNull { it.id == botId } ?: current, line)
+            val recipient = roster.firstOrNull { it.id == botId } ?: current
+            if (mode == CallMode.Live || beganInLive(line)) {
+                if (!line.quiet && AskOrChangeRules.decide(line.text, (roster + recipient).map { it.name },
+                        recipient.name, liveReadTools) == AskVerdict.Ask) unsent++
+                continue
+            }
+            actions += dispatch(at, recipient, line)
         }
-        return actions
+        return unsent
     }
 
-    /** Recognition, the addressing verdict or hang-up can settle a Live line after the switch. */
+    /** Recognition or the addressing verdict can settle a Live line after the switch. */
     private fun beganInLive(turn: JudgeQueue.Line) =
         leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
 
@@ -2260,15 +2264,14 @@ class CallEngine(private val callId: String) {
     }
 
     private fun end(at: Long, reason: EndReason): List<CallAction> {
-        // Turns still waiting for the judge are not dropped: each goes where the phone's rules say,
-        // before the call ends, without moving the call (Haiku review 8, PR #25).
-        val actions = settleForTheEnd(at).toMutableList()
+        val actions = mutableListOf<CallAction>()
+        val heldJobs = settleForTheEnd(at, actions)
         asides.clear()
         // A live turn the voice was asking about starts nothing: only Burooj's yes would have started it (T-226).
         question = null
         // End cannot release several jobs into an interruptible bot or reorder their POSTs.
         // Already started jobs continue. The phone reports only the count of those left behind.
-        val unsent = queuedHandOffs.size
+        val unsent = queuedHandOffs.size + heldJobs
         queuedHandOffs.clear()
         // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
