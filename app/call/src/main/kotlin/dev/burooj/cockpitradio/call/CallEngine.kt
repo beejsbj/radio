@@ -188,7 +188,8 @@ class CallEngine(private val callId: String) {
 
     /** Hand-off results live mode lost before saying them, already in the transcript: said one at a time, in the
      *  bot's voice, never one over another (PR #45 round 5, Codex and CodeRabbit). */
-    private val lostResults = ArrayDeque<Pair<CallBot, String>>()
+    private class LostResult(val bot: CallBot, val text: String, val sentAt: Long)
+    private val lostResults = ArrayDeque<LostResult>()
 
     /** After a stop, replies to turns sent before it wait for a gap (T-355): he stopped one, and likely wants quiet. */
     private val replyHold = StopHold()
@@ -666,7 +667,7 @@ class CallEngine(private val callId: String) {
             when {
                 // A hand-off's outcome the live voice never said: the bot says it (T-226). One that wasn't done is told
                 // as direct mode tells a turn with no answer, so Burooj never takes it for done (PR #45 round 2).
-                relay != null -> if (relay.reply != null) lostResults.addLast(turn.bot to relay.reply) else actions += notDone(turn)
+                relay != null -> if (relay.reply != null) lostResults.addLast(LostResult(turn.bot, relay.reply, turn.sentAt)) else actions += notDone(turn)
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> Unit
                 else -> {
@@ -1801,8 +1802,9 @@ class CallEngine(private val callId: String) {
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
-        if (playing == null && !talking()) lostResults.removeFirstOrNull()?.let { (to, reply) ->
-            return speakReply(at, to, reply, timing = null, worked = false, inTranscript = false)
+        if (playing == null && !talking()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
+            lostResults.remove(result)
+            return speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
         }
         // A hand-off's result relayed to the live voice doesn't take the speaker: the next one goes too, and the live
         // voice says them in order (Opus's merge check). A reply spoken in a bot's voice does, and the rest wait for it.
@@ -1824,7 +1826,10 @@ class CallEngine(private val callId: String) {
      * (PR #56 round 1): once that turn is sent, it renews the hold.
      */
     private fun heldBack(at: Long, client: String): Boolean =
-        (sentTurns[client]?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
+        heldBack(at, sentTurns[client]?.sentAt ?: Long.MAX_VALUE)
+
+    private fun heldBack(at: Long, sentAt: Long): Boolean =
+        sentAt < replyHold.stoppedAt &&
             (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
 
     /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */
