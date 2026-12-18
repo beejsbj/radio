@@ -357,7 +357,7 @@ object AskOrChangeRules {
         val delegated = """(?:ask|tell|get)$gap$name${gap}to|have$gap$name"""
         val address = Regex("""^(?:$called|$delegated)$gap""")
         return text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
-            .replace(Regex("""$pause\s*$name$"""), "")
+            .replace(Regex("""$pause\s*$name$"""), "").trimEnd()
             .replace(address, "")
             .replace(Regex(""",?\s+"""), " ")
     }
