@@ -341,6 +341,12 @@ class LiveHandOffTimelineTest {
             call.run(12_000)
             assertEquals(words, listOf(words), call.handOffs().map { it.value.text })
             assertEquals(words, listOf(words), call.backend.received.map { it.text })
+            val lost = pushToTalkCall()
+            lost.liveVoice.refuses()
+            lost.pressAndSay(words, 500)
+            lost.run(7_000)
+            assertTrue(words, lost.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertTrue(words, lost.backend.received.isEmpty())
         }
     }
 

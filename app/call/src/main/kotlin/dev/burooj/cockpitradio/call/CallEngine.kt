@@ -851,7 +851,7 @@ class CallEngine(private val callId: String) {
                     queueNotice(to, queued) +
                     "Say so in a few words. ${notDoneYet(to)}"
             }
-            AskVerdict.Unsure -> {
+            AskVerdict.Unsure, AskVerdict.Mixed -> {
                 // The live voice puts the question in its reply to this turn.
                 question = Question(if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live, replyTo = live.id)
                 "The app isn't sure $which is a job for ${to.name}, and has passed nothing on. " +
@@ -1580,9 +1580,11 @@ class CallEngine(private val callId: String) {
     }
 
     /** Recognition, the addressing verdict or hang-up can settle a Live line after the switch. */
+    private fun beganInLive(turn: JudgeQueue.Line) =
+        leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
+
     private fun excludedAtFallback(turn: JudgeQueue.Line) =
-        leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true &&
-            (turn.quiet || AskOrChangeRules.withdrawn(turn.text))
+        beganInLive(turn) && (turn.quiet || AskOrChangeRules.withdrawn(turn.text))
 
     /** Send [turn] to [to] as one voice turn, or in live mode to the live voice (T-225). With [watch], the judge is
      *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back. [inTranscript]:
@@ -1592,6 +1594,8 @@ class CallEngine(private val callId: String) {
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         if (excludedAtFallback(turn)) return emptyList()
+        if (beganInLive(turn) && AskOrChangeRules.decide(turn.text, (roster + to).map { it.name },
+                to.name, liveReadTools) == AskVerdict.Mixed) return cue(Cue.RepeatRequest)
         interruptedQuestion?.let { (lostAt, name) ->
             if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null
             else if (!inTranscript && answersPassQuestion(turn.text, name)) return emptyList()

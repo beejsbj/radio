@@ -10,6 +10,9 @@ enum class AskVerdict {
 
     /** Could be either: the live voice asks Burooj whether to pass it on, and only his yes starts the run. */
     Unsure,
+
+    /** A named ask and a separate unconfirmed request. Never forward the pair on loss of Live. */
+    Mixed,
 }
 
 /**
@@ -32,7 +35,7 @@ enum class AskVerdict {
  * - Looking up what the live voice's own tools answer ("check the weather", "look at my calendar") is talk.
  * - "I want to", "I need to" and the like before a doing verb: [AskVerdict.Unsure] ("I need to buy cat food").
  * - Anything else, including questions about the world ("what's on my calendar today"): talk.
- * One sentence that asks makes the turn an ask; otherwise one that is unsure makes it unsure. A clause after a comma
+ * A named ask cannot carry another instruction that needs confirmation. A clause after a comma
  * ("we're out of milk, put it on the list") can make a turn unsure, never an ask.
  *
  * **An ask must name a bot** (PR #45 round 4, the orchestrator's design call): "Otto, add milk", "hey Otto add milk",
@@ -67,16 +70,23 @@ object AskOrChangeRules {
         val called = names.map { it.lowercase() }.toSet()
         val mine = to?.lowercase()?.let { setOf(it) } ?: called
         val sentences = sentences(transcript)
-        val verdicts = sentences.flatMap { said ->
-            // A later clause may make the turn unsure, never an ask: it may be talk said after the point.
-            val clauses = said.indices.filter { said[it] == "," }.map { said.drop(it + 1).takeWhile { w -> w != "," } }
+        val verdicts = sentences.map { said ->
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
             val own = sentence(said, called, if (named) readTools else null)
                 .let { if (it == AskVerdict.Ask && !named) AskVerdict.Unsure else it }
-            listOf(own) + clauses.map { sentence(it, called).let { v -> if (v == AskVerdict.Ask) AskVerdict.Unsure else v } }
+            // Only count another instruction after a complete ask. The comma in
+            // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
+            for (i in said.indices) {
+                if (said[i] != "," && (own != AskVerdict.Ask || (said[i] != "and" && said[i] != "then"))) continue
+                if (sentence(said.drop(i + 1), called, if (named) readTools else null) == AskVerdict.Talk) continue
+                if (own != AskVerdict.Ask) return@map AskVerdict.Unsure
+                if (sentence(said.take(i), called) == AskVerdict.Ask) return AskVerdict.Mixed
+            }
+            own
         }
         return when {
+            AskVerdict.Ask in verdicts && AskVerdict.Unsure in verdicts -> AskVerdict.Mixed
             AskVerdict.Ask in verdicts -> AskVerdict.Ask
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
