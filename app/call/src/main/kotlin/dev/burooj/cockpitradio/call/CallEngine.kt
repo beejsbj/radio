@@ -244,6 +244,8 @@ class CallEngine(private val callId: String) {
         var lastHeardAt: Long,
         /** Null for a hand-off: the live turn it came from has the timings (T-226). */
         val timing: TurnTiming?,
+        // A Live hand-off has no timing record. Its start still predates a later spoken stop.
+        val sentAt: Long = lastHeardAt,
         var working: Boolean = false,
         val quiet: Boolean = false,
         /** Started by the engine from a live turn the judge heard as an ask (T-226). */
@@ -1747,12 +1749,13 @@ class CallEngine(private val callId: String) {
         val handOff = sentTurns[client]?.handOff == true
         // A card can be playing while Talk is idle. Queue the failure with the other results until
         // both the direct speaker and Talk are free, then nextReply relays it in order.
-        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && (playing != null || talking()) }
+        val stopped = handOff && heldBack(at, client)
+        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && (playing != null || talking() || stopped) }
         if (held != null) {
             held.failed = true
             held.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
-            return emptyList()
+            return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
         val to = forget(client) ?: return emptyList()
         // A hand-off that didn't finish: the live voice tells Burooj it isn't done (T-226).
@@ -1821,7 +1824,7 @@ class CallEngine(private val callId: String) {
      * (PR #56 round 1): once that turn is sent, it renews the hold.
      */
     private fun heldBack(at: Long, client: String): Boolean =
-        (sentTurns[client]?.timing?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
+        (sentTurns[client]?.sentAt ?: Long.MAX_VALUE) < replyHold.stoppedAt &&
             (replyHold.holds(at) || replyHold.during(at, turnUnderWaySince()))
 
     /** When the hands-free turn Burooj is saying now began, or null when he isn't mid-turn. */
