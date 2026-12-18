@@ -576,4 +576,5 @@ def test_the_minted_session_declares_only_the_read_tools():
     assert [t["name"] for t in seen["tools"]] == ["current_time", "weather", "calendar", "todays_plan"]
     assert all(t["type"] == "function" for t in seen["tools"]) and seen["tool_choice"] == "auto"
     assert "only look things up" in seen["instructions"]
+    assert "possibly_incomplete" in seen["instructions"] and "Never infer availability" in seen["instructions"]
     assert "passing it on" in seen["instructions"] and "has finished" in seen["instructions"]

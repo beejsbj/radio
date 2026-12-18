@@ -368,7 +368,11 @@ class Tools:
                 raise ToolUnavailable("unexpected calendar range")
             selected.append({"title": _text(event.get("summary")), "start": first, "end": last,
                              "place": _text(event.get("location"))})
-        return {"from": day.isoformat(), "days": days, "events": selected}
+        result = {"from": day.isoformat(), "days": days, "events": selected}
+        # The CLI already limits the page. At the cap even an exact fit can hide more.
+        if len(events) >= MAX_EVENTS or (isinstance(parsed, dict) and parsed.get("nextPageToken")):
+            result["possibly_incomplete"] = True
+        return result
 
     async def _todays_plan(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         day = _day(arguments, self.now().astimezone(self.zone).date())
@@ -394,5 +398,8 @@ class Tools:
             return {"task": _text(task.get("name")), "status": _text(task.get("status")),
                     "starts": f"{start // 60:02d}:{start % 60:02d}" if isinstance(start, int) else None}
 
-        return {"date": day.isoformat(), "started": bool(day_plan.get("started_at")),
-                "items": [item(i) for i in items[:MAX_ITEMS] if isinstance(i, Mapping)]}
+        selected = [item(i) for i in items[:MAX_ITEMS] if isinstance(i, Mapping)]
+        result = {"date": day.isoformat(), "started": bool(day_plan.get("started_at")), "items": selected}
+        if len(selected) < len(items):
+            result["possibly_incomplete"] = True
+        return result
