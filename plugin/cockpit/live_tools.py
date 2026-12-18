@@ -185,7 +185,7 @@ def read_token(path: str) -> str:
 
 
 def _text(value: Any) -> str:
-    return str(value or "").strip()[:MAX_TEXT]
+    return value.strip()[:MAX_TEXT] if isinstance(value, str) else ""
 
 
 def _day(arguments: Mapping[str, Any], today: date) -> date:
