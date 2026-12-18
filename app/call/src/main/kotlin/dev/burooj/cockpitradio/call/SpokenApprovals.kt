@@ -191,6 +191,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** Ask the judge whether [text] is a clear yes or no. */
     private fun askJudge(at: Long, a: Asking, text: String): List<CallAction> {
+        // The judge can lose quotation marks. Read again before accepting a fresh yes or no.
+        if (AddressingRules.unquoted(text) != text) return askAgain(at, a, a.question)
         val questionId = "$callId-card-${++judgeCount}"
         a.judging = Judging(questionId, text, at)
         return listOf(CallAction.AskJudge(questionId, JudgeQuestion.YesOrNo(text)), CallAction.ScheduleTick(at + CallEngine.JUDGE_TIMEOUT_MS))
