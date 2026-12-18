@@ -398,7 +398,8 @@ class LiveSessionTest {
         toolCall("same", "calendar")
         assertEquals("tool: calendar {}", next())
         toolCall("same", "weather")
-        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertEquals("refused: network", next())
+        assertEquals("quiet", next())
         session.toolResult(reads.single(), """{"event":"synthetic-calendar"}""")
         assertTrue(provider.received.isEmpty())
     }

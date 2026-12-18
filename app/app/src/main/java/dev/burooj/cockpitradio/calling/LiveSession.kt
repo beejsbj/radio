@@ -17,6 +17,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -73,7 +74,7 @@ class LiveSession(
         fun onQuestionPlayed(route: LiveTurnRoute) {}
         fun onRefused(reason: LiveRefusal)
 
-        /** The live voice calls read tool [name] with [arguments] (JSON text); answer with [toolResult]. */
+        /** Answer [name] with [toolResult] using the local [callId], even if the provider reuses its ID. */
         fun onToolCall(callId: String, name: String, arguments: String) {}
     }
 
@@ -126,8 +127,9 @@ class LiveSession(
     /** Silent context given before the session opened: sent as it opens. */
     private val early = mutableListOf<String>()
 
-    /** The reply's tool calls, by call id, with their output once it is back (T-226). */
-    private val toolCalls = linkedMapOf<String, String?>()
+    // A lookup can outlive cancellation or a session. Only use the provider ID on the wire.
+    private class Read(val providerId: String, var output: String? = null)
+    private val toolCalls = linkedMapOf<String, Read>()
 
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -232,8 +234,9 @@ class LiveSession(
      *  go back together and the reply carries on. */
     fun toolResult(callId: String, output: String) {
         synchronized(lock) {
-            if (finished || callId !in toolCalls) return
-            toolCalls[callId] = output
+            val read = toolCalls[callId] ?: return
+            if (finished || read.output != null) return
+            read.output = output
         }
         continueAfterTools()
     }
@@ -243,8 +246,8 @@ class LiveSession(
         // after (it cancels the reply that does), never between, where its cancel would cancel nothing (Codex on #45).
         // A send only queues the frame.
         synchronized(lock) {
-            if (finished || reply != Reply.WaitingForTools || toolCalls.values.any { it == null }) return
-            val outputs = toolCalls.map { (id, output) -> id to output.orEmpty() }
+            if (finished || reply != Reply.WaitingForTools || toolCalls.values.any { it.output == null }) return
+            val outputs = toolCalls.values.map { it.providerId to checkNotNull(it.output) }
             toolCalls.clear()
             val ws = socket ?: return
             reply = Reply.Continuing
@@ -530,10 +533,15 @@ class LiveSession(
                     // Claim the actual turn before starting the lookup, even without audio.
                     // A timeout may already have transferred it while the socket was closing.
                     if (currentRoute?.beginRead() == false) return@receiveOutput
-                    toolCalls[event.callId] = null
+                    if (event.callId.isBlank() || toolCalls.values.any { it.providerId == event.callId }) {
+                        refuse(LiveRefusal.Network)
+                        return@receiveOutput
+                    }
+                    val invocation = UUID.randomUUID().toString()
+                    toolCalls[invocation] = Read(event.callId)
                     // At once, not behind the preamble's audio in the player's queue: the tool runs while it plays
                     // (PR #45 round 3, N5).
-                    listener.onToolCall(event.callId, event.name, event.arguments)
+                    listener.onToolCall(invocation, event.name, event.arguments)
                     log("live: tool call name=${event.name}")
                 }
                 is LiveServerEvent.ReplyDone -> {
