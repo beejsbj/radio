@@ -222,6 +222,25 @@ def test_calendar_withholds_the_whole_result_on_unverified_bounds(start, end):
         _call(live_tools.Tools(CONFIGURED, now=lambda: NOW, run=events), "calendar")
 
 
+@pytest.mark.parametrize("tool", ["calendar", "todays_plan"])
+def test_nested_fields_never_become_spoken_text(tool):
+    nested = {"private": "synthetic-marker"}
+
+    async def events(args):
+        return json.dumps([dict(EVENTS[0], summary=nested, location=[nested])])
+
+    async def plan(url, params, headers):
+        return {"date": PLAN["date"], "plan": {"items": [{"task": {"name": nested, "status": [nested]}}]}}
+
+    tools = live_tools.Tools(CONFIGURED, now=lambda: NOW, run=events, fetch=plan, token=lambda _: TOKEN)
+    result = _call(tools, tool)
+    assert "synthetic-marker" not in json.dumps(result)
+    if tool == "calendar":
+        assert result["events"][0]["title"] == result["events"][0]["place"] == ""
+    else:
+        assert result["items"][0]["task"] == result["items"][0]["status"] == ""
+
+
 def test_plan_does_not_relabel_another_days_private_tasks():
     async def wrong_day(url, params, headers):
         return PLAN

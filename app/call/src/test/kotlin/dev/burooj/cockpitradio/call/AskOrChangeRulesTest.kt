@@ -289,6 +289,7 @@ class AskOrChangeRulesTest {
         for (answer in listOf(
             "yeah no", "yes, actually no", "sure, but wait", "ok wait no", "yes, but put it on Friday's list",
             "yes, send it to Rose", "yes, ask Rose to do it", "Okay so anyway, what were we saying",
+            "Yes, put it on the shopping list.", "Yes, send it to her.", "Yes, add it to my list.",
             "why not just leave it", "do it later", "yes Rose", "yes, put it on Friday's list", "yes, but", "yes and",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Changed, ""), AskOrChangeRules.confirmation(answer, "Otto"))
     }

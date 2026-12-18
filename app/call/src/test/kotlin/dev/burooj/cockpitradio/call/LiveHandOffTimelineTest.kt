@@ -1271,6 +1271,41 @@ class LiveHandOffTimelineTest {
         assertTrue(actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
     }
 
+    @Test fun aFirstTurnProhibitionIsNotAnAskEvenWithAClosingName() {
+        for (line in listOf("Don’t, delete my notes, Otto.", "Do not, please, delete my notes, Otto.",
+            "Don't delete my notes, Otto.", "No, delete my notes, Otto.")) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(line, 500)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(15_000)
+                assertEquals("$line / $loss", emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(line, call.handOffs().isEmpty() && call.questionFor(line) == null)
+            }
+        }
+    }
+
+    @Test fun changingTheListCannotSendTheOriginalDestination() {
+        val job = "Add milk to my work list."
+        for (answer in listOf("Yes, put it on the shopping list.", "Yes, add it to my list.",
+            "Yes, and put it on the shopping list.", "Yes.")) {
+            for (loss in listOf(false, true)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.liveVoice.answers("Okay.")
+                call.pressAndSay(job, 500)
+                call.pressAndSay(answer, 6_000)
+                if (loss) call.at(8_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(18_000)
+                assertEquals(job, "Want me to pass that to Otto?", call.questionFor(job))
+                val expected = if (answer == "Yes.") listOf(job) else emptyList()
+                assertEquals("$answer / $loss", expected, call.backend.received.map { it.text })
+                assertEquals(expected, call.handOffs().map { it.value.text })
+            }
+        }
+    }
+
     @Test fun aRefusalNeverBecomesTheInstructionItProhibits() {
         for (answer in listOf("Do not, please, delete my notes, Otto.", "Don’t, delete my notes, Otto.",
             "No, do not, Otto, delete my notes.", "No, please, delete my notes, Otto.")) {
