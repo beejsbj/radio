@@ -491,4 +491,40 @@ class CorrectionWorkTimelineTest {
         assertEquals(listOf("email Sam the report", "actually, send it to Alex instead"), call.sent())
         assertEquals(202_270L, call.backend.received[1].at)
     }
+
+    @Test fun noWaitOnRelease() = pause("Otto, no wait", handsFree = false)
+    @Test fun waitNoOnRelease() = pause("wait no", handsFree = false)
+    @Test fun noWaitBetweenHandsFreeTurns() = pause("Otto, no wait", handsFree = true)
+    @Test fun waitNoBetweenHandsFreeTurns() = pause("Otto, wait no", handsFree = true)
+    @Test fun noWaitWithinOneTurn() = pause("Otto, no wait", handsFree = true, continuing = true)
+
+    private fun pause(words: String, handsFree: Boolean, continuing: Boolean = false) {
+        val original = "Otto, email Sam the report"
+        val next = if (continuing) "email Alex instead" else "Otto, set a timer"
+        val call = if (!handsFree) call() else CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto), ownVoice = true, protectDirect = true) }
+            ticks(untilMs = 25_000)
+        }
+        call.backend.works("otto", "original", effectAfterMs = 12_000)
+        call.backend.works("otto", "next", effectAfterMs = 500)
+        if (handsFree) {
+            call.burooj.says(original, 1_000, 1_800)
+            call.burooj.says(words, 4_000, 4_800, if (continuing) TurnModelSays.Incomplete else TurnModelSays.Complete)
+            if (continuing) call.burooj.says(next, 5_550, 6_350) else call.burooj.says(next, 8_000, 8_800)
+        } else {
+            call.says(original, 1_000)
+            call.says(words, 4_000)
+            call.says(next, 8_000)
+        }
+        call.run(untilMs = 25_000)
+        assertEquals(if (continuing) listOf("call-1-turn-1") else emptyList(), call.stoppedTurns())
+        assertEquals(listOf(original, if (continuing) "$words $next" else next), call.sent())
+        assertEquals(if (continuing) mapOf("next" to 1) else mapOf("original" to 1, "next" to 1), call.backend.effects)
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
 }

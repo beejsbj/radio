@@ -19,6 +19,9 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   Check the warning under Talking over a reply in the synthetic Feel renders.
 - `CorrectionRulesTest` and `CorrectionWorkTimelineTest` check which job changes, including
   switches, retries, stale replies and replay. Stopping playback alone leaves work running.
+  Outside playback, release push-to-talk or finish a hands-free turn on “no wait” or
+  “wait no”. The email and a later timer should each run once. Compare an unfinished
+  pause with a real continuation. Over an approval, retain “no” in “wait, no more email”.
   Delay the email’s run ID until after the timer asks, including past the stop timeout.
   Whether start or completion identifies the job, only the unrelated, still-open timer
   can take a fresh answer. Count the timer effect for the backend-generated approval.

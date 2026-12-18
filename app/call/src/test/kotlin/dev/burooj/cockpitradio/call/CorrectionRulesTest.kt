@@ -68,6 +68,15 @@ class CorrectionRulesTest {
         assertFalse(CorrectionRules.cancelOnly("actually, send it to Alex instead", names))
     }
 
+    @Test fun aChangeNeedsWordsButACancellationDoesNot() {
+        for (pause in listOf("no wait", "wait no", "make it", "change it", "I meant", "not that")) {
+            assertEquals(null, target("Otto, $pause"))
+            assertTrue(CorrectionRules.incompleteChange("$pause, Otto, please", names))
+        }
+        assertFalse(CorrectionRules.incompleteChange("Otto, scratch that", names))
+        assertFalse(CorrectionRules.incompleteChange("Otto, wait no, book a taxi", names))
+    }
+
     @Test fun `the longest complete bot name before the marker applies to targeting and cancellation`() {
         val bots = listOf("Test", "Test Bot", "North Star")
         assertEquals(0, CorrectionRules.target("hey Test Bot, actually use Alex for the report", two, bots))

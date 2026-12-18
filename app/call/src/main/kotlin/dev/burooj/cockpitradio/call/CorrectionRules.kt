@@ -6,8 +6,8 @@ package dev.burooj.cockpitradio.call
  * stops speech ("stop" over a reply, T-217) never comes here; nor does one that changes nothing that is outstanding.
  *
  * A correction starts with a marker, after any lead-in ("okay", "oh") or bot name ("Otto, actually ..."):
- *  - a strong one changes what was asked whatever follows: "scratch that", "cancel that", "never mind that",
- *    "forget it", "not that", "I meant", "make it", "change it", "no wait";
+ *  - a strong one cancels a request or introduces replacement words: "scratch that", "cancel that", "never mind that",
+ *    "forget it", "not that", "I meant", "make it", "change it", "no wait", "wait no";
  *  - a weak one ("actually", "no", "don't", "do not", "wait") as often starts a new request ("don't forget the milk",
  *    "actually, what time is it"), so it corrects only when what follows names an outstanding request by one of its
  *    words, or says "instead" or "the other".
@@ -20,7 +20,8 @@ object CorrectionRules {
     private val WORD = Regex("[\\p{L}\\p{N}']+")
     private val LEAD_INS = setOf("okay", "ok", "oh", "um", "uh", "er", "erm", "hmm", "hey", "sorry", "please", "so", "well")
     private val CANCELS = listOf("scratch that", "cancel that", "cancel it", "never mind that", "forget that", "forget it")
-    private val STRONG = CANCELS + listOf("not that", "i meant", "i mean", "make it", "change it", "change that", "no wait", "wait no")
+    private val PAUSES = listOf("no wait", "wait no")
+    private val STRONG = CANCELS + PAUSES + listOf("not that", "i meant", "i mean", "make it", "change it", "change that")
     private val WEAK = listOf("actually", "no", "don't", "dont", "do not", "wait")
 
     /** Words too common to name a request by. */
@@ -62,15 +63,29 @@ object CorrectionRules {
         return marker.joinToString(" ") to words.drop(marker.size).dropWhile { it in LEAD_INS }
     }
 
-    /** “No wait” cuts speech and can also introduce a correction of unfinished work. */
+    /** A completed pause needs actual instructions. It cannot answer a card or become a new turn. */
+    internal fun incompleteChange(text: String, names: List<String>): Boolean {
+        val (marker, rest) = marked(said(text, names)) ?: return false
+        if (marker !in STRONG || marker in CANCELS) return false
+        val request = said(rest.joinToString(" "), names).joinToString(" ")
+        return request.isEmpty() || (marker in PAUSES && YesOrNoRules.judge(request) != JudgeAnswer.YesOrNo.Unclear)
+    }
+
+    /** Both orders can cut speech and introduce a correction of unfinished work. */
     internal fun playbackMarker(text: String, names: List<String>): String? =
-        marked(said(text, names))?.first?.takeIf { it == "no wait" }
+        marked(said(text, names))?.first?.takeIf { it in PAUSES }
+
+    // Playback consumes "wait" but leaves "no". Look past it for an address and a job, keeping
+    // the actual words in the request: "wait, no more email" must never become "more email".
+    private val leadingNo = Regex("""^no(?:[\s,.;:!?-]+|$)""", RegexOption.IGNORE_CASE)
+    internal fun afterMarker(marker: String?, text: String): String =
+        if (marker == "wait no") text.replaceFirst(leadingNo, "") else text
 
     /** A name after the stop belongs to addressing. Matching it could pick any of that bot's jobs. */
-    internal fun playbackRequest(marker: String, text: String, names: List<String>): String {
-        val rest = said(text, names).joinToString(" ")
-        // Keep a simple answer over a card ("no wait, yes") on the card path.
-        return if (rest.isEmpty() || YesOrNoRules.judge(rest) != JudgeAnswer.YesOrNo.Unclear) text else "$marker, $rest"
+    internal fun playbackRequest(marker: String, text: String, names: List<String>): String? {
+        val rest = said(afterMarker(marker, text), names).joinToString(" ")
+        // A simple answer over a reading ("no wait, yes") cannot authorize it or change work.
+        return if (rest.isEmpty() || YesOrNoRules.judge(rest) != JudgeAnswer.YesOrNo.Unclear) null else "$marker, $rest"
     }
 
     /** The index in [outstanding] (a bot's requests still going, oldest first, as said) of the one [text] corrects. */
@@ -78,7 +93,7 @@ object CorrectionRules {
         if (outstanding.isEmpty()) return null
         val (marker, rest) = marked(said(text, names)) ?: return null
         val strong = marker in STRONG
-        if (!strong && rest.isEmpty()) return null
+        if (rest.isEmpty() && marker !in CANCELS) return null
         // “Instead” points back, but two replacements can both contain it. It cannot name a job.
         val content = rest.filter { it.length >= 3 && it !in SMALL && it != "instead" }.toSet()
         val named = outstanding.indices.filter { i -> tokens(outstanding[i]).any { it in content } }

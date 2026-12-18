@@ -141,8 +141,8 @@ class CallEngine(private val callId: String) {
         val named = AddressingRules.addressed(text, current.id, bots).botId
         if (named != null && named != owner.id) return null
         if (named == null && (!unfinished || prefix.botName == null)) return null
-        val request = CorrectionRules.playbackRequest("wait", text, botNames())
-        if (request == text || correctionTarget(request, owner) == null) return null
+        val request = CorrectionRules.playbackRequest("wait", text, botNames()) ?: return null
+        if (correctionTarget(request, owner) == null) return null
         return HandsFreeTurns.StopPrefix(prefix.botName.takeIf { named == null }, "wait")
     }
 
@@ -543,7 +543,7 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
         step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom,
-            addressingText = step.addressingText ?: it, correctionMarker = step.correctionMarker,
+            addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker,
             saidAt = interrupted?.takeIf { segment -> segment.endedAt == step.speechEndedAt && segment.transcript == it }?.at ?: at) }
         return actions
     }
@@ -857,6 +857,8 @@ class CallEngine(private val callId: String) {
         turnFrom = null
         val to = bot ?: return emptyList()
         if (text.isEmpty()) return emptyList()
+        // Only a finished turn reaches here. An unfinished hands-free stretch can still acquire words.
+        if (mode == CallMode.Direct && CorrectionRules.incompleteChange(text, botNames())) return emptyList()
         // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
         replyHold.turn(spokenFrom ?: at, at)
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
@@ -885,7 +887,8 @@ class CallEngine(private val callId: String) {
         // An explicit address still takes the normal ordered path instead of becoming dictation.
         if (blocked && named == null && !claim) return emptyList()
         val owner = roster.firstOrNull { it.id == named } ?: to
-        val request = correctionMarker?.let { CorrectionRules.playbackRequest(it, text, botNames()) } ?: text
+        val request = if (correctionMarker == null) text else
+            CorrectionRules.playbackRequest(correctionMarker, text, botNames()) ?: return emptyList()
         val target = if (mode == CallMode.Direct) correctionTarget(request, owner) else null
         if (target != null) {
             cards.hold(owner.id)
@@ -1228,13 +1231,15 @@ class CallEngine(private val callId: String) {
         val rest = InterruptionRules.withoutStop(stretch.transcript, names)
         // A stop's name cannot claim an earlier aside. Even a bare stop must release the
         // interruption wait and let subsequent speech be decided on its own merits.
-        val words = if (saidStop && guarded && bot?.let { AsideGuard.bareName(rest, botsFor(it)) } != null) "" else rest
+        val marker = if (saidStop && mode == CallMode.Direct) CorrectionRules.playbackMarker(stretch.transcript, names) else null
+        val after = CorrectionRules.afterMarker(marker, rest)
+        val nameOnly = saidStop && guarded && bot?.let { AsideGuard.bareName(after, botsFor(it)) } != null
+        val words = if (nameOnly || after.isBlank()) "" else rest
         if (mode == CallMode.Live) return if (words.isBlank()) actions
             else actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, words))
         val name = if (guarded) InterruptionRules.namedBeforeStop(stretch.transcript, names) else null
         // The marker selects a job. It must not hide a following address ("no wait, Otto, ...").
-        val marker = if (saidStop && words == rest) CorrectionRules.playbackMarker(stretch.transcript, names) else null
-        val prefix = HandsFreeTurns.StopPrefix(name, marker)
+        val prefix = HandsFreeTurns.StopPrefix(name, marker.takeUnless { nameOnly })
         return actions + apply(at, handsFree.interruptionDecided(at, stretch, words, prefix), stretch)
     }
 

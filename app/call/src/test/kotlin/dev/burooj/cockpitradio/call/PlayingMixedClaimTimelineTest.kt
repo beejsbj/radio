@@ -82,11 +82,25 @@ class PlayingMixedClaimTimelineTest {
     }
 
     @Test fun noWaitOverApprovalStopsTheOriginalBeforeReplacement() {
-        for ((spoken, expected) in listOf(
+        checkApproval(listOf(
             "Otto, no wait" to null, "Otto, no wait, yes" to null,
             "Otto, no wait, email Alex instead" to "email Alex instead",
             "No wait, Otto, email Alex instead" to "Otto, email Alex instead",
-        )) {
+        ))
+    }
+
+    @Test fun waitNoChangesUnrelatedWordsOverAnApproval() = checkApproval(listOf(
+        "Otto, wait no, book a taxi" to "no, book a taxi",
+        "Wait no, Otto, book a taxi" to "no, Otto, book a taxi",
+        "Otto, wait no more email" to "no more email",
+    ))
+
+    @Test fun waitNoAloneCannotAnswerAnApproval() = checkApproval(listOf(
+        "Otto, wait no" to null, "Otto, wait no, yes" to null,
+    ))
+
+    private fun checkApproval(cases: List<Pair<String, String?>>) {
+        for ((spoken, expected) in cases) {
             val change = expected != null
             val call = enrolled(100, locked = false).apply {
                 backend.works("otto", "original", asks = "email Sam the report")
@@ -122,17 +136,22 @@ class PlayingMixedClaimTimelineTest {
     @Test fun noWaitBeforeTheSecondStretchStarts() = split(100)
     @Test fun noWaitDuringTheSecondStretch() = split(800)
     @Test fun noWaitAfterTheSecondTranscript() = split(3_700)
+    @Test fun waitNoBeforeTheSecondStretchStarts() = split(100, marker = "wait no")
+    @Test fun waitNoAfterTheSecondTranscript() = split(3_700, marker = "wait no")
     @Test fun aBareNoWaitCannotCorrectAnUnrelatedJob() = split(100, words = "Otto, set a timer", change = false)
     @Test fun aLaterRequestCannotInheritNoWait() = split(3_700, pause = 2_500, change = false)
 
-    private fun split(delay: Long, pause: Long = 750, words: String = "Otto, email Alex instead", change: Boolean = true) {
+    private fun split(
+        delay: Long, pause: Long = 750, words: String = "Otto, email Alex instead", change: Boolean = true,
+        marker: String = "no wait",
+    ) {
         val call = enrolled(delay).apply {
             backend.works("otto", "original", effectAfterMs = 13_000)
             backend.answers("otto", "The early train follows the river. The second train goes by the old station and the park.")
             backend.works("otto", "next", effectAfterMs = 1_000)
             burooj.says("Otto, email Sam the report", 1_000, 1_800)
             burooj.says("Otto, explain the options", 3_500, 4_300)
-            burooj.says("no wait", 7_000, 7_500)
+            burooj.says(marker, 7_000, 7_500)
             burooj.says(words, 7_500 + pause, 8_300 + pause)
         }.run(untilMs = 20_000)
         assertEquals(1, call.speaker.stoppedAt.size)
