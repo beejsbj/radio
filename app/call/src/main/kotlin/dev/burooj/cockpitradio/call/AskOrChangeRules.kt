@@ -51,6 +51,8 @@ object AskOrChangeRules {
      *  recognition added no sentence break. Never use the withdrawn text for fallback. */
     fun withdrawn(text: String): Boolean {
         val words = sentences(text).flatten().filterNot { it == "," }
+        // A final “don't” or “do not” reverses the request regardless of the lead-in.
+        if (words.lastOrNull() in setOf("don't", "dont") || words.takeLast(2) == listOf("do", "not")) return true
         return words.indices.any { i -> TAKE_BACKS.any { phrase ->
             i + phrase.size <= words.size && words.subList(i, i + phrase.size) == phrase
         } }
