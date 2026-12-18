@@ -453,6 +453,74 @@ class LiveHandOffTimelineTest {
     @Test fun anUnplacedAsideCannotReachTheProviderWhileABotWorks() = asideDuringWork(false)
     @Test fun finishingDuringAdmissionCannotReleaseAnAside() = asideDuringWork(true)
 
+    private fun roomAndCard(
+        card: RunEvent, reply: String, voice: OwnVoice?, locked: Boolean = false, fallback: Boolean = false,
+    ) = CallTimeline(CallEngine("room")).apply {
+        judge = FallbackJudge(null)
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
+            roster = listOf(otto), ownVoice = true, startedLocked = locked, protectDirect = true) }
+        backend.answers("otto", "One route.", afterMs = 30_000)
+        liveVoice.answers("Checking.")
+        burooj.says("Otto, check my route options", 1_000, 2_000)
+        at(5_500) { CallEvent.Run(it, card) }
+        if (voice != null) {
+            val words = if (voice == OwnVoice.Unjudged) "" else "Is the parcel here?"
+            burooj.stretch(words, 10_000, 10_800, voice = voice).forEach { (time, event) -> at(time, event) }
+        }
+        if (fallback) at(11_700) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        burooj.says(reply, 12_500, 13_100)
+        burooj.says("Radio, that felt off", 17_000, 17_700)
+        burooj.says(if (card is RunEvent.ApprovalRequested) "yes" else "route B", 19_000, 19_800)
+        ticks(untilMs = 23_000)
+        run(18_500)
+        assertEquals(1, handOffs().size)
+        assertTrue(speaker.spoken.first().at in 5_500L until 10_000)
+    }
+
+    private fun CallTimeline.checkPrivateAnswer(reply: String, fresh: CallAction) {
+        assertEquals(emptyList<CallAction>(), backend.cardAnswers)
+        assertEquals(1, backend.received.size)
+        assertEquals(1, liveVoice.received.size)
+        assertTrue(transcript.none { it.text == reply || it.text == "Is the parcel here?" })
+        assertTrue(actions.none { it.at >= 12_500 && it.value is CallAction.AskJudge })
+        val mark = actions.single { it.value is CallAction.MarkFeltOff }
+        assertTrue(reply !in mark.value.toString())
+        val readings = speaker.spoken.filter { it.text == speaker.spoken.first().text }
+        assertEquals(2, readings.size)
+        assertTrue(readings.last().at > 13_100)
+        run(23_000)
+        assertEquals(listOf(fresh), backend.cardAnswers)
+    }
+
+    @Test fun aYesToSomeoneElseCannotApproveAnOpenCard() {
+        roomAndCard(approval, "yes", OwnVoice.SomeoneElse)
+            .checkPrivateAnswer("yes", CallAction.AnswerApproval("otto", "a_1", true))
+    }
+
+    @Test fun aRoomAnswerCannotBecomeFreeTextOnACardEvenAfterFallback() {
+        val aside = "fixture porch is over there"
+        for (fallback in listOf(false, true)) {
+            roomAndCard(RunEvent.QuestionAsked("otto", "q", "Which route?"), aside, OwnVoice.SomeoneElse, fallback = fallback)
+                .checkPrivateAnswer(aside, CallAction.AnswerQuestion("otto", "q", "route B"))
+        }
+    }
+
+    @Test fun speechTheVoiceCheckCannotPlaceAlsoBreaksConsentWithoutWords() {
+        roomAndCard(approval, "yes", OwnVoice.Unjudged)
+            .checkPrivateAnswer("yes", CallAction.AnswerApproval("otto", "a_1", true))
+    }
+
+    @Test fun anUninterruptedApprovalStillNeedsAnUnlockedStart() {
+        val open = roomAndCard(approval, "yes", null)
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", true)), open.backend.cardAnswers)
+        val locked = roomAndCard(approval, "yes", OwnVoice.SomeoneElse, locked = true)
+        locked.run(23_000)
+        assertTrue(locked.backend.cardAnswers.isEmpty())
+        assertTrue(locked.speaker.spoken.single().text.contains("on the phone"))
+    }
+
     private fun asideDuringWork(finishDuringAdmission: Boolean) {
         val first = "Otto, check my route options"
         val aside = "fixture porch is over there"
