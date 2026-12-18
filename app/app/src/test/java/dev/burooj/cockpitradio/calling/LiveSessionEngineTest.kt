@@ -145,6 +145,24 @@ class LiveSessionEngineTest {
         assertEquals(emptyList<String>(), sentToBot)
     }
 
+    @Test fun aFailedPromptWriteCannotTurnYesIntoWork() = failedPrompt(write = true)
+    @Test fun aFailedPromptDrainCannotTurnYesIntoWork() = failedPrompt(write = false)
+
+    private fun failedPrompt(write: Boolean) {
+        player.failWrite = write
+        player.failDrain = !write
+        says("Cancel my appointment")
+        provider.takeTurn()
+        reply("Want me to pass that to Otto?")
+        relay(if (write) 1 else 3) // refusal, plus speaking and quiet when the write succeeded
+        says("yes")
+        assertEquals(emptyList<String>(), answers)
+        assertEquals(0, jobs.size)
+        assertEquals(emptyList<String>(), sentToBot)
+        says("Which day is it?")
+        assertEquals(listOf("Which day is it?"), sentToBot)
+    }
+
     @Test fun `a dropped connection mid-reply loses no turn`() {
         threeTurnsThenTheSecondIsCut { provider.socket.close(1011, null) }
 
@@ -310,11 +328,17 @@ class LiveSessionEngineTest {
 
     private class NullPlayer : LivePlayer {
         var writes = 0
-        override fun write(pcm16: ByteArray) { writes++ }
+        var failWrite = false
+        var failDrain = false
+        override fun write(pcm16: ByteArray) {
+            check(!failWrite)
+            writes++
+        }
         val draining = CountDownLatch(1)
         val release = CountDownLatch(1)
         var block = false
         override fun drain() {
+            check(!failDrain)
             if (block) {
                 draining.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
