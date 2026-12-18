@@ -76,6 +76,25 @@ class EnrolledDirectTest {
         assertEquals(3, actions.filterIsInstance<CallAction.AppendTranscript>().size)
     }
 
+    @Test fun enrolledLiveWithoutAJudgeNeedsTheNamedRequestEvenAfterAPrompt() {
+        start(CallMode.Live)
+        say(1_000, "Otto, add that to my list")
+        answer(1_700, "otto")
+        val prompt = actions.filterIsInstance<CallAction.SendToLiveVoice>().single()
+        assertTrue(prompt.note.orEmpty().contains("Want me to pass that to Otto?"))
+        event(CallEvent.LiveVoice(2_000, LiveVoiceEvent.Speaking(true)))
+        event(CallEvent.LiveVoice(2_100, LiveVoiceEvent.Said("Want me to pass that to Otto?")))
+        event(CallEvent.LiveVoice(4_000, LiveVoiceEvent.Speaking(false)))
+        say(5_000, "yes")
+        answer(5_700)
+        assertTrue(actions.none { it is CallAction.StartHandOff })
+        assertTrue(actions.filterIsInstance<CallAction.SendToLiveVoice>().last().note.orEmpty().contains("passed nothing"))
+        say(7_000, "Otto, add milk to my list")
+        answer(7_700, "otto")
+        assertEquals("Otto, add milk to my list", actions.filterIsInstance<CallAction.StartHandOff>().single().text)
+        assertTrue(sent().isEmpty())
+    }
+
     @Test fun aRemovedLiveTargetNeverFallsBackToAnotherBot() {
         start(CallMode.Live)
         val otto = CallBot("otto", "Otto")
