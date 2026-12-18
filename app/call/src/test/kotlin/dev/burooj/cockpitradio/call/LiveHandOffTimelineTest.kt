@@ -328,6 +328,8 @@ class LiveHandOffTimelineTest {
     @Test fun aNamedAskCannotCarryAnUnconfirmedSecondRequest() {
         for (words in listOf(
             "Otto, add milk. Cancel my appointment.",
+            "Otto, add milk. There's a condition.",
+            "Otto, add milk. Otto, add eggs.",
             "Cancel my appointment. Otto, add milk.",
             "Otto, add milk. Otto, check my calendar.",
             "Otto, add milk. Check my calendar.",
@@ -1111,7 +1113,8 @@ class LiveHandOffTimelineTest {
             "Otto, make a booking. Do not book anything.", "Otto, send my draft. Forget it.",
             "Otto, send my draft to Sam. Please never send it.", "Otto send my draft never send it",
             "Otto, send my draft to Sam. No.", "Otto, send my draft to Sam. Wait, stop.",
-            "Otto, send my draft to Sam. I take that back.", "Otto add milk cancel that")) {
+            "Otto, send my draft to Sam. I take that back.", "Otto send my draft to Sam I take that back",
+            "Otto send my draft to Sam wait stop", "Otto add milk cancel that")) {
             for (loss in listOf("none", "during", "after")) {
                 val call = pushToTalkCall()
                 if (loss == "during") call.at(1_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }

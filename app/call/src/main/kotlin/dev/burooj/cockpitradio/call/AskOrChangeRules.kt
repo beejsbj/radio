@@ -58,7 +58,7 @@ object AskOrChangeRules {
         for ((i, word) in words.withIndex()) {
             // "Why not" can be a yes. After an action, even "never send" or
             // "not the draft" makes the original instruction unsafe to pass.
-            if (sawAction && (word == "not" || word == "never")) return true
+            if (sawAction && word in NEGATIONS_OR_STOPS) return true
             val negative = word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")
             if (negative && (sawAction || i == words.lastIndex)) return true
             if (sawAction && word in HOLDS && words.getOrNull(i + 1) in POINTERS) return true
@@ -70,7 +70,9 @@ object AskOrChangeRules {
         return false
     }
 
+    private val NEGATIONS_OR_STOPS = setOf("not", "never", "no", "wait", "stop")
     private val TAKE_BACKS = listOf(
+        "take that back", "take it back",
         "no wait", "wait no", "actually no", "actually don't", "actually do not", "no don't",
         "never mind", "nevermind", "scratch that", "on second thought", "on second thoughts",
     ).map { it.split(' ') }
@@ -86,7 +88,7 @@ object AskOrChangeRules {
         // Reported speech supplies neither a recipient nor an instruction. An explicit
         // request outside a quote still needs consent to pass the entire original line.
         val ownWords = AddressingRules.unquoted(transcript)
-        val sentences = sentences(ownWords)
+        val sentences = sentences(ownWords).filter { it.isNotEmpty() }
         val verdicts = sentences.map { said ->
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
@@ -103,9 +105,11 @@ object AskOrChangeRules {
             own
         }
         return when {
-            AskVerdict.Ask in verdicts && (AskVerdict.Unsure in verdicts || sentences.any(::optionalLookup)) ->
-                AskVerdict.Mixed
-            AskVerdict.Ask in verdicts -> AskVerdict.Ask
+            // Only one clear ask can go immediately. An unexplained sentence
+            // after it may change the job, even when it looks like ordinary talk.
+            AskVerdict.Ask in verdicts -> if (verdicts.last() == AskVerdict.Ask &&
+                verdicts.dropLast(1).all { it == AskVerdict.Talk } && sentences.none(::optionalLookup)
+            ) AskVerdict.Ask else AskVerdict.Mixed
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
         }
@@ -221,14 +225,13 @@ object AskOrChangeRules {
     private fun newLine(rest: String, bot: String): Boolean {
         // The comma after the recipient and the separators in 1.5 or 5:30
         // do not split the instruction. Other clauses need a fresh turn.
-        val single = sentences(rest.replace(NUMBER_SEPARATOR, "")).filter { it.isNotEmpty() }.singleOrNull()
+        val single = sentences(rest).filter { it.isNotEmpty() }.singleOrNull()
             ?: return false
         val words = if (single.take(2) == listOf(bot, ",")) single.drop(2) else single
         if (words.any { it in HOLDS || it in QUALIFIERS }) return false
         return sentence(words, setOf(bot)) == AskVerdict.Ask
     }
 
-    private val NUMBER_SEPARATOR = Regex("""(?<=\d)[.:](?=\d)""")
     private val QUALIFIERS = setOf(",", "but", "except", "instead", "or", "and", "then", "unless", "if", "dont")
 
     /**
@@ -251,9 +254,12 @@ object AskOrChangeRules {
         return words.take(2 + tail.size).toTypedArray()
     }
 
+    // A decimal, time or address inside the instruction is not a new sentence.
+    private val SENTENCE_BREAK = Regex("""[?!;]+|[.:]+(?![\p{L}\p{N}])""")
+
     /** Each sentence's words and commas, lower case. */
     private fun sentences(transcript: String): List<List<String>> =
-        transcript.lowercase().replace('’', '\'').split(Regex("[.?!;:]+"))
+        transcript.lowercase().replace('’', '\'').split(SENTENCE_BREAK)
             .map { Regex("[\\p{L}\\p{N}']+|,").findAll(it).map { m -> m.value }.toList() }
 
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
