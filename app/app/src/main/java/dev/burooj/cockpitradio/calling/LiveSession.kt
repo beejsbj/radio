@@ -67,6 +67,8 @@ class LiveSession(
     private data class Turn(val text: String, val id: String?)
     private val waiting = ArrayDeque<Turn>()
     private var replyingTo: String? = null
+    // A cancelled response still owns its trailing frames until response.done.
+    private var replyGeneration = 0
 
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -139,11 +141,12 @@ class LiveSession(
 
     /** Stop the reply that is playing (none follows until the next turn). */
     fun stop() {
-        val ws = synchronized(lock) { if (replying) socket else null }
-        ws?.send(LiveProtocol.cancel())
-        val gen = generation.incrementAndGet()
-        player.stop()
-        queue.trySend(Op.Stopped(gen))
+        synchronized(lock) {
+            val gen = generation.incrementAndGet()
+            if (replying) socket?.send(LiveProtocol.cancel())
+            player.stop()
+            queue.trySend(Op.Stopped(gen))
+        }
     }
 
     /** End the session: the call ended, or moved to direct mode. */
@@ -163,6 +166,7 @@ class LiveSession(
         val (ws, text) = synchronized(lock) {
             if (finished || !open || replying || waiting.isEmpty()) return
             replying = true
+            replyGeneration = generation.get()
             socket to waiting.removeFirst().also { replyingTo = it.id }.text
         }
         ws ?: return
@@ -260,19 +264,22 @@ class LiveSession(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (synchronized(lock) { finished }) return
+            val gen = synchronized(lock) {
+                if (finished) return
+                replyGeneration
+            }
             when (val event = LiveProtocol.read(text)) {
-                is LiveServerEvent.Audio -> queue.trySend(Op.Play(generation.get(), event.pcm16))
+                is LiveServerEvent.Audio -> queue.trySend(Op.Play(gen, event.pcm16))
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
-                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text, synchronized(lock) { replyingTo }))
+                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(gen, event.text, synchronized(lock) { replyingTo }))
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
                         // The refusal, then the reply's end (see [refuse]). A reply the provider cut short answered nothing.
                         event.cut?.let { log("live: reply cut by the provider reason=$it") }
                         refuse(event.refused, words = event.cut == null)
                     } else {
-                        queue.trySend(Op.End(generation.get()))
+                        queue.trySend(Op.End(gen))
                         synchronized(lock) { replying = false; replyingTo = null }
                         next()
                     }

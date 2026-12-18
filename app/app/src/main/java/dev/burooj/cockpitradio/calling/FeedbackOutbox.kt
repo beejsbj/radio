@@ -199,6 +199,16 @@ class FeedbackOutbox(
         wake.trySend(Unit)
     }
 
+    /** The empty-marker preflight for a words request can recover a lost receipt during backoff. */
+    internal fun receivedMarker(id: String) {
+        lock.withLock {
+            val live = pending[id] ?: return
+            if (live.record !is FeedbackRecord.Marker) return
+            afterSend(live, failure = null)
+        }
+        wake.trySend(Unit)
+    }
+
     // --- sending ---
 
     /** Call with [lock] held. */

@@ -256,13 +256,16 @@ class HermesBackend(
         Unit
     }
 
-    override suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker) = withContext(Dispatchers.IO) {
+    override suspend fun attachFeedbackWords(
+        marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit,
+    ) = withContext(Dispatchers.IO) {
         val supported = try {
             postMetadata(marker.copy(transcript = emptyList()))
         } catch (_: BackendException) {
             // Nothing with words has left the phone. Only a lost answer on the next POST is uncertain.
             throw BackendException.NotPermitted("Could not confirm this mark.")
         }
+        onMarkerReceived()
         if (!supported) throw BackendException.Http(404, "This plugin cannot attach words.")
         // A 503 with Retry-After: 0 can prompt an HTTP follow-up even with connection retries off.
         val payload = FeedbackCodec.encodeWords(marker).encodeToByteArray()

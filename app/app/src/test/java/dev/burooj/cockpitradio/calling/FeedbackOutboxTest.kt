@@ -665,6 +665,36 @@ class FeedbackOutboxTest {
         second.cancel()
     }
 
+    @Test fun aConfirmedPreflightSettlesThePendingMarkEvenWhenTheWordsReceiptIsLost() = runTest {
+        val link = link().apply { loseAnswers = 1 }
+        val backend = object : Backend by link {
+            override suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit) {
+                assertEquals("fb_recover", marker.recordId)
+                onMarkerReceived()
+                throw BackendException.BadAnswer(IOException("lost words receipt"))
+            }
+        }
+        fun open(scope: CoroutineScope) = FeedbackDelivery(scope, { folder.root }, { "pair" }, { backend },
+            StandardTestDispatcher(testScheduler))
+        val first = process()
+        val delivery = open(first)
+        val record = marker("fb_recover")
+        delivery.send(record, "pair")
+        runCurrent()
+        assertEquals(FeedbackState.Pending, delivery.statuses.value.single().state)
+        val words = record.copy(transcript = listOf(FeedbackRecord.Marker.Line(5_000, "burooj", null, synthetic)))
+        assertEquals(FeedbackWords.UNKNOWN, delivery.attach(words, "pair"))
+        runCurrent()
+        assertEquals(FeedbackState.Received, delivery.statuses.value.single().state)
+        assertFalse(synthetic in onDisk(File(folder.root, "pair")))
+        first.cancel()
+        val reopened = open(backgroundScope)
+        reopened.resume()
+        runCurrent()
+        assertEquals(FeedbackState.Received, reopened.statuses.value.single().state)
+        assertEquals(1, link.attempts.size)
+    }
+
     @Test fun pairingChangeBeforeEnqueueCannotMoveTheCallOrItsRating() = runTest {
         val link = link()
         var pair = "first"

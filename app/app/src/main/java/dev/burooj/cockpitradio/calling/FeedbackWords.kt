@@ -49,7 +49,9 @@ internal class FeedbackWords(private val feel: CallFeedback) {
         val about = mark.about ?: return null
         val turn = about.turnId ?: return null
         // After another admitted turn "what we just said" could mean something else.
-        if (lines.any { it.speaker == Speaker.Burooj && it.turnId != null && it.at > mark.atMs }) return null
+        // Even a claimed turn with no shareable id means the conversation moved on.
+        val lastCaller = lines.lastOrNull { it.speaker == Speaker.Burooj } ?: return null
+        if (lastCaller.turnId != turn || lastCaller.at > mark.atMs) return null
         val window = (mark.atMs - FeltOff.WINDOW_MS)..cutoff
         val exchange = lines.filter { it.turnId == turn && (it.readyAt ?: it.at) in window }.map {
             if (it.readyAt == null) it else it.copy(at = it.readyAt ?: it.at)
@@ -73,8 +75,10 @@ internal class FeedbackWords(private val feel: CallFeedback) {
         const val ATTACHED = "Words attached to this mark."
 
         /** Never hand this to an outbox. A lost answer may mean the upload succeeded. */
-        suspend fun attach(backend: Backend, words: FeedbackRecord.Marker): String = try {
-            backend.attachFeedbackWords(words)
+        suspend fun attach(
+            backend: Backend, words: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit = {},
+        ): String = try {
+            backend.attachFeedbackWords(words, onMarkerReceived)
             ATTACHED
         } catch (e: CancellationException) {
             throw e

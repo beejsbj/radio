@@ -107,7 +107,7 @@ fun FeelScreen(
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             run {
                 Text(
-                    "Say \"Radio, that felt off\" to mark timing and settings only. With your voice enrolled, say “include what we just said” within 30 seconds to add one exchange to that mark. You can also rate the call afterward. Settings apply from the next call.",
+                    "“Radio, that felt off” marks timing and settings only. Rate the call afterward. Settings apply from the next call.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -142,6 +142,12 @@ fun FeelScreen(
                 }
                 Cards(rows)
             }
+            Text(
+                "To add one exchange to a mark, say “include what we just said” within 30 seconds. This needs voice verification and a connection.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp),
+            )
             Spacer(Modifier.height(24.dp))
         }
     }

@@ -45,6 +45,18 @@ class FeedbackWordsTest {
         }
     }
 
+    @Test fun aLaterClaimMakesTheEarlierExchangeAmbiguousEvenWithoutAShareableId() {
+        val target = FeedbackWords(feel)
+        val original = mark()
+        target.marked(original, 9_000, verified = true)
+        val claimed = question.copy(at = 11_000, text = "synthetic claim", turnId = null)
+        val reply = answer.copy(at = 11_800, turnId = "turn-2")
+        val uploads = listOfNotNull(target.request(request, 12_000, "otto", lines + claimed + reply))
+        assertTrue(uploads.isEmpty())
+        assertTrue(original.transcript.isEmpty())
+        assertNull(target.request(request, 12_001, "otto", lines))
+    }
+
     @Test fun noGuessingAboutTheTargetSpeakerWindowOrEligibility() {
         fun target(verified: Boolean = true) = FeedbackWords(feel).apply { marked(mark(), 9_000, verified) }
         assertNull(FeedbackWords(feel).request(request, 12_000, "otto", lines))

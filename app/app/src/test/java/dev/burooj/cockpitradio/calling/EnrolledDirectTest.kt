@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.call.*
 import dev.burooj.cockpitradio.feel.FeelPage
 import dev.burooj.cockpitradio.feel.FeelSettings
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +52,31 @@ class EnrolledDirectTest {
         say(8000, "Otto, make it fifteen")
         answer(8700, "otto")
         assertEquals(listOf("Otto, make it fifteen"), sent())
+    }
+
+    @Test fun claimingAnotherTurnInvalidatesTheEarlierMarkEvenForTheSameBot() {
+        start()
+        say(1_000, "Otto, first request")
+        assertEquals(listOf("Otto, first request"), sent())
+        say(2_000, "Radio, that felt off")
+        val mark = marked(4_501)
+        assertTrue(mark.verified)
+        val feel = CallFeedback("synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
+        val record = feel.marker(mark)
+        fun target() = FeedbackWords(feel).apply { marked(record, mark.saidAt, mark.verified) }
+        fun screen() = actions.filterIsInstance<CallAction.AppendTranscript>().map { it.line }
+        val original = screen()
+        say(5_000, "second request")
+        answer(5_700)
+        say(6_500, "Otto")
+        assertEquals(listOf("Otto, first request", "second request"), sent())
+        assertEquals(null, screen().last().turnId)
+        say(8_000, "Include what we just said")
+        val control = actions.filterIsInstance<CallAction.IncludeFeedbackWords>().single()
+        assertTrue(control.allowed)
+        assertTrue(target().request(control, 8_600, "otto", original) != null)
+        assertEquals(null, target().request(control, 8_600, "otto", screen()))
+        assertTrue(record.transcript.isEmpty())
     }
 
     @Test fun staleFlagsAndEndCannotPlaceTheFirstLine() {

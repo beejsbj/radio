@@ -111,7 +111,12 @@ class FeedbackDelivery internal constructor(
                 pairing == callPairing && box?.statuses?.value?.any { it.recordId == words.recordId && it.state != FeedbackState.Failed } == true
             }
         } ?: return FeedbackWords.UNAVAILABLE
-        return FeedbackWords.attach(intake, words)
+        val id = words.recordId
+        return FeedbackWords.attach(intake, words) {
+            withContext(serial) {
+                if (backend === intake && pairingId() == callPairing) outbox?.receivedMarker(id)
+            }
+        }
     }
 }
 

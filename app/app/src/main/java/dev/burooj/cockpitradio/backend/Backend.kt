@@ -141,7 +141,7 @@ interface Backend {
         throw BackendException.Http(404, "Feedback unavailable")
 
     /** Online only. Never send words to a backend that has not acknowledged this exact marker and capability. */
-    suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker): Unit =
+    suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker, onMarkerReceived: suspend () -> Unit = {}): Unit =
         throw BackendException.Http(404, "Words unavailable")
 
     /**

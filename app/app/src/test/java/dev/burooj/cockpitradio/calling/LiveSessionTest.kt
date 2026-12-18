@@ -299,6 +299,26 @@ class LiveSessionTest {
         assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
     }
 
+    @Test fun cancelledReplyCannotResumeOnLateAudioOrSupplyWordsForTheNextTurn() {
+        session.open()
+        session.say("first", "turn-1")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        provider.send(audio(1, 2))
+        assertEquals("speaking", next())
+        session.stop()
+        assertEquals("quiet", next())
+        assertEquals("""{"type":"response.cancel"}""", provider.received.poll(5, TimeUnit.SECONDS))
+        session.say("second", "turn-2")
+        provider.send(audio(3, 4))
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"late"}""")
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+        repeat(2) { provider.received.poll(5, TimeUnit.SECONDS) }
+        reply("next", byteArrayOf(5, 6))
+        assertEquals(listOf("speaking", "said: next", "quiet"), List(3) { next() })
+        assertEquals(listOf<Byte>(1, 2, 5, 6), player.played.toList())
+        assertEquals(null, session.currentWords())
+    }
+
     @Test fun `the log has counts and times, never the words or the credential`() {
         session.open()
         session.say("my secret plans")

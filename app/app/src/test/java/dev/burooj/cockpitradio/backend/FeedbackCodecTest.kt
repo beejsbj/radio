@@ -126,7 +126,12 @@ class FeedbackCodecTest {
     @Test fun onlyExplicitWordsUseTheSecondRouteForTheSameMarker() = runTest {
         answer(modern)
         answer(receipt.dropLast(1) + ""","words_attached":true}""")
-        backend.attachFeedbackWords(markerT310.copy(transcript = marker.transcript.take(2)))
+        var receipts = 0
+        backend.attachFeedbackWords(markerT310.copy(transcript = marker.transcript.take(2))) {
+            assertEquals(1, server.requestCount)
+            receipts++
+        }
+        assertEquals(1, receipts)
         val first = server.takeRequest()
         assertEquals("/cockpit/v0/feedback", first.url.encodedPath)
         assertEquals(FeedbackCodec.encode(markerT310.copy(transcript = emptyList())), first.body!!.utf8())
