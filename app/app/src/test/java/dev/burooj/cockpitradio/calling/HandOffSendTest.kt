@@ -436,6 +436,28 @@ class HandOffSendTest {
         assertEquals(1, sends.size)
     }
 
+    @Test fun blankRunCannotJoinAnUnrelatedMessageAfterAMissedStart() = blankRun("", started = false)
+    @Test fun blankRunCannotBindAtStartOrRecoverLateWords() = blankRun("  ", started = true)
+
+    private fun blankRun(id: String, started: Boolean) {
+        report(loseResponse())
+        if (started) report(RunEvent.TurnStarted("otto", id, first))
+        val words = RunEvent.BotMessage("otto", id, "other", "Other answer", complete = true)
+        if (!started) report(words)
+        report(RunEvent.TurnCompleted("otto", id, first, "success"))
+        if (started) report(words)
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        assertTrue(spoken.toString(), "check before repeating" in spoken.single())
+        assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == words.text })
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
+        message("Added milk.")
+        finish(client = first)
+        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals(2, spoken.size)
+        assertEquals(1, sends.size)
+    }
+
     @Test fun aCompletionWithBothIdsCanRecoverAMissedStart() {
         report(loseResponse())
         message("Added milk.")

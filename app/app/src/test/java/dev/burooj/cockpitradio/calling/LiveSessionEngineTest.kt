@@ -435,6 +435,28 @@ class LiveSessionEngineTest {
         assertEquals(listOf("second", "third"), sentToBot)
     }
 
+    @Test fun droppedReadKeepsTheMeetingQuestionOutOfDirect() = droppedRead("What meetings do I have today?", true)
+    @Test fun droppedReadWithoutAudioKeepsTheAppointmentOutOfDirect() = droppedRead("When is my next appointment?", false)
+
+    private fun droppedRead(question: String, preamble: Boolean) {
+        says(question)
+        says("How are you?")
+        provider.takeTurn()
+        if (preamble) {
+            provider.send(audio())
+            provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+            relay(1)
+        }
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"calendar","arguments":"{}"}""")
+        check(tool.await(5, TimeUnit.SECONDS))
+        provider.socket.close(1011, null)
+        relay(if (preamble) 2 else 1)
+        assertEquals(listOf("How are you?"), sentToBot)
+        assertTrue(jobs.isEmpty() && answers.isEmpty() && exchanges.isEmpty())
+        says(question) // A fresh Direct request is still his to make.
+        assertEquals(listOf("How are you?", question), sentToBot)
+    }
+
     @Test fun `a dropped tool preamble neither answers nor authorizes a calendar request`() {
         // PR #45 round 3, N4 (Opus): "Let me check." then a tool call, then the socket drops while the tool runs.
         says("what's on my calendar")

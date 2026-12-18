@@ -18,6 +18,14 @@ import org.junit.Test
 
 /** The plugin's recorded reply stream, as the call engine sees it. */
 class RunEventsTest {
+    @Test fun blankRunIdsAreNotEvidenceForTheCall() {
+        for (id in listOf("", " \t")) {
+            assertEquals(null, ConversationEvent.TurnStarted(1, "otto", id, "job").toRunEvent())
+            assertEquals(null, ConversationEvent.BotText(2, "otto", "msg", id, "Other answer", true).toRunEvent())
+            assertEquals(null, ConversationEvent.TurnCompleted(3, "otto", id, "success", clientMessageId = "job").toRunEvent())
+        }
+    }
+
     @Test fun toolProgressRequiresATurnAndDisclosesNeitherLabelNorToolId() {
         val started = ConversationEvent.ToolStarted(1, "otto", "private-id", "run", "is reading private-fixture")
         val ended = ConversationEvent.ToolCompleted(2, "otto", "private-id", "run")
