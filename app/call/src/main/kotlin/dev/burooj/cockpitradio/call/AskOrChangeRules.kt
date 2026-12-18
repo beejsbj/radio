@@ -123,7 +123,7 @@ object AskOrChangeRules {
                 }
                 // A single list item can follow a comma or “and”. A longer
                 // unmatched clause could itself be an instruction.
-                val closingName = said[i] == "," && rest.withoutCourtesy().singleOrNull() in mine
+                val closingName = said[i] == "," && said.closingPause(mine) == i
                 val listItem = (said[i] == "," || said[i] == "and") && rest.size == 1 &&
                     rest.first() !in ACTION_WORDS && rest.first() !in HOLDS
                 if (other == AskVerdict.Talk && (listItem || closingName)) continue
@@ -326,8 +326,17 @@ object AskOrChangeRules {
      */
     private fun addressed(said: List<String>, names: Set<String>, mine: Set<String>): Boolean {
         if (open(said, names).named in mine) return true
-        val end = said.withoutCourtesy()
-        return end.size > 2 && end.last() in mine && end[end.size - 2] == ","
+        // As with a compound opening, require confirmation for a compound closing.
+        return said.closingPause(mine) != null
+    }
+
+    // The pause belongs to the closing address. A name in “send it to Otto”
+    // belongs to the payload, even when the caller adds “please”.
+    private fun List<String>.closingPause(names: Set<String>, allowCompound: Boolean = false): Int? {
+        val end = withoutCourtesy()
+        val pause = end.lastIndexOf(",")
+        if (pause <= 0 || (!allowCompound && pause != end.size - 2)) return null
+        return pause.takeIf { end.drop(it + 1).joinToString(" ") in names }
     }
 
     private fun List<String>.withoutCourtesy() = dropLastWhile { it == "," || it == "please" || it == "thanks" }
@@ -368,15 +377,22 @@ object AskOrChangeRules {
         // Skip only that preface. A preceding instruction belongs to the job.
         val parts = pauses(line).split(END, limit = 3)
         val first = WORD.findAll(parts.first()).toList()
+        val tail = if (parts.size == 1) first else WORD.findAll(parts.last()).toList()
+        val tailOffset = line.length - parts.last().length
         val skip = parts.size == 2 && isPreface(first.map { it.value })
-        val offset = if (skip) line.length - parts.last().length else 0
-        val tokens = if (skip) WORD.findAll(parts.last()).toList() else first
-        val opening = open(tokens.map { it.value }, setOf(name))
+        val tokens = if (skip) tail else first
+        val names = setOf(name)
+        val opening = open(tokens.map { it.value }, names)
         val verb = tokens.getOrNull(opening.payloadAt)
-        val job = if ((skip || opening.payloadAt > 0) && verb != null && verb.value in ACTION_WORDS)
-            line.substring(offset + verb.range.first) else line
-        val closing = Regex("""(?:,|${CLAUSE_BREAK.pattern})\s*${Regex.escape(name)}$""")
-        return job.replace(closing, "").trimEnd().replace(Regex(""",?\s+"""), " ")
+        val start = if ((skip || opening.payloadAt > 0) && verb != null && verb.value in ACTION_WORDS)
+            (if (skip) tailOffset else 0) + verb.range.first else 0
+        // Compare the same payload whether a retry keeps the courtesy, the
+        // address, both or neither. Never trim a later sentence as a preface.
+        val last = tail.map { it.value }
+        val cut = last.closingPause(names, allowCompound = true) ?: last.withoutCourtesy().size
+        val end = tail.getOrNull(cut)?.let { tailOffset + it.range.first }
+        return line.substring(start, end?.takeIf { it > start } ?: line.length)
+            .trimEnd().replace(Regex(""",?\s+"""), " ")
     }
 
     /** Each sentence's words and commas, lower case. */
@@ -456,7 +472,13 @@ object AskOrChangeRules {
             val proposal = TENTATIVE.firstOrNull { words.startsWith(*it) }
             val lead = LEADS.firstOrNull { words.startsWith(*it) }
             val first = words.firstOrNull()
+            // Match a compound name before a shorter roster prefix. The
+            // phone must still ask before sending a job to this address.
+            val compound = names.filter { ' ' in it && words.startsWith(*it.split(' ').toTypedArray()) }
+                .maxByOrNull { it.length }
             words = when {
+                compound != null && named != null && compound != named -> return Opened(emptyList(), null, diverted = true)
+                compound != null -> words.drop(compound.split(' ').size).also { named = compound; tentative = true }
                 first == "," -> words.drop(1)
                 // Match the explicit "can you please" before the tentative "can you".
                 lead != null -> words.drop(lead.size)

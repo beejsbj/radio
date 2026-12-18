@@ -182,11 +182,10 @@ class AskOrChangeRulesTest {
 
     @Test fun aTwoWordAddressCanOfferTheJobWithOrWithoutAPause() {
         val name = "Blue Finch"
-        for (line in listOf("Blue Finch add milk", "Blue Finch, add milk")) {
+        for (line in listOf("Blue Finch add milk", "Blue Finch, add milk", "Add milk, Blue Finch, please")) {
             assertEquals(line, AskVerdict.Unsure, AskOrChangeRules.decide(line, listOf(name), name))
             assertEquals(line, "add milk", AskOrChangeRules.jobKey(name, line))
         }
-        assertEquals("add milk", AskOrChangeRules.jobKey(name, "Add milk, Blue Finch, please"))
         assertEquals(AskVerdict.Unsure, AskOrChangeRules.decide("Blue Finch add milk", listOf("Blue", name), "Blue"))
         assertEquals(AskVerdict.Talk, AskOrChangeRules.decide("Blue Finch said add milk", listOf(name), name))
     }
