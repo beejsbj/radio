@@ -6,8 +6,11 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
-Queue `app/build.sh --offline :call:test --tests '*LiveHandOffTimelineTest' --tests '*LiveDirectSplitTimelineTest' :app:testDebugUnitTest --tests '*HandOffSendTest'` on the Android build host.
+Queue `app/build.sh --offline :call:test --tests '*LiveHandOffTimelineTest' --tests '*LiveDirectSplitTimelineTest' :app:testDebugUnitTest --tests '*HandOffSendTest' --tests '*LiveSwitchTest' --tests '*LiveSessionEngineTest' --tests '*LiveTrackPlayerTest'` on the Android build host.
 
+- Press Talk inside the first write and again in a separate call after the write, before the engine processes its callback. In both cases the socket must receive a cancellation. Late audio and a question cannot authorize a job. Check the next reply is paired with the right turn.
+- Keep Rose’s first run open, queue two more asks and press End. The fake backend blocks the second POST if it arrives. Only the first POST should appear. The screen should show “Call ended. 2 queued jobs were not sent.” An idle end also leaves waiting jobs unsent.
+- Request an approval during a phone hold. Expect no cue or reading until resume, then one reading if the card is still open. Close it during the hold and expect none.
 - In `HandOffSendTest`, let a warning wait behind Talk. A silent run must close the microphone once at 30 minutes. With a matching late start after a warning, keep the next ask queued until completion. If the run goes silent again, allow idle hang-up without a second warning.
 - Delay Rose’s first subscription and finish her job inside the POST. Expect one result and the next job released. If the stream opens after the five-second limit, expect no send. In `LiveSwitchTest`, delay Rose’s summary past the switch back to Otto. Check frame order on the fake socket and reject the stale summary.
 - Lose Live between Talk release and recognition of “Otto, add milk.” The admitted request must use a single hand-off. Drop its receipt after delivery and repeat the words with a final period. Expect a warning and one matching result, even after replay. In the hands-free Fast control a rejected address must produce no send at all.
