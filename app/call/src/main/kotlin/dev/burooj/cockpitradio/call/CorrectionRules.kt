@@ -125,14 +125,15 @@ object CorrectionRules {
     // "Stop the email to Sam" identifies work. Require the action as well as the
     // recipient, so a newer timer for Sam cannot win on the recipient alone.
     private fun stopSubject(words: List<String>, names: List<String>): List<String>? {
-        val pause = marked(words)?.takeIf { it.first in PAUSES || it.first in listOf("wait", "actually") }
+        val pause = marked(words)?.takeIf { it.first in PAUSES || it.first in listOf("no", "wait", "actually") }
         val request = withoutPoliteness(pause?.second ?: words, names)
-        if (request.size < 3 || request[1] !in listOf("the", "that", "this", "my", "our")) return null
-        // "Cancel that email" names the work. "Cancel that, email Lee instead" proposes a change.
-        // Preserve ordinary requests like "cancel the parcel" for normal admission.
-        val cancellation = request.startsWith(listOf("cancel", "that")) && request[2] !in SMALL && "instead" !in request
-        if (request.first() != "stop" && !cancellation) return null
-        return request.drop(2)
+        if (request.size < 2 || request.first() !in listOf("stop", "cancel")) return null
+        // “Cancel that, email Lee instead” proposes a change. A named
+        // cancellation must not reach a busy bot as an ordinary interruption.
+        if (request.startsWith(listOf("cancel", "that")) &&
+            (request.size == 2 || request[2] in SMALL || "instead" in request)) return null
+        if (request.size >= 3 && request[1] in ARTICLES) return request.drop(2)
+        return if (request.first() == "cancel" && request[1] !in SMALL) request.drop(1) else null
     }
 
     /** A cancellation can overlap the stop grammar. Parse the original before losing "that"
@@ -183,11 +184,12 @@ object CorrectionRules {
             "send" -> objectWords.firstOrNull()?.takeIf { it in setOf("email", "message", "report") }
             else -> null
         }
+        // A first name alone does not establish a multi-word recipient.
         val recipient = when {
-            verb == "email" -> words.drop(1).dropWhile { it == "to" }.firstOrNull()
-            verb == "send" && objectWords.getOrNull(1) == "to" -> objectWords.getOrNull(2)
-            else -> null
-        }
+            verb == "email" -> words.drop(1).dropWhile { it == "to" }
+            verb == "send" && objectWords.getOrNull(1) == "to" -> objectWords.drop(2)
+            else -> emptyList()
+        }.takeWhile { it !in ARTICLES && it != "about" }.singleOrNull()
         val isSend get() = verb == "email" || verb == "send"
         val isTimer get() = verb == "set" && subject == "timer"
 
@@ -216,6 +218,19 @@ object CorrectionRules {
         val stop = words.indexOfFirst { it == "stop" || it == "cancel" }
         if (stop > 0 && words.take(stop).any { it in NEGATIONS }) return unclear
         val jobs = outstanding.mapValues { Job(said(it.value, names)) }
+        // “Email Alex instead of Sam” identifies the old recipient explicitly.
+        // Check that constraint before any rule can fall back to a lone job.
+        // Outside this short form, ask rather than guess which part changed.
+        val prefix = marked(words)
+        if (prefix != null && words.windowed(2).any { it == listOf("instead", "of") }) {
+            val (marker, after) = prefix
+            if (marker in REFUSALS) return unclear
+            val rest = instructions(marker, after, names)
+            if ('?' in text || rest.size != 5 || rest.first() != "email" ||
+                rest.subList(2, 4) != listOf("instead", "of") || rest[1] == rest.last()) return unclear
+            val before = listOf("email", "to", rest.last())
+            return Change(jobs.filterValues { it.matches(before) }.keys.singleOrNull())
+        }
         // The recipient after "to" belongs to the change. It cannot identify the original.
         val subject = if (words.startsWith(listOf("change", "that")))
             words.drop(2).takeWhile { it != "to" }
@@ -225,7 +240,7 @@ object CorrectionRules {
             val matches = jobs.filterValues { it.matches(subject) }
             return Change(matches.keys.singleOrNull())
         }
-        val (marker, after) = marked(words) ?: return null
+        val (marker, after) = prefix ?: return null
         val rest = instructions(marker, after, names)
         if (rest.isEmpty() && marker !in CANCELS) return null
         val question = '?' in text || rest.firstOrNull() in QUESTIONS
@@ -238,6 +253,20 @@ object CorrectionRules {
         val pointsBack = "instead" in rest || rest.windowed(2).any { it == listOf("the", "other") }
         if (marker !in STRONG && !pointsBack && !mentionsJob) return null
         if (question) return unclear
+        // With “don't”, the first clause describes the job to withdraw.
+        // Match the whole first clause. “Email Sam” alone can name an email
+        // to Sam, but “email Sam the invoice” cannot stand in for his report.
+        if (marker in REFUSALS) {
+            val split = (2 until rest.size).firstOrNull { rest[it] == rest.first() || rest[it] == "use" }
+                ?: return unclear
+            if (rest.last() != "instead" || split + 2 >= rest.size) return unclear
+            val prior = rest.take(split)
+            val original = jobs.filterValues { job ->
+                if (prior.size == 2 && prior.first() == "email") job.matches(listOf("email", "to", prior.last()))
+                else prior == job.words
+            }
+            return Change(original.keys.singleOrNull())
+        }
         // “Make it fifteen” can adjust a sole timer. It cannot select a different kind of job.
         if (marker == "make it" && rest.singleOrNull()?.let { it.toIntOrNull() != null || it in NUMBERS } == true) {
             val only = jobs.entries.singleOrNull() ?: return unclear
@@ -291,6 +320,7 @@ object CorrectionRules {
         "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
         "forty", "fifty", "sixty",
     )
+    private val REFUSALS = setOf("don't", "dont", "do not")
     private val NEGATIONS = setOf("don't", "dont", "not", "never")
     private val QUESTIONS = setOf(
         "what", "what's", "when", "where", "who", "which", "why", "how", "was", "were", "is", "are",

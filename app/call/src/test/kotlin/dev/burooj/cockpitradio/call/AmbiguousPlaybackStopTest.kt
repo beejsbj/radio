@@ -19,6 +19,15 @@ class AmbiguousPlaybackStopTest {
     @Test fun stopAfterTheCut() = interrupt("Otto, no wait", next = "stop")
     @Test fun stopBeforeTheVerdict() = interrupt("Otto, no wait", next = "stop", delay = 3_700)
     @Test fun explicitStopNamesTheOlderJob() = interrupt("Otto, no wait, stop the email", change = true)
+    @Test fun theOldRecipientMustMatchDuringPlayback() = interrupt("Otto, no wait, email Alex instead of Taylor")
+    @Test fun theOldRecipientMustMatchAcrossAPause() =
+        interrupt("Otto, no wait", next = "email Alex instead of Taylor", delay = 3_700)
+    @Test fun theOldRecipientSurvivesAPlaybackStop() =
+        interrupt("Otto, no wait, email Alex instead of Sam", change = true)
+    @Test fun aConflictingEmailOverPlaybackLeavesTheReportRunning() =
+        interrupt("Otto, don't email Alex the invoice, email Lee the invoice instead")
+    @Test fun noCancelCannotStartAReplacementOverPlayback() =
+        interrupt("Otto, cancel the email", change = true)
     @Test fun aQuestionCannotStopAnEmail() = interrupt("Otto, no wait, email Alex instead?")
     @Test fun aSplitQuestionCannotStopAnEmail() = interrupt("Otto, no wait", next = "email Alex instead?", delay = 3_700)
     @Test fun emailNamesTheOlderJob() = interrupt("Otto, no wait, email Alex instead", change = true)
@@ -68,7 +77,7 @@ class AmbiguousPlaybackStopTest {
         assertTrue(call.backend.cardAnswers.isEmpty())
         assertEquals(if (change) mapOf(otherEffect to 1) else mapOf("email" to 1, otherEffect to 1), call.backend.effects)
         if (next == aside) assertTrue(call.transcript.none { aside in it.text })
-        if ("stop the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
+        if ("stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
         // Only a local clarification can play between the interruption and the first job finishing.
         if (second == email || first.endsWith("?") || next?.endsWith("?") == true) assertTrue(call.events.any {
             it is CallEvent.Playback && it.state == PlaybackState.Started && it.at in 11_200L until 24_000L

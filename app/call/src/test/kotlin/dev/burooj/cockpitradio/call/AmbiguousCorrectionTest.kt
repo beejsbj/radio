@@ -10,6 +10,42 @@ class AmbiguousCorrectionTest {
     private val timer = "Otto, set a timer"
     private val invoice = "Otto, email Sam the invoice"
 
+    private val taylor = "Otto, email Taylor the report"
+    private val replaceSam = "Otto, no wait, email Alex instead of Sam"
+
+    @Test fun theExplicitRecipientDoesNotMatchTheOnlyJob() = ask(replaceSam, first = taylor)
+    @Test fun theRecipientSelectsOnlyOneOfTwoEmails() = ask(replaceSam, taylor, stopFirst = true, first = invoice)
+    @Test fun theRecipientMayIdentifyASingleEmail() = ask(replaceSam, first = invoice, stopFirst = true)
+    @Test fun twoJobsForTheSameRecipientAreAmbiguous() = ask(replaceSam, "Otto, email Sam", first = invoice)
+    @Test fun anAddressInTheBodyIsNotTheRecipient() = ask(replaceSam, first = "Otto, email Taylor about Sam")
+    @Test fun aLongerNameCannotMatchOnOneWord() = ask("$replaceSam Jones", first = invoice)
+    @Test fun oneWordCannotIdentifyALongerOriginalName() = ask(replaceSam, first = "Otto, email Sam Jones the report")
+    @Test fun theOldRecipientIsNotTheNewOne() = ask(replaceSam)
+    @Test fun theObjectOfSendItCannotOverrideARecipient() =
+        ask("Otto, actually, send it to Alex instead of Sam", first = taylor)
+    @Test fun theObjectOfChangeCannotOverrideARecipient() =
+        ask("Otto, change that email to Alex instead of Sam", first = taylor)
+    @Test fun aRecipientQuestionCannotStopTheJob() = ask("$replaceSam?", first = invoice)
+
+    private val sam = "Otto, email Sam the report"
+    private val wrongEmail = "Otto, don't email Alex the invoice, email Lee the invoice instead"
+    @Test fun conflictingEmailAndDocumentAreNotAStop() = ask(wrongEmail, first = sam)
+    @Test fun aDifferentDocumentIsNotTheReport() =
+        ask("Otto, don't email Sam the invoice, email Lee the invoice instead", first = sam)
+    @Test fun aDifferentRecipientIsNotAStop() = ask("Otto, don't email Alex instead", first = sam)
+    @Test fun aNegatedRecipientCannotChangeAnotherJob() = ask("Otto, do not email Alex instead", first = sam)
+    @Test fun aShortRefusalIdentifiesOneRecipient() =
+        ask("Otto, don't email Sam, use Alex instead", taylor, first = sam, stopFirst = true)
+    @Test fun aShortRefusalNamesNeitherOfTwoEmailsToSam() =
+        ask("Otto, don't email Sam, use Alex instead", invoice, first = sam)
+    @Test fun aNegatedSendCannotChangeTheTimer() = ask("Otto, don't send it to Alex instead", first = timer)
+    @Test fun anExactCorrectionCanIdentifyTheOriginal() =
+        ask("Otto, don't email Sam the report, email Lee the report instead", first = sam, stopFirst = true)
+    @Test fun aBusyEmailCannotReceiveACancelForATimer() = ask("Otto, cancel the timer", first = sam)
+    @Test fun aBusyEmailCannotReceiveACancelForAnotherRecipient() = ask("Otto, cancel the email to Alex", first = sam)
+    @Test fun aBusyTimerCanBeCancelledByName() = ask("Otto, cancel the timer", sam, first = timer, stopFirst = true)
+    @Test fun noStopNeedsNoReplacement() = ask("Otto, no, stop the timer", first = timer, stopFirst = true)
+
     private val reminder = "Otto, set a timer to email Sam"
     @Test fun anEmailInATimerCannotBeCancelled() = ask("Otto, cancel that email", first = reminder)
     @Test fun anEmailInATimerCannotBeChanged() = ask("Otto, change that email to Alex", first = reminder)
@@ -89,7 +125,7 @@ class AmbiguousCorrectionTest {
         assertEquals(jobs, call.backend.received.map { it.text })
         assertEquals(jobs.filterNot { stopFirst && it == first }.associateWith { 1 }, call.backend.effects)
         assertTrue(call.backend.cardAnswers.isEmpty())
-        if (stopFirst && "cancel" in words) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
+        if (stopFirst && ("cancel" in words || "stop the" in words)) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
         // Neither job speaks before its effect. A silent drop or a HeardYou cue cannot pass.
         if (!stopFirst) assertTrue("No audible clarification for $words", call.events.any {
             it.at in 7_900L until 24_000L && (

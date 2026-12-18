@@ -51,6 +51,20 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `32d52ce0`, “Otto, no wait, email Alex instead of Sam” stopped an
+  email to Taylor. In `AmbiguousCorrectionTest`, run Taylor’s job alone
+  and alongside Sam’s. Require Taylor’s effect in both cases and a stop
+  only for Sam. Check a missing, partial or duplicated recipient. In
+  `AmbiguousPlaybackStopTest`, repeat the mismatch over a route reply
+  with and without a pause. Playback cuts and both original effects run.
+- On `32d52ce0`, a refusal naming Alex’s invoice stopped Sam’s report.
+  Try both quiet speech and an interruption. Repeat the original in the
+  refusal, then try “don’t email Sam, use Lee instead”. The short form
+  needs one matching recipient. Two emails to Sam require clarification.
+  With just the email running, “cancel the timer” used to start a new
+  turn. Count sends as well as stop IDs and effects. With a timer
+  running, “no, stop the timer” must not offer to reuse a change. After
+  timer creation ends, the ordinary cancellation still reaches the bot.
 - On `ccc27d44` a timer to email Sam could be stopped as an email.
   In `AmbiguousCorrectionTest`, try stopping, cancelling and changing
   the email. Check zero stop IDs and one timer effect. Add an actual

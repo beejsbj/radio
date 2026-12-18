@@ -67,6 +67,7 @@ class CorrectionWorkTimelineTest {
     }
 
     @Test fun stopAfterTimerCreation() = afterCreation("Otto, stop the timer")
+    @Test fun cancelTheTimerAfterCreation() = afterCreation("Otto, cancel the timer")
     @Test fun cancelAfterTimerCreation() = afterCreation("Otto, cancel that timer")
 
     private fun afterCreation(command: String) {
