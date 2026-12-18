@@ -7,13 +7,16 @@ import dev.burooj.cockpitradio.conversation.Transcript
 
 /** A bot's stream event as the call engine needs it, or null when the call has no use for it. */
 fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
-    is ConversationEvent.TurnStarted -> RunEvent.TurnStarted(botId, turnId, clientMessageId)
+    is ConversationEvent.TurnStarted -> turnId.takeIf { it.isNotBlank() }?.let { RunEvent.TurnStarted(botId, it, clientMessageId) }
     is ConversationEvent.MessageDeleted -> RunEvent.MessageDeleted(botId, messageId)
-    is ConversationEvent.BotText ->
-        RunEvent.BotMessage(botId, turnId, messageId, Transcript.cleanStreamingText(text), complete)
+    is ConversationEvent.BotText -> turnId?.takeIf { it.isNotBlank() }?.let {
+        RunEvent.BotMessage(botId, it, messageId, Transcript.cleanStreamingText(text), complete)
+    }
     // A completion naming both ids can recover a missed start. Without a backend id it cannot
     // identify a run (a local refusal is the only completion the runtime sends with no turn id).
-    is ConversationEvent.TurnCompleted -> turnId?.let { RunEvent.TurnCompleted(botId, it, clientMessageId, outcome) }
+    is ConversationEvent.TurnCompleted -> turnId?.takeIf { it.isNotBlank() }?.let {
+        RunEvent.TurnCompleted(botId, it, clientMessageId, outcome)
+    }
     // A restarted backend lost the turn it was running; a fresh stream is no news.
     is ConversationEvent.StreamOpened -> if (restarted) RunEvent.BackendRestarted(botId) else null
     // A call reads approvals and questions out, and answers them by voice (T-218). Hermes Agent's own prompt text

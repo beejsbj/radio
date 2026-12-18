@@ -1768,6 +1768,7 @@ class CallEngine(private val callId: String) {
                 emptyList()
             }
             is RunEvent.TurnStarted -> {
+                if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
                 if (client != null && missingWords[key]?.first != client) missingWords.remove(key)
@@ -1804,9 +1805,9 @@ class CallEngine(private val callId: String) {
             }
             is RunEvent.BotMessage -> {
                 if (run.botId to run.messageId in withdrawn) return emptyList()
-                val turnId = run.turnId
-                val client = turnId?.let { clientFor(run.botId, it) }
-                if (turnId != null && run.complete && run.text.isNotBlank()) {
+                val turnId = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
+                val client = clientFor(run.botId, turnId)
+                if (run.complete && run.text.isNotBlank()) {
                     val missed = missingWords.remove(run.botId to turnId)
                     if (missed != null && (client == null || client == missed.first)) {
                         val (id, turn) = missed
@@ -1827,10 +1828,8 @@ class CallEngine(private val callId: String) {
                     progress(client, turn, event.at)
                 }
                 if (run.complete && run.text.isNotBlank()) {
-                    when {
-                        client != null -> replies[client] = run.copy(text = run.text.trim())
-                        turnId != null -> earlyMessages[run.botId to turnId] = run.copy(text = run.text.trim())
-                    }
+                    val message = run.copy(text = run.text.trim())
+                    if (client != null) replies[client] = message else earlyMessages[run.botId to turnId] = message
                 }
                 emptyList()
             }
@@ -1901,6 +1900,9 @@ class CallEngine(private val callId: String) {
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
+        // Only a local send failure can end a turn without a backend ID.
+        if (run.turnId?.isBlank() == true) return emptyList()
+        if (run.turnId == null && run.outcome != "failure") return emptyList()
         // The stream can resume after the start. A completion carrying both ids then joins its early
         // message to the hand-off. If we saw the start, every supplied id must agree with it.
         val bound = run.turnId?.let { clientFor(run.botId, it) }
