@@ -3,7 +3,10 @@ package dev.burooj.cockpitradio.calling
 import android.app.Application
 import android.media.AudioManager
 import android.os.SystemClock
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
@@ -53,9 +56,13 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        gateway: Backend = backend,
+        live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
     ): CallRuntime {
         runtime = CallRuntime(
-            app, backend, bot, onEnded = {},
+            app, gateway, bot, onEnded = {},
+            modeChoice = if (live == null) ModeChoice.Direct else ModeChoice.Live,
+            liveSessions = { credential, listener -> checkNotNull(live)(credential, listener) },
             settings = settings,
             judge = judge,
             startedLocked = startedLocked,

@@ -103,6 +103,7 @@ class LiveHandOffTimelineTest {
         val finished = call.completedAt()
         val silent = call.liveVoice.contexts.filter { !it.third }
         assertTrue("progress was passed on before the end: $silent", silent.isNotEmpty() && silent.all { it.first < finished })
+        assertEquals(listOf("Otto is working."), silent.map { it.second })
         assertTrue("no \"working\" over the live voice", call.cues().none { it.value == Cue.Working })
     }
 

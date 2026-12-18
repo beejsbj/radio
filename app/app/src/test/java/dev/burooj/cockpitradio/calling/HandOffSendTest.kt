@@ -89,6 +89,7 @@ class HandOffSendTest {
 
     @Test fun switchedBotWaitsForReconnectionAfterADropWithoutACursor() = switchedBot(opens = true, drop = true)
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun switchedBot(opens: Boolean, drop: Boolean = false) = runTest {
         step(CallEvent.Roster(++now, listOf(CallBot("otto", "Otto"), CallBot("rose", "Rose"))))
         ask("eggs", "Rose")
@@ -462,9 +463,9 @@ class HandOffSendTest {
         report(loseResponse())
         start()
         step(CallEvent.TalkPressed(++now))
-        repeat(30) {
+        repeat(30) { index ->
             now += 60_000
-            report(RunEvent.Tool("otto", "a", "fixture", false))
+            stream(ConversationEvent.ToolStarted(2L + index, "otto", "tool-$index", "a", "private-fixture"))
             step(CallEvent.Tick(now))
         }
         assertTrue(actions.none { it is CallAction.EndCall })
@@ -473,6 +474,39 @@ class HandOffSendTest {
         message("Added milk.")
         finish()
         assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+    }
+
+    @Test fun resumedWorkKeepsTheNextJobQueuedUntilTheRealCompletion() = resumedWork(completes = true)
+    @Test fun resumedWorkCanGoIdleAgainWithoutAnotherWarning() = resumedWork(completes = false)
+
+    private fun resumedWork(completes: Boolean) {
+        report(send())
+        ask("eggs")
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        assertTrue(spoken.single().contains("check before repeating"))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check.")))
+        now += CallEngine.IDLE_END_MS - 10
+        start()
+        message("Added milk.")
+        now += 20
+        step(CallEvent.Tick(now))
+        assertTrue("matching progress must prevent automatic hang-up", actions.none { it is CallAction.EndCall })
+        assertEquals("eggs still queued", 1, sends.size)
+        if (completes) {
+            finish()
+            assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+            assertEquals(2, spoken.size)
+        } else {
+            now += CallEngine.TURN_QUIET_TIMEOUT_MS
+            step(CallEvent.Tick(now))
+            assertTrue(actions.none { it is CallAction.EndCall })
+            now += CallEngine.IDLE_END_MS
+            step(CallEvent.Tick(now))
+            assertEquals(listOf(CallAction.EndCall(EndReason.Idle)), actions.filterIsInstance<CallAction.EndCall>())
+            assertEquals("no second warning", 1, spoken.size)
+        }
+        assertEquals(listOf("Otto, add milk to the list", "Otto, add eggs to the list"), sends.map { it.text })
     }
 
     @Test fun noEvidenceDoesNotHoldTheCallOpenForever() {
