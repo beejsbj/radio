@@ -780,7 +780,7 @@ class LiveHandOffTimelineTest {
 
         call.run(untilMs = late + 20_000)
 
-        assertTrue(call.handOffs().isEmpty())
+        assertTrue(call.backend.received.isEmpty())
     }
 
     @Test
@@ -801,16 +801,42 @@ class LiveHandOffTimelineTest {
 
     // PR #45 round 4.
 
-    /** The voice asks about "I need to buy cat food", Burooj gives [answer], and live mode is lost before the voice replies. */
-    private fun answeredThenLost(answer: String): CallTimeline {
+    /** Lose Live while the voice owes an answer, or just after it put the question. */
+    private fun answeredThenLost(answer: String, start: Long = 8_000, loseFirst: Boolean = false): CallTimeline {
         val call = call()
         call.liveVoice.answers("Want me to pass that to Otto?")
         call.liveVoice.ignores()
         call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
-        call.burooj.says(answer, fromMs = 8_000, toMs = 9_000)
-        call.run(untilMs = 40_000)
+        if (loseFirst) call.at(6_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.burooj.says(answer, fromMs = start, toMs = start + 400)
+        call.run(untilMs = start + 32_000)
         assertTrue("live mode was lost", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
         return call
+    }
+
+    @Test fun expiredWhenRecognitionFinishesCannotTransferYesToDirect() {
+        // The question was sent at 2.55 s. Speech ends at 32.4 s, recognition at 32.95 s.
+        val call = answeredThenLost("yes", 32_000)
+        val deadline = call.liveVoice.received.first().first + CallEngine.CONFIRM_MS
+        assertTrue(32_400 < deadline && deadline < call.liveVoice.received.last().first)
+        assertEquals(emptyList<ReceivedTurn>(), call.backend.received)
+    }
+
+    @Test fun expiredCompoundAnswerCannotTransferItsInstructionToDirect() {
+        val call = answeredThenLost("yes and cancel my appointment", 37_000)
+        assertEquals(emptyList<ReceivedTurn>(), call.backend.received)
+    }
+
+    @Test fun expiredAnswerAfterAnEarlierSwitchStillBelongsToTheLostQuestion() {
+        val call = answeredThenLost("yes and cancel my appointment", 37_000, loseFirst = true)
+        assertEquals(emptyList<ReceivedTurn>(), call.backend.received)
+    }
+
+    @Test fun expiredQuestionStillAllowsAnIndependentConversation() {
+        for (loseFirst in listOf(false, true)) {
+            val call = answeredThenLost("how's it going", 37_000, loseFirst)
+            assertEquals(listOf(TurnKind.Voice to "how's it going"), call.backend.received.map { it.kind to it.text })
+        }
     }
 
     // B2 (Opus and Sonnet): an answer is never also sent to the bot as a turn at the fallback, whatever follows it.
