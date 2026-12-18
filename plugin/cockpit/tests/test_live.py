@@ -229,6 +229,7 @@ def test_the_live_voice_is_radio_and_knows_the_calls_bot(tmp_path):
     # on that word, and says "done" only once the app tells it the bot has finished (ADR 0002; PR #45 round 2).
     assert "Say you are passing something on only when the app says it has passed that line" in prompt
     assert "ask whether to pass it to the bot named in that turn" in prompt
+    assert "say the name before yes" in prompt
     assert "Use the bot named in each result, even after a switch" in prompt
     assert "pass it to Otto" not in prompt and "Otto has finished" not in prompt
     assert "When the app says it passed nothing, never say or suggest that you are passing it on" in prompt
