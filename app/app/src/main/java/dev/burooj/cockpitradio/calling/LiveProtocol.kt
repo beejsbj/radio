@@ -72,7 +72,7 @@ object LiveProtocol {
                 val callId = o.text("call_id")
                 val name = o.text("name")
                 if (callId == null || name == null) LiveServerEvent.Other
-                else LiveServerEvent.ToolCall(callId, name, o.text("arguments") ?: "{}")
+                else LiveServerEvent.ToolCall(callId, name, if ("arguments" in o) o.text("arguments").orEmpty() else "{}")
             }
             "response.done" -> {
                 val response = o["response"] as? JsonObject

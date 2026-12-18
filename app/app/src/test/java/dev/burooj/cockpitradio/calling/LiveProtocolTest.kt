@@ -13,6 +13,16 @@ import java.util.Base64
 
 /** The live voice's wire (T-225), with synthetic frames. */
 class LiveProtocolTest {
+    @Test fun onlyOmittedArgumentsDefaultToAnEmptyObject() {
+        fun read(extra: String) = LiveProtocol.read(
+            """{"type":"response.function_call_arguments.done","call_id":"read","name":"weather"$extra}""",
+        ) as LiveServerEvent.ToolCall
+        assertEquals("{}", read("").arguments)
+        for (malformed in listOf("null", "[]", "{}")) {
+            assertEquals("", read(""","arguments":$malformed""").arguments)
+        }
+    }
+
     @Test fun `a turn goes in as text, then asks for a spoken reply`() {
         val frames = LiveProtocol.say("what's the weather like")
         assertEquals(

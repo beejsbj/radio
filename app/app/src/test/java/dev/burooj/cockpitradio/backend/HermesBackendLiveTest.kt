@@ -131,9 +131,18 @@ class HermesBackendLiveTest {
         assertEquals("""{"arguments":{"date":"2026-12-15"}}""", request.body!!.utf8())
     }
 
-    @Test fun `arguments that aren't an object are sent as none`() = runTest {
+    @Test fun malformedArgumentsNeverSelectTheDefaultWeatherOrDate() = runTest {
         respond(200, Fixtures.read("live-tool.json"))
-        backend.liveTool("current_time", "not json")
+        for (arguments in listOf("not json", "[]", "null", "42", "")) {
+            try {
+                backend.liveTool("weather", arguments)
+                fail("malformed arguments reached the plugin")
+            } catch (_: IllegalArgumentException) {
+                // The runtime returns tool_failed without making a request.
+            }
+        }
+        assertEquals(0, server.requestCount)
+        backend.liveTool("current_time", "{}")
         assertEquals("""{"arguments":{}}""", server.takeRequest().body!!.utf8())
     }
 
