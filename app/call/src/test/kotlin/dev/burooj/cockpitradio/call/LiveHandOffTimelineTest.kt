@@ -1291,10 +1291,28 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aSecondInstructionCannotChangeTheRecipientAfterTheOriginalIsSent() {
+        for (answer in listOf("Yes, and change the recipient from Sam to Alex.",
+            "Yes, and Otto, send the draft to Alex.", "Yes, and add Alex too.", "Yes.")) {
+            for (loss in listOf(false, true)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.liveVoice.answers("Okay.")
+                call.pressAndSay("Send my draft to Sam", 500)
+                call.pressAndSay(answer, 6_000)
+                if (loss) call.at(8_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(18_000)
+                val expected = if (answer == "Yes.") listOf("Send my draft to Sam") else emptyList()
+                assertEquals("$answer / $loss", expected, call.backend.received.map { it.text })
+                assertEquals(expected, call.handOffs().map { it.value.text })
+            }
+        }
+    }
+
     @Test fun changingTheListCannotSendTheOriginalDestination() {
         val job = "Add milk to my work list."
         for (answer in listOf("Yes, put it on the shopping list.", "Yes, add it to my list.",
-            "Yes, and put it on the shopping list.", "Yes.")) {
+            "Yes, and put it on the shopping list.", "Yes, and change the list to the shopping list.", "Yes.")) {
             for (loss in listOf(false, true)) {
                 val call = pushToTalkCall()
                 call.liveVoice.answers("Want me to pass that to Otto?")

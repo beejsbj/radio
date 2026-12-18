@@ -33,15 +33,17 @@ class LiveSessionTest {
     private val provider = ScriptedProvider()
     private val player = RecordingPlayer()
     private val heard = LinkedBlockingQueue<String>()
+    private val reads = CopyOnWriteArrayList<String>()
     private val listener = object : LiveSession.Listener {
         override fun onSpeaking(stop: (() -> Unit)?) { heard.put(if (stop != null) "speaking" else "quiet") }
         override fun onInterruptedBeforeStart() = Unit
         override fun onSaid(text: String) { heard.put("said: $text") }
         override fun onRefused(reason: LiveRefusal) { heard.put("refused: ${reason.name.lowercase()}") }
         override fun onToolCall(callId: String, name: String, arguments: String) {
+            reads.add(callId)
             heard.put("tool: $name $arguments")
             // A fast read makes an unwanted continuation observable on the wire, even before the test checks dispatch.
-            if (callId == "late") session.toolResult(callId, "{}")
+            if (name == "late-calendar") session.toolResult(callId, "{}")
         }
     }
     private val logs = CopyOnWriteArrayList<String>()
@@ -350,8 +352,8 @@ class LiveSessionTest {
         assertEquals("tool: calendar {}", next())
         stopPreamble()
         session.say("and the weather?")
-        session.toolResult("old", "{}")
-        toolCall("late", "calendar")
+        session.toolResult(reads.first(), "{}")
+        toolCall("late", "late-calendar")
         provider.send("""{"type":"response.output_audio.done"}""")
         assertEquals("only response.done releases the next turn", null, provider.received.poll(200, TimeUnit.MILLISECONDS))
         provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
@@ -360,14 +362,45 @@ class LiveSessionTest {
         toolCall("new", "weather")
         assertEquals("tool: weather {}", next())
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
-        session.toolResult("old", "{}")
-        session.toolResult("late", "{}")
-        session.toolResult("new", "{}")
+        session.toolResult(reads.first(), "{}")
+        assertEquals(2, reads.size)
+        session.toolResult(reads.last(), "{}")
         assertEquals(LiveProtocol.toolOutput("new", "{}"), sent())
         assertEquals(LiveProtocol.reply(), sent())
         reply("Sunny.", byteArrayOf(3, 4))
         assertEquals(listOf("speaking", "said: Sunny.", "quiet"), List(3) { next() })
         assertEquals(null, provider.received.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun aLateCalendarCannotAnswerWeatherUnderAReusedProviderId() {
+        preamble()
+        toolCall("same", "calendar")
+        assertEquals("tool: calendar {}", next())
+        stopPreamble()
+        session.say("weather?")
+        provider.send("""{"type":"response.done","response":{"status":"cancelled","status_details":{"reason":"client_cancelled"}}}""")
+        assertEquals(LiveProtocol.say("weather?"), List(2) { sent() })
+        val waiting = CountDownLatch(1)
+        onLog = { if (it == "live: the reply waits on its tools") waiting.countDown() }
+        toolCall("same", "weather")
+        assertEquals("tool: weather {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertTrue(waiting.await(5, TimeUnit.SECONDS))
+        session.toolResult(reads.first(), """{"event":"synthetic-calendar"}""")
+        val current = """{"weather":"snow"}"""
+        session.toolResult(reads.last(), current)
+        assertEquals(LiveProtocol.toolOutput("same", current), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+    }
+
+    @Test fun aDuplicateIdInOneResponseCannotStartASecondRead() {
+        preamble()
+        toolCall("same", "calendar")
+        assertEquals("tool: calendar {}", next())
+        toolCall("same", "weather")
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        session.toolResult(reads.single(), """{"event":"synthetic-calendar"}""")
+        assertTrue(provider.received.isEmpty())
     }
 
     @Test fun `Talk discards late audio and words even if completion beats cancellation`() {
@@ -443,7 +476,7 @@ class LiveSessionTest {
         assertEquals(null, provider.received.poll(300, TimeUnit.MILLISECONDS))
         assertEquals(null, heard.poll(100, TimeUnit.MILLISECONDS))
 
-        session.toolResult("c1", """{"result":{"sky":"snow"}}""")
+        session.toolResult(reads.single(), """{"result":{"sky":"snow"}}""")
         assertTrue(sent().contains(""""type":"function_call_output""""))
         assertEquals("""{"type":"response.create"}""", sent())
         reply("It's snowing.", byteArrayOf(3, 4))
@@ -458,7 +491,7 @@ class LiveSessionTest {
         toolCall("c1", "calendar")
         assertEquals("tool: calendar {}", next())
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
-        session.toolResult("c1", "{}")
+        session.toolResult(reads.single(), "{}")
         assertEquals(LiveProtocol.toolOutput("c1", "{}"), sent())
         assertEquals(LiveProtocol.reply(), sent())
         session.say("next")
@@ -483,7 +516,7 @@ class LiveSessionTest {
         while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
 
         session.stop()
-        session.toolResult("c1", """{"result":{"events":[]}}""")
+        session.toolResult(reads.single(), """{"result":{"events":[]}}""")
         session.say("and tomorrow?")
 
         val after = sent()
@@ -574,7 +607,7 @@ class LiveSessionTest {
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         assertEquals(setOf("speaking", "tool: calendar {}"), List(2) { next() }.toSet())
         while (logs.none { it == "live: the reply waits on its tools" }) Thread.sleep(5)
-        session.toolResult("c1", """{"result":{"events":[]}}""")
+        session.toolResult(reads.single(), """{"result":{"events":[]}}""")
         assertTrue(sent().contains(""""type":"function_call_output""""))
         assertEquals("""{"type":"response.create"}""", sent())
 
@@ -602,7 +635,7 @@ class LiveSessionTest {
             }
         }
 
-        session.toolResult("c1", """{"result":{"sky":"snow"}}""")
+        session.toolResult(reads.single(), """{"result":{"sky":"snow"}}""")
 
         assertTrue(sent().contains(""""type":"function_call_output""""))
         assertEquals("""{"type":"response.create"}""", sent())

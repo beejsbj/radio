@@ -49,6 +49,7 @@ class LiveSessionEngineTest {
     private var omitLocalRoute = false
     private var locallyRendered: ByteArray? = byteArrayOf(4, 5)
     private val prompts = LinkedBlockingQueue<String>()
+    private lateinit var readId: String
     private val tool = CountDownLatch(1)
     private val cues = mutableListOf<Cue>()
     private val jobs = mutableListOf<CallAction.StartHandOff>()
@@ -66,7 +67,7 @@ class LiveSessionEngineTest {
         server.start()
         val credential = LiveCredential("test-credential", "2027-01-15T08:10:00Z", server.url("/v1/realtime").toString(), "m", "Radio")
         session = LiveSession(credential, player, object : LiveSession.Listener {
-            override fun onToolCall(callId: String, name: String, arguments: String) { tool.countDown() }
+            override fun onToolCall(callId: String, name: String, arguments: String) { readId = callId; tool.countDown() }
             override fun onSpeaking(stop: (() -> Unit)?) {
                 if (stop != null) starts.put(stop)
                 heard.put(LiveVoiceEvent.Speaking(stop != null))
@@ -311,7 +312,7 @@ class LiveSessionEngineTest {
         relay(1)
         check(tool.await(5, TimeUnit.SECONDS))
         provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
-        session.toolResult("c1", "{}")
+        session.toolResult(readId, "{}")
         provider.takeTurn()
         if (audible) provider.send(audio())
         if (transcribed) provider.send("""{"type":"response.output_audio_transcript.done","transcript":"$prompt"}""")
@@ -332,7 +333,7 @@ class LiveSessionEngineTest {
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         check(tool.await(5, TimeUnit.SECONDS))
         provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
-        session.toolResult("c1", "{}")
+        session.toolResult(readId, "{}")
         provider.takeTurn()
         finishEmptyWithSecondWaiting(listOf("How are you?"))
     }
@@ -658,7 +659,7 @@ class LiveSessionEngineTest {
         relay(1)
         check(tool.await(5, TimeUnit.SECONDS))
         provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
-        session.toolResult("c1", "{}")
+        session.toolResult(readId, "{}")
         provider.takeTurn() // output and response.create. Leave the connected socket silent.
         session.checkProgress(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS + 1))
         relay(2)
