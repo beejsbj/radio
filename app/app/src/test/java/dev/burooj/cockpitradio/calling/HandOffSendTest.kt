@@ -385,6 +385,41 @@ class HandOffSendTest {
         assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
     }
 
+    @Test fun losingLiveDuringRecognitionStillTracksTheJobThroughALostReceipt() {
+        val call = CallEngine("recognition")
+        val trace = mutableListOf<CallAction>()
+        fun act(event: CallEvent) { trace += call.handle(event) }
+        fun say(at: Long, text: String, drop: Boolean) {
+            act(CallEvent.TalkPressed(at))
+            act(CallEvent.TalkReleased(at + 1_000))
+            if (drop) act(CallEvent.LiveVoice(at + 1_010, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+            act(CallEvent.SpeechSegment(at + 1_020, at, at + 1_000, text))
+            act(CallEvent.EndOfTurn(at + 1_030))
+        }
+        act(CallEvent.CallStarted(0, CallBot("otto", "Otto"), CallMode.Live))
+        say(100, "Otto, add milk", drop = true)
+        assertTrue("Live ask sent as a retryable Direct turn", trace.none { it is CallAction.SendVoiceTurn })
+        val job = trace.filterIsInstance<CallAction.StartHandOff>().single()
+        backend.dropNextResponse = true
+        val result = runBlocking { CallRuntime.sendHandOff(backend, job) {} }
+        result?.let { act(CallEvent.Run(1_200, it)) }
+        say(2_000, "Otto, add milk.", drop = false)
+        val warning = trace.filterIsInstance<CallAction.Speak>().single()
+        assertTrue(warning.text.contains("check before repeating", ignoreCase = true))
+        act(CallEvent.Playback(3_100, warning.utteranceId, PlaybackState.Finished))
+        fun receive(at: Long, event: ConversationEvent) = act(CallEvent.Run(at, requireNotNull(event.toRunEvent())))
+        receive(30_000, ConversationEvent.TurnStarted(1, "otto", "a", job.clientTurnId))
+        receive(30_001, ConversationEvent.BotText(2, "otto", "m", "a", "Added milk.", complete = true))
+        val done = ConversationEvent.TurnCompleted(3, "otto", "a", "success", clientMessageId = job.clientTurnId)
+        receive(30_002, done)
+        receive(30_003, done)
+        act(CallEvent.EndRequested(31_000))
+        assertEquals(listOf(job.clientTurnId), backend.delivered.map { it.clientMessageId })
+        assertEquals(listOf(job), trace.filterIsInstance<CallAction.StartHandOff>())
+        assertTrue(trace.none { it is CallAction.SendVoiceTurn || it is CallAction.NoAnswer })
+        assertEquals(listOf(warning.text, "Added milk."), trace.filterIsInstance<CallAction.Speak>().map { it.text })
+    }
+
     @Test fun directFallbackReportsUncertaintyOnceWithoutSendingTheJobAgain() {
         report(loseResponse())
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Quota)))

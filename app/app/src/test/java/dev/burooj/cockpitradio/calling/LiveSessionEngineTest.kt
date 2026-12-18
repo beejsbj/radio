@@ -191,6 +191,32 @@ class LiveSessionEngineTest {
         finishEmptyWithSecondWaiting(listOf("first", "second"))
     }
 
+    @Test fun aSilentContinuationCannotBorrowThePreamblesAudio() = continuationPrompt(false)
+    @Test fun anAudibleContinuationCanAskForConsent() = continuationPrompt(true)
+
+    private fun continuationPrompt(audible: Boolean) {
+        says("Cancel my appointment")
+        provider.takeTurn()
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Sure."}""")
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"current_time","arguments":"{}"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(1)
+        check(tool.await(5, TimeUnit.SECONDS))
+        provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
+        session.toolResult("c1", "{}")
+        provider.takeTurn()
+        if (audible) provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Should I pass that on to Otto?"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(2) // the words or a refusal, then quiet
+        says("yes")
+        assertEquals(if (audible) 2 else 1, player.writes)
+        assertEquals(if (audible) listOf("Cancel my appointment") else emptyList(), jobs.map { it.text })
+        assertEquals(emptyList<String>(), sentToBot)
+        if (!audible) assertEquals(emptyList<String>(), answers)
+    }
+
     @Test fun emptyToolContinuationWithoutPreambleTransfersOnlyTheOrdinaryTurn() {
         says("what's on my calendar")
         provider.takeTurn()
