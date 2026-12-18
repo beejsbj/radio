@@ -1125,6 +1125,43 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun resumeRelaysAWaitingResultBeforeTheNextCompletion() = checkResumeOrder()
+
+    @Test fun resumeRelaysAWaitingWarningBeforeTheNextCompletion() = checkResumeOrder(failed = true)
+
+    @Test fun resumeAfterFallbackReadsTheWaitingResultFirst() = checkResumeOrder(fallback = true)
+
+    private fun checkResumeOrder(failed: Boolean = false, fallback: Boolean = false) {
+        for (tick in listOf(false, true)) {
+            val call = pushToTalkCall()
+            call.judgeLatencyMs = 400
+            call.liveVoice.answers("Okay.")
+            call.liveVoice.answers("Okay.")
+            if (failed) call.backend.fails("otto", afterMs = 5_020)
+            else call.backend.answers("otto", "Milk.", afterMs = 5_000)
+            call.backend.answers("rose", "Eggs.", afterMs = 5_000)
+            call.pressAndSay("Otto, add milk", 500)
+            call.pressAndSay("Rose, add eggs", 3_500)
+            call.at(6_800) { CallEvent.PhoneHold(it, held = true) }
+            if (fallback) call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.at(10_500) { CallEvent.PhoneHold(it, held = false) }
+            if (tick) call.at(10_600) { CallEvent.Tick(it) }
+            call.run(16_000)
+            val done = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
+            assertEquals(listOf(7_270L, 10_670L), done.map { it.at })
+            val relayed = call.liveVoice.contexts.filter { it.third }
+            if (fallback) {
+                assertTrue(relayed.isEmpty())
+                assertEquals("tick=$tick", listOf("Milk.", "Eggs."), call.speaker.spoken.map { it.text })
+                assertEquals(10_500 + call.speaker.firstAudioMs, call.speaker.spoken.first().at)
+            } else {
+                val first = if (failed) failure else "Otto has finished, and says: Milk."
+                assertEquals("tick=$tick", listOf(first, "Rose has finished, and says: Eggs."), relayed.map { it.second })
+                assertEquals(listOf(10_500L, 10_670L), relayed.map { it.first })
+            }
+        }
+    }
+
     @Test fun aDirectRequestCannotPassAQueuedHandOffAfterFallback() {
         for (finish in listOf(6_400L, 7_000L, 8_100L)) {
             val call = afterFallback(finish, "Otto, send the list")
