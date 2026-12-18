@@ -43,6 +43,9 @@ object AddressingRules {
     }
 
     private const val SINGLE = "'‘’＇"
+    // An attached opening quote can look like an apostrophe. Keep only
+    // familiar contraction and possessive endings as part of an unquoted word.
+    private val ending = Regex("""(?:s|t|m|d|re|ll|ve)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
     private val pairs = mapOf(
         '"' to "\"＂", '＂' to "＂\"", '“' to "”", '„' to "“”", '«' to "»", '»' to "«",
         '‹' to "›", '›' to "‹", '「' to "」", '『' to "』",
@@ -59,7 +62,8 @@ object AddressingRules {
             // Inside single quotes keep it private even if this costs a later address.
             val afterWord = single && mark != '‘' && transcript.getOrNull(i - 1)?.isLetterOrDigit() == true
             when {
-                afterWord -> if (closing.isEmpty()) append(mark)
+                afterWord && closing.isNotEmpty() -> continue
+                afterWord && ending.matchesAt(transcript, i + 1) -> append(mark)
                 mark in closing.lastOrNull().orEmpty() &&
                     !(single && transcript.getOrNull(i + 1)?.isLetterOrDigit() == true) -> closing.removeLast()
                 pair != null -> {
