@@ -124,15 +124,27 @@ object AskOrChangeRules {
 
     // Talk is the default for unfamiliar words, including missed asks. Only a whole
     // conversational phrase can cross to a bot without a new request after Live loss.
-    fun canTransferConversation(text: String) =
-        text.trim().trimEnd('.', '!', '?').trimEnd().lowercase().replace('’', '\'')
-            .replace(Regex("""\s+"""), " ") in CONVERSATION
+    internal fun canTransferConversation(text: String, recipient: String): Boolean {
+        val phrase = text.trim().trimEnd('.', '!', '?').trimEnd().lowercase().replace('’', '\'')
+            .replace(Regex("""\s+"""), " ")
+        if (phrase in CONVERSATION) return true
+        val name = recipient.trim().lowercase()
+        if (name.isEmpty()) return false
+        val addressed = when {
+            phrase.startsWith("$name, ") -> phrase.removePrefix("$name, ")
+            phrase.startsWith("$name ") -> phrase.removePrefix("$name ")
+            else -> return false
+        }
+        // A request for a job list belongs to the bot named by the caller.
+        return addressed in CONVERSATION || addressed == "list the jobs" || addressed == "list my jobs"
+    }
 
     private val CONVERSATION = setOf(
         "hi", "hello", "hey", "good morning", "good afternoon", "good evening",
         "how are you", "how's it going", "how are you doing", "what's up",
         "what time is it", "what's the time", "what day is it", "which day is it", "what's the date",
         "what's the weather", "what's the weather like", "will it rain",
+        "which is first", "which is next", "which one is first", "which one is next",
     )
 
     // A read tool and a bot are different recipients. Even an available read tool

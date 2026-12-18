@@ -1281,6 +1281,7 @@ class LiveHandOffTimelineTest {
     @Test fun losingLiveCannotAuthorizeAnUnclassifiedRequest() {
         for (text in listOf("I'd like milk added to my list", "I’d like milk added to my list",
             "Get me a ticket for Friday", "Milk on the list please", "Can you see if the invoice came in?",
+            "list the jobs", "Otto, list the jobs and get me a ticket", "Which is first? Get me a ticket",
             "What time is it and could the door be unlocked for Sam?", "Good morning. Get me a ticket for Friday")) {
             for (loss in listOf(2_100L, 2_800L)) {
                 val call = pushToTalkCall()

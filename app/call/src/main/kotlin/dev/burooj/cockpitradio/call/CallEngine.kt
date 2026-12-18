@@ -942,7 +942,7 @@ class CallEngine(private val callId: String) {
         val verdict = AskOrChangeRules.decide(text, names, to.name, liveReadTools)
         // Keep the original decision across roster changes and out of a later Direct mark.
         // An answer with more words already has its own fallback path.
-        if (!also && needsFreshRequest(verdict, text)) live.mayTransfer = false
+        if (!also && needsFreshRequest(verdict, text, to)) live.mayTransfer = false
         return when (verdict) {
             AskVerdict.Ask -> {
                 if (alreadySent(to, text)) {
@@ -1720,9 +1720,9 @@ class CallEngine(private val callId: String) {
     private fun beganInLive(turn: JudgeQueue.Line) =
         leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
 
-    private fun needsFreshRequest(verdict: AskVerdict, text: String) = when (verdict) {
+    private fun needsFreshRequest(verdict: AskVerdict, text: String, to: CallBot) = when (verdict) {
         AskVerdict.Ask -> AskOrChangeRules.containsOptionalLookup(text) || AddressingRules.unquoted(text) != text
-        AskVerdict.Talk -> !AskOrChangeRules.canTransferConversation(text)
+        AskVerdict.Talk -> !AskOrChangeRules.canTransferConversation(text, to.name)
         AskVerdict.Unsure, AskVerdict.Mixed, AskVerdict.Choice -> true
     }
 
@@ -1741,7 +1741,7 @@ class CallEngine(private val callId: String) {
             if (!availableForLive(to)) return cue(Cue.RepeatRequest)
             val names = (roster + to).map { it.name }
             val verdict = AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools)
-            if (needsFreshRequest(verdict, turn.text)) return cue(Cue.RepeatRequest)
+            if (needsFreshRequest(verdict, turn.text, to)) return cue(Cue.RepeatRequest)
             verdict == AskVerdict.Ask
         } else false
         if (!inTranscript) interruptedQuestion?.let { (lostAt, name) ->
