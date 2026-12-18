@@ -1281,7 +1281,12 @@ class LiveHandOffTimelineTest {
                 if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
                 call.run(15_000)
                 assertEquals("$line / $loss", emptyList<ReceivedTurn>(), call.backend.received)
-                assertTrue(line, call.handOffs().isEmpty() && call.questionFor(line) == null)
+                assertTrue(line, call.handOffs().isEmpty())
+                // A standalone “No,” can introduce a correction. An outright
+                // prohibition cannot arm an offer even if Live stays connected.
+                if (!line.startsWith("No,")) assertTrue(line, call.actions.none {
+                    (it.value as? CallAction.SendToLiveVoice)?.route?.question != null
+                })
             }
         }
     }

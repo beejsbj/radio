@@ -61,14 +61,13 @@ object AskOrChangeRules {
         for ((i, word) in words.withIndex()) {
             // "Why not" can be a yes. After an action, even "never send" or
             // "not the draft" makes the original instruction unsafe to pass.
-            if (sawAction && (word in NEGATIONS_OR_STOPS || word == "dont")) return true
-            // A prohibition can also precede the first verb. A pause inside it
-            // cannot make that verb an ask. Keep the two explicit reminder forms.
-            if (!sawAction && (word in NEGATIONS_OR_STOPS || word == "dont")) {
+            if (sawAction && word in NEGATIONS_OR_STOPS) return true
+            // A pause cannot detach a prohibition from its verb. Keep both
+            // reminder forms. An initial “No,” alone can introduce a correction.
+            if (word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")) {
                 val tail = words.drop(i + 1)
-                val reminder = word == "don't" && (tail.startsWith("forget") || tail.startsWith("let", "me", "forget"))
-                if (!reminder && (tail.any { it in ACTION_WORDS } || word == "don't" || word == "dont" ||
-                        (word == "not" && words.getOrNull(i - 1) == "do"))) return true
+                if (sawAction || word != "don't" ||
+                    !(tail.startsWith("forget") || tail.startsWith("let", "me", "forget"))) return true
             }
             // A later hold can take more than one word ("hold off on that").
             // Cancel and undo can also start separate instructions with their own object.
