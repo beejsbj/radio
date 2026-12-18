@@ -74,6 +74,7 @@ def test_a_chain_of_three_completes_each_turn_once_under_its_own_id(live):
     assert _turns(events) == [("turn.started", a, "a1", None), ("turn.completed", a, "a1", "success"),
                               ("turn.started", b, "a2", None), ("turn.completed", b, "a2", "success"),
                               ("turn.started", c, "a3", None), ("turn.completed", c, "a3", "success")]
+    assert [e["data"]["outcome_confirmed"] for e in events if e["type"] == "turn.completed"] == [False, False, True]
     assert all(e["data"].get("turn_id") for e in events if e["type"] == "turn.completed"), "a null-id completion"
 
 
@@ -190,6 +191,7 @@ def test_what_turn_a_had_open_is_completed_under_a_before_the_follow_up_starts(l
 
     a = run(go())
     order = [(e["type"], e["data"].get("turn_id")) for e in events if e["type"] not in ("message.delta", "message.user")]
+    assert [e["data"]["outcome_confirmed"] for e in events if e["type"] == "turn.completed"] == [False, True]
     assert order[:3] == [("turn.started", a), ("message.completed", a), ("turn.completed", a)], order
 
 
@@ -307,7 +309,7 @@ def test_a_stop_that_dequeues_through_get_pending_message_does_not_end_the_turn(
     assert [e["data"]["turn_id"] for e in events if e["type"] == "message.completed"] == [a]
 
 
-def test_a_turn_whose_completion_never_came_is_ended_with_success_when_the_next_turn_starts(live):
+def test_a_turn_whose_completion_never_came_closes_without_confirming_its_outcome(live):
     """A start hook with no completion before it (a hook that errored): the stale turn is closed under its own id,
     where it used to be overwritten without a word."""
     from gateway.platforms.event import MessageEvent
@@ -325,3 +327,25 @@ def test_a_turn_whose_completion_never_came_is_ended_with_success_when_the_next_
     a, events = run(go())
     assert [(e["type"], e["data"]["turn_id"], e["data"].get("outcome")) for e in events if e["type"] == "turn.completed"] \
         == [("turn.completed", a, "success")]
+
+    assert not next(e for e in events if e["type"] == "turn.completed")["data"]["outcome_confirmed"]
+
+
+def test_only_the_current_turns_hook_can_confirm_its_outcome(live):
+    from gateway.platforms.event import MessageEvent, ProcessingOutcome
+
+    async def go():
+        source = live.build_source(chat_id="otto", chat_name="Otto", chat_type="dm", user_id="u", user_name="n")
+        a, b, c = [MessageEvent(text=k, source=source, message_id=k) for k in "abc"]
+        await live.on_processing_start(a)
+        await live.on_processing_start(b)
+        await live.on_processing_complete(b, ProcessingOutcome.FAILURE)
+        await live.on_processing_start(c)
+        # C never reported. Neither B's deferred failure nor A's success belongs to it.
+        await live.on_processing_complete(a, ProcessingOutcome.SUCCESS)
+
+    events = _record(live)
+    run(go())
+    assert [(d["client_message_id"], d["outcome"], d["outcome_confirmed"])
+            for d in (e["data"] for e in events if e["type"] == "turn.completed")] == [
+        ("a", "success", False), ("b", "failure", True), ("c", "success", False)]

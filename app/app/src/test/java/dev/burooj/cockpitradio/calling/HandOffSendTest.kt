@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.HermesBackend
@@ -97,11 +98,60 @@ class HandOffSendTest {
     @Test fun aFailedRunCannotInviteASecondWrite() = checkUnknownEffect("failure")
     @Test fun aCancelledRunCannotInviteASecondWrite() = checkUnknownEffect("cancelled")
 
-    private fun checkUnknownEffect(outcome: String) {
+    private fun wireCompletion(fields: String, client: String = first) = stream(ContractCodec.decodeEvent(
+        """{"type":"turn.completed","bot":"otto","seq":3,"data":{"turn_id":"a","client_message_id":"$client",$fields}}""",
+    ))
+
+    @Test fun provisionalOutcomeCannotCertifyOpenTextOrAllowARepeat() =
+        checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":false""") }
+
+    @Test fun legacyOutcomeCannotCertifyAHandOff() = checkUnknownEffect { wireCompletion(""""outcome":"success"""") }
+    @Test fun missingOutcomeCannotCertifyAHandOff() = checkUnknownEffect { wireCompletion(""""outcome_confirmed":true""") }
+    @Test fun malformedOutcomeMarkerCannotCertifyAHandOff() =
+        checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":"true"""") }
+
+    @Test fun confirmedOutcomeReportsTheRealResultOnce() {
         report(send())
         start()
         message("Added milk.")
-        finish(outcome)
+        repeat(2) { wireCompletion(""""outcome":"success","outcome_confirmed":true""") }
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+    }
+
+    @Test fun provisionalOutcomeAfterFallbackStillBelongsToTheHandOff() {
+        report(send())
+        start()
+        message("Adding milk")
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        wireCompletion(""""outcome":"success","outcome_confirmed":false""")
+        assertTrue(actions.filterIsInstance<CallAction.Speak>().single().text.contains("check before repeating", true))
+        ask("milk")
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn })
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun legacyOutcomeStillLetsAnOrdinaryDirectReplyPlay() {
+        report(send())
+        start()
+        message("Added milk.")
+        finish()
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Added milk.")))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        ask("eggs")
+        val client = actions.filterIsInstance<CallAction.SendVoiceTurn>().single().clientTurnId
+        start(client = client)
+        message("How many eggs?")
+        wireCompletion(""""outcome":"success"""", client)
+        assertEquals("How many eggs?", actions.filterIsInstance<CallAction.Speak>().last().text)
+    }
+
+    private fun checkUnknownEffect(outcome: String) = checkUnknownEffect { finish(outcome) }
+
+    private fun checkUnknownEffect(complete: () -> Unit) {
+        report(send())
+        start()
+        message("Added milk.")
+        complete()
         assertTrue(spoken.single().contains("check before repeating"))
         assertTrue(spoken.none { "Added milk" in it || "not done" in it })
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Check first.")))
