@@ -288,7 +288,13 @@ class LiveSessionEngineTest {
     @Test fun disconnectedRelayCannotConsumeTheVerifiedResult() = resultRelay("disconnect")
     @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")
 
-    private fun resultRelay(outcome: String) {
+    @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
+    @Test fun phoneHoldBetweenResultFrames() = resultRelay("completed", hold = Hold.BetweenFrames)
+    @Test fun phoneHoldDuringTheResultDrain() = resultRelay("completed", hold = Hold.DuringDrain)
+
+    private enum class Hold { BeforeAudio, BetweenFrames, DuringDrain }
+
+    private fun resultRelay(outcome: String, hold: Hold? = null) {
         says("Otto, add milk to my list")
         provider.takeTurn()
         reply("Checking.")
@@ -301,8 +307,32 @@ class LiveSessionEngineTest {
         now = 1_600
         provider.takeTurn()
         if (outcome == "completed") {
-            reply("Otto says he added milk.")
-            relay(3)
+            if (hold == null) {
+                reply("Otto says he added milk.")
+                relay(3)
+            } else {
+                if (hold != Hold.BeforeAudio) {
+                    player.block = hold == Hold.DuringDrain
+                    if (player.block) reply("Otto says he added milk.") else provider.send(audio())
+                    relay(1)
+                    if (player.block) check(player.draining.await(5, TimeUnit.SECONDS))
+                }
+                handle(CallEvent.PhoneHold(++now, held = true))
+                val before = player.writes
+                if (hold == Hold.BetweenFrames) {
+                    session.checkProgress(System.nanoTime() + TimeUnit.SECONDS.toNanos(10))
+                }
+                if (hold == Hold.DuringDrain) player.release.countDown() else reply("Otto says he added milk.")
+                assertEquals("event during $hold", null, heard.poll(300, TimeUnit.MILLISECONDS))
+                assertEquals("audio during $hold", before, player.writes)
+                now += CallEngine.LIVE_REPLY_TIMEOUT_MS + 1_000
+                handle(CallEvent.Tick(now))
+                assertTrue(direct.isEmpty())
+                handle(CallEvent.PhoneHold(++now, held = false))
+                handle(CallEvent.Tick(++now))
+                relay(if (hold == Hold.BeforeAudio) 3 else 2)
+                assertEquals(before + if (hold == Hold.DuringDrain) 0 else 1, player.writes)
+            }
             assertEquals(listOf("Checking.", "Otto says he added milk."), answers)
             provider.socket.close(1011, null)
             relay(1)
@@ -486,7 +516,7 @@ class LiveSessionEngineTest {
     }
 
     private class NullPlayer : LivePlayer {
-        var writes = 0
+        @Volatile var writes = 0
         var failWrite = false
         var failDrain = false
         override fun write(pcm16: ByteArray) {

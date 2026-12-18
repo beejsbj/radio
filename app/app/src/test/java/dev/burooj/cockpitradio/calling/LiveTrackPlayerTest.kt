@@ -72,6 +72,20 @@ class LiveTrackPlayerTest {
         assertEquals(2, track.writes)
     }
 
+    @Test fun phoneHoldPausesABufferedReplyAndResumesWithoutReplayingIt() {
+        val track = FailingTrack(result = 4)
+        val player = LiveTrackPlayer(newTrack = { track })
+        player.write(ByteArray(4))
+        player.phoneHold(true)
+        player.phoneHold(true)
+        assertEquals(AudioTrack.PLAYSTATE_PAUSED, track.stateForPlayback)
+        player.phoneHold(false)
+        assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.stateForPlayback)
+        track.played = 2
+        player.drain()
+        assertEquals(1, track.writes)
+    }
+
     @Test fun `the full head count across writes finishes the reply`() {
         val track = FailingTrack(result = 4)
         val player = LiveTrackPlayer(newTrack = { track })
@@ -95,6 +109,8 @@ class LiveTrackPlayerTest {
         var played = 0
         var stateForPlayback = PLAYSTATE_PLAYING
         var duringWrite: (() -> Unit)? = null
+        override fun play() { stateForPlayback = PLAYSTATE_PLAYING }
+        override fun pause() { stateForPlayback = PLAYSTATE_PAUSED }
         override fun getPlayState(): Int = stateForPlayback
         override fun getPlaybackHeadPosition(): Int {
             // Advance the simulated clock beyond the four-frame deadline without a real wait.

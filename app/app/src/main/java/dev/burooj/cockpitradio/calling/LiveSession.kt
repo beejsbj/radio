@@ -27,6 +27,9 @@ interface LivePlayer {
     /** Return only once everything written has played. An incomplete drain must throw. */
     fun drain()
 
+    /** Pause or resume any audio already buffered in the output device. */
+    fun phoneHold(held: Boolean) {}
+
     /** Stop at once and drop what hasn't played. May be called from any thread. */
     fun stop()
 
