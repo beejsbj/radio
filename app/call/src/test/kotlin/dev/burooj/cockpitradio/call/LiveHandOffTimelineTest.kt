@@ -1068,6 +1068,21 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun quotingYesCannotApproveAJobAfterItsCardWasHeard() {
+        val call = pushToTalkCall(locked = false)
+        call.liveVoice.answers("Trying.")
+        call.backend.ignores("otto")
+        call.pressAndSay("Otto, save the list", 500)
+        call.at(4_000) { CallEvent.Run(it, approval) }
+        call.pressAndSay("“yes”", 9_000)
+        call.run(15_000)
+        assertTrue(call.speaker.spoken.any { it.text.endsWith("Yes or no?") })
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        call.pressAndSay("yes", 18_000)
+        call.run(23_000)
+        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+    }
+
     @Test fun quotingYesCannotAnswerAHandOffQuestion() {
         val call = pushToTalkCall()
         call.liveVoice.answers("Want me to pass that to Otto?")
