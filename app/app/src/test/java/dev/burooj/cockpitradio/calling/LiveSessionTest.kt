@@ -452,6 +452,24 @@ class LiveSessionTest {
         assertEquals(listOf<Byte>(1, 2, 3, 4), player.played.toList())
     }
 
+    @Test fun emptyToolContinuationDoesNotCountThePreambleAsAnAnswer() {
+        preamble()
+        toolCall("c1", "calendar")
+        assertEquals("tool: calendar {}", next())
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        session.toolResult("c1", "{}")
+        assertEquals(LiveProtocol.toolOutput("c1", "{}"), sent())
+        assertEquals(LiveProtocol.reply(), sent())
+        session.say("next")
+
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"  "}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed","output":[]}}""")
+
+        assertEquals(listOf("refused: network", "quiet"), List(2) { next() })
+        assertTrue(provider.received.isEmpty())
+    }
+
     @Test fun `a stop while a reply waits on its tools drops them, and the next turn still goes`() {
         // PR #45 round 2 (Opus 3, Sonnet F1): the provider had ended the reply, so nothing came to free the session
         // after the stop, and every later turn waited for ever. The log line says the reply's end has been read.

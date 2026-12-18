@@ -43,6 +43,7 @@ class LiveSessionEngineTest {
     private val tool = CountDownLatch(1)
     private val jobs = mutableListOf<CallAction.StartHandOff>()
     private val answers = mutableListOf<String>()
+    private val exchanges = mutableListOf<List<String>>()
     private val engine = CallEngine("call-1")
     private val sentToBot = mutableListOf<String>()
     private var now = 0L
@@ -76,6 +77,7 @@ class LiveSessionEngineTest {
                 session.say(action.text, note)
             }
             is CallAction.StartHandOff -> jobs += action
+            is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
                 if (action.spoken) provider.expect(listOf(LiveProtocol.context(action.text), LiveProtocol.reply()))
                 session.context(action.text, action.spoken)
@@ -147,6 +149,40 @@ class LiveSessionEngineTest {
         threeTurnsThenTheSecondIsCut { provider.socket.close(1011, null) }
 
         assertEquals("the cut turn and the one behind it go to the bot", listOf("second", "third"), sentToBot)
+    }
+
+    private fun finishEmptyWithSecondWaiting(expectedDirect: List<String>) {
+        says("second")
+        now += 300 // EndOfTurn
+        // If the session releases the next turn, answer it. The engine used to file this
+        // answer under the first turn and send the second to Direct again at timeout.
+        provider.onReplyRequested = { reply("Two.") }
+        provider.send("""{"type":"response.done","response":{"status":"completed","output":[]}}""")
+        relay(1) // refusal, or first audio if the second turn escaped
+        if (player.writes > 0) relay(2) // its words and stop
+        handle(CallEvent.Tick(now + CallEngine.LIVE_REPLY_TIMEOUT_MS + 1))
+
+        assertEquals("no answer credited to the wrong turn", emptyList<List<String>>(), exchanges)
+        assertEquals(expectedDirect, sentToBot)
+        assertEquals(0, jobs.size)
+    }
+
+    @Test fun emptyCompletionTransfersBothUnansweredTurnsOnce() {
+        says("first")
+        provider.takeTurn()
+        finishEmptyWithSecondWaiting(listOf("first", "second"))
+    }
+
+    @Test fun emptyToolContinuationWithoutPreambleTransfersOnlyTheOrdinaryTurn() {
+        says("what's on my calendar")
+        provider.takeTurn()
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"calendar","arguments":"{}"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        check(tool.await(5, TimeUnit.SECONDS))
+        provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
+        session.toolResult("c1", "{}")
+        provider.takeTurn()
+        finishEmptyWithSecondWaiting(listOf("second"))
     }
 
     @Test fun `credit running out mid-reply loses no turn`() {
@@ -242,6 +278,7 @@ class LiveSessionEngineTest {
     }
 
     private class Provider : WebSocketListener() {
+        @Volatile var onReplyRequested: (() -> Unit)? = null
         private val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()
         val socket: WebSocket by lazy { opened.poll(5, TimeUnit.SECONDS) ?: error("never opened") }
@@ -262,6 +299,7 @@ class LiveSessionEngineTest {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (text == LiveProtocol.reply()) onReplyRequested?.invoke()
             received.put(text)
         }
 

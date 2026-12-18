@@ -74,6 +74,8 @@ class LiveSession(
     // After the provider finishes, Talk still addresses the audible reply until playback drains.
     private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
     private var reply = Reply.Idle
+    // Per response.create. A tool preamble cannot answer the continuation.
+    private var hasOutput = false
     private var progressNs: Long? = null
 
     /** After first audio the engine's initial reply timer has stopped. Bound gaps in the
@@ -209,6 +211,7 @@ class LiveSession(
             toolCalls.clear()
             val ws = socket ?: return
             reply = Reply.Continuing
+            hasOutput = false
             progressNs = System.nanoTime()
             log("live: tool outputs sent count=${outputs.size}")
             outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
@@ -258,6 +261,7 @@ class LiveSession(
             val ws = socket ?: return
             val pending = waiting.removeFirst()
             reply = Reply.Receiving
+            hasOutput = false
             // Queue response.create before a racing stop can send its cancel.
             pending.frames.forEach { ws.send(it) }
             log("live: turn sent chars=${pending.chars}")
@@ -380,13 +384,17 @@ class LiveSession(
             if (synchronized(lock) { finished }) return
             when (val event = LiveProtocol.read(text)) {
                 is LiveServerEvent.Audio -> receiveOutput {
+                    if (event.pcm16.isEmpty()) return@receiveOutput
+                    hasOutput = true
                     progressNs = System.nanoTime()
                     queue.trySend(Op.Play(generation.get(), event.pcm16))
                 }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
                 is LiveServerEvent.Said -> receiveOutput {
-                    if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
+                    if (event.text.isBlank()) return@receiveOutput
+                    hasOutput = true
+                    queue.trySend(Op.Said(generation.get(), event.text))
                 }
                 is LiveServerEvent.ToolCall -> receiveOutput {
                     toolCalls[event.callId] = null
@@ -410,6 +418,12 @@ class LiveSession(
                                 // Stop already ended playback. Even a completed response can cross a cancel.
                                 reply = Reply.Idle
                             } else if (toolCalls.isEmpty()) {
+                                // With neither audio nor words the engine would hear no end for
+                                // this turn and would pair the next answer with it.
+                                if (!hasOutput) {
+                                    refuse(LiveRefusal.Network, words = false)
+                                    return
+                                }
                                 progressNs = null
                                 reply = Reply.Draining
                                 queue.trySend(Op.End(generation.get()))
