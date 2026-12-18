@@ -378,8 +378,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** The next answer could be for another speaker. Require a fresh reading before
      *  accepting it. Keep the card open so the first attempted answer requests that reading. */
-    internal fun interveningReply() {
-        asking?.heardAt = null
+    internal fun interveningReply(utteranceId: String? = null) {
+        val a = asking ?: return
+        if (utteranceId != null && a.readId == utteranceId) return
+        a.heardAt = null
+        // An overlapped reading may still report Started or Finished later.
+        // Neither can count toward a new reading.
+        a.readId = null
     }
 
     /** The last card line said, read out or only told: a stop over it holds the cards behind it (T-355). */

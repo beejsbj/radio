@@ -472,6 +472,8 @@ class CallEngine(private val callId: String) {
      */
     private fun whenQuiet(at: Long): List<CallAction> {
         if (!active || ended || speaking || liveTurns.any { !it.heard }) return emptyList()
+        // A turn waiting for its addressee can still start a Live reply over the card.
+        if (mode == CallMode.Live && verdicts.holding) return emptyList()
         if (settings.handsFree) {
             if (handsFree.inProgress) return emptyList()
             if (handsFree.pending().isEmpty()) turnFrom = null
@@ -691,10 +693,12 @@ class CallEngine(private val callId: String) {
         // has words, so an unrelated aside cannot retire an authorized request.
         question?.let { pending ->
             val name = pending.line.bot.name
+            // A failed write or drain can leave a caller answering a partial prompt
+            // after the switch. Keep that answer out of Direct too.
+            interruptedQuestion = at to name
             val answering = verdicts.all.any { it.sent == null && !it.quiet && answersPassQuestion(it.text, name) }
             if (talking() || handsFree.inProgress || answering) {
                 pending.line.retired = true
-                interruptedQuestion = at to name
             }
         }
         // The starting bot can predate the roster. A listed target that left it cannot receive the turn.
@@ -1117,8 +1121,9 @@ class CallEngine(private val callId: String) {
         val window = lines.filter { it.at >= at - FeltOff.WINDOW_MS }.toMutableList()
         // The reply being heard is what the mark is most likely about, however long ago it began.
         playingLine?.takeIf { playing != null && it !in window }?.let { window.add(0, it) }
-        // A line not yet known to be for a bot may be an aside: a guarded call keeps it out of the mark (T-312).
-        if (!guarded) {
+        // Enrolled Live also needs this boundary with the judge off. Feedback can
+        // leave the phone before either the turn or its addressing verdict exists.
+        if (!guarded && !(mode == CallMode.Live && protectDirect)) {
             val unsent = if (settings.handsFree) handsFree.pending() else heard.joinToString(" ")
             verdicts.all.filter { it.sent == null }.forEach { window += TranscriptLine(it.endedAt, Speaker.Burooj, it.text) }
             if (unsent.isNotBlank()) window += TranscriptLine(at, Speaker.Burooj, unsent.trim())
@@ -1614,9 +1619,10 @@ class CallEngine(private val callId: String) {
             val verdict = AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools)
             if (needsFreshRequest(verdict, turn.text)) return cue(Cue.RepeatRequest)
         }
-        interruptedQuestion?.let { (lostAt, name) ->
-            if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null
-            else if (!inTranscript && answersPassQuestion(turn.text, name)) return emptyList()
+        if (!inTranscript) interruptedQuestion?.let { (lostAt, name) ->
+            val start = turn.spokenFrom ?: turn.spokenAt
+            if (start > lostAt) interruptedQuestion = null
+            if (start <= lostAt + CONFIRM_MS && answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
         }
         if (alreadySent(to, turn.text)) {
             lostResults.addLast(LostResult(to, checkFirst(to), at))
@@ -2028,7 +2034,7 @@ class CallEngine(private val callId: String) {
             if (event.state == PlaybackState.Started) {
                 question?.asked = false
                 // A Live result may also arrive in a bot's voice after fallback.
-                if (liveCount > 0) cards.interveningReply()
+                if (liveCount > 0) cards.interveningReply(event.utteranceId)
             } else playing = null
         }
         cards.playback(event.at, event.utteranceId, event.state)
