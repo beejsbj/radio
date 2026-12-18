@@ -114,7 +114,9 @@ class LiveDirectSplitTimelineTest {
         // PR #45 round 4: a line that names no bot is asked about first; his yes would start its run.
         assertTrue("nothing reaches the bot", call.backend.received.isEmpty())
         assertTrue("never a turn sent at once", call.botSends().isEmpty())
-        assertTrue("its note says to ask", call.liveVoice.notes.single()!!.startsWith("The app isn't sure this line"))
+        assertEquals("no provider note for the offer", null, call.liveVoice.notes.single())
+        val offered = call.actions.map { it.value }.filterIsInstance<CallAction.SendToLiveVoice>().single()
+        assertEquals("Want me to pass that to Otto?", offered.route.question)
         assertTrue("no take-back", call.takeBacks().isEmpty() && call.backend.stopped.isEmpty())
         assertEquals("the line stays in the transcript", 1, call.transcript.count { it.text == "set a timer for ten minutes" })
     }

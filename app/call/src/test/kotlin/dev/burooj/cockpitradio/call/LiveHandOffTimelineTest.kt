@@ -199,6 +199,9 @@ class LiveHandOffTimelineTest {
 
     // PR #45 round 2 (Opus 1, blocking): the engine decides before the turn reaches the live voice, and tells it.
 
+    private fun CallTimeline.questionFor(line: String) =
+        actions.map { it.value }.filterIsInstance<CallAction.SendToLiveVoice>().first { it.text == line }.route.question
+
     private fun CallTimeline.noteFor(line: String): String? =
         liveVoice.received.indexOfFirst { it.second == line }.let { liveVoice.notes.getOrNull(it) }
 
@@ -243,7 +246,8 @@ class LiveHandOffTimelineTest {
 
         call.run(untilMs = 30_000)
 
-        assertTrue(call.noteFor("I need to buy cat food")!!.startsWith("The app isn't sure this line of Burooj's is a job for Otto"))
+        assertEquals("Want me to pass that to Otto?", call.questionFor("I need to buy cat food"))
+        assertEquals(null, call.noteFor("I need to buy cat food"))
         val handOff = call.handOffs().single()
         assertEquals("the run is of the line he was asked about", "I need to buy cat food", handOff.value.text)
         assertTrue("started on his yes, not before", handOff.at >= 8_400)
@@ -314,7 +318,7 @@ class LiveHandOffTimelineTest {
                 call.liveVoice.answers(if (offer) "Want me to pass that to Otto?" else "Checking.")
                 call.pressAndSay(line, 500)
                 call.run(7_000)
-                assertEquals("$line enabled=$enabled", offer, "Want me to pass" in call.noteFor(line).orEmpty())
+                assertEquals("$line enabled=$enabled", offer, call.questionFor(line) != null)
                 assertTrue(call.backend.received.isEmpty())
                 if (offer) {
                     call.pressAndSay("yes", 8_000)
@@ -351,7 +355,7 @@ class LiveHandOffTimelineTest {
             call.pressAndSay(words, 500)
             call.run(7_000)
             assertEquals(words, emptyList<String>(), call.backend.received.map { it.text })
-            assertTrue(words, "Want me to pass" in call.noteFor(words).orEmpty())
+            assertTrue(words, call.questionFor(words) != null)
             call.pressAndSay("yes", 8_000)
             call.run(12_000)
             assertEquals(words, listOf(words), call.handOffs().map { it.value.text })
@@ -413,7 +417,7 @@ class LiveHandOffTimelineTest {
     @Test fun anUnnamedListRequestNeedsTheNamedAnswerBeforeDispatch() {
         val request = "add buy cat food to my list"
         val yes = enrolledOffer(request)
-        assertTrue(yes.noteFor(request).orEmpty(), namedPrompt in yes.noteFor(request).orEmpty())
+        assertEquals(namedPrompt, yes.questionFor(request))
         assertEquals(listOf(request), yes.handOffs().map { it.value.text })
         assertTrue(yes.handOffs().single().at > 9_600)
         for (answer in listOf("yes", "no", "Otto, no", "Otto, yes, wait no")) {
@@ -423,7 +427,7 @@ class LiveHandOffTimelineTest {
 
     @Test fun enrolledHandsFreeTellsTheCallerHowToConfirmWithTheJudgeOff() {
         val call = enrolledOffer()
-        assertTrue(call.noteFor(compound).orEmpty(), namedPrompt in call.noteFor(compound).orEmpty())
+        assertEquals(namedPrompt, call.questionFor(compound))
         assertTrue(call.events.filterIsInstance<CallEvent.LiveVoice>().any {
             it.event == LiveVoiceEvent.Speaking(false) && it.at < 9_000
         })
@@ -836,15 +840,23 @@ class LiveHandOffTimelineTest {
         assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
     }
 
-    @Test fun consentingToWaitNeverAuthorizesPassingTheJob() {
-        val call = call()
-        call.liveVoice.answers("Should I hold off on passing that to Otto?")
-        call.liveVoice.answers("Nothing sent.")
-        call.burooj.says("Cancel my appointment", 1_000, 2_000)
-        call.burooj.says("yes", 8_000, 8_400)
-        call.run(18_000)
-        assertTrue(call.backend.received.isEmpty())
-        assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
+    @Test fun aDifferentQuestionCannotArmTheLocalOffer() {
+        for (said in listOf("Sure. Should I pass that on to Otto?", "Passing that to Otto, okay?",
+            "Should I hold off on passing that to Otto?", "Should I not pass that to Otto?",
+            "Don't pass that to Otto, okay?", "What list?", "Want me to pass that to Otto? Or not.", "Want me to pass that to Rose?",
+            "I'll pass that to Otto.", "Should I add it to the shopping list?",
+            // Round 5: not a yes-or-no question about this line.
+            "What should I pass to Otto?", "Want me to pass that to Otto, or just note it myself?",
+            "Should I pass that to Rose instead, or wait for Otto?", "Shall I pass anything else to Otto?")) {
+            val call = call()
+            call.liveVoice.answers(said)
+            call.liveVoice.answers("Nothing sent.")
+            call.burooj.says("Cancel my appointment", 1_000, 2_000)
+            call.burooj.says("yes", 8_000, 8_400)
+            call.run(18_000)
+            assertTrue(said, call.backend.received.isEmpty())
+            assertTrue(said, call.noteFor("yes").orEmpty().contains("NOT passed"))
+        }
     }
 
     @Test fun theNextInstructionReachesTheBotWithItsOriginalTimeRecipientAndQuantity() {
@@ -1949,8 +1961,8 @@ class LiveHandOffTimelineTest {
             call.run(untilMs = 20_000)
 
             assertTrue(line, call.handOffs().isEmpty() && call.backend.received.isEmpty())
-            val note = call.noteFor(line)!!
-            assertTrue("$line: $note", note.startsWith("The app has passed nothing") || note.startsWith("The app isn't sure"))
+            val note = call.noteFor(line).orEmpty()
+            assertTrue("$line: $note", note.startsWith("The app has passed nothing") || call.questionFor(line) != null)
         }
         for (line in listOf("Otto, add milk to my list", "hey Otto add milk", "ask Otto to add milk to my list",
             "add milk to my list, Otto", "Ask Otto if the invoice came in")) {

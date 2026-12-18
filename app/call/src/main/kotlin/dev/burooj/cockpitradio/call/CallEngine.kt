@@ -111,8 +111,8 @@ package dev.burooj.cockpitradio.call
  * whether it is an ask or a change, just talk, or unsure, and the turn goes with a silent note saying which
  * ([CallAction.SendToLiveVoice]'s note), which describes an attempt until a matching result arrives. An ask
  * starts one run of the bot the turn was for ([CallAction.StartHandOff]); only a line that names a bot is an ask
- * (PR #45 round 4). When the rules are unsure, the live voice asks whether to pass it on; once it has asked
- * ([AskOrChangeRules.asksToPass]), Burooj's plain yes on his next turn ([AskOrChangeRules.confirmation]) makes the
+ * (PR #45 round 4). When the rules are unsure, the phone reads a fixed question. After playback,
+ * Burooj's plain yes on his next turn ([AskOrChangeRules.confirmation]) makes the
  * engine start the run. While the run works, each tool it
  * starts is passed to the live voice silently ([CallAction.PassContextToLiveVoice]), with no cue over its voice; once the
  * run has finished, and only then, its result is given to the live voice to say, and lands in the transcript under the
@@ -331,7 +331,7 @@ class CallEngine(private val callId: String) {
     private var liveCount = 0
     private var liveReadTools = emptySet<String>()
 
-    /** A line the rules were unsure of ([line]), whose question the live voice puts in its reply to [replyTo]. Burooj's
+    /** A line the rules were unsure of ([line]), whose question the phone reads for [replyTo]. Burooj's
      *  next turn answers it only once that reply [asked] it (T-226; PR #45 rounds 2 and 4). */
     private class Question(val line: LiveTurn, val replyTo: String, val namedPrompt: String? = null) {
         var asked = false
@@ -709,9 +709,7 @@ class CallEngine(private val callId: String) {
                 question?.let { q ->
                     if (turn?.relay != null) q.asked = false
                     else if (turn?.id == q.replyTo) q.asked = turn.heard && !q.line.retired &&
-                        live.localQuestion === turn.route &&
-                        (q.namedPrompt?.equals(live.text.trim(), ignoreCase = true)
-                            ?: AskOrChangeRules.asksToPass(live.text, q.line.bot.name))
+                        live.localQuestion === turn.route && turn.route.question == live.text
                 }
                 // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
@@ -883,7 +881,7 @@ class CallEngine(private val callId: String) {
         question?.takeIf { it.replyTo == id }?.let {
             live.route.question = it.namedPrompt ?: "Want me to pass that to ${it.line.bot.name}?"
         }
-        actions += CallAction.SendToLiveVoice(turn.text, id, note, live.route)
+        actions += CallAction.SendToLiveVoice(turn.text, id, note.takeIf { live.route.question == null }, live.route)
         return actions
     }
 
@@ -971,11 +969,7 @@ class CallEngine(private val callId: String) {
         val prompt = if (protectDirect && judgeOff) "Say the name before yes. Want me to pass that to ${to.name}?" else null
         val asked = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live
         question = Question(asked, replyTo = live.id, namedPrompt = prompt)
-        if (prompt != null) return "The app has passed nothing from this request on. Ask exactly this and nothing else: \"$prompt\""
-        val which = if (also) "that" else "this line of Burooj's"
-        return "The app isn't sure $which is a job for ${to.name}, and has passed nothing on. " +
-            "Ask him, in a few words, whether to pass it to ${to.name} (\"Want me to pass that to ${to.name}?\"): " +
-            "only his yes passes it on."
+        return "" // A local question has no provider note.
     }
 
     private fun jobNotice(to: CallBot, queued: Boolean, which: String, also: Boolean): String {

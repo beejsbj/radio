@@ -297,26 +297,8 @@ class AskOrChangeRulesTest {
         }
     }
 
-    @Test fun `the voice has asked the question only when its words end by asking to pass the line to that bot`() {
-        for (said in listOf("Want me to pass that to Otto?", "Sure. Should I pass that on to Otto?", "Passing that to Otto, okay?")) {
-            assertTrue(said, AskOrChangeRules.asksToPass(said, "Otto"))
-        }
-        for (said in listOf("Should I hold off on passing that to Otto?", "Should I not pass that to Otto?",
-            "Don't pass that to Otto, okay?", "What list?", "Want me to pass that to Otto? Or not.", "Want me to pass that to Rose?",
-            "I'll pass that to Otto.", "Should I add it to the shopping list?",
-            // Round 5: not a yes-or-no question about this line.
-            "What should I pass to Otto?", "Want me to pass that to Otto, or just note it myself?",
-            "Should I pass that to Rose instead, or wait for Otto?", "Shall I pass anything else to Otto?")) {
-            assertTrue(said, !AskOrChangeRules.asksToPass(said, "Otto"))
-        }
-    }
-
     // Codex on #45: a bot's name of two words ("Burooj Inc", which the wake phrases allow) is matched whole, in order.
-    @Test fun `the question names a bot of two words by both, in order`() {
-        assertTrue(AskOrChangeRules.asksToPass("Want me to pass that to Burooj Inc?", "Burooj Inc"))
-        for (said in listOf("Want me to pass that to Burooj?", "Want me to pass that to Inc Burooj?")) {
-            assertTrue(said, !AskOrChangeRules.asksToPass(said, "Burooj Inc"))
-        }
+    @Test fun `a named answer needs both words of the bot name in order`() {
         assertEquals(AskOrChangeRules.Reply.Yes, AskOrChangeRules.confirmation("yes", "Burooj Inc").reply)
         assertEquals(AskOrChangeRules.Reply.Yes, AskOrChangeRules.confirmation("Burooj Inc, yes.", "Burooj Inc").reply)
         for (wrong in listOf("Burooj, yes", "Inc Burooj, yes", "Burooj Inc, yes, actually no")) {

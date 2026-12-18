@@ -179,19 +179,6 @@ object AskOrChangeRules {
 
     private val OPTIONAL_TOPICS = setOf("calendar", "calendars", "plan", "plans")
 
-    /** Only complete, affirmative questions for this recipient can arm a hand-off. Matching words
-     *  anywhere in a question also accepts the opposite instruction ("hold off on passing that"). */
-    fun asksToPass(said: String, bot: String): Boolean {
-        if (bot.isBlank()) return false
-        val name = bot.trim().lowercase()
-        return when (said.trim().lowercase()) {
-            "want me to pass that to $name?", "do you want me to pass that to $name?",
-            "should i pass that to $name?", "should i pass that on to $name?",
-            "sure. should i pass that on to $name?", "passing that to $name, okay?" -> true
-            else -> false
-        }
-    }
-
     /** His answer to "Want me to pass that to Otto?" ([confirmation]). */
     enum class Reply {
         Yes, No,
