@@ -42,6 +42,25 @@ class AmbiguousPlaybackStopTest {
 
     private val stopSam = "Otto, stop sending the email to Sam"
     private val taylor = "Otto, email Taylor the report"
+    private val sendInvoice = "Otto, wait, email Alex the invoice instead"
+    @Test fun aPlaybackCutCannotDropTheDocument() =
+        interrupt(sendInvoice, second = null, original = taylor, clarify = true)
+    @Test fun aPlaybackCutKeepsTheMatchingDocument() =
+        interrupt(sendInvoice, original = "Otto, email Sam the invoice", second = email, change = true)
+    @Test fun aSplitChangeKeepsTheDocument() =
+        interrupt("Otto, no wait", next = "email Alex the invoice instead", delay = 3_700, clarify = true)
+
+    private val plain = "Otto, email Alex instead of Sam"
+    @Test fun plainChangeOverSpeechCannotStartASecondEmail() =
+        interrupt(plain, original = taylor, second = null, clarify = true)
+    @Test fun plainChangeAfterHoldOnCannotStartASecondEmail() =
+        interrupt("Otto, hold on, email Alex instead of Sam", original = taylor, second = null, clarify = true)
+    @Test fun plainChangeOverSpeechKeepsTheTarget() = interrupt(plain, second = taylor, change = true)
+    @Test fun plainChangeAfterASpeechStopKeepsTheTarget() =
+        interrupt("Otto, stop, email Alex instead of Sam", second = taylor, change = true)
+    @Test fun plainChangeWithADelayedVerdictKeepsTheTarget() =
+        interrupt("Otto, email Alex", next = "instead of Sam", second = taylor, delay = 3_700, change = true)
+
     private val repeated = "Otto, stop, stop sending the email to Sam"
     @Test fun twoStopsCannotStartWork() = interrupt(repeated, second = null, original = taylor, clarify = true)
     @Test fun twoStopsKeepTheNamedJob() = interrupt(repeated, second = taylor, change = true)
@@ -86,6 +105,7 @@ class AmbiguousPlaybackStopTest {
             backend.works("otto", "email", effectAfterMs = 22_000)
             if (second != null) backend.works("otto", otherEffect, effectAfterMs = 22_000)
             backend.answers("otto", route)
+            backend.works("otto", "unexpected replacement", effectAfterMs = 500)
             burooj.says(original, 1_000, 1_800)
             if (second != null) burooj.says(second, 3_500, 4_300)
             burooj.says(question, 6_000, 6_800)
@@ -97,16 +117,16 @@ class AmbiguousPlaybackStopTest {
         val playback = call.events.filterIsInstance<CallEvent.Playback>().filter { it.utteranceId == reply.utteranceId }
         assertEquals(listOf(PlaybackState.Started, PlaybackState.Stopped), playback.map { it.state })
         assertTrue(playback.first().at < 10_500 && playback.last().at >= 11_200)
-        assertEquals(if (change) listOf("pause-turn-1") else emptyList(), call.backend.stopped.map { it.second })
-        val expected = listOfNotNull(original, second, question)
-        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
-        assertEquals(expected, call.backend.received.map { it.text })
-        assertTrue(call.backend.cardAnswers.isEmpty())
         val effects = buildMap {
             if (!change) put("email", 1)
             if (second != null) put(otherEffect, 1)
         }
         assertEquals(effects, call.backend.effects)
+        assertEquals(if (change) listOf("pause-turn-1") else emptyList(), call.backend.stopped.map { it.second })
+        val expected = listOfNotNull(original, second, question)
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertTrue(call.backend.cardAnswers.isEmpty())
         if (next == aside) assertTrue(call.transcript.none { aside in it.text })
         if ("stop sending" in first || "stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
         // Only a local clarification can play between the interruption and the first job finishing.

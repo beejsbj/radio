@@ -28,6 +28,37 @@ class AmbiguousCorrectionTest {
     @Test fun aRecipientQuestionCannotStopTheJob() = ask("$replaceSam?", first = invoice)
 
     private val sam = "Otto, email Sam the report"
+    private val newInvoice = "Otto, actually email Alex the invoice instead"
+    @Test fun aDifferentDocumentCannotSelectASoleEmail() = ask(newInvoice, first = taylor)
+    @Test fun theDocumentCanIdentifyTheSoleEmail() = ask(newInvoice, first = invoice, stopFirst = true)
+    @Test fun aDocumentCanSeparateTwoEmailsToSam() = ask(newInvoice, sam, first = invoice, stopFirst = true)
+    @Test fun twoRecipientsWithTheSameDocumentNeedClarification() =
+        ask(newInvoice, "Otto, email Taylor the invoice", first = invoice)
+    @Test fun aMissingDocumentIsNotAMatch() = ask(newInvoice, first = "Otto, email Taylor")
+    @Test fun anEmailAddressAndDocumentAreDifferent() = ask(newInvoice, first = "Otto, email Invoice the report")
+    @Test fun aMentionInTheBodyIsNotTheDocument() = ask(newInvoice, first = "Otto, email Sam the report about the invoice")
+    @Test fun aDifferentQualifierCannotSelectTheJob() =
+        ask("Otto, actually email Alex the June report instead", first = "Otto, email Taylor the May report")
+    @Test fun aMatchingQualifierCanIdentifyTheJob() =
+        ask("Otto, actually email Alex the June report instead", first = "Otto, email Taylor the June report", stopFirst = true)
+    @Test fun aDocumentBeforeTheRecipientMustAlsoMatch() =
+        ask("Otto, actually email the invoice to Alex instead", first = taylor)
+    @Test fun anUnclearDocumentCannotStopAReport() =
+        ask("Otto, actually email Alex invoices instead", first = taylor)
+    @Test fun aProposedSubjectCannotStopAnotherEmail() =
+        ask("Otto, no wait, email Alex about the invoice", first = taylor)
+
+    private val plain = "Otto, email Alex instead of Sam"
+    @Test fun plainChangeCannotStartASecondEmail() = ask(plain, first = taylor)
+    @Test fun plainChangeStopsTheNamedJob() = ask(plain, first = sam, stopFirst = true)
+    @Test fun plainChangeDoesNotChooseBetweenTwoEmailsToSam() = ask(plain, invoice, first = sam)
+    @Test fun plainChangeFindsTheOlderEmail() = ask(plain, taylor, first = sam, stopFirst = true)
+    @Test fun plainChangeQuestionCannotStopOrSend() = ask("$plain?", first = sam)
+    @Test fun plainChangeWithUnrecognisedRecipientNeedsClarification() = ask("$plain Jones", first = sam)
+    @Test fun plainChangeWithANegationCannotStopOrSend() = ask("Otto, don’t email Alex instead of Sam", first = sam)
+    @Test fun plainChangeWithADocumentMustMatchIt() = ask("Otto, email Alex the invoice instead", first = taylor)
+    @Test fun plainChangeWithJustANewRecipientTargetsOneEmail() = ask("Otto, email Alex instead", first = sam, stopFirst = true)
+
     private val cancelSam = "Otto, cancel that email to Sam instead"
     @Test fun insteadCannotDropACancellationRecipient() = ask(cancelSam, first = taylor)
     @Test fun onlyTheNamedEmailStops() = ask(cancelSam, taylor, first = sam, stopFirst = true)
@@ -130,15 +161,16 @@ class AmbiguousCorrectionTest {
                 listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
             ticks(untilMs = 40_000)
             for (job in jobs) backend.works("otto", job, effectAfterMs = 24_000)
+            backend.works("otto", "unexpected replacement", effectAfterMs = 500)
             burooj.says(first, 1_000, 1_800)
             if (second != null) burooj.says(second, 3_500, 4_300)
             burooj.says(words, 7_000, 7_900)
         }.run(untilMs = 40_000)
 
+        assertEquals(jobs.filterNot { stopFirst && it == first }.associateWith { 1 }, call.backend.effects)
         assertEquals(if (stopFirst) listOf("unclear-turn-1") else emptyList(), call.backend.stopped.map { it.second })
         assertEquals(jobs, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(jobs, call.backend.received.map { it.text })
-        assertEquals(jobs.filterNot { stopFirst && it == first }.associateWith { 1 }, call.backend.effects)
         assertTrue(call.backend.cardAnswers.isEmpty())
         if (stopFirst && ("cancel" in words || "stop " in words)) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
         // Neither job speaks before its effect. A silent drop or a HeardYou cue cannot pass.

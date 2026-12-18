@@ -90,6 +90,16 @@ class PlayingMixedClaimTimelineTest {
         ))
     }
 
+    @Test fun aConflictingDocumentCannotRetireTheReportsApproval() = checkApproval(listOf(
+        "Otto, wait, email Alex the invoice instead" to null,
+        "Otto, wait, send the email with the invoice instead" to null,
+        "Otto, actually, send it to Alex with the invoice instead" to null,
+    ), clarify = true)
+
+    @Test fun changingTheReportsRecipientRetiresJustThatApproval() = checkApproval(listOf(
+        "Otto, wait, email Alex the report instead" to "email Alex the report instead",
+    ))
+
     @Test fun waitNoCannotTradeAnEmailForAnUnrelatedTaxi() = checkApproval(listOf(
         "Otto, wait no, book a taxi" to null, "Wait no, Otto, book a taxi" to null,
     ), clarify = true)
@@ -214,11 +224,18 @@ class PlayingMixedClaimTimelineTest {
     @Test fun waitNoBeforeTheSecondStretchStarts() = split(100, marker = "wait no")
     @Test fun waitNoAfterTheSecondTranscript() = split(3_700, marker = "wait no")
     @Test fun aBareNoWaitCannotCorrectAnUnrelatedJob() = split(100, words = "Otto, set a timer", change = false)
-    @Test fun aLaterRequestCannotInheritNoWait() = split(3_700, pause = 2_500, change = false)
+    @Test fun aLaterRequestCannotInheritNoWait() {
+        // Without “instead”, only the short gap can carry the earlier “no wait”.
+        split(3_700, pause = 750, words = "Otto, email Alex", change = false, clarify = true)
+        split(3_700, pause = 2_500, words = "Otto, email Alex", change = false)
+        // The same long gap expires the marker, but “instead” makes its own change.
+        split(3_700, pause = 2_500, words = "Otto, email Alex instead", change = true)
+    }
 
     private fun split(
         delay: Long, pause: Long = 750, words: String = "Otto, email Alex instead", change: Boolean = true,
         marker: String = "no wait", style: BargeInStyle = BargeInStyle.DuckThenJudge, other: Boolean = false,
+        clarify: Boolean = false,
     ) {
         val call = enrolled(delay, style = style).apply {
             backend.works("otto", "original", effectAfterMs = 13_000)
@@ -239,6 +256,13 @@ class PlayingMixedClaimTimelineTest {
             assertTrue(call.transcript.none { it.text == words })
             assertTrue(call.backend.stopped.isEmpty())
             assertEquals(mapOf("original" to 1), call.backend.effects)
+            return
+        }
+        if (clarify) {
+            call.checkDispatch(initial)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("original" to 1), call.backend.effects)
+            assertTrue(call.speaker.spoken.any { "Say which request" in it.text })
             return
         }
         assertEquals(words, call.transcript.last { it.speaker == Speaker.Burooj }.text)

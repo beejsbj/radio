@@ -51,6 +51,23 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `6a2f60d6`, “Otto, email Alex instead of Sam” started another job.
+  Repeat the recipient checks without “no wait”, in quiet and over playback.
+  Give an unexpected send its own effect after 500 ms. Assert it never runs.
+  Check a mismatch after “hold on”, the right stop after a speech stop and
+  a split correction with a 3.7 s interruption decision. A question, an
+  incomplete match or two jobs for Sam must leave the originals alone.
+  After “no wait”, “Otto, email Alex” gets a clarification at 750 ms and
+  starts a separate request at 2.5 s. At the same 2.5 s gap “Otto, email
+  Alex instead” makes its own change. Require one targeted stop and no
+  replacement effect until a fresh instruction.
+- On `6a2f60d6`, “actually email Alex the invoice instead” stopped Taylor’s
+  report. With two jobs for Sam it missed his invoice. In `AmbiguousCorrectionTest`
+  and `AmbiguousPlaybackStopTest`, compare mismatches, duplicate invoices and
+  a single matching document. Check the stop ID and each original effect.
+  Repeat across a pause over a reply. In `PlayingMixedClaimTimelineTest`,
+  interrupt the reading of the report approval. A conflicting document must
+  get a clarification, no stop, no new send and no card answer.
 - On `fe9335e4`, “stop, stop sending the email to Sam” bypassed the job
   check. Run both cancellation suites below with and without playback.
   With Taylor’s job alone, expect local clarification and one original

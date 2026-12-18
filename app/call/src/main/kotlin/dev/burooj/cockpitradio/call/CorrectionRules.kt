@@ -167,6 +167,10 @@ object CorrectionRules {
 
     internal fun playbackChange(text: String, names: List<String>, stripped: String): Playback? {
         val words = said(text, names)
+        // “Stop, email Alex instead of Sam” stops speech before changing a
+        // recipient. Keep the actual change, including both names.
+        if (words.firstOrNull() == "stop" && insteadOf(words) &&
+            replaces(said(stripped, names))) return Playback(null, stripped)
         if (stopSubject(words, names) != null) {
             val first = WORD.findAll(text).toList().takeLast(words.size).first()
             return Playback(null, text.substring(first.range.first))
@@ -224,6 +228,24 @@ object CorrectionRules {
                 reference[1] == "to" && reference.last() == recipient)
         }
 
+        // In “email Alex the June report”, Alex is new. The document
+        // identifies the old job. Compare the whole description in place,
+        // never a word from the recipient, subject line or message body.
+        private fun document(line: List<String>): List<String>? {
+            val first = if (line.getOrNull(1) in ARTICLES) 1 else 2
+            return line.drop(first).takeIf { it.size >= 2 && it.first() in ARTICLES }
+        }
+
+        fun matchesEmail(change: List<String>): Boolean {
+            if (subject != "email") return false
+            if (change.size == 2 && change.last() !in ARTICLES) return true
+            // “Email Alex, I don't want Sam” identifies the old recipient.
+            if (change.size == 6 && change.subList(2, 5) == listOf("i", "don't", "want"))
+                return change.last() == recipient
+            val proposed = document(change) ?: return false
+            return verb == "email" && document(words) == proposed
+        }
+
         // “Use Alex for the report” can refer to “email Sam the report”.
         fun names(word: String?) = word != null && (subject == word ||
             (word == "report" && verb == "email" && words.size in 3..4 && words.takeLast(2) == listOf("the", word)))
@@ -231,6 +253,11 @@ object CorrectionRules {
 
     private val SEND_OBJECTS = setOf("email", "message", "report")
     private val ARTICLES = setOf("a", "an", "the", "my", "our", "this", "that")
+
+    private fun insteadOf(words: List<String>) = words.windowed(2).any { it == listOf("instead", "of") }
+
+    private fun replaces(words: List<String>) =
+        words.firstOrNull() in listOf("email", "send") && "instead" in words
 
     /** No change means ordinary speech. A change without a unique target needs clarification. */
     internal data class Change<T : Any>(val target: T?, val mentioned: T? = null)
@@ -247,9 +274,10 @@ object CorrectionRules {
         // “Email Alex instead of Sam” identifies the old recipient explicitly.
         // Check that constraint before any rule can fall back to a lone job.
         // Outside this short form, ask rather than guess which part changed.
-        val prefix = marked(words)
-        if (prefix != null && words.windowed(2).any { it == listOf("instead", "of") }) {
-            val (marker, after) = prefix
+        // “Instead” can mark a change by itself, with no initial “no wait”.
+        val prefix = marked(words) ?: if (replaces(words)) "instead" to words else null
+        if (insteadOf(words)) {
+            val (marker, after) = prefix ?: return unclear
             if (marker in REFUSALS) return unclear
             val rest = instructions(marker, after, names)
             if ('?' in text || rest.size != 5 || rest.first() != "email" ||
@@ -298,12 +326,18 @@ object CorrectionRules {
             val only = jobs.entries.singleOrNull() ?: return unclear
             return if (only.value.isTimer) Change(only.key) else unclear
         }
+        val request = if (rest.lastOrNull() == "instead") rest.dropLast(1) else rest
+        // A new time or recipient can qualify a send. Any other words could
+        // name a different document. Leave the jobs alone and ask.
+        fun knownSendTail(tail: List<String>) = tail.isEmpty() ||
+            tail.singleOrNull() in setOf("today", "tomorrow", "now") ||
+            (tail.size == 2 && tail.first() == "to")
         // "Send it" or a reference to the recipient's address can only refer
         // back to a send. A shared name alone cannot select a timer.
         val address = marker in CANCELS && rest.firstOrNull() in NEGATIONS && "address" in rest
         if (address || (pointsBack && rest.startsWith(listOf("send", "it")))) {
             val only = jobs.entries.singleOrNull() ?: return unclear
-            if (!only.value.isSend) return unclear
+            if (!only.value.isSend || (!address && !knownSendTail(request.drop(2)))) return unclear
             if (address && rest.none { it.endsWith("'s") && it.dropLast(2) == only.value.recipient }) return unclear
             return Change(only.key)
         }
@@ -319,10 +353,10 @@ object CorrectionRules {
         }
         val candidates = jobs.filterValues { job ->
             when (action) {
-                "send" -> job.isSend && job.names(ref)
+                "send" -> job.isSend && job.names(ref) && knownSendTail(request.drop(3))
                 "set" -> job.words.firstOrNull() == "set" && job.names(ref)
                 "make", "use", "change", "stop", "cancel", "more" -> job.names(ref)
-                "email" -> job.isSend && job.subject == "email"
+                "email" -> job.matchesEmail(request)
                 // “Check the evening pickup instead” repeats both the action and
                 // the subject. “Check the weather instead” shares only a verb.
                 else -> action in content && action == job.words.firstOrNull() &&
