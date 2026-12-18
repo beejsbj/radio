@@ -1253,7 +1253,7 @@ class CallEngine(private val callId: String) {
         // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
         // An explicit address still takes the normal ordered path instead of becoming dictation.
         if (blocked && !callsByName(text, to) && AsideGuard.bareName(text, botsFor(to)) == null) return emptyList()
-        if (pending && cards.holds(to.id, at) && YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return emptyList()
+        if (pending && cards.holds(to.id, at) && YesOrNoRules.possibleAnswer(text)) return emptyList()
         if (!blocked && (!guarded || gate?.open == true)) cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
             // His answer went to a card: the live voice's question about an earlier line is over (PR #45 round 3).

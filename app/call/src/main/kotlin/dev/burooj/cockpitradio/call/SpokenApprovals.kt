@@ -585,9 +585,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             return if (yes >= 0 && no >= 0) choices[yes] to choices[no] else null
         }
 
-        /** Whether [text] reads as an answer to [card]: a clear yes or no, or a choice it names. */
+        /** A possible answer must stay with the interrupted card even when it cannot authorize anything. */
         private fun readsAsAnswer(card: Card, text: String): Boolean = when {
-            card is Approval || card is Question && yesAndNo(card.choices) != null -> YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear
+            card is Approval || card is Question && yesAndNo(card.choices) != null -> YesOrNoRules.possibleAnswer(text)
             card is Question && card.choices.isNotEmpty() -> choiceIn(text, card.choices) != null
             else -> false
         }
@@ -620,8 +620,13 @@ object YesOrNoRules {
     internal fun questionOrQuote(text: String) =
         text.any { it in "?？؟¿⁇⁈⁉‽﹖" } || AddressingRules.unquoted(text) != text
 
-    fun judge(transcript: String): JudgeAnswer.YesOrNo {
-        if (questionOrQuote(transcript)) return JudgeAnswer.YesOrNo.Unclear
+    /** For routing only. A quoted or questioned answer may belong to the card but cannot answer it. */
+    internal fun possibleAnswer(text: String) = wordsOnly(text) != JudgeAnswer.YesOrNo.Unclear
+
+    fun judge(transcript: String): JudgeAnswer.YesOrNo =
+        if (questionOrQuote(transcript)) JudgeAnswer.YesOrNo.Unclear else wordsOnly(transcript)
+
+    private fun wordsOnly(transcript: String): JudgeAnswer.YesOrNo {
         val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
         // "oh, okay", "hmm okay": as often "I see" as "go ahead" (provisional, T-218: drop this line to take them as yes).
         val firstOkay = said.indexOfFirst { it in OKAY }
