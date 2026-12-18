@@ -336,17 +336,17 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `a run that never answers is told to the live voice as not done`() {
+    fun `an accepted job with no stream warns once without claiming success or failure`() {
         val call = call()
         call.liveVoice.answers("Passing that to Otto.")
         call.backend.ignores("otto")
-        call.liveVoice.answers("Sorry, Otto didn't get to that.")
+        call.liveVoice.answers("Please check before repeating it.")
         call.burooj.says("Otto, add milk to the list", fromMs = 1_000, toMs = 2_000)
 
         call.run(untilMs = 2_000 + CallEngine.TURN_START_TIMEOUT_MS + 5_000)
 
         val told = call.liveVoice.contexts.filter { it.third }
-        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), told.map { it.second })
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), told.map { it.second })
         assertTrue("only once the run's time was up", told.single().first >= 2_000 + CallEngine.TURN_START_TIMEOUT_MS)
     }
 
@@ -664,6 +664,51 @@ class LiveHandOffTimelineTest {
             val note = call.noteFor(answer)!!
             assertTrue("$answer: $note", note.contains("NOT passed") && !note.contains("is working on it"))
         }
+    }
+
+    @Test
+    fun consentMustBeginAfterTheQuestionFinishes() {
+        for (before in listOf(true, false)) {
+            val call = pushToTalkCall()
+            val job = "Cancel my appointment"
+            call.liveVoice.firstAudioMs = 2_000
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Okay.")
+            call.pressAndSay(job, pressAt = 500)
+            // Voice begins at 4250 and finishes at 5990. Recognition in both cases ends later.
+            val press = if (before) 3_000L else 7_000L
+            call.at(press) { CallEvent.TalkPressed(it) }
+            call.burooj.says("yes", press + 100, press + 500)
+            call.at(8_000) { CallEvent.TalkReleased(it) }
+            call.run(untilMs = 13_000)
+            assertEquals(if (before) emptyList() else listOf(job), call.handOffs().map { it.value.text })
+            if (before) assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
+        }
+    }
+
+    @Test
+    fun threeMinutesWithoutMessagesCannotReleaseTheNextJob() {
+        val call = pushToTalkCall()
+        val first = "Otto, add milk to my list"
+        val second = "Otto, add eggs to my list"
+        call.backend.ignores("otto")
+        call.backend.answers("otto", "Added eggs.")
+        listOf("Passing that.", "Waiting.", "Check before repeating.", "Milk added.", "Eggs added.")
+            .forEach { call.liveVoice.answers(it) }
+        call.pressAndSay(first, 500)
+        call.at(2_500) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "call-1-handoff-1")) }
+        call.pressAndSay(second, 6_000)
+        call.at(183_000) { CallEvent.Tick(it) }
+        call.at(184_000) { CallEvent.Tick(it) }
+        call.at(190_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", complete = true)) }
+        call.at(190_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success")) }
+        call.run(untilMs = 200_000)
+        assertEquals(listOf(first, second), call.backend.received.map { it.text })
+        assertEquals(190_100L, call.handOffs().last().at)
+        val spoken = call.liveVoice.contexts.filter { it.third }.map { it.second }
+        assertEquals(3, spoken.size)
+        assertTrue("unknown until completion: $spoken", "check before repeating" in spoken.first())
+        assertEquals(listOf("Otto has finished, and says: Added milk.", "Otto has finished, and says: Added eggs."), spoken.drop(1))
     }
 
     // Codex, round 5: in push-to-talk, pressing Talk over the live voice cuts it, as it cuts a direct reply.

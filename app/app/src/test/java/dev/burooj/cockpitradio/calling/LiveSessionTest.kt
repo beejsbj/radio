@@ -404,6 +404,29 @@ class LiveSessionTest {
         assertEquals(listOf("speaking", "said: fresh", "quiet"), List(3) { next() })
     }
 
+    private fun queuedDuringDrain(stop: Boolean) {
+        player.blockDrain = true
+        preamble()
+        session.say("next")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+        try {
+            assertEquals(null, provider.received.poll(200, TimeUnit.MILLISECONDS))
+            if (stop) session.stop()
+        } finally {
+            player.releaseDrain.countDown()
+        }
+        if (!stop) assertEquals("said: Let me look.", next())
+        assertEquals("quiet", next())
+        assertEquals(LiveProtocol.say("next"), List(2) { sent() })
+        reply("fresh", byteArrayOf(3, 4))
+        assertEquals(listOf("speaking", "said: fresh", "quiet"), List(3) { next() })
+    }
+
+    @Test fun stoppingAudibleAudioDoesNotCancelTheNextReply() = queuedDuringDrain(stop = true)
+
+    @Test fun naturalDrainReleasesTheNextReply() = queuedDuringDrain(stop = false)
+
     @Test fun `a reply that calls a tool waits for its output, then carries on as one reply`() {
         session.open()
         session.say("what's the weather")

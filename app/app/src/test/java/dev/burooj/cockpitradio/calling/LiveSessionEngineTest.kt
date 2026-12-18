@@ -7,6 +7,7 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import mockwebserver3.MockResponse
@@ -22,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -37,6 +39,10 @@ class LiveSessionEngineTest {
     private val server = MockWebServer()
     private val provider = Provider()
     private val heard = LinkedBlockingQueue<LiveVoiceEvent>()
+    private val player = NullPlayer()
+    private val tool = CountDownLatch(1)
+    private val jobs = mutableListOf<CallAction.StartHandOff>()
+    private val answers = mutableListOf<String>()
     private val engine = CallEngine("call-1")
     private val sentToBot = mutableListOf<String>()
     private var now = 0L
@@ -46,7 +52,8 @@ class LiveSessionEngineTest {
         server.enqueue(MockResponse.Builder().webSocketUpgrade(provider).build())
         server.start()
         val credential = LiveCredential("test-credential", "2027-01-15T08:10:00Z", server.url("/v1/realtime").toString(), "m", "Radio")
-        session = LiveSession(credential, NullPlayer(), object : LiveSession.Listener {
+        session = LiveSession(credential, player, object : LiveSession.Listener {
+            override fun onToolCall(callId: String, name: String, arguments: String) { tool.countDown() }
             override fun onSpeaking(started: Boolean) = heard.put(LiveVoiceEvent.Speaking(started))
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
             override fun onRefused(reason: LiveRefusal) = heard.put(LiveVoiceEvent.Refused(reason))
@@ -64,6 +71,9 @@ class LiveSessionEngineTest {
     private fun handle(event: CallEvent) {
         for (action in engine.handle(event)) when (action) {
             is CallAction.SendToLiveVoice -> session.say(action.text)
+            is CallAction.StartHandOff -> jobs += action
+            is CallAction.PassContextToLiveVoice -> session.context(action.text, action.spoken)
+            CallAction.StopPlayback -> session.stop()
             is CallAction.SendVoiceTurn -> sentToBot += action.text
             else -> Unit
         }
@@ -81,6 +91,7 @@ class LiveSessionEngineTest {
     /** Feed the engine the next [n] things the session reported, as they came. */
     private fun relay(n: Int) = repeat(n) {
         val event = heard.poll(5, TimeUnit.SECONDS) ?: error("the session reported nothing")
+        if (event is LiveVoiceEvent.Said) answers += event.text
         now += 100
         handle(CallEvent.LiveVoice(now, event))
     }
@@ -152,6 +163,50 @@ class LiveSessionEngineTest {
         assertEquals("the question goes again, to the bot", listOf("what's on my calendar"), sentToBot)
     }
 
+    @Test fun stoppingAcknowledgementKeepsTheResultAndTheNextAnswerPaired() {
+        player.block = true
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        val client = jobs.single().clientTurnId
+        handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
+        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true)))
+        handle(CallEvent.Run(1_600, RunEvent.TurnCompleted("otto", "run", client, "success")))
+        reply("Passing it on.")
+        now = 1_600
+        relay(1)
+        check(player.draining.await(5, TimeUnit.SECONDS))
+        says("what else")
+        relay(1) // the stopped acknowledgement
+        provider.takeTurn()
+        reply("Added milk.")
+        relay(3)
+        provider.takeTurn()
+        reply("Nothing else.")
+        relay(3)
+        provider.socket.close(1011, null)
+        relay(1)
+        assertEquals(listOf("Added milk.", "Nothing else."), answers)
+        assertEquals(emptyList<String>(), sentToBot)
+        assertEquals(1, jobs.size)
+    }
+
+    @Test fun stalledToolContinuationReleasesTheSpeakerWithoutCountingThePreamble() {
+        says("what's on my calendar")
+        provider.takeTurn()
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Let me check."}""")
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"calendar","arguments":"{}"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(1)
+        check(tool.await(5, TimeUnit.SECONDS))
+        session.toolResult("c1", "{}")
+        provider.takeTurn() // output and response.create. Leave the connected socket silent.
+        session.checkProgress(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS + 1))
+        relay(2)
+        assertEquals(emptyList<String>(), answers)
+        assertEquals(listOf("what's on my calendar"), sentToBot)
+    }
+
     private class Provider : WebSocketListener() {
         private val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()
@@ -179,8 +234,16 @@ class LiveSessionEngineTest {
 
     private class NullPlayer : LivePlayer {
         override fun write(pcm16: ByteArray) = Unit
-        override fun drain() = Unit
-        override fun stop() = Unit
+        val draining = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var block = false
+        override fun drain() {
+            if (block) {
+                draining.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        override fun stop() { release.countDown() }
         override fun close() = Unit
     }
 }
