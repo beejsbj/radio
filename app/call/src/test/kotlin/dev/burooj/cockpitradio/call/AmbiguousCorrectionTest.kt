@@ -10,6 +10,42 @@ class AmbiguousCorrectionTest {
     private val timer = "Otto, set a timer"
     private val invoice = "Otto, email Sam the invoice"
 
+    private val ten = "Otto, set the timer for ten minutes"
+    @Test fun aPlainDurationCorrectionCannotStartAnotherTimer() =
+        ask("Otto, set the timer for five minutes instead", first = ten, stopFirst = true)
+    @Test fun aDurationChangeWithAnOpeningMarker() =
+        ask("Otto, actually, set the timer for five minutes instead", first = ten, stopFirst = true)
+    @Test fun aPlainDurationQuestionCannotStopOrSend() = ask("Otto, set the timer for five minutes instead?", first = ten)
+    @Test fun insteadWithoutAUniqueTimerStaysLocal() =
+        ask("Otto, set the timer for five minutes instead", "Otto, set a timer", first = ten)
+    @Test fun aDurationDoesNotIdentifyALabelledTimer() =
+        ask("Otto, set the timer for five minutes instead", first = "Otto, set a timer for tea")
+    @Test fun insteadChecksActionsBeyondSendingAndSetting() =
+        ask("Otto, check the evening pickup instead", first = "Otto, check the morning pickup", stopFirst = true)
+    @Test fun aDifferentSubjectCannotSlipThroughInstead() =
+        ask("Otto, check the forecast instead", first = "Otto, check the morning pickup")
+
+    private val rent = "Otto, set a reminder for rent"
+    private val dentist = "Otto, set a reminder for the dentist"
+    private val changeRent = "Otto, actually, set a reminder for rent instead"
+    @Test fun aDifferentReminderLeavesRentAlone() = ask("Otto, actually, set a reminder for the dentist instead", first = rent)
+    @Test fun aReminderCanMatchOnItsSubject() = ask(changeRent, first = rent, stopFirst = true)
+    @Test fun twoRemindersCanBeToldApart() = ask(changeRent, dentist, first = rent, stopFirst = true)
+    @Test fun sharedWordsCannotIdentifyTheReminder() = ask(changeRent, first = "Otto, set a reminder for rent insurance")
+    @Test fun aReminderCanHaveTheSameSubjectTwice() =
+        ask(changeRent, "Otto, set the reminder for rent", first = rent)
+    @Test fun insteadStillRequiresTheRightReminder() = ask("Otto, set a reminder for the dentist instead", first = rent)
+    @Test fun anAlarmCannotBorrowAnotherLabel() =
+        ask("Otto, actually, set an alarm for the bus instead", first = "Otto, set an alarm for class")
+    @Test fun aNamedTimerIsNotAnotherTimer() =
+        ask("Otto, actually, set a timer for laundry instead", first = "Otto, set a timer for tea")
+    @Test fun aDurationCanChangeAnUnlabelledTimer() =
+        ask("Otto, actually, set the timer for fifteen minutes instead", first = "Otto, set a timer for ten minutes", stopFirst = true)
+    @Test fun changingTheVerbStillRequiresTheReminderSubject() =
+        ask("Otto, make the reminder for the dentist instead", first = rent)
+    @Test fun aTimeCannotIdentifyAnUnrelatedReminder() =
+        ask("Otto, use tomorrow for the reminder for the dentist instead", first = rent)
+
     private val taylor = "Otto, email Taylor the report"
     private val replaceSam = "Otto, no wait, email Alex instead of Sam"
 

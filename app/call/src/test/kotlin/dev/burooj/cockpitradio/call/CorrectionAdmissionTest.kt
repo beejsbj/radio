@@ -362,15 +362,22 @@ class CorrectionAdmissionTest {
         val call = queued(other, fourth = "new timer")
         call.backend.works("otto", "revised")
         val email = "Otto, email Alex tomorrow instead"
-        val newTimer = "Otto, set a timer for fifteen instead"
+        val newTimer = "Otto, set a timer for fifteen"
         val fresh = "Otto, email Lee tomorrow"
         call.burooj.says(email, 35_000, 35_800)
-        call.burooj.says(newTimer, 38_000, 38_800)
-        call.burooj.says(revised, 40_000, 40_800)
+        // Only the email is active. “Instead” cannot start a timer or stop the email.
+        call.burooj.says("$newTimer instead", 38_000, 38_800)
+        call.burooj.says(newTimer, 45_000, 45_800)
+        call.burooj.says(revised, 47_000, 47_800)
         call.burooj.says(fresh, 60_000, 60_800)
         call.run(untilMs = 34_000)
         call.checkDispatch(timer, original)
         assertEquals(listOf(timer, original, changed, other), call.localWords())
+        assertEquals(listOf("queue-turn-2", "queue-turn-1"), call.backend.stopped.map { it.second })
+        assertTrue(call.backend.effects.isEmpty())
+        call.run(untilMs = 44_999)
+        call.checkDispatch(timer, original, email)
+        assertEquals(1, call.speaker.spoken.count { it.text == clarify && it.at >= 38_000 })
         assertEquals(listOf("queue-turn-2", "queue-turn-1"), call.backend.stopped.map { it.second })
         assertTrue(call.backend.effects.isEmpty())
         call.run(untilMs = 59_000)

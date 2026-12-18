@@ -8,6 +8,7 @@ import org.junit.Test
 class CorrectionRecoveryTest {
     private enum class Gap { Restart, NoStart, Unknown, NoAnswer, NoCompletion }
 
+    @Test fun aQuestionCannotReleaseAnUnknownStop() = recover(Gap.Unknown, question = true)
     @Test fun backendRestart() = recover(Gap.Restart)
     @Test fun missingStart() = recover(Gap.NoStart)
     @Test fun unknownStop() = recover(Gap.Unknown)
@@ -55,7 +56,7 @@ class CorrectionRecoveryTest {
         assertTrue(call.backend.stopped.isEmpty())
     }
 
-    private fun recover(gap: Gap, cut: Boolean = false, late: Boolean = false) {
+    private fun recover(gap: Gap, cut: Boolean = false, late: Boolean = false, question: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val first = "Otto, email Sam the report"
         val change = "Otto, actually, email Alex instead"
@@ -90,15 +91,17 @@ class CorrectionRecoveryTest {
             burooj.says(first, 59_000, 59_800)
             // On the cut path, overlap the first warning instead of waiting for it to be heard.
             if (cut) burooj.says("Otto, I checked, start fresh", 35_700, 36_500)
+            else if (question) burooj.says("Otto, I checked, start fresh?", 62_000, 62_800)
             else burooj.says("Otto, I checked, start fresh", 62_000, 62_800)
             burooj.says(fresh, 67_000, 67_800)
         }.run(untilMs = 75_000)
 
-        if (cut) {
+        if (cut || question) {
             assertEquals(listOf(first), call.backend.received.map { it.text })
             assertEquals(mapOf("email Sam" to 1), call.backend.effects)
             assertTrue(call.backend.cardAnswers.isEmpty())
-            assertTrue(call.speaker.spoken.count { "start fresh" in it.text } >= 2)
+            if (cut) assertTrue(call.speaker.spoken.count { "start fresh" in it.text } >= 2)
+            if (question) assertTrue(call.speaker.spoken.none { "Name me with a new request" in it.text })
             return
         }
         val stop = if (late) listOf(TurnStopOutcome.AlreadyFinished) else when (gap) {

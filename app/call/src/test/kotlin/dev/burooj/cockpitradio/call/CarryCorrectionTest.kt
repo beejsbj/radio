@@ -48,6 +48,23 @@ class CarryCorrectionTest {
         assertEquals(turns, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.let { send -> send.bot.id to send.text } })
     }
 
+    @Test fun aQuestionCannotReleaseSavedWords() {
+        val (call, heard) = stopped(askAgain = false)
+        call.say("$use?", heard + 2_000)
+        call.run(untilMs = heard + 15_000)
+        assertEquals(emptyMap<String, Int>(), call.backend.effects)
+        call.checkNoReuse(heard)
+    }
+
+    @Test fun aQuestionInEitherHalfOfTheInstructionStaysLocal() {
+        for (first in listOf(true, false)) {
+            val (call, heard) = stopped(askAgain = false)
+            call.say(if (first) "Otto, I checked?" else "Otto, I checked", heard + 1_000, complete = false)
+            call.say(if (first) "use my correction" else "use my correction?", heard + 2_500)
+            call.checkNoReuse(heard)
+        }
+    }
+
     @Test fun aPauseInsideOneVerifiedConfirmationKeepsTheChange() {
         val (call, heard) = stopped(askAgain = false)
         call.say("Otto, I checked", heard + 1_000, complete = false)

@@ -79,7 +79,10 @@ object CorrectionRules {
         Use("I checked, use my correction"), Reset("I checked, start fresh");
 
         private val words = tokens(phrase)
-        fun named(text: String, bot: CallBot) = tokens(text) == tokens(bot.name) + words
+        // Keep questions reserved locally in matches(). Only an instruction
+        // may reuse saved words or end a wait for the original outcome.
+        fun named(text: String, bot: CallBot) =
+            text.none { it in "?？؟" } && tokens(text) == tokens(bot.name) + words
         fun begins(text: String, bot: CallBot) = (tokens(bot.name) + words).startsWith(tokens(text))
         fun matches(text: String) = tokens(text).takeLast(words.size) == words
     }
@@ -207,9 +210,9 @@ object CorrectionRules {
     private class Job(val words: List<String>) {
         private val verb = words.firstOrNull()
         private val objectWords = words.drop(1).dropWhile { it in ARTICLES }
-        val subject = when (verb) {
+        private val subject = when (verb) {
             "email" -> "email"
-            "set" -> objectWords.firstOrNull()?.takeIf { it in setOf("timer", "alarm", "reminder") }
+            "set" -> objectWords.firstOrNull()?.takeIf { it in SCHEDULED_JOBS }
             "send" -> objectWords.firstOrNull()?.takeIf { it in SEND_OBJECTS }
             else -> null
         }
@@ -220,7 +223,22 @@ object CorrectionRules {
             else -> emptyList()
         }.takeWhile { it !in ARTICLES && it != "about" }.singleOrNull()
         val isSend get() = verb == "email" || verb == "send"
-        val isTimer get() = verb == "set" && subject == "timer"
+        val isTimer get() = subject == "timer"
+
+        // “For rent” identifies a reminder. Treat the whole description as
+        // identifying unless both timers are unlabelled and only the duration changes.
+        fun matchesSchedule(reference: List<String>): Boolean {
+            if (subject !in SCHEDULED_JOBS || subject != reference.firstOrNull()) return false
+            if (objectWords == reference) return true
+            return isTimer && (objectWords.size == 1 || duration(objectWords)) && duration(reference)
+        }
+
+        private fun duration(timer: List<String>): Boolean {
+            val words = timer.drop(if (timer.getOrNull(1) == "for") 2 else 1)
+            val n = words.firstOrNull() ?: return false
+            return (n in NUMBERS || n.toIntOrNull() != null) && (words.size == 1 ||
+                (words.size == 2 && words.last() in setOf("second", "seconds", "minute", "minutes", "hour", "hours")))
+        }
 
         fun matches(reference: List<String>): Boolean {
             if (reference.firstOrNull() != subject) return false
@@ -251,6 +269,7 @@ object CorrectionRules {
             (word == "report" && verb == "email" && words.size in 3..4 && words.takeLast(2) == listOf("the", word)))
     }
 
+    private val SCHEDULED_JOBS = setOf("timer", "alarm", "reminder")
     private val SEND_OBJECTS = setOf("email", "message", "report")
     private val ARTICLES = setOf("a", "an", "the", "my", "our", "this", "that")
 
@@ -271,11 +290,12 @@ object CorrectionRules {
         val stop = words.indexOfFirst { it == "stop" || it == "cancel" }
         if (stop > 0 && words.take(stop).any { it in NEGATIONS }) return unclear
         val jobs = outstanding.mapValues { Job(said(it.value, names)) }
+        // A replacement can end with “instead” without an opening marker.
+        // Decide whether to change work before trying to identify its subject.
+        val prefix = marked(words) ?: if ("instead" in words) "instead" to words else null
         // “Email Alex instead of Sam” identifies the old recipient explicitly.
         // Check that constraint before any rule can fall back to a lone job.
         // Outside this short form, ask rather than guess which part changed.
-        // “Instead” can mark a change by itself, with no initial “no wait”.
-        val prefix = marked(words) ?: if (replaces(words)) "instead" to words else null
         if (insteadOf(words)) {
             val (marker, after) = prefix ?: return unclear
             if (marker in REFUSALS) return unclear
@@ -285,10 +305,12 @@ object CorrectionRules {
             val before = listOf("email", "to", rest.last())
             return Change(jobs.filterValues { it.matches(before) }.keys.singleOrNull())
         }
-        // The recipient after "to" belongs to the change. It cannot identify the original.
-        val subject = if (words.startsWith(listOf("change", "that")))
-            words.drop(2).takeWhile { it != "to" }
-        else stopSubject(words, names)
+        // “To” can introduce the proposed recipient or identify the original
+        // reminder (“to pay rent”). Never drop a reminder's identifying words.
+        val subject = if (words.startsWith(listOf("change", "that"))) {
+            val original = words.drop(2)
+            if (original.firstOrNull() in SCHEDULED_JOBS) original else original.takeWhile { it != "to" }
+        } else stopSubject(words, names)
         if (subject != null) {
             if (subject.isEmpty() || '?' in text) return unclear
             val matches = jobs.filterValues { it.matches(subject) }
@@ -345,17 +367,21 @@ object CorrectionRules {
         // search the rest of a message or reminder for another action.
         val action = rest.firstOrNull()
         val objectWord = rest.getOrNull(1)?.takeIf { it in ARTICLES }?.let { rest.getOrNull(2) }
-        val ref = when (action) {
-            "set", "send", "make", "change", "stop", "cancel" -> objectWord
-            "use" -> rest.windowed(3).firstOrNull { it[0] == "for" && it[1] in ARTICLES }?.last()
-            "more" -> rest.getOrNull(1).takeIf { marker == "wait no" }
-            else -> null
+        val reference = when (action) {
+            "set" -> request.drop(1).dropWhile { it in ARTICLES }
+            "send", "make", "change", "stop", "cancel" -> if (objectWord != null) request.drop(2) else emptyList()
+            "use" -> request.dropWhile { it != "for" }.drop(1)
+                .takeIf { it.firstOrNull() in ARTICLES }?.drop(1).orEmpty()
+            "more" -> if (marker == "wait no") request.drop(1) else emptyList()
+            else -> emptyList()
         }
+        val ref = reference.firstOrNull()
         val candidates = jobs.filterValues { job ->
             when (action) {
                 "send" -> job.isSend && job.names(ref) && knownSendTail(request.drop(3))
-                "set" -> job.words.firstOrNull() == "set" && job.names(ref)
-                "make", "use", "change", "stop", "cancel", "more" -> job.names(ref)
+                "set" -> job.matchesSchedule(reference)
+                "make", "use", "change", "stop", "cancel", "more" ->
+                    if (ref in SCHEDULED_JOBS) job.matchesSchedule(reference) else job.names(ref)
                 "email" -> job.matchesEmail(request)
                 // “Check the evening pickup instead” repeats both the action and
                 // the subject. “Check the weather instead” shares only a verb.

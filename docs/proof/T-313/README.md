@@ -51,6 +51,23 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `66266a50`, changing a dentist reminder stopped rent. “Set the timer
+  for five minutes instead” ran both timers. In `AmbiguousCorrectionTest`
+  and `AmbiguousPlaybackStopTest`, compare matching, different and duplicate
+  subjects and a timer with only a duration. Count effects independently of
+  speech. Require the single matching stop ID and no new work. Repeat over
+  playback with a second job and a 3.7 s delay.
+  In `CorrectionAdmissionTest`, after both originals settle, start the new
+  email. Repeat “set a timer for fifteen instead” while only that email runs.
+  Expect a clarification. A fresh timer request without “instead” can
+  proceed. Correcting the email must still leave the new timer alone.
+- On the same revision a reuse question ran the saved email. A reset
+  question let a later request through despite an unknown stop. In
+  `CarryCorrectionTest`, ask after the offer plays through, then repeat
+  with a question in either half of a split instruction. Require no new
+  send, effect or card answer. In `CorrectionRecoveryTest`, ask about
+  starting fresh after the warning. A later named request must still wait.
+  Run the existing affirmative controls alongside both.
 - On `6a2f60d6`, “Otto, email Alex instead of Sam” started another job.
   Repeat the recipient checks without “no wait”, in quiet and over playback.
   Give an unexpected send its own effect after 500 ms. Assert it never runs.

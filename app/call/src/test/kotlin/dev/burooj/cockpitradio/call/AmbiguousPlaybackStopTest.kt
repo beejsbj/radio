@@ -50,6 +50,18 @@ class AmbiguousPlaybackStopTest {
     @Test fun aSplitChangeKeepsTheDocument() =
         interrupt("Otto, no wait", next = "email Alex the invoice instead", delay = 3_700, clarify = true)
 
+    @Test fun aPlainTimerChangeOverPlaybackStopsOnlyTheTimer() =
+        interrupt("Otto, set the timer for five minutes instead", original = "Otto, set the timer for ten minutes",
+            second = email, change = true)
+
+    private val rent = "Otto, set a reminder for rent"
+    private val dentist = "Otto, set a reminder for the dentist"
+    @Test fun aDifferentReminderOverPlaybackLeavesRentAlone() =
+        interrupt("Otto, no wait, set a reminder for the dentist instead", original = rent, second = null, clarify = true)
+    @Test fun aSplitReminderChangeStopsOnlyTheMatchingJob() =
+        interrupt("Otto, no wait", next = "set a reminder for rent instead", original = rent,
+            second = dentist, delay = 3_700, change = true)
+
     private val plain = "Otto, email Alex instead of Sam"
     @Test fun plainChangeOverSpeechCannotStartASecondEmail() =
         interrupt(plain, original = taylor, second = null, clarify = true)
