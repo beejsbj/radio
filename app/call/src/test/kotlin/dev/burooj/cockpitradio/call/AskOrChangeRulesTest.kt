@@ -293,6 +293,10 @@ class AskOrChangeRulesTest {
             assertTrue(said, !AskOrChangeRules.asksToPass(said, "Burooj Inc"))
         }
         assertEquals(AskOrChangeRules.Reply.Yes, AskOrChangeRules.confirmation("yes", "Burooj Inc").reply)
+        assertEquals(AskOrChangeRules.Reply.Yes, AskOrChangeRules.confirmation("Burooj Inc, yes.", "Burooj Inc").reply)
+        for (wrong in listOf("Burooj, yes", "Inc Burooj, yes", "Burooj Inc, yes, actually no")) {
+            assertTrue(wrong, AskOrChangeRules.confirmation(wrong, "Burooj Inc").reply != AskOrChangeRules.Reply.Yes)
+        }
     }
 
     @Test fun `anything else answers neither, and is a line of its own`() {
