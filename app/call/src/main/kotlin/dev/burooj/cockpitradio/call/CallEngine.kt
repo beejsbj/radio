@@ -1767,7 +1767,6 @@ class CallEngine(private val callId: String) {
                         else unansweredRun(event.at, client, turn)
                     }
             }
-            else -> emptyList()
         }
     }
 

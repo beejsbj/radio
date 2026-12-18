@@ -130,7 +130,11 @@ class HandOffSendTest {
         message("Withdrawn.") // a replay cannot revive a deletion or displace the replacement
         if (early) start()
         if (!held) wireCompletion(""""outcome":"success","outcome_confirmed":true""")
-        else step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(false)))
+        else {
+            assertTrue(spoken.isEmpty())
+            step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(false)))
+            step(CallEvent.Tick(++now))
+        }
         val result = if (direct) actions.filterIsInstance<CallAction.Speak>().map { it.text } else spoken
         assertTrue(result.toString(), result.single().contains(if (replace) "Replacement." else "check before repeating", true))
         step(CallEvent.EndRequested(++now))
