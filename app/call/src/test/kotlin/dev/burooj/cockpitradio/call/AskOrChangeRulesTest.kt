@@ -271,7 +271,9 @@ class AskOrChangeRulesTest {
             "okay, and hold on", "sure, then again maybe not", "sure, and scratch that", "yes, and don't",
             "okay, and no, don't", "yes and don't", "yes, then wait", "yes plus no", "go ahead and don't", "yes and stop",
             "yes, and cancel that", "yes, no wait", "yes. Never mind.", "yes, and add it to Rose's list",
-            "yes, and how's the weather",
+            "yes, and how's the weather", "yes, and add eggs but never send the draft", "yes and add eggs but wait",
+            "yes and add eggs. I changed my mind.", "yes and you know what, cancel it", "yes and remind me why",
+            "yes and add eggs, scratch the draft", "yes and add eggs instead", "yes and add eggs or hold the draft",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Changed, ""), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 

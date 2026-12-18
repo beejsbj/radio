@@ -1099,6 +1099,7 @@ class LiveHandOffTimelineTest {
         for (words in listOf("Otto, send my draft. Wait, don't send it.", "Otto, send my draft. Do not send it.",
             "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
             "Otto, make a booking. Do not book anything.", "Otto, send my draft. Forget it.",
+            "Otto, send my draft to Sam. Please never send it.", "Otto send my draft never send it",
             "Otto add milk cancel that")) {
             for (loss in listOf("none", "during", "after")) {
                 val call = pushToTalkCall()
@@ -1109,6 +1110,29 @@ class LiveHandOffTimelineTest {
                 assertEquals("$loss $words", loss != "none", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
                 assertEquals("$loss $words", emptyList<ReceivedTurn>(), call.backend.received)
                 assertTrue("$loss $words", call.handOffs().isEmpty())
+            }
+        }
+    }
+
+    @Test fun theFirstRosterCanRuleOutTheStartingBotBeforeOrAfterAnOffer() {
+        for (arrival in listOf(300L, 5_500L)) {
+            for (bots in listOf(null, emptyList(), listOf(rose), listOf(CallBot("other", "Otto")), listOf(otto, rose))) {
+                val call = CallTimeline(CallEngine("early")).apply {
+                    judge = FallbackJudge(chain = null)
+                    at(0) { CallEvent.CallStarted(it, otto, CallMode.Live) }
+                    ticks(untilMs = 15_000)
+                    liveVoice.answers("Want me to pass that to Otto?")
+                    liveVoice.refuses()
+                    pressAndSay("Send my draft to Sam", 500)
+                    if (bots != null) at(arrival) { CallEvent.Roster(it, bots) }
+                    pressAndSay("yes", 7_000)
+                    run(15_000)
+                }
+                val expected = if (bots == null || otto in bots) listOf(otto) else emptyList()
+                val case = "at $arrival with $bots"
+                assertTrue(case, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+                assertEquals(case, expected, call.handOffs().map { it.value.bot })
+                assertEquals(case, expected.map { it.id }, call.backend.received.map { it.botId })
             }
         }
     }
@@ -1148,6 +1172,18 @@ class LiveHandOffTimelineTest {
         pressAndSay(answer, 6_000)
         run(13_000)
         assertTrue(actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+    }
+
+    @Test fun aLaterClauseCanWithdrawTheOriginalConsent() {
+        for (answer in listOf("Yes, and add eggs. Never send my draft.", "Yes and add eggs but never send the draft",
+            "Yes, and Otto, add eggs. Never send my draft.", "Yes, and add eggs. Don't send it.",
+            "Yes, and add eggs but wait", "Yes, and add eggs. I changed my mind.", "Yes and you know what, cancel it")) {
+            val call = draftAfter(answer)
+            assertEquals(answer, emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue(answer, call.handOffs().isEmpty())
+            assertTrue(answer, call.noteFor(answer).orEmpty().contains("NOT passed"))
+            assertTrue(answer, answeredThenLost(answer, loseFirst = true).backend.received.isEmpty())
+        }
     }
 
     @Test fun questioningTheHandoffDoesNotSendTheDraftOrTransferTheAnswer() {
