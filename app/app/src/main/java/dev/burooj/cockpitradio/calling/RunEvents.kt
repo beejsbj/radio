@@ -23,11 +23,11 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.QuestionAsked -> RunEvent.QuestionAsked(botId, questionId, text.trim(), choices, multiSelect)
     is ConversationEvent.ApprovalResolved -> RunEvent.CardClosed(botId, approvalId, choice?.takeIf { outcome == "answered" })
     is ConversationEvent.QuestionAnswered -> RunEvent.CardClosed(botId, questionId, answer?.takeIf { outcome == "answered" })
+    // Only the conversation screen needs a label. A label can contain a command or a private filename.
+    is ConversationEvent.ToolStarted -> turnId?.takeIf { it.isNotBlank() }?.let { RunEvent.Tool(botId, it, "", false) }
+    is ConversationEvent.ToolCompleted -> turnId?.takeIf { it.isNotBlank() }?.let { RunEvent.Tool(botId, it, "", true) }
     is ConversationEvent.UserMessage,
     is ConversationEvent.Working,
     is ConversationEvent.Unknown,
-    // Tool lines belong to the conversation screen (T-222).
-    is ConversationEvent.ToolStarted,
-    is ConversationEvent.ToolCompleted,
     -> null
 }

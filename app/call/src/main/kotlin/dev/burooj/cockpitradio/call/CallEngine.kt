@@ -256,7 +256,7 @@ class CallEngine(private val callId: String) {
         val job: String? = null,
         /** The send may still be in flight, or its response lost. Never retry it (T-356). */
         var awaitingReceipt: Boolean = job != null,
-        /** The call has warned once and can go idle, but this job still holds its bot's queue. */
+        /** Never warn twice. A matching start or progress can still revive this job. */
         var warned: Boolean = false,
         /** Its outcome is in and waits for the judge, Talk, a stop or another reply. */
         var parked: Boolean = false,
@@ -1781,7 +1781,10 @@ class CallEngine(private val callId: String) {
         turn.lastHeardAt = at
         // A matching run also proves receipt when the HTTP answer was lost.
         turn.awaitingReceipt = false
-        if (turn.handOff) readyReplies.remove(client)
+        if (turn.handOff) {
+            readyReplies.remove(client)
+            if (turn.backendId != null) lastActiveAt = at
+        }
     }
 
     /**
@@ -1796,7 +1799,7 @@ class CallEngine(private val callId: String) {
         progress(client, turn, at)
         // A hand-off's progress goes to the live voice silently, with no cue over its voice (T-226).
         if (turn.handOff && mode == CallMode.Live) {
-            return if (run.finished) emptyList() else listOf(CallAction.PassContextToLiveVoice("${turn.bot.name} is working: ${run.name}.", spoken = false))
+            return if (run.finished) emptyList() else listOf(CallAction.PassContextToLiveVoice("${turn.bot.name} is working.", spoken = false))
         }
         // A quiet turn (likely a cue's own echo) says nothing, not even "working": the bot's tool would be
         // heard again as the next turn, one backend turn per loop.
@@ -1934,7 +1937,8 @@ class CallEngine(private val callId: String) {
         // Talk can hold a warning as well as a result. Silence counts from the last evidence,
         // even if the caller never releases Talk to let the warning play (T-293).
         val sentInUse = sentTurns.values.any {
-            !it.warned && !(talkOn && (it.parked || it.awaitingReceipt || it.silentAt(at)))
+            if (talkOn || it.warned) !it.parked && !it.awaitingReceipt && !it.silentAt(at)
+            else true
         }
         if (sentInUse || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
