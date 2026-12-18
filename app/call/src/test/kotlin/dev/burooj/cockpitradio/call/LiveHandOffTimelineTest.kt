@@ -1278,6 +1278,67 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun losingLiveCannotAuthorizeAnUnclassifiedRequest() {
+        for (text in listOf("I'd like milk added to my list", "I’d like milk added to my list",
+            "Get me a ticket for Friday", "Milk on the list please", "Can you see if the invoice came in?",
+            "What time is it and could the door be unlocked for Sam?", "Good morning. Get me a ticket for Friday")) {
+            for (loss in listOf(2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(text, 500)
+                call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(12_000)
+                assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+                assertEquals("$text at $loss", emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(call.handOffs().isEmpty())
+                assertTrue(call.actions.none { it.value is CallAction.SendVoiceTurn })
+            }
+        }
+    }
+
+    @Test fun endCannotSettleAnOutstandingLiveAddressIntoANewSend() {
+        for (fallback in listOf(false, true)) {
+            val call = CallTimeline(CallEngine("end")).apply {
+                judge = FallbackJudge(null)
+                judgeLatencyMs = 3_000
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true),
+                    roster = listOf(otto), ownVoice = true, protectDirect = true) }
+                ticks(untilMs = 10_000)
+                burooj.says("Otto, send my draft to Sam", 1_000, 2_000)
+                if (fallback) at(3_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                at(3_500) { CallEvent.EndRequested(it) }
+                run(10_000)
+            }
+            assertTrue(call.actions.any { it.at < 3_200 && it.value is CallAction.AskJudge })
+            assertTrue("fallback $fallback ${call.handOffs()}", call.handOffs().isEmpty())
+            assertTrue(call.actions.none { it.value is CallAction.SendVoiceTurn || it.value is CallAction.SendToLiveVoice })
+            assertTrue(call.backend.received.isEmpty())
+            assertEquals(1, call.actions.mapNotNull { it.value as? CallAction.EndCall }.single().unsentHandOffs)
+        }
+    }
+
+    @Test fun aChoiceNeedsASelectionEvenAfterYesOrLiveLoss() {
+        for (text in listOf("Otto, send my draft to Sam or delete it?", "Otto send my draft to Sam or delete it",
+            "Otto, send it to Sam or Alex", "Otto, add milk or eggs")) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
+                call.pressAndSay(text, 500)
+                if (loss == null) call.pressAndSay("yes", 7_000)
+                else call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(12_000)
+                assertEquals("$text at $loss", emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(call.handOffs().isEmpty())
+            }
+        }
+        val call = pushToTalkCall()
+        call.pressAndSay("Otto, add milk and eggs", 500)
+        call.run(6_000)
+        assertEquals(listOf("Otto, add milk and eggs"), call.handOffs().map { it.value.text })
+    }
+
     @Test fun quotedInstructionsCannotAuthorizeWorkBeforeOrAfterLiveLoss() {
         for (text in listOf("She said: “Otto, delete my notes.”", "Would this work? “Otto, add milk.”",
             """She said: "Rose, add eggs.""", "Otto, “delete my notes”")) {
