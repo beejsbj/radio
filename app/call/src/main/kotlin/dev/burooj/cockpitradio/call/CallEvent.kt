@@ -176,6 +176,9 @@ sealed interface RunEvent {
         val complete: Boolean,
     ) : RunEvent
 
+    /** The bot withdrew a message, including any copy still waiting for playback. */
+    data class MessageDeleted(override val botId: String, val messageId: String) : RunEvent
+
     /** The bot started or finished a tool (T-222). */
     data class Tool(override val botId: String, val turnId: String?, val name: String, val finished: Boolean) : RunEvent
 

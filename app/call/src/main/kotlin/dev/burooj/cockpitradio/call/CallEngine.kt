@@ -279,11 +279,13 @@ class CallEngine(private val callId: String) {
     private val awaitingReply: Boolean get() = sentTurns.values.any { !it.warned }
 
     /** The latest complete bot message of each of this call's turns, by client turn id. */
-    private val replies = mutableMapOf<String, String>()
+    private val replies = mutableMapOf<String, RunEvent.BotMessage>()
+    // Keep only identities for the call. A stale replay must not restore withdrawn words.
+    private val withdrawn = mutableSetOf<Pair<String, String>>()
 
     /** Complete messages for backend turns not (yet) known to be this call's: the stream may carry
      *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
-    private val earlyMessages = mutableMapOf<Pair<String, String>, String>()
+    private val earlyMessages = mutableMapOf<Pair<String, String>, RunEvent.BotMessage>()
 
     // The inverse ordering on reconnect: the run succeeded but its complete message is missing.
     // Keep the binding for this backend epoch without holding up the next job.
@@ -1708,7 +1710,15 @@ class CallEngine(private val callId: String) {
                 }
                 emptyList()
             }
+            is RunEvent.MessageDeleted -> {
+                withdrawn += run.botId to run.messageId
+                fun matches(m: RunEvent.BotMessage) = m.botId == run.botId && m.messageId == run.messageId
+                earlyMessages.values.removeAll(::matches)
+                replies.values.removeAll(::matches)
+                emptyList()
+            }
             is RunEvent.BotMessage -> {
+                if (run.botId to run.messageId in withdrawn) return emptyList()
                 val turnId = run.turnId
                 val client = turnId?.let { clientFor(run.botId, it) }
                 if (turnId != null && run.complete && run.text.isNotBlank()) {
@@ -1722,7 +1732,7 @@ class CallEngine(private val callId: String) {
                         turn.missingResult = null
                         turn.parked = false
                         sentTurns[id] = turn
-                        replies[id] = reply
+                        replies[id] = run.copy(text = reply)
                         return speakReply(event.at, id)
                     }
                 }
@@ -1733,8 +1743,8 @@ class CallEngine(private val callId: String) {
                 }
                 if (run.complete && run.text.isNotBlank()) {
                     when {
-                        client != null -> replies[client] = run.text.trim()
-                        turnId != null -> earlyMessages[run.botId to turnId] = run.text.trim()
+                        client != null -> replies[client] = run.copy(text = run.text.trim())
+                        turnId != null -> earlyMessages[run.botId to turnId] = run.copy(text = run.text.trim())
                     }
                 }
                 emptyList()
@@ -1823,7 +1833,7 @@ class CallEngine(private val callId: String) {
             turn.backendId = run.turnId
             earlyMessages.remove(run.botId to run.turnId)?.let { replies[client] = it }
         }
-        val reply = replies[client]
+        val reply = replies[client]?.text
         // T-320: ordinary Direct replies may play at a provisional boundary. A Live hand-off
         // needs its own confirmed outcome, even when it finishes after fallback to Direct.
         if (run.outcome != "success" && (turn.handOff || run.outcome != "provisional")) {
@@ -1848,7 +1858,9 @@ class CallEngine(private val callId: String) {
 
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
-        val reply = replies[client] ?: return emptyList()
+        // A deletion between completion and the next pause leaves no answer to read.
+        val reply = replies[client]?.text ?: return noAnswer(at, client,
+            if (sentTurns[client]?.handOff == true) MissingResult.Unconfirmed else MissingResult.Failed)
         val held = heldBack(at, client)
         if (playing != null || talking() || held || (sentTurns[client]?.handOff == true && holdHandOff())) {
             sentTurns[client]?.parked = true
@@ -2135,7 +2147,7 @@ class CallEngine(private val callId: String) {
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
         readyReplies.forEach { client ->
             val bot = sentTurns[client]?.takeIf { it.parked && it.missingResult == null }?.bot ?: return@forEach
-            replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it)) }
+            replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it.text)) }
         }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { turn -> turn.timing?.let { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) } }

@@ -8,6 +8,7 @@ import dev.burooj.cockpitradio.conversation.Transcript
 /** A bot's stream event as the call engine needs it, or null when the call has no use for it. */
 fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.TurnStarted -> RunEvent.TurnStarted(botId, turnId, clientMessageId)
+    is ConversationEvent.MessageDeleted -> RunEvent.MessageDeleted(botId, messageId)
     is ConversationEvent.BotText ->
         RunEvent.BotMessage(botId, turnId, messageId, Transcript.cleanStreamingText(text), complete)
     // A completion naming both ids can recover a missed start. Without a backend id it cannot
@@ -23,7 +24,6 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.ApprovalResolved -> RunEvent.CardClosed(botId, approvalId, choice?.takeIf { outcome == "answered" })
     is ConversationEvent.QuestionAnswered -> RunEvent.CardClosed(botId, questionId, answer?.takeIf { outcome == "answered" })
     is ConversationEvent.UserMessage,
-    is ConversationEvent.MessageDeleted,
     is ConversationEvent.Working,
     is ConversationEvent.Unknown,
     // Tool lines belong to the conversation screen (T-222).
