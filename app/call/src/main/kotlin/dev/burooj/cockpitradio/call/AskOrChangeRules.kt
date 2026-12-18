@@ -51,11 +51,20 @@ object AskOrChangeRules {
      *  recognition added no sentence break. Never use the withdrawn text for fallback. */
     fun withdrawn(text: String): Boolean {
         val words = sentences(text).flatten().filterNot { it == "," }
-        // A final “don't” or “do not” reverses the request regardless of the lead-in.
-        if (words.lastOrNull() in setOf("don't", "dont") || words.takeLast(2) == listOf("do", "not")) return true
-        return words.indices.any { i -> TAKE_BACKS.any { phrase ->
-            i + phrase.size <= words.size && words.subList(i, i + phrase.size) == phrase
-        } }
+        // Keep looking after the first request, even across lost punctuation.
+        // “Don't forget the bins” can start a reminder. “Send it. Don't send it”
+        // cannot delegate the contradiction to the bot.
+        var sawAction = false
+        for ((i, word) in words.withIndex()) {
+            val negative = word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")
+            if (negative && (sawAction || i == words.lastIndex)) return true
+            if (sawAction && word in HOLDS && words.getOrNull(i + 1) in POINTERS) return true
+            if (TAKE_BACKS.any { phrase ->
+                    i + phrase.size <= words.size && words.subList(i, i + phrase.size) == phrase
+                }) return true
+            if (word in ACTION_WORDS) sawAction = true
+        }
+        return false
     }
 
     private val TAKE_BACKS = listOf(
@@ -334,6 +343,7 @@ object AskOrChangeRules {
 
     /** Looking things up: work for the bot, unless the live voice's own tools answer it. */
     private val LOOKS = setOf("check", "find", "look", "search", "read")
+    private val ACTION_WORDS = DOERS + NOUN_VERBS + LOOKS + setOf("make", "remember", "forget", "let", "turn", "tell", "ask")
     private val TOOL_TOPICS = setOf("weather", "forecast", "rain", "time", "calendar", "plan", "today's", "date")
 
     /** What only the bot can look into: a lookup that names one is never the live voice's. */
