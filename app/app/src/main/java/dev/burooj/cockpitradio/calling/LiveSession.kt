@@ -58,7 +58,8 @@ class LiveSession(
     private val log: (String) -> Unit = {},
 ) {
     interface Listener {
-        fun onSpeaking(started: Boolean)
+        /** A stop for this audible reply only, or null when the voice falls quiet. */
+        fun onSpeaking(stop: (() -> Unit)?)
         fun onSaid(text: String)
         fun onRefused(reason: LiveRefusal)
 
@@ -74,6 +75,8 @@ class LiveSession(
     // After the provider finishes, Talk still addresses the audible reply until playback drains.
     private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
     private var reply = Reply.Idle
+    // One identity per queued answer, including all of its tool continuations.
+    private var playback = 0L
     // Per response.create. A tool preamble cannot answer the continuation.
     private var hasAudio = false
     private var hasWords = false
@@ -118,7 +121,7 @@ class LiveSession(
 
     private sealed interface Op {
         val generation: Int
-        class Play(override val generation: Int, val pcm16: ByteArray) : Op
+        class Play(override val generation: Int, val pcm16: ByteArray, val playback: Long) : Op
         class Said(override val generation: Int, val text: String) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
         class End(override val generation: Int, val words: Boolean = true) : Op
@@ -222,8 +225,9 @@ class LiveSession(
     }
 
     /** Stop the reply that is playing (none follows until the next turn). */
-    fun stop() {
+    fun stop(expectedPlayback: Long? = null) {
         synchronized(lock) {
+            if (expectedPlayback != null && expectedPlayback != playback) return
             toolCalls.clear()
             progressNs = null
             when (reply) {
@@ -262,6 +266,7 @@ class LiveSession(
             if (finished || !open || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
             val pending = waiting.removeFirst()
+            playback++
             reply = Reply.Receiving
             hasAudio = false
             hasWords = false
@@ -312,7 +317,7 @@ class LiveSession(
         refusal.get()?.let { reportRefusal(it) }
         if (speaking) {
             speaking = false
-            listener.onSpeaking(false)
+            listener.onSpeaking(null)
         }
         runCatching { player.stop() }
     }
@@ -334,7 +339,8 @@ class LiveSession(
                 if (op.generation != generation.get()) return
                 if (!speaking) {
                     speaking = true
-                    listener.onSpeaking(true)
+                    val current = op.playback
+                    listener.onSpeaking { stop(expectedPlayback = current) }
                 }
             }
             // A reply that called tools speaks in parts: its words are all of them.
@@ -346,7 +352,7 @@ class LiveSession(
                 said = null
                 if (speaking) {
                     speaking = false
-                    listener.onSpeaking(false)
+                    listener.onSpeaking(null)
                 }
                 synchronized(lock) {
                     if (op.generation == generation.get() && reply == Reply.Draining) reply = Reply.Idle
@@ -358,7 +364,7 @@ class LiveSession(
                 said = null
                 if (speaking) {
                     speaking = false
-                    listener.onSpeaking(false)
+                    listener.onSpeaking(null)
                 }
             }
             is Op.Refused -> Unit
@@ -393,7 +399,7 @@ class LiveSession(
                 is LiveServerEvent.Audio -> receiveOutput {
                     hasAudio = true
                     progressNs = System.nanoTime()
-                    queue.trySend(Op.Play(generation.get(), event.pcm16))
+                    queue.trySend(Op.Play(generation.get(), event.pcm16, playback))
                 }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit

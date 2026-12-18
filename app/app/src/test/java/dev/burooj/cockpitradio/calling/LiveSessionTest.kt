@@ -34,7 +34,7 @@ class LiveSessionTest {
     private val player = RecordingPlayer()
     private val heard = LinkedBlockingQueue<String>()
     private val listener = object : LiveSession.Listener {
-        override fun onSpeaking(started: Boolean) { heard.put(if (started) "speaking" else "quiet") }
+        override fun onSpeaking(stop: (() -> Unit)?) { heard.put(if (stop != null) "speaking" else "quiet") }
         override fun onSaid(text: String) { heard.put("said: $text") }
         override fun onRefused(reason: LiveRefusal) { heard.put("refused: ${reason.name.lowercase()}") }
         override fun onToolCall(callId: String, name: String, arguments: String) {

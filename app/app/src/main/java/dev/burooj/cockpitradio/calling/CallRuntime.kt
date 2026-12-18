@@ -316,9 +316,18 @@ class CallRuntime(
         }
     }
 
+    // The player may already be on its next reply while the engine still hears this one.
+    private var stopLivePlayback: (() -> Unit)? = null
+
     /** What the live session tells the engine, stamped as it happens. */
     private val liveEvents = object : LiveSession.Listener {
-        override fun onSpeaking(started: Boolean) = liveEvent(LiveVoiceEvent.Speaking(started))
+        override fun onSpeaking(stop: (() -> Unit)?) {
+            val at = now()
+            post {
+                stopLivePlayback = stop
+                CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(stop != null))
+            }
+        }
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
         override fun onToolCall(callId: String, name: String, arguments: String) = liveTool(callId, name, arguments)
@@ -593,7 +602,7 @@ class CallRuntime(
             }
             CallAction.StopPlayback -> {
                 voice.stopPlayback()
-                live?.stop()
+                stopLivePlayback?.invoke()
             }
             // T-217: speech over a reply turns it down until the judge says what it was. Numbers only in the log.
             CallAction.DuckPlayback -> {
@@ -652,6 +661,7 @@ class CallRuntime(
 
     /** End the live session (the call moved to direct mode, or ended). Serial queue only. */
     private fun closeLive() {
+        stopLivePlayback = null
         live?.close()
         live = null
         _state.update { it.copy(liveName = null) }

@@ -39,6 +39,8 @@ class LiveSessionEngineTest {
     private val server = MockWebServer()
     private val provider = Provider()
     private val heard = LinkedBlockingQueue<LiveVoiceEvent>()
+    private val starts = LinkedBlockingQueue<() -> Unit>()
+    private var stopLivePlayback: (() -> Unit)? = null
     private val player = NullPlayer()
     private val tool = CountDownLatch(1)
     private val jobs = mutableListOf<CallAction.StartHandOff>()
@@ -55,7 +57,10 @@ class LiveSessionEngineTest {
         val credential = LiveCredential("test-credential", "2027-01-15T08:10:00Z", server.url("/v1/realtime").toString(), "m", "Radio")
         session = LiveSession(credential, player, object : LiveSession.Listener {
             override fun onToolCall(callId: String, name: String, arguments: String) { tool.countDown() }
-            override fun onSpeaking(started: Boolean) = heard.put(LiveVoiceEvent.Speaking(started))
+            override fun onSpeaking(stop: (() -> Unit)?) {
+                if (stop != null) starts.put(stop)
+                heard.put(LiveVoiceEvent.Speaking(stop != null))
+            }
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
             override fun onRefused(reason: LiveRefusal) = heard.put(LiveVoiceEvent.Refused(reason))
         }, OkHttpClient())
@@ -82,7 +87,7 @@ class LiveSessionEngineTest {
                 if (action.spoken) provider.expect(listOf(LiveProtocol.context(action.text), LiveProtocol.reply()))
                 session.context(action.text, action.spoken)
             }
-            CallAction.StopPlayback -> session.stop()
+            CallAction.StopPlayback -> stopLivePlayback?.invoke()
             is CallAction.SendVoiceTurn -> sentToBot += action.text
             else -> Unit
         }
@@ -100,6 +105,7 @@ class LiveSessionEngineTest {
     /** Feed the engine the next [n] things the session reported, as they came. */
     private fun relay(n: Int) = repeat(n) {
         val event = heard.poll(5, TimeUnit.SECONDS) ?: error("the session reported nothing")
+        if (event is LiveVoiceEvent.Speaking) stopLivePlayback = if (event.started) starts.remove() else null
         if (event is LiveVoiceEvent.Said) answers += event.text
         now += 100
         handle(CallEvent.LiveVoice(now, event))
