@@ -205,6 +205,11 @@ class CallRuntime(
     private val followed = mutableMapOf<String, BotStreamFollower>()
     // The live voice, while the call is in live mode (T-225).
     private var live: LiveSession? = null
+    // Only the serial queue touches a switch. Identity also distinguishes Rose -> Otto -> Rose.
+    private class LiveSwitch(val to: CallBot) {
+        val waiting = mutableListOf<(LiveSession, String?) -> Unit>()
+    }
+    private var pendingSwitch: LiveSwitch? = null
     // Whether the engine has the call yet, and whether it was ended before then (live mode's start waits).
     private var begun = false
     private var endWanted = false
@@ -365,7 +370,14 @@ class CallRuntime(
      * Logs counts only.
      */
     private fun tellLiveVoiceOfSwitch(to: CallBot) {
-        sends.launch {
+        pendingSwitch?.let { releaseSwitch(it, null) }
+        val request = LiveSwitch(to)
+        pendingSwitch = request
+        scope.launch {
+            delay(1_500)
+            serially { releaseSwitch(request, null) }
+        }
+        scope.launch(Dispatchers.IO) {
             val summary = try {
                 backend.memorySummary(to.id)
             } catch (e: CancellationException) {
@@ -374,10 +386,23 @@ class CallRuntime(
                 Log.w(TAG, "live: no summary for the switch (${e::class.simpleName})")
                 null
             }
-            val text = LiveCodec.switchedTo(to.name, summary)
-            Log.i(TAG, "live: switch context chars=${text.length}")
-            serially { live?.context(text, spoken = false) }
+            serially { releaseSwitch(request, summary) }
         }
+    }
+
+    private fun releaseSwitch(request: LiveSwitch, summary: String?) {
+        if (pendingSwitch !== request) return
+        pendingSwitch = null
+        val session = live ?: return
+        val context = LiveCodec.switchedTo(request.to.name, summary)
+        // Pair the switch with the turn inside LiveSession's queue, out of the preceding reply.
+        request.waiting.forEachIndexed { index, send -> send(session, context.takeIf { index == 0 }) }
+        request.waiting.clear()
+    }
+
+    private fun sendLive(send: (LiveSession, String?) -> Unit) {
+        val request = pendingSwitch
+        if (request != null) request.waiting += send else live?.let { send(it, null) }
     }
 
     /** Start the call in [mode]; with [refused], live mode is lost from the start. */
@@ -623,13 +648,16 @@ class CallRuntime(
                 Log.i(TIMING, "turn-end atMs=$at chars=${action.text.length} live=true")
                 voice.turnEnded(at, action.text)
                 // No session (it never opened): as good as refused, so the engine moves to direct mode.
-                live?.say(action.text, action.note) ?: post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                if (live == null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                else sendLive { session, context ->
+                    val note = if (context == null) action.note else listOfNotNull(context, action.note).joinToString("\n")
+                    session.say(action.text, note)
+                }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)
             is CallAction.StartHandOff -> startHandOff(action)
             // A hand-off's progress or result (T-226). Words only, never logged.
-            is CallAction.PassContextToLiveVoice -> live?.context(action.text, action.spoken)
-                ?: Log.i(TAG, "live: context with no live session, chars=${action.text.length}")
+            is CallAction.PassContextToLiveVoice -> sendLive { session, _ -> session.context(action.text, action.spoken) }
             is CallAction.PlayCue -> playCue(action, eventNs)
             is CallAction.NoAnswer -> Log.i(TAG, "no answer from ${action.bot.id} for ${action.clientTurnId}")
             is CallAction.AppendTranscript -> _state.update { it.copy(lines = it.lines + action.line) }
@@ -662,6 +690,7 @@ class CallRuntime(
     /** End the live session (the call moved to direct mode, or ended). Serial queue only. */
     private fun closeLive() {
         stopLivePlayback = null
+        pendingSwitch = null
         live?.close()
         live = null
         _state.update { it.copy(liveName = null) }
