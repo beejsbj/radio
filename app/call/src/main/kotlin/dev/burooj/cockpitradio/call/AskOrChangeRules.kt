@@ -152,6 +152,9 @@ object AskOrChangeRules {
         var words = tokens.map {
             if (it.value.first() in ".?!;:") "," else it.value.lowercase().replace('’', '\'')
         }
+        // Enrolled callers may need to say the recipient's full name before yes.
+        val name = bot.split(' ')
+        if (name.size > 1 && words.take(name.size) == name) words = words.drop(name.size)
         words = words.dropWhile { it == "," || it in FILLERS || it == bot }
         val reply = when {
             NO_LEADS.any { words.startsWith(*it) } -> Reply.No

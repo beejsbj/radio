@@ -326,9 +326,14 @@ class CallEngine(private val callId: String) {
 
     /** A line the rules were unsure of ([line]), whose question the live voice puts in its reply to [replyTo]. Burooj's
      *  next turn answers it only once that reply [asked] it (T-226; PR #45 rounds 2 and 4). */
-    private class Question(val line: LiveTurn, val replyTo: String) {
+    private class Question(val line: LiveTurn, val replyTo: String, val namedPrompt: String? = null) {
         var asked = false
         var finishedAt: Long? = null
+
+        fun retire() {
+            line.retired = true
+            asked = false
+        }
     }
 
     private var question: Question? = null
@@ -466,6 +471,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.CueSounding -> cueSounding(event)
             is CallEvent.Roster -> {
                 roster = event.bots
+                question?.let { if (it.line.listed && it.line.bot !in roster) it.retire() }
                 emptyList()
             }
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
@@ -670,7 +676,9 @@ class CallEngine(private val callId: String) {
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.let { q ->
                     if (turn?.relay != null) q.asked = false
-                    else if (turn?.id == q.replyTo) q.asked = turn.heard && AskOrChangeRules.asksToPass(live.text, q.line.bot.name)
+                    else if (turn?.id == q.replyTo) q.asked = turn.heard && !q.line.retired &&
+                        (q.namedPrompt?.equals(live.text.trim(), ignoreCase = true)
+                            ?: AskOrChangeRules.asksToPass(live.text, q.line.bot.name))
                 }
                 // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
@@ -808,6 +816,19 @@ class CallEngine(private val callId: String) {
         // Expiry ends permission. It cannot turn a late answer into an independent request.
         val expired = pending != null && at - pending.line.sentAt > CONFIRM_MS
         val note = when {
+            // With no judge, a bare yes could be addressed to somebody in the room.
+            // Do not treat an answer to an old offer as an independent Direct request.
+            pending?.namedPrompt != null && answersPassQuestion(live.text, pending.line.bot.name) &&
+                (!placed || to.id != pending.line.bot.id ||
+                    AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId != to.id) -> {
+                live.mayTransfer = false
+                "Nothing was passed on. Ask him to repeat the full request and name the bot before saying yes."
+            }
+            // An unnamed request in an open conversation can get an offer, never a send.
+            // A failed judge, a held line and a possible echo cannot create such an offer.
+            !placed && !turn.quiet && pending == null && claimed == null && verdict?.fallback == Fallback.NoJudge &&
+                gate?.open == true && AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools) == AskVerdict.Unsure ->
+                offer(at, live, live.text, also = false)
             turn.quiet || !placed -> notPassed(to)
             expired && answersPassQuestion(live.text, pending.line.bot.name) -> {
                 live.mayTransfer = false
@@ -893,15 +914,21 @@ class CallEngine(private val callId: String) {
                 jobNotice(to, queued, which, also) +
                     "Say so in a few words. ${notDoneYet(to)}"
             }
-            AskVerdict.Unsure, AskVerdict.Mixed -> {
-                // The live voice puts the question in its reply to this turn.
-                question = Question(if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live, replyTo = live.id)
-                "The app isn't sure $which is a job for ${to.name}, and has passed nothing on. " +
-                    "Ask him, in a few words, whether to pass it to ${to.name} (\"Want me to pass that to ${to.name}?\"): " +
-                    "only his yes passes it on."
-            }
+            AskVerdict.Unsure, AskVerdict.Mixed -> offer(at, live, text, also)
             AskVerdict.Talk -> if (also) "the app has passed nothing of it to ${to.name}." else notPassed(to)
         }
+    }
+
+    private fun offer(at: Long, live: LiveTurn, text: String, also: Boolean): String {
+        val to = live.bot
+        val prompt = if (protectDirect && judgeOff) "Say the name before yes. Want me to pass that to ${to.name}?" else null
+        val asked = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null, listed = live.listed) else live
+        question = Question(asked, replyTo = live.id, namedPrompt = prompt)
+        if (prompt != null) return "The app has passed nothing from this request on. Ask exactly this and nothing else: \"$prompt\""
+        val which = if (also) "that" else "this line of Burooj's"
+        return "The app isn't sure $which is a job for ${to.name}, and has passed nothing on. " +
+            "Ask him, in a few words, whether to pass it to ${to.name} (\"Want me to pass that to ${to.name}?\"): " +
+            "only his yes passes it on."
     }
 
     private fun jobNotice(to: CallBot, queued: Boolean, which: String, also: Boolean): String {
@@ -1042,6 +1069,7 @@ class CallEngine(private val callId: String) {
         val barged = listening && bargeIn.owns(event)
         gate?.let { g ->
             if (!g.admitted(event.ownVoice)) {
+                if (event.transcript.isNotBlank()) question?.retire()
                 // Another voice over the reply: the volume comes back, and nothing is asked.
                 val resumed = if (barged) restore() else emptyList()
                 // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
@@ -1567,9 +1595,13 @@ class CallEngine(private val callId: String) {
         }
         // Held with the gate open, or while lines are already held: "who was that for?" covers his run of words.
         if (!head.farewell && (gate?.open == true || asides.holding) && bot?.let { heldBack(answer, it) } == true) {
+            question?.retire()
             return holdBack(at, head)
         }
-        if (gate?.admitsTurn(answer, at) == false) return emptyList()
+        if (gate?.admitsTurn(answer, at) == false) {
+            question?.retire()
+            return emptyList()
+        }
         if (head.farewell) return farewell(at, head.text)
         val botId = answer.botId
         val actions = mutableListOf<CallAction>()
