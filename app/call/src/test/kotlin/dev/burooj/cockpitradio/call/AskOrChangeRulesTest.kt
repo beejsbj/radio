@@ -233,6 +233,15 @@ class AskOrChangeRulesTest {
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Yes, rest), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
+    @Test fun questioningAnAnswerCannotAuthorizeEitherPartOfTheLine() {
+        for (answer in listOf("Do it?", "Send it?", "Yes?", "Otto, yes?!", "Yes？", "Yes؟", "¿Yes?",
+            "Yes? And Otto, add eggs", "No, but Otto, send the draft?")) {
+            assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Changed, ""),
+                AskOrChangeRules.confirmation(answer, "Otto"))
+            assertEquals(answer, JudgeAnswer.YesOrNo.Unclear, YesOrNoRules.judge(answer))
+        }
+    }
+
     @Test fun `a leading no is a no`() {
         for ((answer, rest) in listOf(
             "no" to "", "nah" to "", "nope, never mind" to "", "never mind" to "", "don't" to "", "no thanks" to "",

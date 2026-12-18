@@ -1083,7 +1083,9 @@ class LiveHandOffTimelineTest {
     @Test
     fun aNamedRequestTakenBackInTheSameBreathNeverReachesABotEvenOnFallback() {
         for (words in listOf("Otto, delete my notes? No wait", "Otto, delete my notes, actually don’t",
-            "Otto add milk no wait", "Otto, add milk. Never mind.")) {
+            "Otto add milk no wait", "Otto, add milk. Never mind.",
+            "Otto, send the draft. Wait, don’t.", "Otto, send the draft. No, do not.",
+            "Otto send the draft wait dont")) {
             val call = pushToTalkCall()
             call.liveVoice.refuses()
             call.pressAndSay(words, 500)
