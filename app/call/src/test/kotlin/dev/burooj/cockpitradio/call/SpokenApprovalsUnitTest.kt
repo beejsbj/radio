@@ -24,6 +24,17 @@ class SpokenApprovalsUnitTest {
 
     private fun approval(id: String) = RunEvent.ApprovalRequested("otto", id, "run touch /tmp/$id")
 
+    @Test fun anOverlappedReadingCannotRearmOnItsOldFinish() {
+        cards.requested(1_000, otto, approval("a_1"))
+        val id = cards.quiet(1_000).filterIsInstance<CallAction.Speak>().single().utteranceId
+        cards.playback(1_300, id, PlaybackState.Started)
+        cards.interveningReply()
+        cards.playback(4_000, id, PlaybackState.Finished)
+        assertTrue(cards.heard(6_000, "yes", spokenFrom = 5_000)!!.none { it is CallAction.AskJudge })
+        val again = readOut(7_000)
+        assertTrue(cards.heard(again + 500, "yes", spokenFrom = again + 100)!!.any { it is CallAction.AskJudge })
+    }
+
     @Test
     fun `a judge's answer counts only for the question it was asked`() {
         cards.requested(1_000, otto, approval("a_1"))

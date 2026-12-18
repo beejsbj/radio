@@ -447,6 +447,37 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aCardWaitsForTheAddressingVerdictAndTheWholeLiveQuestion() {
+        val line = "I need to buy cat food"
+        val call = CallTimeline(CallEngine("overlap")).apply {
+            judge = FallbackJudge(Judge { q ->
+                if (q is JudgeQuestion.Addressed) JudgeAnswer.Addressed(null, toABot = true)
+                else JudgeAnswer.YesOrNo.Yes
+            })
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed) 2_000L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
+                roster = listOf(otto, rose), ownVoice = true, startedLocked = false, protectDirect = true) }
+            liveVoice.answers("Want me to pass that to Otto?")
+            liveVoice.msPerChar = 90
+            burooj.says(line, 1_000, 2_000)
+            at(3_800) { CallEvent.Run(it, approval.copy(botId = "rose")) }
+            // After the Live question, before the new reading can have played out.
+            burooj.says("yes", 8_400, 8_800)
+            ticks(untilMs = 16_000)
+            run(15_000)
+        }
+        val request = call.actions.first { it.value is CallAction.AskJudge }
+        val admitted = call.liveVoice.received.first { it.second == line }.first
+        assertTrue(3_800L in request.at until admitted)
+        val quiet = call.events.filterIsInstance<CallEvent.LiveVoice>().first { it.event == LiveVoiceEvent.Speaking(false) }
+        assertTrue(quiet.at < 8_400)
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertTrue(call.handOffs().isEmpty())
+        assertTrue(call.speaker.spoken.first { "Yes or no?" in it.text }.at >= quiet.at)
+    }
+
     @Test fun closingAnInterveningCardCannotRestoreAnOlderPassQuestion() {
         val call = pushToTalkCall(locked = false)
         call.liveVoice.answers("Want me to pass that to Otto?")
