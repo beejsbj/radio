@@ -221,6 +221,7 @@ class LiveHandOffTimelineTest {
         assertTrue("the app requested the send before the Live turn", handOff.at <= sentAt)
         val note = call.noteFor("okay. Otto, add milk to the list")!!
         assertTrue(note, note.startsWith("The app is trying to pass this line of Burooj's to Otto as a job"))
+        assertTrue(note, "only the phone" in note.lowercase() && "tells you when" !in note)
     }
 
     @Test
@@ -1344,14 +1345,20 @@ class LiveHandOffTimelineTest {
             "Otto — send my draft to Sam", "Otto–send my draft to Sam", "Otto - send my draft to Sam",
             "Otto,send my draft to Sam", "Send my draft to Sam — Otto",
             "Please, Otto, send my draft to Sam", "Okay, please Otto send my draft to Sam",
-            "Otto, please send my draft to Sam")) {
+            "Otto, please send my draft to Sam", "Okay. Otto, send my draft to Sam",
+            "Okay, Otto, send my draft to Sam")) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Checking.")
             call.backend.fails("otto")
             call.liveVoice.answers("Please check before repeating it.")
             call.pressAndSay(line, 500)
             call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-            val retry = if ("please" in line.lowercase()) "Please send my draft to Sam." else "Send my draft to Sam."
+            val retry = when {
+                line.startsWith("Okay.") -> "Okay, Otto, send my draft to Sam"
+                line.startsWith("Okay, Otto") -> "Okay. Otto, send my draft to Sam"
+                "please" in line.lowercase() -> "Please send my draft to Sam."
+                else -> "Send my draft to Sam."
+            }
             call.pressAndSay(retry, 10_000)
             call.pressAndSay(other, 16_000)
             call.run(25_000)
@@ -1627,7 +1634,7 @@ class LiveHandOffTimelineTest {
 
     @Test fun quotedInstructionsCannotAuthorizeWorkBeforeOrAfterLiveLoss() {
         for (text in listOf("She said: “Otto, delete my notes.”", "Would this work? “Otto, add milk.”",
-            """She said: "Rose, add eggs.""", "Otto, “delete my notes”")) {
+            """She said: "Rose, add eggs.""", "Otto, “delete my notes”", "«Otto, delete my notes»", "「Rose, add eggs」")) {
             for (loss in listOf(2_100L, 2_800L, 12_000L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1641,28 +1648,32 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun quotingYesCannotApproveAJobAfterItsCardWasHeard() {
-        val call = pushToTalkCall(locked = false)
-        call.liveVoice.answers("Trying.")
-        call.backend.ignores("otto")
-        call.pressAndSay("Otto, save the list", 500)
-        call.at(4_000) { CallEvent.Run(it, approval) }
-        call.pressAndSay("“yes”", 9_000)
-        call.run(15_000)
-        assertTrue(call.speaker.spoken.any { it.text.endsWith("Yes or no?") })
-        assertTrue(call.backend.cardAnswers.isEmpty())
-        call.pressAndSay("yes", 18_000)
-        call.run(23_000)
-        assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        for (quoted in listOf("“yes”", "«Yes»", "‹Yes›", "「Yes」", "『Yes』", "＂yes＂", "„Yes“")) {
+            val call = pushToTalkCall(locked = false)
+            call.liveVoice.answers("Trying.")
+            call.backend.ignores("otto")
+            call.pressAndSay("Otto, save the list", 500)
+            call.at(4_000) { CallEvent.Run(it, approval) }
+            call.pressAndSay(quoted, 9_000)
+            call.run(15_000)
+            assertTrue(call.speaker.spoken.any { it.text.endsWith("Yes or no?") })
+            assertTrue(quoted, call.backend.cardAnswers.isEmpty())
+            call.pressAndSay("yes", 18_000)
+            call.run(23_000)
+            assertEquals(listOf(CallAction.AnswerApproval("otto", "a_1", approved = true)), call.backend.cardAnswers)
+        }
     }
 
     @Test fun quotingYesCannotAnswerAHandOffQuestion() {
-        val call = pushToTalkCall()
-        call.liveVoice.answers("Want me to pass that to Otto?")
-        call.liveVoice.answers("Okay.")
-        call.pressAndSay("Add eggs to my list", 500)
-        call.pressAndSay("“yes”", 6_000)
-        call.run(12_000)
-        assertTrue(call.backend.received.isEmpty())
+        for (quoted in listOf("“yes”", "«Yes»", "‹Yes›", "「Yes」", "『Yes』", "＂yes＂", "„Yes“")) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Okay.")
+            call.pressAndSay("Add eggs to my list", 500)
+            call.pressAndSay(quoted, 6_000)
+            call.run(12_000)
+            assertTrue(quoted, call.backend.received.isEmpty())
+        }
     }
 
     @Test fun anExplicitRequestWithQuotedContentNeedsAFreshYes() {

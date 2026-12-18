@@ -411,6 +411,34 @@ class LiveSessionEngineTest {
         assertEquals(1, jobs.size)
     }
 
+    @Test fun handsFreeSpeechDuringSynthesisHoldsTheFirstFrameThroughRecognition() {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Checking.")
+        relay(3)
+        handle(CallEvent.SettingsChanged(++now, CallSettings(handsFree = true)))
+        beforeAudio = CountDownLatch(1)
+        val client = jobs.single().clientTurnId
+        handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", client)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", client, "success")))
+        assertEquals("Otto says: Added milk.", prompts.poll(5, TimeUnit.SECONDS))
+        val before = player.writes
+        val onset = ++now
+        handle(CallEvent.SpeechStarted(onset))
+        beforeAudio!!.countDown()
+        assertEquals("reading over a new stretch", null, heard.poll(300, TimeUnit.MILLISECONDS))
+        assertEquals(before, player.writes)
+        now += CallEngine.LIVE_REPLY_TIMEOUT_MS + 1_000
+        handle(CallEvent.Tick(now))
+        assertTrue(direct.isEmpty())
+        handle(CallEvent.SpeechSegment(++now, onset, now - 100, ""))
+        relay(3)
+        assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
+        assertEquals(before + 1, player.writes)
+        assertTrue(provider.received.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+    }
+
     @Test fun unrelatedSpeechCannotRetireAResultBeforeThePhoneReadsIt() {
         says("Otto, add milk to my list")
         provider.takeTurn()
