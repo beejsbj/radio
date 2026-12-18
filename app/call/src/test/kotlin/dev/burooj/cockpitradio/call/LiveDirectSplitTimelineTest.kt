@@ -55,6 +55,22 @@ class LiveDirectSplitTimelineTest {
     @Test fun aWithdrawalCannotBecomeWorkWhileWaitingForAnAddress() =
         checkFallback("Rose, add milk. Never mind.", echo = false)
 
+    @Test fun aLateLiveAskStillWaitsForAdmissionBeforeItsOnlySend() {
+        val words = "Otto, add milk"
+        for (placed in listOf(false, true)) {
+            val judge = LineJudge(mapOf(words to if (placed) JudgeAnswer.Addressed("otto") else toTheRoom))
+            val call = call(CallMode.Live, judge)
+            call.burooj.says(words, 1_000, 2_500)
+            call.at(endsAt - 300) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(14_000)
+            assertEquals(listOf(words), judge.asked)
+            assertEquals(if (placed) listOf(endsAt + JUDGE_MS) else emptyList(),
+                call.actions.filter { it.value is CallAction.StartHandOff }.map { it.at })
+            assertEquals(if (placed) listOf(words) else emptyList(), call.backend.received.map { it.text })
+            assertTrue(call.botSends().isEmpty() && call.takeBacks().isEmpty() && call.liveVoice.received.isEmpty())
+        }
+    }
+
     private fun checkFallback(words: String, echo: Boolean) {
         // Lose Live during judgment, after judgment and during recognition respectively.
         for (loss in listOf(endsAt + 200, endsAt + JUDGE_MS + 200, endsAt - 300)) {
