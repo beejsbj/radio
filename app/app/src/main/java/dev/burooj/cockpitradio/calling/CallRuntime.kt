@@ -24,6 +24,7 @@ import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
+import dev.burooj.cockpitradio.call.LiveTurnRoute
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.Stalls
@@ -339,6 +340,10 @@ class CallRuntime(
         }
         override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
+        override suspend fun renderQuestion(text: String) =
+            CueLibrary.renderQuestion(context, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE)
+        override fun onQuestionPlayed(route: LiveTurnRoute) =
+            liveEvent(LiveVoiceEvent.Said(checkNotNull(route.question), route))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
         override fun onToolCall(callId: String, name: String, arguments: String) = liveTool(callId, name, arguments)
     }

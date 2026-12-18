@@ -69,6 +69,8 @@ class LiveSession(
         fun onSpeaking(stop: (() -> Unit)?)
         fun onInterruptedBeforeStart()
         fun onSaid(text: String)
+        suspend fun renderQuestion(text: String): ByteArray? = null
+        fun onQuestionPlayed(route: LiveTurnRoute) {}
         fun onRefused(reason: LiveRefusal)
 
         /** The live voice calls read tool [name] with [arguments] (JSON text); answer with [toolResult]. */
@@ -143,9 +145,10 @@ class LiveSession(
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray, val playback: Long) : Op
+        class Question(override val generation: Int, val route: LiveTurnRoute, val playback: Long) : Op
         class Said(override val generation: Int, val text: String) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
-        class End(override val generation: Int, val words: Boolean = true) : Op
+        class End(override val generation: Int, val words: Boolean = true, val question: LiveTurnRoute? = null) : Op
         class Stopped(override val generation: Int, val interrupted: Boolean) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
     }
@@ -186,7 +189,8 @@ class LiveSession(
     fun say(text: String, note: String? = null, route: LiveTurnRoute? = null) {
         synchronized(lock) {
             if (finished) return
-            val frames = listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)
+            val frames = if (route?.question != null) emptyList()
+                else listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)
             waiting.addLast(Pending(text.length, frames, route = route))
         }
         next()
@@ -324,6 +328,13 @@ class LiveSession(
             } while (pending.result?.beginSending() == false)
             currentRoute = pending.route
             playback++
+            // Never request a provider response for an offer. While the phone reads
+            // it, Draining rejects stray socket frames and keeps later replies queued.
+            pending.route?.takeIf { it.question != null }?.let {
+                reply = Reply.Draining
+                queue.trySend(Op.Question(generation.get(), it, playback))
+                return
+            }
             reply = Reply.Receiving
             hasAudio = false
             hasWords = false
@@ -387,6 +398,17 @@ class LiveSession(
         if (op is Op.Refused) return reportRefusal(op.reason)
         if (op.generation != generation.get()) return
         when (op) {
+            is Op.Question -> {
+                val audio = checkNotNull(listener.renderQuestion(checkNotNull(op.route.question)))
+                check(audio.isNotEmpty() && audio.size % 2 == 0)
+                // Reuse Talk interruption, phone hold and the same checked drain.
+                val chunk = LiveProtocol.SAMPLE_RATE / 5 // 100 ms of PCM16
+                for (i in audio.indices step chunk) {
+                    if (op.generation != generation.get()) return
+                    play(Op.Play(op.generation, audio.copyOfRange(i, minOf(i + chunk, audio.size)), op.playback))
+                }
+                play(Op.End(op.generation, question = op.route))
+            }
             is Op.Play -> {
                 // Either Talk holds this frame, or Talk can stop this exact write. Never
                 // hold the session lock while the output device is blocking.
@@ -425,7 +447,8 @@ class LiveSession(
                     if (op.generation != generation.get()) return
                     playing = null
                 }
-                if (op.words) said?.let { listener.onSaid(it) }
+                if (op.question != null) listener.onQuestionPlayed(op.question)
+                else if (op.words) said?.let { listener.onSaid(it) }
                 said = null
                 if (speaking) {
                     speaking = false

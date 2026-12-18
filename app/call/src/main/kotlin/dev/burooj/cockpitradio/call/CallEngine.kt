@@ -709,6 +709,7 @@ class CallEngine(private val callId: String) {
                 question?.let { q ->
                     if (turn?.relay != null) q.asked = false
                     else if (turn?.id == q.replyTo) q.asked = turn.heard && !q.line.retired &&
+                        live.localQuestion === turn.route &&
                         (q.namedPrompt?.equals(live.text.trim(), ignoreCase = true)
                             ?: AskOrChangeRules.asksToPass(live.text, q.line.bot.name))
                 }
@@ -877,6 +878,10 @@ class CallEngine(private val callId: String) {
             pending.asked && pending.finishedAt?.let { (turn.spokenFrom ?: Long.MIN_VALUE) > it } == true ->
                 answered(at, pending.line, live, names, actions)
             else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
+        }
+        // Bind the exact prompt to this reply. A provider transcript cannot attest to its own audio.
+        question?.takeIf { it.replyTo == id }?.let {
+            live.route.question = it.namedPrompt ?: "Want me to pass that to ${it.line.bot.name}?"
         }
         actions += CallAction.SendToLiveVoice(turn.text, id, note, live.route)
         return actions

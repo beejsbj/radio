@@ -73,6 +73,23 @@ object CueLibrary {
             }
         }
 
+    /** Consent uses the phone's cue voice, even with optional cues off. Never substitute
+     * a previous wording or a clip for another recipient. Only a fixed app prompt is rendered. */
+    suspend fun renderQuestion(context: Context, voice: String, text: String, rate: Int): ByteArray? =
+        withContext(Dispatchers.IO) {
+            one.withLock {
+                if (!SpeechModels.ready(context)) return@withLock null
+                val modelDir = SpeechModels.store.fetch(context, VoiceEngine.Default).await()
+                val synth = SpeechSynthesizer(SpeechSynthesizerConfig(modelDir = modelDir))
+                try {
+                    val result = synth.synthesize(text, "en", voice)
+                    result.pcm16.takeIf { result.sampleRate == rate && it.any { sample -> sample.toInt() != 0 } }
+                } finally {
+                    synth.close()
+                }
+            }
+        }
+
     /** The cues that are rendered now for [voice] and [bots], by key. */
     suspend fun load(context: Context, voice: String, bots: List<CueCatalog.Named>): Map<String, Clip> =
         withContext(Dispatchers.IO) { cache(context).load(CueCatalog.specs(bots), ENGINE, voice) }

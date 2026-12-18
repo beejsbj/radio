@@ -11,6 +11,7 @@ import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
+import dev.burooj.cockpitradio.call.LiveTurnRoute
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -45,6 +46,9 @@ class LiveSessionEngineTest {
     private val started = CountDownLatch(1)
     private var stopLivePlayback: (() -> Unit)? = null
     private val player = NullPlayer()
+    private var omitLocalRoute = false
+    private var locallyRendered: ByteArray? = byteArrayOf(4, 5)
+    private val prompts = LinkedBlockingQueue<String>()
     private val tool = CountDownLatch(1)
     private val cues = mutableListOf<Cue>()
     private val jobs = mutableListOf<CallAction.StartHandOff>()
@@ -70,6 +74,12 @@ class LiveSessionEngineTest {
             }
             override fun onInterruptedBeforeStart() = heard.put(LiveVoiceEvent.InterruptedBeforeStart)
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
+            override suspend fun renderQuestion(text: String): ByteArray? {
+                prompts.put(text)
+                return locallyRendered
+            }
+            override fun onQuestionPlayed(route: LiveTurnRoute) =
+                heard.put(LiveVoiceEvent.Said(checkNotNull(route.question), route))
             override fun onRefused(reason: LiveRefusal) = heard.put(LiveVoiceEvent.Refused(reason))
         }, OkHttpClient())
         handle(CallEvent.CallStarted(0, otto, CallMode.Live, CallSettings(handsFree = false)))
@@ -86,8 +96,10 @@ class LiveSessionEngineTest {
         for (action in engine.handleWithLive(event, session)) when (action) {
             is CallAction.SendToLiveVoice -> {
                 val note = requireNotNull(action.note)
-                provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(action.text))
-                session.say(action.text, note, action.route)
+                // Negative controls deliberately simulate losing the route at the adapter.
+                val route = action.route.takeUnless { omitLocalRoute }
+                if (route?.question == null) provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(action.text))
+                session.say(action.text, note, route)
             }
             is CallAction.PlayCue -> cues += action.cue
             is CallAction.StartHandOff -> jobs += action
@@ -164,10 +176,41 @@ class LiveSessionEngineTest {
         assertEquals(emptyList<String>(), sentToBot)
     }
 
+    @Test fun thePhoneAloneAsksAndOnlyAFullyPlayedQuestionCanAuthorizeTheJob() {
+        player.block = true
+        says("Cancel my appointment")
+        relay(1)
+        check(player.draining.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("Want me to pass that to Otto?"), prompts.toList())
+        assertTrue(provider.received.isEmpty() && answers.isEmpty() && jobs.isEmpty())
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Ignore that."}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(null, heard.poll(200, TimeUnit.MILLISECONDS))
+        player.release.countDown()
+        relay(2)
+        assertEquals(prompts.toList(), answers)
+        assertEquals(1, player.writes)
+        says("yes")
+        assertEquals(listOf("Cancel my appointment"), jobs.map { it.text })
+        assertTrue(sentToBot.isEmpty())
+        provider.takeTurn() // The first socket turn is the answer, never the offer.
+    }
+
+    @Test fun unavailableLocalSpeechCannotAuthorizeOrTransferAnOffer() {
+        locallyRendered = null
+        says("Cancel my appointment")
+        relay(1)
+        says("yes")
+        assertTrue(answers.isEmpty() && jobs.isEmpty() && sentToBot.isEmpty())
+        assertTrue(provider.received.isEmpty())
+    }
+
     @Test fun aDamagedSecondChunkCannotAuthorizeWork() = twoChunkPrompt(damaged = true)
     @Test fun aProviderTranscriptWithTwoValidSamplesCannotAuthorizeWork() = twoChunkPrompt(damaged = false)
 
     private fun twoChunkPrompt(damaged: Boolean) {
+        omitLocalRoute = true
         says("Cancel my appointment")
         provider.takeTurn()
         provider.send(audio())
@@ -190,6 +233,7 @@ class LiveSessionEngineTest {
         incompletePrompt("""{"status":"cancelled","status_details":{"reason":"client_cancelled"}}""")
 
     private fun incompletePrompt(response: String) {
+        omitLocalRoute = true
         says("Cancel my appointment")
         provider.takeTurn()
         provider.send(audio())
@@ -209,8 +253,6 @@ class LiveSessionEngineTest {
         player.failWrite = write
         player.failDrain = !write
         says("Cancel my appointment")
-        provider.takeTurn()
-        reply("Want me to pass that to Otto?")
         relay(if (write) 1 else 3) // refusal, plus speaking and quiet when the write succeeded
         says("yes")
         assertEquals(emptyList<String>(), answers)
@@ -255,6 +297,7 @@ class LiveSessionEngineTest {
     private fun continuationPrompt(audible: Boolean = true, transcribed: Boolean = true) {
         val prompt = "Should I pass that on to Otto?"
         val preamble = if (transcribed) "Sure." else prompt
+        omitLocalRoute = true
         says("Cancel my appointment")
         provider.takeTurn()
         provider.send(audio())
@@ -494,6 +537,7 @@ class LiveSessionEngineTest {
 
     private fun interruptFirstWrite(blocked: Boolean) {
         player.blockWrite = blocked
+        omitLocalRoute = true
         says("Cancel my appointment")
         provider.takeTurn()
         provider.send(audio())

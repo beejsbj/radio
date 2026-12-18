@@ -237,8 +237,8 @@ sealed interface LiveVoiceEvent {
     /** Talk cut the first audio write before any playback could be confirmed. */
     data object InterruptedBeforeStart : LiveVoiceEvent
 
-    /** What it said in its reply, in full (the provider's transcript of its own audio). */
-    data class Said(val text: String) : LiveVoiceEvent
+    /** Only the phone can identify the local question whose audio it finished playing. */
+    data class Said(val text: String, val localQuestion: LiveTurnRoute? = null) : LiveVoiceEvent
 
     /** The provider refused, or the session failed: live mode is lost for this call. */
     data class Refused(val reason: LiveRefusal) : LiveVoiceEvent

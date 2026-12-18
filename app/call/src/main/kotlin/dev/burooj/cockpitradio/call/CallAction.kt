@@ -6,6 +6,10 @@ import java.util.concurrent.atomic.AtomicReference
 /** Shared by the engine and the socket for one unanswered turn. A read can race
  *  fallback. More reads may follow the first, but the turn cannot take both routes. */
 class LiveTurnRoute internal constructor() {
+    /** A question to read on the phone instead of sending this turn to the provider. */
+    var question: String? = null
+        internal set
+
     private val owner = AtomicReference<CallMode?>()
     fun beginRead() = owner.compareAndSet(null, CallMode.Live) || owner.get() == CallMode.Live
     internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
