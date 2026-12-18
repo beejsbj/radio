@@ -659,8 +659,12 @@ class LiveHandOffTimelineTest {
         checkCardAfterRelay(2_100L)
     }
 
-    private fun checkCardAfterRelay(loss: Long?) {
-        val call = pushToTalkCall(locked = false)
+    @Test fun aDifferentReplyAlsoDisarmsAnOpenApprovalInADirectCall() {
+        checkCardAfterRelay(null, direct = true)
+    }
+
+    private fun checkCardAfterRelay(loss: Long?, direct: Boolean = false) {
+        val call = pushToTalkCall(locked = false, mode = if (direct) CallMode.Direct else CallMode.Live)
         call.liveVoice.answers("Checking.")
         call.liveVoice.answers("Hello.")
         call.liveVoice.answers("Two invoices. Want the dates?")
@@ -673,8 +677,9 @@ class LiveHandOffTimelineTest {
         call.pressAndSay("yes", 16_000)
         call.run(23_000)
         val first = call.speaker.spoken.first { "Rose" in it.text && "Yes or no?" in it.text }
-        assertEquals("loss at $loss", listOf("Otto, check my email"), call.handOffs().map { it.value.text })
-        val relayAt = if (loss != null) call.speaker.spoken.single { "Two invoices" in it.text }.at
+        val jobs = if (direct) emptyList() else listOf("Otto, check my email")
+        assertEquals("loss at $loss", jobs, call.handOffs().map { it.value.text })
+        val relayAt = if (direct || loss != null) call.speaker.spoken.single { "Two invoices" in it.text }.at
             else call.liveVoice.contexts.single { it.third }.first
         assertTrue(relayAt in first.at until 16_000)
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
@@ -1525,9 +1530,9 @@ class LiveHandOffTimelineTest {
 
     // Opus's merge check (Codex at CallEngine.kt:1397): in push-to-talk, two hand-off results that come in while Talk is
     // held are both relayed once it is released. A relay doesn't take the speaker, so the first mustn't hold up the next.
-    private fun pushToTalkCall(locked: Boolean = true) = CallTimeline(CallEngine("call-1")).apply {
+    private fun pushToTalkCall(locked: Boolean = true, mode: CallMode = CallMode.Live) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(chain = null)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(), roster = listOf(otto, rose), startedLocked = locked) }
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(), roster = listOf(otto, rose), startedLocked = locked) }
         ticks(untilMs = 60_000)
     }
 
