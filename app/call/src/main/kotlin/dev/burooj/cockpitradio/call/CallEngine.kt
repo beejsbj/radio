@@ -981,17 +981,23 @@ class CallEngine(private val callId: String) {
             why + "Tell Burooj that ending the call discards waiting jobs. "
     }
 
-    // Recognition may vary capitalization, pauses and terminal punctuation. Preserve content
-    // such as decimal points, signs and the order of the words themselves.
-    private fun jobKey(text: String) = text.trim().trimEnd('.', '?', '!').lowercase()
-        .replace(Regex(""",?\s+"""), " ")
+    // The recipient is already part of the key. Strip its address at the boundary
+    // only: "send my draft to Otto" still names a different recipient from Sam.
+    // Ignore recognition pauses, preserving decimal points, signs and word order.
+    private fun jobKey(to: CallBot, text: String): String {
+        val name = Regex.escape(to.name.trim().lowercase())
+        val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
+        return line.replace(Regex(""",\s*$name$"""), "")
+            .replace(Regex(""",?\s+"""), " ")
+            .replace(Regex("""^(?:(?:hey |hi )?$name |(?:ask|tell|get) $name to |have $name )"""), "")
+    }
 
     private fun alreadySent(to: CallBot, text: String): Boolean {
         if (unconfirmedJobs.isEmpty() && queuedHandOffs.isEmpty() && sentTurns.values.none { it.handOff }) return false
-        val key = jobKey(text)
+        val key = jobKey(to, text)
         return (to.id to key) in unconfirmedJobs ||
-            sentTurns.values.any { it.bot.id == to.id && it.job?.let(::jobKey) == key } ||
-            queuedHandOffs.any { it.bot.id == to.id && jobKey(it.text) == key }
+            sentTurns.values.any { it.bot.id == to.id && it.job != null && jobKey(it.bot, it.job) == key } ||
+            queuedHandOffs.any { it.bot.id == to.id && jobKey(it.bot, it.text) == key }
     }
 
     private fun duplicate(to: CallBot) =
@@ -1857,7 +1863,7 @@ class CallEngine(private val callId: String) {
                         val reply = run.text.trim()
                         // Replace a pending warning. A warning already spoken isn't itself the answer.
                         readyReplies.remove(id)
-                        turn.job?.let { unconfirmedJobs.remove(turn.bot.id to jobKey(it)) }
+                        turn.job?.let { unconfirmedJobs.remove(turn.bot.id to jobKey(turn.bot, it)) }
                         turn.missingResult = null
                         turn.parked = false
                         sentTurns[id] = turn
@@ -2159,7 +2165,7 @@ class CallEngine(private val callId: String) {
         val warned = sentTurns[client]?.warned == true
         if (result == MissingResult.Unconfirmed) {
             val turn = sentTurns.getValue(client)
-            turn.job?.let { unconfirmedJobs += turn.bot.id to jobKey(it) }
+            turn.job?.let { unconfirmedJobs += turn.bot.id to jobKey(turn.bot, it) }
         }
         val to = forget(client) ?: return emptyList()
         if (result == MissingResult.Unconfirmed) {

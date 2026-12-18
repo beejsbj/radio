@@ -24,7 +24,8 @@ enum class AskVerdict {
  *
  * Each sentence is read after what may open it: fillers and greetings ("okay", "hey"), "please", a bot's name, with or
  * without a comma ("Otto, add milk", "hey Otto add milk"), the ways of asking
- * ("can you", "go ahead and", "tell Otto to"). Then:
+ * ("can you please", "go ahead and", "tell Otto to"). A bare "can you" can be about capability
+ * even with a name and a concrete object. Confirm before dispatch, regardless of punctuation. Then:
  * - A verb that only does something ("add", "remind", "cancel", "schedule"), "make a note", "remember to",
  *   "don't forget", "let Sam know" or "turn off the lights": an [AskVerdict.Ask]. Followed by what makes it a noun
  *   ("schedule is packed") it is talk; alone ("cancel."), [AskVerdict.Unsure].
@@ -423,8 +424,9 @@ object AskOrChangeRules {
             val first = words.firstOrNull()
             words = when {
                 first == "," -> words.drop(1)
-                proposal != null -> words.drop(proposal.size).also { tentative = true }
+                // Match the explicit "can you please" before the tentative "can you".
                 lead != null -> words.drop(lead.size)
+                proposal != null -> words.drop(proposal.size).also { tentative = true }
                 first in names && named != null && first != named -> return Opened(emptyList(), null, diverted = true)
                 first in names -> words.drop(1).also { named = first }
                 // "tell Otto to add milk", "ask Rose to …", "get Otto to …": the ask is what follows "to".
@@ -551,13 +553,14 @@ object AskOrChangeRules {
 
     private val TENTATIVE = listOf(
         "would it be possible to", "is it possible to", "can we", "let's", "maybe",
+        "can you", "could you", "would you", "will you",
     ).map { it.split(" ").toTypedArray() }
 
     /** What may open an ask before its verb, longest first where one starts another. */
     private val LEADS = listOf(
         "go ahead and", "i need you to", "i want you to", "i'd like you to", "can you please", "could you please",
         "make sure you", "make sure to",
-        "would you please", "will you please", "can you", "could you", "would you", "will you",
+        "would you please", "will you please",
         "please", "okay", "ok", "so", "and", "hey", "hi", "um", "uh", "oh", "right", "also", "now", "just",
         "then", "quickly", "actually", "yeah", "well",
     ).map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
