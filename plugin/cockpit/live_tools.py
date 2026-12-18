@@ -35,6 +35,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import stat
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -342,20 +343,29 @@ class Tools:
         if not isinstance(events, list):
             raise ToolUnavailable("unexpected calendar output")
 
-        def boundary(value: Any) -> tuple[str, datetime]:
+        def boundary(value: Any) -> tuple[str, datetime, bool]:
+            # The tag defines the kind. A dateTime missing its clock must never
+            # become midnight. Only legacy bare strings infer their kind.
             if isinstance(value, Mapping):
                 if ("dateTime" in value) == ("date" in value):
                     raise ToolUnavailable("expected one calendar time")
-                value = value["dateTime"] if "dateTime" in value else value["date"]
+                all_day = "date" in value
+                value = value["date" if all_day else "dateTime"]
+            else:
+                all_day = isinstance(value, str) and len(value) == 10
             if not isinstance(value, str):
                 raise ToolUnavailable("missing calendar time")
             try:
-                if len(value) == 10:  # All-day events use an exclusive end date.
-                    return value, datetime.combine(date.fromisoformat(value), time.min, self.zone)
-                stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-                if stamp.tzinfo is None:
+                if all_day:
+                    day = date.fromisoformat(value)
+                    if day.isoformat() != value:
+                        raise ValueError
+                    return value, datetime.combine(day, time.min, self.zone), True
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                                    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-5][0-9])", value):
                     raise ValueError
-                return stamp.isoformat(), stamp
+                stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                return stamp.isoformat(), stamp, False
             except ValueError:
                 raise ToolUnavailable("unexpected calendar time") from None
 
@@ -364,9 +374,9 @@ class Tools:
         for event in events[:MAX_EVENTS]:
             if not isinstance(event, Mapping):
                 raise ToolUnavailable("unexpected calendar event")
-            first, begins = boundary(event.get("start"))
-            last, ends = boundary(event.get("end"))
-            if begins >= ends or begins >= end or ends <= start:
+            first, begins, starts_all_day = boundary(event.get("start"))
+            last, ends, ends_all_day = boundary(event.get("end"))
+            if starts_all_day != ends_all_day or begins >= ends or begins >= end or ends <= start:
                 raise ToolUnavailable("unexpected calendar range")
             selected.append({"title": _text(event.get("summary")), "start": first, "end": last,
                              "place": _text(event.get("location"))})
