@@ -451,8 +451,12 @@ class LiveHandOffTimelineTest {
         val line = "I need to buy cat food"
         val call = CallTimeline(CallEngine("overlap")).apply {
             judge = FallbackJudge(Judge { q ->
-                if (q is JudgeQuestion.Addressed) JudgeAnswer.Addressed(null, toABot = true)
-                else JudgeAnswer.YesOrNo.Yes
+                when (q) {
+                    is JudgeQuestion.Addressed -> JudgeAnswer.Addressed(null, toABot = true)
+                    is JudgeQuestion.YesOrNo -> YesOrNoRules.judge(q.transcript)
+                    is JudgeQuestion.Interruption -> JudgeAnswer.Interruption.PlaysOn
+                    else -> error("unexpected question $q")
+                }
             })
             judgeLatencyFor = { if (it is JudgeQuestion.Addressed) 2_000L else null }
             burooj.handsFree = true
@@ -462,7 +466,7 @@ class LiveHandOffTimelineTest {
             liveVoice.answers("Want me to pass that to Otto?")
             liveVoice.msPerChar = 90
             burooj.says(line, 1_000, 2_000)
-            at(3_800) { CallEvent.Run(it, approval.copy(botId = "rose")) }
+            at(3_800) { CallEvent.Run(it, approval) }
             // After the Live question, before the new reading can have played out.
             burooj.says("yes", 8_400, 8_800)
             ticks(untilMs = 16_000)
