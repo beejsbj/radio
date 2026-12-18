@@ -1,12 +1,16 @@
 # T-226: hand-offs from live mode, proofs
 
-Branch `feat/live-hand-offs` (PR #45), on main since #36 (T-225, live mode) landed. The timeline tests use a scripted live voice and backend. The device checks below remain open. The device proofs below **need the $10 of prepaid OpenAI credit**, which has not been bought, and Burooj's yes, so they are **not run**. No paid call was made while building this: every test runs against a scripted provider, a scripted bot and fake tool sources.
+PR #45 targets main and includes the Live baseline from #36. All timeline evidence here uses a scripted voice, bots and tool sources. T-225 and T-382 remain open. No paid call or device check was run.
+
+The engine can prove who started a job and which run supplied its result. The scripted false “Done!” produces no bot result or completion cue, but the caller can still hear those words. Live plays provider audio before receiving its transcript. Preventing that audible false claim remains open.
+
+Run the consent and fallback cases with `cockpit resources run --profile local-small -- app/build.sh :call:test --tests '*LiveHandOffTimelineTest' --tests '*AskOrChangeRulesTest'`. Check the fake bot's exact words, including decimal points and times. A spoken result between a question and “yes” must not authorize the older request. Stopping the first of two recovered results holds the second for ten seconds, extended by speech up to a minute.
 
 ## Criteria
 
 | Criterion | Proof | Result |
 | --- | --- | --- |
-| Hand-offs are started by the app: an ask starts exactly one bot run from the app, and the live voice claiming an action with no run is not reported as done; switch-off: disabling the app-started hand-off turns it red | `LiveHandOffTimelineTest`: `an ask starts exactly one bot run, from the engine`, `small talk starts no run`, `a claimed action with no run behind it is never reported as done`, `a turn handed off before live mode is lost is sent once, not also as a direct turn`; `AskOrChangeRulesTest` | passed. Red first (round 1): 7 of 11 failed before the engine change. Switch-off: see the round-2 batch below |
+| Hand-offs are started by the app: an ask starts exactly one bot run from the app, and the engine attributes no bot result to an unsupported spoken claim. The control disables app dispatch | `LiveHandOffTimelineTest`: `an ask starts exactly one bot run, from the engine`, `small talk starts no run`, `a claimed action with no run behind it is never reported as done`, `a turn handed off before live mode is lost is sent once, not also as a direct turn`; `AskOrChangeRulesTest` | passed. Red first (round 1): 7 of 11 failed before the engine change. Switch-off: see the round-2 batch below |
 | The engine decides before the turn reaches the live voice, and tells it whether a run started (PR #45 round 2, Opus 1) | `LiveHandOffTimelineTest`: `the live voice is told the run started, before it answers the turn`, `talk goes with a note that nothing was passed on`, `when unsure the live voice asks, and Burooj's yes makes the engine start the run`, `when unsure, a no or anything else starts no run`; `LiveSessionTest`: `a turn's note goes in just before it, for the voice alone`; `test_live.py`'s prompt test | passed. The rules' table (`AskOrChangeRulesTest`, 20 asks and 10 casual lines, targets in its header): no ask taken for talk, 16 of 20 asks start at once (4 ask first), no casual line starts a run, 6 of 10 pass with no question. Opus measured the round-1 rules on its corpus: 17 of 20 asks missed, 10 of 10 casual lines started runs |
 | A quiet turn, a line still being asked about at hang-up, and a failed or silent run (Sonnet K6, K9, K10; Opus 5, 6) | `LiveHandOffTimelineTest`: `a quiet turn, likely a cue's echo, is never taken for work`, `a line the live voice was asking about starts nothing when the call ends`, `a failed run is told to the live voice as not done, never as finished`, `a run that never answers is told to the live voice as not done`, `a failed run whose word live mode lost before saying it is told in direct mode` | passed. Written with the round-2 change; switch-offs below |
 | Results only when real: the result is spoken only after the run-finished event | `LiveHandOffTimelineTest`: `the result is given to the live voice to say only after the run has finished`, `progress reaches the live voice silently, with no cue over it` (in the engine only: tool events don't reach it on the phone yet, T-356 item 5), `live mode lost while the bot works, so the result is spoken in the bot's own voice` | passed (red first, in the same run) |
@@ -20,7 +24,7 @@ Branch `feat/live-hand-offs` (PR #45), on main since #36 (T-225, live mode) land
 
 ## Push-to-talk and hand-offs (PR #45, review 6359954550)
 
-Run `radio-mac-gradle "$PWD" :call:test --tests '*LiveHandOffTimelineTest' --tests '*QueuedRepliesTimelineTest'` from the repository root on the Mac build lane.
+Run `cockpit resources run --profile local-small -- app/build.sh :call:test --tests '*LiveHandOffTimelineTest' --tests '*QueuedRepliesTimelineTest'` from the repository root on the configured build host.
 
 - Two bots finish in reverse request order during Talk. Both outcomes must reach the live voice once, in completion order, at the end of recognition (11.25 s), with or without a later hang-up. Returning after the first relay delays the second until a tick on main with #56.
 - A failed hand-off must wait for the same boundary. Without the hold the failure is relayed at 9.25 s.
