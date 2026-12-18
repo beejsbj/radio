@@ -101,6 +101,8 @@ class LiveSession(
     }
 
     private var finished = false
+    // The socket can be finished while a completed reply is still playing.
+    private var closed = false
     /** What waits to be said, each as the frames that send it. */
     private val waiting = ArrayDeque<Pending>()
 
@@ -241,7 +243,7 @@ class LiveSession(
     /** A phone call also suspends audio already playing. Only resume after the engine knows. */
     internal fun phoneHold(held: Boolean) {
         synchronized(lock) {
-            if (phoneHeld.value == held || (finished && held)) return
+            if (closed || phoneHeld.value == held) return
             if (held) phoneHeld.value = true
             player.phoneHold(held)
             if (!held) {
@@ -278,6 +280,7 @@ class LiveSession(
     /** End the session: the call ended, or moved to direct mode. */
     fun close() {
         val ws = synchronized(lock) {
+            closed = true
             finished = true
             waiting.clear()
             toolCalls.clear()

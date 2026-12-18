@@ -18,6 +18,7 @@ class LiveTrackPlayer(
 ) : LivePlayer {
     private val lock = Object()
     private var held = false
+    private var interrupted = false
     private var track: AudioTrack? = null
     /** Frames owed by this reply, including the current blocking write. */
     private var frames = 0L
@@ -25,7 +26,7 @@ class LiveTrackPlayer(
     override fun write(pcm16: ByteArray) {
         check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
         val t = synchronized(lock) {
-            check(!held) { "phone took the audio before a write" }
+            check(!held && !interrupted) { "phone interrupted a live write" }
             val t = track ?: newTrack().also { track = it }
             if (frames == 0L) t.play()
             else check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped during a reply" }
@@ -50,7 +51,7 @@ class LiveTrackPlayer(
                     while (held && frames > 0) lock.wait()
                     deadline += SystemClock.elapsedRealtime() - since
                 }
-                check(t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped before drain" }
+                check(!interrupted && t.playState == AudioTrack.PLAYSTATE_PLAYING) { "live playback stopped before drain" }
                 t.playbackHeadPosition.toLong() and 0xffffffffL
             }
             if (played == written) break
@@ -65,7 +66,10 @@ class LiveTrackPlayer(
         this.held = held
         if (frames > 0) {
             // A failed pause or resume invalidates the drain. Do not count unheard audio.
-            runCatching { if (held) track?.pause() else track?.play() }.onFailure { reset() }
+            runCatching { if (held) track?.pause() else track?.play() }.onFailure {
+                interrupted = true
+                reset()
+            }
         }
         if (!held) lock.notifyAll()
     }
@@ -80,7 +84,11 @@ class LiveTrackPlayer(
 
     /** Stop the track and drop what's left; the next reply starts it again from nothing. */
     private fun reset() = synchronized(lock) {
-        track?.let { runCatching { it.pause(); it.flush(); it.stop() } }
+        track?.let {
+            runCatching { it.pause() }
+            runCatching { it.flush() }
+            runCatching { it.stop() }
+        }
         frames = 0
         lock.notifyAll()
     }

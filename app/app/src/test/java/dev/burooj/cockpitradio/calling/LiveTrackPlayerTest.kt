@@ -72,6 +72,17 @@ class LiveTrackPlayerTest {
         assertEquals(2, track.writes)
     }
 
+    @Test fun phoneHoldPauseFailureCannotLetTheTailCertifyAQuestion() {
+        val track = FailingTrack(result = 4)
+        val player = LiveTrackPlayer(newTrack = { track })
+        player.write(ByteArray(4))
+        track.failPause = true
+        player.phoneHold(true)
+        player.phoneHold(false)
+        assertThrows(IllegalStateException::class.java) { player.write(ByteArray(4)) }
+        assertEquals(1, track.writes)
+    }
+
     @Test fun phoneHoldPausesABufferedReplyAndResumesWithoutReplayingIt() {
         val track = FailingTrack(result = 4)
         val player = LiveTrackPlayer(newTrack = { track })
@@ -110,7 +121,11 @@ class LiveTrackPlayerTest {
         var stateForPlayback = PLAYSTATE_PLAYING
         var duringWrite: (() -> Unit)? = null
         override fun play() { stateForPlayback = PLAYSTATE_PLAYING }
-        override fun pause() { stateForPlayback = PLAYSTATE_PAUSED }
+        var failPause = false
+        override fun pause() {
+            check(!failPause)
+            stateForPlayback = PLAYSTATE_PAUSED
+        }
         override fun getPlayState(): Int = stateForPlayback
         override fun getPlaybackHeadPosition(): Int {
             // Advance the simulated clock beyond the four-frame deadline without a real wait.
