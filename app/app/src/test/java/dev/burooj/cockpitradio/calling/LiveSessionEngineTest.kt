@@ -173,7 +173,7 @@ class LiveSessionEngineTest {
         assertEquals(listOf("second", "third"), sentToBot)
     }
 
-    @Test fun `a preamble said before a tool wait the connection cut is not the answer, so the turn goes to the bot`() {
+    @Test fun `a dropped tool preamble neither answers nor authorizes a calendar request`() {
         // PR #45 round 3, N4 (Opus): "Let me check." then a tool call, then the socket drops while the tool runs.
         says("what's on my calendar")
         provider.takeTurn()
@@ -185,7 +185,8 @@ class LiveSessionEngineTest {
         provider.socket.close(1011, null)
         relay(2) // the refusal and the voice's stop
 
-        assertEquals("the question goes again, to the bot", listOf("what's on my calendar"), sentToBot)
+        assertEquals(emptyList<String>(), answers)
+        checkCalendarFallback()
     }
 
     @Test fun stoppingAcknowledgementKeepsTheResultAndTheNextAnswerPaired() {
@@ -230,7 +231,14 @@ class LiveSessionEngineTest {
         session.checkProgress(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS + 1))
         relay(2)
         assertEquals(emptyList<String>(), answers)
-        assertEquals(listOf("what's on my calendar"), sentToBot)
+        checkCalendarFallback()
+    }
+
+    private fun checkCalendarFallback() {
+        assertEquals(emptyList<String>(), sentToBot)
+        assertEquals(0, jobs.size)
+        says("What time is it?")
+        assertEquals(listOf("What time is it?"), sentToBot)
     }
 
     private class Provider : WebSocketListener() {

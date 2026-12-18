@@ -353,10 +353,10 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun losingLiveNeverGivesABotPermissionForAnOptionalLookup() {
-        for (topic in listOf("calendar", "plan")) for (prefix in listOf("Otto, ", "")) {
+    @Test fun losingLiveNeverGivesABotPermissionForAnUnconfirmedRequest() {
+        for (words in listOf("check my calendar", "Otto, check my calendar", "check my plan",
+            "Otto, check my plan", "Cancel my appointment", "Otto, cancel that")) {
             for (failure in listOf("refused", "timeout", "recognizing")) {
-                val words = "${prefix}check my $topic"
                 val call = pushToTalkCall()
                 when (failure) {
                     "refused" -> call.liveVoice.refuses()
