@@ -71,7 +71,10 @@ class Sources:
         self.ran.append(args)
         if self.fail:
             raise live_tools.ToolUnavailable("timed out")
-        return json.dumps(EVENTS)
+        # The fixture has one event today. With positive --days, gog v0.34.1
+        # uses today even when the command also specifies a different --from.
+        today = any(a.startswith("--days=") or a.startswith("--from=2026-12-15") for a in args)
+        return json.dumps(EVENTS if today else [])
 
     def token(self, path):
         self.tokens.append(path)
@@ -112,7 +115,8 @@ def test_the_read_tools_return_data():
 def test_each_source_is_reached_read_only():
     sources = Sources()
     tools = sources.tools()
-    _call(tools, "calendar", {"date": "2026-12-16", "days": 2})
+    answer = _call(tools, "calendar", {"date": "2026-12-16", "days": 2})
+    assert answer == {"from": "2026-12-16", "days": 2, "events": []}
     _call(tools, "todays_plan", {"date": "2026-12-16"})
 
     # gog runs one command, read-only, and itself refuses every other command.
@@ -120,12 +124,41 @@ def test_each_source_is_reached_read_only():
     args = sources.ran[0]
     assert args[:3] == ["/opt/gog", "calendar", "events"]
     assert "--readonly" in args and "--no-input" in args and "--enable-commands-exact=calendar.events" in args
-    assert "--from=2026-12-16" in args and "--days=2" in args
+    assert "--from=2026-12-16T00:00:00-05:00" in args and "--to=2026-12-18T00:00:00-05:00" in args
+    assert not any(a.startswith("--days") for a in args)
     # tududi is read with GET only (the fetch seam has no other method), with its token from the protected file.
     url, params, headers = sources.fetched[-1]
     assert url == "https://tududi.example/api/daily-plan" and params == {"date": "2026-12-16"}
     assert headers == {"Authorization": f"Bearer {TOKEN}"}
     assert sources.tokens == ["/secret/agent.env"]
+
+
+@pytest.mark.parametrize("day,start,end", [
+    ("2026-03-08", "2026-03-08T00:00:00-05:00", "2026-03-09T00:00:00-04:00"),
+    ("2026-11-01", "2026-11-01T00:00:00-04:00", "2026-11-02T00:00:00-05:00"),
+])
+def test_calendar_uses_local_midnights_across_clock_changes(day, start, end):
+    sources = Sources()
+    _call(sources.tools(), "calendar", {"date": day})
+    args, = sources.ran
+    assert f"--from={start}" in args and f"--to={end}" in args
+
+
+def test_calendar_rejects_an_unrepresentable_end_before_reading():
+    sources = Sources()
+    with pytest.raises(live_tools.ToolBadArguments):
+        _call(sources.tools(), "calendar", {"date": "9999-12-31"})
+    assert sources.ran == []
+
+
+def test_calendar_does_not_return_another_days_private_event():
+    async def wrong_day(args):
+        return json.dumps(EVENTS)
+
+    tools = live_tools.Tools(CONFIGURED, now=lambda: NOW, run=wrong_day)
+    with pytest.raises(live_tools.ToolUnavailable) as exc:
+        _call(tools, "calendar", {"date": "2026-12-16"})
+    assert "Dentist" not in str(exc.value) and "Main St" not in str(exc.value)
 
 
 def test_calendar_and_the_plan_are_off_until_configured():

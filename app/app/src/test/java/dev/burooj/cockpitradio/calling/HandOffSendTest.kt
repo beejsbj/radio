@@ -436,6 +436,29 @@ class HandOffSendTest {
         assertEquals(1, sends.size)
     }
 
+    @Test fun booleanRunIsNotAStringIdentity() = malformedRun("false")
+    @Test fun numericRunIsNotAStringIdentity() = malformedRun("17")
+
+    private fun malformedRun(raw: String) {
+        report(loseResponse())
+        fun event(type: String, id: String, extra: String) = report(ContractCodec.decodeEvent(
+            """{"type":"$type","bot":"otto","seq":1,"data":{"turn_id":$id,$extra}}""",
+        ).toRunEvent())
+        val success = """"client_message_id":"$first","outcome":"success","outcome_confirmed":true"""
+        event("message.completed", raw, """"message_id":"other","text":"Other answer"""")
+        event("turn.completed", raw, success)
+        assertEquals("malformed identity $raw", emptyList<String>(), spoken)
+        assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Other answer" })
+        // The same characters in a JSON string are valid opaque IDs. A late
+        // malformed start must not bind the pending client to a different run.
+        event("turn.started", "true", """"client_message_id":"$first"""")
+        val valid = "\"$raw\""
+        event("message.completed", valid, """"message_id":"milk","text":"Added milk."""")
+        event("turn.completed", valid, success)
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(1, sends.size)
+    }
+
     @Test fun blankRunCannotJoinAnUnrelatedMessageAfterAMissedStart() = blankRun("", started = false)
     @Test fun blankRunCannotBindAtStartOrRecoverLateWords() = blankRun("  ", started = true)
 
