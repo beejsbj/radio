@@ -119,6 +119,29 @@ class PlayingMixedClaimTimelineTest {
         assertTrue(call.backend.cardAnswers.isEmpty())
     }
 
+    @Test fun noWaitBeforeTheSecondStretchStarts() = split(100)
+    @Test fun noWaitDuringTheSecondStretch() = split(800)
+    @Test fun noWaitAfterTheSecondTranscript() = split(3_700)
+    @Test fun aBareNoWaitCannotCorrectAnUnrelatedJob() = split(100, words = "Otto, set a timer", change = false)
+    @Test fun aLaterRequestCannotInheritNoWait() = split(3_700, pause = 2_500, change = false)
+
+    private fun split(delay: Long, pause: Long = 750, words: String = "Otto, email Alex instead", change: Boolean = true) {
+        val call = enrolled(delay).apply {
+            backend.works("otto", "original", effectAfterMs = 13_000)
+            backend.answers("otto", "The early train follows the river. The second train goes by the old station and the park.")
+            backend.works("otto", "next", effectAfterMs = 1_000)
+            burooj.says("Otto, email Sam the report", 1_000, 1_800)
+            burooj.says("Otto, explain the options", 3_500, 4_300)
+            burooj.says("no wait", 7_000, 7_500)
+            burooj.says(words, 7_500 + pause, 8_300 + pause)
+        }.run(untilMs = 20_000)
+        assertEquals(1, call.speaker.stoppedAt.size)
+        assertEquals(listOf(words), call.backend.received.drop(2).map { it.text })
+        assertEquals(if (change) mapOf("next" to 1) else mapOf("original" to 1, "next" to 1), call.backend.effects)
+        assertEquals(if (change) listOf("negation-turn-1") else emptyList(), call.backend.stopped.map { it.second })
+        if (change) assertTrue(call.backend.stopped.single().first + 100 <= call.backend.received.last().at)
+    }
+
     @Test fun namedStopKeepsTheNegationAndTargetsOnlyTheOriginalJob() {
         val call = enrolled(3_700).apply {
             backend.answers("otto", "Morning booked.", afterMs = 26_000)

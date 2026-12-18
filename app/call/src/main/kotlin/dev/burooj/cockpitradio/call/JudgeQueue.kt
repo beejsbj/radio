@@ -31,6 +31,9 @@ internal class JudgeQueue {
         /** Includes "no wait" when playback consumed it. Only for matching a job. */
         val correctionText: String = text,
     ) {
+        /** A proven result outlives the reply only while a name can still claim its correction. */
+        var finishedTarget: RunEvent.TurnCompleted? = null
+
         /** The last spoken word, before recognition and the end-of-turn wait. */
         val spokenAt: Long get() = speechEndedAt ?: endedAt
 

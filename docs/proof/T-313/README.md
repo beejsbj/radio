@@ -12,6 +12,8 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   “stop, don’t” control keeps its negation through the next stretch and “send now”.
   With “no wait” on either side of the name, check that only the original job gets a
   stop before one replacement effect. A bare stop or an overlapping yes can do neither.
+  Split just after “no wait”. Check the interruption decision before, during and after
+  the addressed continuation. A late or unrelated request must not inherit the stop.
 - `CorrectionTimelineTest` checks the interruption boundary and the separate addressing
   decision. `CorrectionRoutesTest` uses fake Bluetooth SCO and speaker routes.
   Check the warning under Talking over a reply in the synthetic Feel renders.
@@ -22,7 +24,9 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   can take a fresh answer. Count the timer effect for the backend-generated approval.
 - `CorrectionAdmissionTest` exercises stale answers during a change and a fresh reading
   after rejection. `SpokenAnswersTest` checks both card types and their run IDs.
-  A locked start must never authorize a spoken answer.
+  A locked start must never authorize a spoken answer. If a run finishes while a
+  correction waits for a name, a claimed cancellation reports the end without sending
+  anything. A claimed replacement goes once. Exercise silent and spoken completions.
 - `StopOutcomeTest` checks the runtime result. Require all three adapter tests in
   `test_correction_stop_hermes.py` to run. A signal cannot undo a completed effect.
   If a stop is uncertain, a replacement must wait for the original job to finish.

@@ -130,7 +130,21 @@ class CallEngine(private val callId: String) {
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
     })
 
-    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn)
+    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection)
+
+    // A separate stretch must identify the request, not merely follow a playback stop. A completed
+    // pause never lends its bot name to new words. A different bot gets no correction from this stop.
+    private fun continueCorrection(prefix: HandsFreeTurns.StopPrefix, text: String, unfinished: Boolean): HandsFreeTurns.StopPrefix? {
+        val current = bot ?: return null
+        val bots = botsFor(current)
+        val owner = prefix.botName?.let { name -> bots.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return null } ?: current
+        val named = AddressingRules.addressed(text, current.id, bots).botId
+        if (named != null && named != owner.id) return null
+        if (named == null && (!unfinished || prefix.botName == null)) return null
+        val request = CorrectionRules.playbackRequest("wait", text, botNames())
+        if (request == text || correctionTarget(request, owner) == null) return null
+        return HandsFreeTurns.StopPrefix(prefix.botName.takeIf { named == null }, "wait")
+    }
 
     // A known judge can require a name even with Open selected for a missing chain.
     private fun separateCompletedTurn(words: String): Boolean =
@@ -243,6 +257,7 @@ class CallEngine(private val callId: String) {
         var parked: Boolean = false,
         /** A real completion without speech, retained only until a correction is decided. */
         var silentOutcome: String? = null,
+        var completion: RunEvent.TurnCompleted? = null,
     )
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
@@ -396,6 +411,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.SettingsChanged -> settingsChanged(event)
             is CallEvent.CueSounding -> cueSounding(event)
             is CallEvent.Roster -> {
+                if (roster != event.bots) handsFree.breakCorrection(event.at)
                 roster = event.bots
                 emptyList()
             }
@@ -499,7 +515,9 @@ class CallEngine(private val callId: String) {
     private fun settingsChanged(event: CallEvent.SettingsChanged): List<CallAction> {
         val was = settings.handsFree
         val style = settings.bargeIn
-        settings = effective(event.settings)
+        val updated = effective(event.settings)
+        if (settings != updated) handsFree.breakCorrection(event.at)
+        settings = updated
         handsFree.settings = settings
         ownVoice?.quietMs = settings.gateQuietMs
         // A stretch over a reply being decided under the old settings is dropped, and the reply's volume comes back
@@ -1061,6 +1079,7 @@ class CallEngine(private val callId: String) {
         gate?.admitsTurn(JudgeAnswer.Addressed(named.id), at)
         val actions = mutableListOf<CallAction>()
         if (named.id != current.id) {
+            handsFree.breakCorrection(at)
             bot = named
             actions += CallAction.SwitchBot(named)
             actions += cue(Cue.Switching, named)
@@ -1214,7 +1233,7 @@ class CallEngine(private val callId: String) {
             else actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, words))
         val name = if (guarded) InterruptionRules.namedBeforeStop(stretch.transcript, names) else null
         // The marker selects a job. It must not hide a following address ("no wait, Otto, ...").
-        val marker = if (saidStop) CorrectionRules.playbackMarker(stretch.transcript, names) else null
+        val marker = if (saidStop && words == rest) CorrectionRules.playbackMarker(stretch.transcript, names) else null
         val prefix = HandsFreeTurns.StopPrefix(name, marker)
         return actions + apply(at, handsFree.interruptionDecided(at, stretch, words, prefix), stretch)
     }
@@ -1241,12 +1260,17 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val actions = mutableListOf<CallAction>()
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
-        val runId = backendTurns.entries.firstOrNull { it.value == target }?.key
+        val finished = turn.finishedTarget
+        val runId = finished?.turnId ?: backendTurns.entries.firstOrNull { it.value == target }?.key
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
         for (line in verdicts.all) if (line.correction == target) line.correctionSuperseded = true
         actions += cards.replaced(at, to.id, runId)
         val correction = corrections.start(target, to, turn.takeUnless { CorrectionRules.cancelOnly(it.text, botNames()) }, at)
+        if (finished != null) {
+            val report = if (finished.outcome == "success") Corrections.FINISHED else stopReport(finished.outcome)
+            return actions + finishCorrection(at, correction, report)
+        }
         sentTurns[target]?.silentOutcome?.takeUnless { it == "success" }?.let {
             return actions + finishCorrection(at, correction, stopReport(it))
         }
@@ -1347,6 +1371,7 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         val to = roster.firstOrNull { it.id == botId }
         if (to != null && to.id != bot?.id) {
+            handsFree.breakCorrection(at)
             bot = to
             actions += CallAction.SwitchBot(to)
             actions += cue(Cue.Switching, to)
@@ -1422,9 +1447,11 @@ class CallEngine(private val callId: String) {
         }
         if (correcting && !watch) {
             val target = turn.correction ?: correctionTarget(turn.correctionText, to)
-            if (target != null && sentTurns[target]?.bot?.id == to.id) return correct(at, to, turn, target, inTranscript)
-            // An address that changed under a playback correction cannot start unrelated work.
-            if (target != null && turn.correctionText != turn.text) return cue(Cue.RepeatRequest)
+            if (target != null) {
+                // A missing or different job is never permission to start a separate request.
+                if (sentTurns[target]?.bot?.id != to.id && turn.finishedTarget?.botId != to.id) return cue(Cue.RepeatRequest)
+                return correct(at, to, turn, target, inTranscript)
+            }
         }
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)
@@ -1571,6 +1598,7 @@ class CallEngine(private val callId: String) {
         if (outcome == "cancelled" || outcome == "interrupted") Corrections.STOPPED else Corrections.FAILED
 
     private fun completed(at: Long, run: RunEvent.TurnCompleted, client: String): List<CallAction> {
+        if (run.turnId != null) sentTurns[client]?.completion = run
         val reply = replies[client]
         if (run.outcome != "success" || reply.isNullOrBlank()) {
             if (!awaitingAdmission(client)) return noAnswer(at, client)
@@ -1728,6 +1756,7 @@ class CallEngine(private val callId: String) {
     /** Stops tracking [client]'s turn; anything that arrives for it later is ignored. */
     private fun forget(client: String): CallBot? {
         val turn = sentTurns.remove(client) ?: return null
+        turn.completion?.let { asides.finished(client, it) }
         backendTurns.values.removeAll { it == client }
         replies.remove(client)
         return turn.bot

@@ -44,6 +44,11 @@ internal class AsideGuard {
     /** A claim can still require this exact job even as its start or quiet deadline passes. */
     fun holdingTarget(client: String): Boolean = waiting.any { it.line.correction == client }
 
+    /** A reply may play while we wait for a name. Remember the result, never the reply text. */
+    fun finished(client: String, result: RunEvent.TurnCompleted) {
+        for (held in waiting) if (held.line.correction == client) held.line.finishedTarget = result
+    }
+
     /** Hold [line] at [at]; true when it is the first of a run, so Radio asks once. */
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
         if (retired(line.spokenAt, line.endedAt)) return false

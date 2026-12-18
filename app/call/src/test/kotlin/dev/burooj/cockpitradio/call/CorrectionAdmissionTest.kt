@@ -340,4 +340,52 @@ class CorrectionAdmissionTest {
         assertEquals(mapOf("new timer" to 1, "revised" to 1), call.backend.effects)
         assertTrue(call.speaker.spoken.none { it.text == stale })
     }
+
+    // The original finishes before the name claim, either before or after the name prompt.
+    private fun claimAfterDone(words: String, reply: String, ordinary: Boolean = false, delay: Long = 100) {
+        val call = CallTimeline(CallEngine("finished")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == words) delay else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, cues = true),
+                roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+            ticks(untilMs = 25_000)
+            backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
+            backend.works("otto", "new", effectAfterMs = 300)
+            burooj.says(original, 1_000, 1_800)
+            burooj.says(words, 4_000, 4_800)
+            burooj.says("Otto", 11_000, 11_500)
+            if (!ordinary) {
+                at(17_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send the email", turnId = "t_1")) }
+                at(17_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "other", "set a timer", turnId = "timer")) }
+            }
+        }
+        call.run(untilMs = 10_900)
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
+        assertEquals(listOf(original), call.backend.received.map { it.text })
+        assertTrue(call.speaker.spoken.none { it.text == Corrections.FINISHED })
+        if (reply.isNotEmpty()) assertEquals(1, call.speaker.spoken.count { it.text == reply })
+        else assertTrue(call.actions.any { it.value is CallAction.NoAnswer })
+        call.run(untilMs = 25_000)
+        val cancel = words == "scratch that"
+        val expected = if (cancel) listOf(original) else listOf(original, words)
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertEquals(if (cancel) mapOf("original" to 1) else mapOf("original" to 1, "new" to 1), call.backend.effects)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text == Corrections.FINISHED })
+        if (!ordinary) assertEquals(listOf("Otto wants to set a timer. Approve it on the phone."),
+            call.speaker.spoken.map { it.text }.filter { "wants to" in it })
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun heldCancelAfterReply() = claimAfterDone("scratch that", "Sent.")
+    @Test fun heldCancelAfterSilentCompletion() = claimAfterDone("scratch that", "")
+    @Test fun heldChangeAfterReply() = claimAfterDone(correction, "Sent.")
+    @Test fun heldChangeAfterSilentCompletion() = claimAfterDone(correction, "")
+    @Test fun cancelCompletedBeforeHold() = claimAfterDone("scratch that", "Sent.", delay = 3_700)
+    @Test fun changeCompletedSilentlyBeforeHold() = claimAfterDone(correction, "", delay = 3_700)
+    @Test fun ordinaryClaimAfterReply() = claimAfterDone("what time is it", "Sent.", ordinary = true)
 }

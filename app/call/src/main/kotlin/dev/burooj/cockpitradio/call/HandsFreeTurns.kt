@@ -45,6 +45,7 @@ package dev.burooj.cockpitradio.call
 internal class HandsFreeTurns(
     var settings: CallSettings,
     private val separateCompletedTurn: (String) -> Boolean = { false },
+    private val continuation: (StopPrefix, String, Boolean) -> StopPrefix? = { _, _, _ -> null },
 ) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
      *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214).
@@ -62,6 +63,30 @@ internal class HandsFreeTurns(
     /** Parts of an interruption used for addressing and job selection, never local commands. */
     data class StopPrefix(val botName: String?, val correctionMarker: String?)
     private data class Words(val text: String, val prefix: StopPrefix?)
+
+    // A bare “no wait” has no words to send. Only the very next verified stretch can complete it.
+    private var split: Pair<Long, StopPrefix>? = null
+    private var splitBrokenAt = Long.MIN_VALUE
+    private val unfinishedPauses = mutableSetOf<Long>()
+
+    fun breakCorrection(at: Long) {
+        split = null
+        splitBrokenAt = maxOf(splitBrokenAt, at)
+    }
+
+    private fun rejected(at: Long) {
+        // A later failed check must not undo an earlier continuation already waiting for the judge.
+        if (later.isEmpty() || at <= later.first().segment.startedAt) breakCorrection(at)
+    }
+
+    private fun continued(event: CallEvent.SpeechSegment): StopPrefix? {
+        val (end, prefix) = split ?: return null
+        split = null
+        val slider = settings.endOfTurn == EndOfTurnMethod.Pause
+        val limit = if (slider) settings.pauseMs else minOf(settings.pauseMs, settings.turnModelMaxPauseMs)
+        if (event.ownVoice != OwnVoice.Burooj || event.startedAt - end !in 0L until limit) return null
+        return continuation(prefix, event.transcript, slider || (end in unfinishedPauses && end !in completePauses))
+    }
 
     private val heard = mutableListOf<Words>()
 
@@ -133,9 +158,10 @@ internal class HandsFreeTurns(
      */
     fun segment(event: CallEvent.SpeechSegment, echo: Boolean = false, duringCue: Boolean = false): Step {
         val overlap = overlap(event.startedAt)
+        if (echo || (overlap != null && !overlap.continued && overlap.reply != deciding)) rejected(event.startedAt)
         if (overlap != null) {
             if (overlap.continued && !echo && event.ownVoice == OwnVoice.Burooj) {
-                return admit(event.at, event.startedAt, event.endedAt, event.transcript)
+                return admit(event.at, event.startedAt, event.endedAt, event.transcript, continued(event))
             }
             if (overlap.continued) return ignored(event.at, event.endedAt)
             if (deciding != null && overlap.reply == deciding && !echo && event.ownVoice == OwnVoice.Burooj) {
@@ -154,7 +180,7 @@ internal class HandsFreeTurns(
             spotted = null
             return Step()
         }
-        absorb(event, duringCue)
+        absorb(event, duringCue, continued(event))
         return decide(event.at)
     }
 
@@ -180,6 +206,8 @@ internal class HandsFreeTurns(
             pending.forEach { it.continued = true }
             if (!speaking && pending.isNotEmpty()) speechStarted(pending.last().at, replyPlaying = false)
         }
+        split = if (stop != null && stop.ownVoice == OwnVoice.Burooj && rest.isBlank() && prefix?.correctionMarker != null &&
+            heard.isEmpty() && stop.endedAt > splitBrokenAt) stop.endedAt to prefix else null
         val following = later.filter { !it.overReply || stop != null }
         later.clear()
         if (following.isEmpty()) {
@@ -193,7 +221,7 @@ internal class HandsFreeTurns(
         for (part in following) {
             finishBefore(part.segment.startedAt)?.let { steps += it }
             spotted = part.command
-            absorb(part.segment, part.duringCue)
+            absorb(part.segment, part.duringCue, continued(part.segment))
         }
         finishBefore(newer)?.let { steps += it }
         if (newer != null) {
@@ -292,6 +320,7 @@ internal class HandsFreeTurns(
      * its pause is not Burooj's, and a command the spotter heard in it is dropped.
      */
     fun otherVoice(at: Long, endedAt: Long, startedAt: Long = endedAt): Step {
+        rejected(startedAt)
         if (overlap(startedAt)?.continued == false) return Step()
         return ignored(at, endedAt)
     }
@@ -310,7 +339,7 @@ internal class HandsFreeTurns(
 
     fun verdict(event: CallEvent.TurnModelVerdict): Step {
         if (settings.endOfTurn != EndOfTurnMethod.TurnModel) return Step()
-        if (event.complete) completePauses += event.pausedAt
+        if (event.complete) completePauses += event.pausedAt else unfinishedPauses += event.pausedAt
         return decide(event.at)
     }
 
@@ -367,6 +396,7 @@ internal class HandsFreeTurns(
 
     /** The talk control, in a hands-free call: send the turn now. Nothing was said aloud. */
     fun sendNowPressed(at: Long): Step {
+        breakCorrection(at)
         // Burooj's own "send now": no phrase is left waiting for the spotter.
         unconfirmed = null
         sendNow = true
@@ -420,6 +450,8 @@ internal class HandsFreeTurns(
     }
 
     private fun clearTurn() {
+        split = null
+        unfinishedPauses.clear()
         heard.clear()
         heardEndedAt = null
         speaking = false
