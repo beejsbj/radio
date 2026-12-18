@@ -166,13 +166,13 @@ class AskOrChangeRulesTest {
             val request = "log -3.50 for Sam-Jo"
             assertEquals(key(request), key("$lead. Otto, $request"))
         }
-        val request = "log -3.50 for Sam-Jo"
-        for (address in listOf(", Otto, please", " — Otto thanks", " -- Otto, please, thanks")) {
+        val request = "log the -3.50 for Sam-Jo"
+        for (address in listOf(", Otto, please", " — Otto thanks", " -- Otto, thanks")) {
             val line = request + address
             assertEquals(line, AskVerdict.Ask, decide(line))
             assertEquals(line, key(request), key(line))
             assertEquals(line, key("$request, please"), key(line))
-            assertTrue(line, key("log +3.50 for Sam-Jo, please") != key(line))
+            assertTrue(line, key("log the +3.50 for Sam-Jo, please") != key(line))
         }
         assertTrue(key("Send my draft to Otto, please") != key("Send my draft to Sam, please"))
         assertTrue(key("Add milk. Otto, send my draft") != key("Otto, send my draft"))
@@ -186,6 +186,8 @@ class AskOrChangeRulesTest {
             assertEquals(line, AskVerdict.Unsure, AskOrChangeRules.decide(line, listOf(name), name))
             assertEquals(line, "add milk", AskOrChangeRules.jobKey(name, line))
         }
+        assertEquals("add milk", AskOrChangeRules.jobKey(name, "Add milk, Blue Finch, please"))
+        assertEquals(AskVerdict.Unsure, AskOrChangeRules.decide("Blue Finch add milk", listOf("Blue", name), "Blue"))
         assertEquals(AskVerdict.Talk, AskOrChangeRules.decide("Blue Finch said add milk", listOf(name), name))
     }
 
