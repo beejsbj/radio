@@ -22,7 +22,7 @@ interface LivePlayer {
     /** Play [pcm16] after what was written before; may block while the buffer is full. */
     fun write(pcm16: ByteArray)
 
-    /** Return once everything written has played (or the time it could take has passed). */
+    /** Return only once everything written has played. An incomplete drain must throw. */
     fun drain()
 
     /** Stop at once and drop what hasn't played. May be called from any thread. */
