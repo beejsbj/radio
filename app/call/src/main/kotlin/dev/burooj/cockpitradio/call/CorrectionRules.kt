@@ -56,10 +56,10 @@ object CorrectionRules {
         return words
     }
 
-    // Only for deciding whether a cancellation replaces work and which job it names.
+    // Exclude the address on either side of a marker when matching jobs.
     // Keep the caller’s literal words for addressing and delivery.
     private fun instructions(marker: String, rest: List<String>, names: List<String>): List<String> {
-        if (marker !in CANCELS && marker !in PAUSES) return rest
+        if (marker !in CANCELS && marker !in PAUSES) return said(rest.joinToString(" "), names)
         val words = withoutPoliteness(rest, names)
         return if (marker in CANCELS && words.joinToString(" ") in CANCELS) emptyList() else words
     }
@@ -75,11 +75,23 @@ object CorrectionRules {
     }
 
     /** A name or an answer to a previous card is not a fresh request. */
-    internal fun freshRequest(text: String, bot: CallBot, bots: List<CallBot>): Boolean {
-        if (AddressingRules.addressed(text, bot.id, bots).botId != bot.id || AsideGuard.bareName(text, bots) != null) return false
+    internal fun freshRequest(turn: JudgeQueue.Line, bot: CallBot, bots: List<CallBot>): Boolean {
+        val text = turn.text
+        if (AddressingRules.addressed(turn.addressingText, bot.id, bots).botId != bot.id || AsideGuard.bareName(text, bots) != null) return false
         val words = withoutPoliteness(tokens(text), listOf(bot.name, bot.id))
         return words.isNotEmpty() && YesOrNoRules.judge(words.joinToString(" ")) == JudgeAnswer.YesOrNo.Unclear
     }
+
+    // Exact local instructions. Reserve even a late or unnamed attempt before any free-text card.
+    internal enum class FollowUp(val phrase: String) {
+        Use("I checked, use my correction"), Reset("I checked, start fresh");
+
+        private val words = tokens(phrase)
+        fun named(text: String, bot: CallBot) = tokens(text) == tokens(bot.name) + words
+        fun matches(text: String) = tokens(text).takeLast(words.size) == words
+    }
+
+    internal fun followUp(text: String) = FollowUp.entries.firstOrNull { it.matches(text) }
 
     /** Splitting "Otto, stop, don't" from its continuation can turn a refusal into an instruction. */
     internal fun unfinishedNegation(text: String, names: List<String>): Boolean =
@@ -149,7 +161,7 @@ object CorrectionRules {
         if (marker in PAUSES && rest.joinToString(" ") in AFTER_PAUSE) return outstanding.lastIndex
         // “Instead” points back, but two replacements can both contain it. It cannot name a job.
         val content = rest.filter { it.length >= 3 && it !in SMALL && it != "instead" }.toSet()
-        val named = outstanding.indices.filter { i -> tokens(outstanding[i]).any { it in content } }
+        val named = outstanding.indices.filter { i -> said(outstanding[i], names).any { it in content } }
         if (named.isNotEmpty()) return named.last()
         val pointsBack = "instead" in rest || rest.windowed(2).any { it == listOf("the", "other") }
         return if (strong || pointsBack) outstanding.lastIndex else null

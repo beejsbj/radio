@@ -154,6 +154,24 @@ class CallEngine(private val callId: String) {
     /** Requests being corrected while their runs still go (T-313). */
     private val corrections = Corrections()
 
+    // The phrase requests another normal turn. It can never answer a bot's question or approval.
+    private class Proposal(val target: String, val bot: CallBot, val words: String)
+    private var proposal: Proposal? = null
+
+    private fun expireProposal(event: CallEvent) {
+        val saved = proposal ?: return
+        val heard = cards.heardReport(saved.bot.id, saved.target)
+        if (cards.activePrompt || (heard != null && event.at > heard + Corrections.REUSE_MS) || when (event) {
+            is CallEvent.PhoneHold, is CallEvent.EndRequested, is CallEvent.TalkReleased,
+            is CallEvent.SettingsChanged, is CallEvent.Connectivity -> true
+            is CallEvent.Roster -> roster != event.bots
+            is CallEvent.SpeechSegment -> event.ownVoice != OwnVoice.Burooj ||
+                !CorrectionRules.FollowUp.Use.named(event.transcript, saved.bot) || heard == null || event.startedAt <= heard
+            is CallEvent.Run -> event.event is RunEvent.BackendRestarted
+            else -> false
+        }) proposal = null
+    }
+
     /** The own-voice gate, when Burooj has enrolled his voice (T-216). */
     private var ownVoice: OwnVoiceGate? = null
 
@@ -353,6 +371,7 @@ class CallEngine(private val callId: String) {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
+        expireProposal(event)
         // Remember the overlap before a verdict or card close. Recognition can finish after either.
         if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
             cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
@@ -546,7 +565,7 @@ class CallEngine(private val callId: String) {
     private fun apply(at: Long, step: HandsFreeTurns.Step, interrupted: CallEvent.SpeechSegment? = null): List<CallAction> {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
-        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom,
+        step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom ?: interrupted?.startedAt,
             addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker,
             saidAt = interrupted?.takeIf { segment -> segment.endedAt == step.speechEndedAt && segment.transcript == it }?.at ?: at) }
         return actions
@@ -893,11 +912,19 @@ class CallEngine(private val callId: String) {
         val owner = roster.firstOrNull { it.id == named } ?: to
         val request = if (correctionMarker == null) text else
             CorrectionRules.playbackRequest(correctionMarker, text, botNames()) ?: return emptyList()
-        val target = if (mode == CallMode.Direct) correctionTarget(request, owner) else null
+        val command = if (mode == CallMode.Direct) CorrectionRules.followUp(text) else null
+        val reserved = command != null
+        val reuse = command == CorrectionRules.FollowUp.Use
+        if (reserved && ((reuse && (!guarded || proposal == null || cards.activePrompt)) || claim || blocked || pending ||
+            correctionMarker != null || offline || quiet || addressingText != text || asides.holding || verdicts.holding)) {
+            proposal = null
+            return cue(Cue.RepeatRequest)
+        }
+        val target = if (mode == CallMode.Direct && !reserved) correctionTarget(request, owner) else null
         if (mode == CallMode.Direct && target == null && CorrectionRules.cancelOnly(request, botNames())) return emptyList()
         if (target != null) {
             cards.hold(owner.id)
-        } else {
+        } else if (!reserved) {
             // Keep the gate's answer guard, and hold questions as well as approvals.
             // A name claiming a hold must survive even a free-text question.
             if (!claim && cards.suspendedAnswer(text, named)) return emptyList()
@@ -1084,6 +1111,9 @@ class CallEngine(private val callId: String) {
         }
         val single = !asides.ambiguous
         val held = asides.claimed(saidAt).takeIf { it.isNotEmpty() } ?: return null
+        if (mode == CallMode.Direct && protectDirect && held.any { gate?.interruptedSince(it.spokenAt) == true }) {
+            return cue(Cue.RepeatRequest)
+        }
         gate?.admitsTurn(JudgeAnswer.Addressed(named.id), at)
         val actions = mutableListOf<CallAction>()
         if (named.id != current.id) {
@@ -1280,8 +1310,12 @@ class CallEngine(private val callId: String) {
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
         for (line in verdicts.all) if (line.correction == target) line.correctionSuperseded = true
-        actions += cards.replaced(at, to.id, runId)
+        actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
+        proposal = if (protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
+            to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {
+            Proposal(target, to, turn.text)
+        } else null
         if (finished != null) {
             val report = if (finished.announced) Corrections.FINISHED else Corrections.report(finished.run.outcome, null)
             return actions + finishCorrection(correction, report)
@@ -1293,7 +1327,7 @@ class CallEngine(private val callId: String) {
             correction.turnId = turnId
             actions += CallAction.StopBotTurn(to, turnId)
         }
-        return actions + CallAction.ScheduleTick(at + STOP_WAIT_MS)
+        return actions + CallAction.ScheduleTick(at + STOP_WAIT_MS) + CallAction.ScheduleTick(at + Corrections.RECOVERY_MS)
     }
 
     /** Only the service's record that the run is over can settle a correction here.
@@ -1313,7 +1347,9 @@ class CallEngine(private val callId: String) {
     }
 
     private fun finishCorrection(correction: Corrections.Pending, report: String): List<CallAction> {
-        if (correction.change) cards.reportChange(correction.bot, report) else cards.tell(correction.bot, report)
+        // A late result still matters, but cannot replace a newer warning or reopen old instructions.
+        if (correction.released || !correction.change) cards.tell(correction.bot, report)
+        else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target)
         // Its run's later words, its reply included, are never spoken.
         val timing = sentTurns[correction.target]?.timing
         forget(correction.target)
@@ -1324,6 +1360,11 @@ class CallEngine(private val callId: String) {
 
     /** Stops with no answer after [STOP_WAIT_MS]: their outcome isn't known (T-313). */
     private fun stopsUnanswered(at: Long) {
+        for (pending in corrections.missing(at)) {
+            pending.warned = true
+            if (proposal?.target == pending.target) proposal = null
+            cards.reportChange(pending.bot, Corrections.RECOVERY, pending.target)
+        }
         for (pending in corrections.overdue(at, STOP_WAIT_MS)) {
             pending.timedOut = true
             cards.tell(pending.bot, Corrections.UNKNOWN)
@@ -1435,7 +1476,7 @@ class CallEngine(private val callId: String) {
             val botId = answer.botId
             // Never turn a held correction into an independent request on End.
             val to = roster.firstOrNull { it.id == botId } ?: current
-            if (line.correction == null && correctionTarget(line.correctionText, to) == null && !corrections.waitingFor(to.id)) {
+            if (line.correction == null && correctionTarget(line.correctionText, to) == null && corrections.waiting(to.id) == null) {
                 actions += dispatch(at, to, line, correcting = false)
             }
         }
@@ -1450,17 +1491,35 @@ class CallEngine(private val callId: String) {
         correcting: Boolean = true,
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
-        if (correcting && corrections.waitingFor(to.id)) {
-            // A retry is not an independent job. This gateway can interrupt an active run even
-            // for an ordinary voice turn, so never dispatch another one to this bot in the gap.
-            cards.tell(to, "I'm still waiting on that stop. I didn't send another request.")
+        val waiting = corrections.waiting(to.id)
+        val saved = proposal
+        proposal = null
+        val command = CorrectionRules.followUp(turn.text)
+        if (command != null && (!correcting || !command.named(turn.text, to) || offline || turn.quiet ||
+                gate?.open == false || turn.addressingText != turn.text)) return cue(Cue.RepeatRequest)
+        if (waiting != null) {
+            // Keep the client id for late starts and cards. Reset is local and never starts work.
+            if (command == CorrectionRules.FollowUp.Reset && waiting.warned &&
+                cards.resetAfterWarning(to.id, waiting.target, turn.spokenFrom, at)) {
+                waiting.released = true
+                cards.tell(to, "I didn't send anything. Name me with a new request.")
+            } else if (waiting.warned) {
+                cards.repeatWarning(to)
+            } else cards.tell(to, "I'm still waiting on that stop. I didn't send another request.")
             return emptyList()
         }
+        if (command == CorrectionRules.FollowUp.Reset) return cue(Cue.RepeatRequest)
         if (turn.correctionSuperseded) {
             cards.tell(to, "I didn't apply that second change to the earlier request. Please say what you want now.")
             return emptyList()
         }
-        if (correcting && !watch) {
+        val reuse = command == CorrectionRules.FollowUp.Use
+        if (reuse && (saved == null || saved.bot != to || watch || !guarded || !listening ||
+                cards.activePrompt || cards.hasOpenCard(to.id) || working(to) ||
+                cards.heardReport(to.id, saved.target)?.let { heard ->
+                    turn.spokenFrom != null && turn.spokenFrom > heard && at <= heard + Corrections.REUSE_MS
+                } != true)) return cue(Cue.RepeatRequest)
+        if (correcting && !watch && !reuse) {
             val target = turn.correction ?: correctionTarget(turn.correctionText, to)
             if (target != null) {
                 // A missing or different job is never permission to start a separate request.
@@ -1476,13 +1535,14 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
-        sentTurns[clientTurnId] = SentTurn(to, turn.text, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
+        val payload = if (reuse) checkNotNull(saved).words else turn.text
+        sentTurns[clientTurnId] = SentTurn(to, payload, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
         val line = TranscriptLine(at, Speaker.Burooj, turn.text)
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
         val actions = (if (turn.quiet || watch) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
             if (inTranscript) null else append(line),
-            CallAction.SendVoiceTurn(to, turn.text, clientTurnId),
+            CallAction.SendVoiceTurn(to, payload, clientTurnId),
         )
         if (!watch) return actions
         turn.sent = JudgeQueue.Sent(clientTurnId, to, line, neededName)
@@ -1520,7 +1580,7 @@ class CallEngine(private val callId: String) {
                 // A late already-finished answer or the matching completion can still settle it.
                 client?.let { corrections.of(it) }?.takeIf { it.turnId == null && it.bot.id == run.botId }?.let { correction ->
                     correction.turnId = run.turnId
-                    return cards.replaced(event.at, run.botId, run.turnId) + CallAction.StopBotTurn(correction.bot, run.turnId)
+                    return cards.replaced(event.at, run.botId, correction.target, run.turnId) + CallAction.StopBotTurn(correction.bot, run.turnId)
                 }
                 emptyList()
             }
@@ -1547,7 +1607,7 @@ class CallEngine(private val callId: String) {
             is RunEvent.BackendRestarted ->
                 // A reply already in (parked: waiting for the judge or for the reply playing) is still spoken (T-342, N5).
                 cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) ->
-                    !turn.parked && !awaitingCorrection(client)
+                    turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client)
                 }.keys.flatMap { noAnswer(event.at, it) }
             else -> emptyList()
         }
@@ -1601,7 +1661,7 @@ class CallEngine(private val callId: String) {
         val correction = corrections.of(client) ?: return completed(at, run, client)
         // The same result settles the correction whether it beats or follows the stop response.
         // Completion can identify the job before turn.started. Release only the other jobs' cards.
-        val ready = if (correction.turnId == null) cards.replaced(at, run.botId, run.turnId) else emptyList()
+        val ready = if (correction.turnId == null) cards.replaced(at, run.botId, client, run.turnId) else emptyList()
         return ready + finishCorrection(correction, Corrections.report(run.outcome, replies[client] ?: early))
     }
 

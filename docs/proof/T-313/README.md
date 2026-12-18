@@ -59,13 +59,32 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   On the call timeline the signal at 5.35 s, the effect at 8.25 s and the
   matching end at 9.27 s must leave only the original request at the backend.
   Check replay, mismatched IDs and a missing end. After the timeout, only a
-  matching already-finished response or stream end can settle the wait.
+  matching already-finished response or stream end proves that the run ended.
 - `EffectUncertaintyTest` counts fake effects after a silent success, a failure,
   an interruption, a cancellation and an already-finished response. On
   `e88d6fb7` all five produced a second effect. A late yes reached the bot in
   a sixth test. A restart with no completion stayed closed. Require no automatic
   second send even when a completion is replayed. Check a cut or unheard report,
   a bare name, a stale approval and a fresh named request after the warning.
+- `ShiftClaimTest` covers a speaker change while a job runs. On `31625f7f`,
+  a bare name at 9 s sent the caller’s earlier aside after another speaker
+  intervened. Check the 9 s and 23 s returns, an unverified voice with a slow
+  verdict, the original answer, the fake tool, transcript, reconnect and Feel.
+  A single uninterrupted line still reaches the tool once.
+- On `31625f7f`, `AddressedCorrectionTest` stopped the newer timer instead of
+  the email and dropped a fresh list question after “Otto, stop” over Rose’s reply.
+  Check the stop ID, both tools and the exact delivered words. Neither a bare
+  name nor “yes” after the stop can send a request.
+- The first four carry probes failed on that head. The local phrase reached the bot
+  as new work. `CarryCorrectionTest` now requires the corrected words exactly once
+  after the report finishes and a verified named instruction. Count the actual
+  fake approval, denial and effect with a stale yes, a mumble and a locked start.
+  Check expiry, another voice, a replay, a new card, End, a cut and a restart.
+- Five recovery probes on the same head received only the original request by
+  75 s. `CorrectionRecoveryTest` checks a restart, no start, unknown stop, no
+  answer and no completion. Require a full warning, a local named reset and a
+  fresh question. Count just one old effect and one clock lookup. Check a
+  delayed start and an unheard warning separately.
 
 [Earlier red runs and mutation evidence](https://github.com/beejsbj/radio/tree/f9629ede84adf9e4ce588c74c445fbcf3255d61f/docs/proof/T-313)
 apply to that revision. Synthetic results cannot establish a real locked Bluetooth call.

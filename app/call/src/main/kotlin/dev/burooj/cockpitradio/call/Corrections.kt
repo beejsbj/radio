@@ -4,10 +4,11 @@ package dev.burooj.cockpitradio.call
  * Corrections under way (T-313). Burooj changed a request while its run was still going ([CorrectionRules]): the call
  * stops that run by its id. No v0 stop or completion proves that a tool did nothing.
  *
- * A signal ([SIGNALLED]) or missing stop answer ([UNKNOWN]) blocks new requests until the original ends.
+ * A signal ([SIGNALLED]) or missing stop answer ([UNKNOWN]) blocks new requests. Only a matching end
+ * or an explicit local reset after the recovery warning lets that bot take another request.
  * On completion or an already-finished response, identify the original result ([report]) before the next
  * answer. A result played to the end while waiting for a name gets only an acknowledgement.
- * Discard the proposed change. A fresh request after the report can go through normal admission.
+ * No automatic replacement. Only a fresh, admitted instruction can request that work.
  *
  * The replaced run's cards leave voice at once ([SpokenApprovals.replaced]). Only the matching request's run is
  * stopped, by its id (T-301's route): never the bot's session, another of its requests or another bot. The engine owns
@@ -21,6 +22,8 @@ internal class Corrections {
         // A local warning is not an answer. The first response can arrive after it.
         var timedOut = false
         var answered = false
+        var warned = false
+        var released = false
     }
 
     private val pending = mutableListOf<Pending>()
@@ -33,7 +36,8 @@ internal class Corrections {
 
     fun byTurn(botId: String, turnId: String): Pending? = pending.firstOrNull { it.bot.id == botId && it.turnId == turnId }
 
-    fun waitingFor(botId: String): Boolean = pending.any { it.bot.id == botId }
+    fun waiting(botId: String) = pending.firstOrNull { it.bot.id == botId && !it.released }
+    fun missing(at: Long) = pending.filter { !it.warned && at - it.since >= RECOVERY_MS }
 
     /** Corrections whose stop has had no answer for [waitMs]. */
     fun overdue(at: Long, waitMs: Long): List<Pending> = pending.filter { !it.answered && !it.timedOut && at - it.since >= waitMs }
@@ -43,6 +47,13 @@ internal class Corrections {
     }
 
     companion object {
+        const val RECOVERY_MS = 30_000L
+        const val REUSE_MS = 12_000L
+        const val RECOVERY = "I can't confirm that stop. The old job may still act."
+        fun guide(command: CorrectionRules.FollowUp): String {
+            val purpose = if (command == CorrectionRules.FollowUp.Use) "send the change" else "move on"
+            return "Check first. To $purpose, say my name and, ${command.phrase}."
+        }
         fun askAgain(bot: CallBot) = "I didn't send the change. Check first, then ask ${bot.name} again."
 
         const val SIGNALLED = "I asked that one to stop. It may still go through."

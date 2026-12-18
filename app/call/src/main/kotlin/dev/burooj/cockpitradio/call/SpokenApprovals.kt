@@ -76,7 +76,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** A line waiting for quiet. [reading] is the card it reads out, if it is a reading; [cardId] ties it to a card. */
     private class Line(
         val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
-        val cardId: String? = null, val beforeReply: Boolean = false,
+        val cardId: String? = null, val report: Report? = null,
     )
 
     /** An answer sent, waiting for the stream to say its card closed. */
@@ -98,7 +98,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     // old run's identity for the call, independently of the short window for holding a spoken yes.
     private val cardTurns = mutableMapOf<String, String>()
     private val superseded = mutableSetOf<Pair<String, String>>()
-    private val awaitingRunId = mutableSetOf<String>()
+    private val awaitingRunId = mutableMapOf<String, MutableSet<String>>()
 
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
@@ -316,7 +316,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         // A card's line waits out a stop's hold, even one queued before it (T-355); the call is woken at its end.
         // A phone-only notice can already be queued when the correction starts.
         // A held card cannot bury a correction report. Keep earlier notices in order.
-        val reportDue = lines.any { it.beforeReply }
+        val reportDue = lines.any { it.report != null }
         val line = lines.firstOrNull { it.cardId == null || (!reportDue && it.bot.id !in awaitingRunId) } ?: return again
         if (line.cardId != null && hold.holds(at)) {
             if (holdTickFor == hold.until) return again
@@ -336,7 +336,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         }
         // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
         val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.text, reading = reading != null)
-        if (line.beforeReply) reports[line.bot.id]?.utterance = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+        line.report?.utterance = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
         if (line.cardId != null) cardLine = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
         reading?.let { a ->
             a.readAt = at
@@ -467,13 +467,16 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      * A correction replaced [botId]'s request (T-313): the cards its run asked for leave voice. Not read out, read
      * again or answered by voice; each stays on the phone until its run's stop closes it.
      */
-    internal fun replaced(at: Long, botId: String, turnId: String?): List<CallAction> {
+    internal fun replaced(at: Long, botId: String, client: String, turnId: String?): List<CallAction> {
         replaced[botId] = at
         if (turnId == null) {
             // Hold tagged cards until a start or completion identifies this job.
-            awaitingRunId += botId
+            awaitingRunId.getOrPut(botId) { mutableSetOf() }.add(client)
         } else {
-            awaitingRunId -= botId
+            awaitingRunId[botId]?.let { ids ->
+                ids.remove(client)
+                if (ids.isEmpty()) awaitingRunId.remove(botId)
+            }
             superseded += botId to turnId
         }
         fun obsolete(id: String) = cardTurns[id] == null || cardTurns[id] == turnId
@@ -513,7 +516,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         lines.addLast(Line(bot, text))
     }
 
-    private class Report {
+    private class Report(val target: String?, val recovery: Boolean) {
         var utterance: String? = null
         var started = false
         var heardAt: Long? = null
@@ -521,11 +524,36 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     }
     private val reports = mutableMapOf<String, Report>()
 
-    /** No stop result proves that a tool did nothing. Forget the change and ask for new words. */
-    internal fun reportChange(bot: CallBot, outcome: String) {
-        reports[bot.id] = Report()
-        lines.addLast(Line(bot, "$outcome ${Corrections.askAgain(bot)}", beforeReply = true))
+    internal fun reportChange(bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false) {
+        val recovery = outcome == Corrections.RECOVERY
+        val guidance = when {
+            recovery -> Corrections.guide(CorrectionRules.FollowUp.Reset)
+            offer -> "I didn't send the change. " + Corrections.guide(CorrectionRules.FollowUp.Use)
+            else -> Corrections.askAgain(bot)
+        }
+        val text = "$outcome $guidance"
+        val report = Report(target, recovery)
+        reports[bot.id] = report
+        lines.addLast(Line(bot, text, report = report))
     }
+
+    internal fun heardReport(botId: String, target: String): Long? =
+        reports[botId]?.takeIf { it.target == target && it.needsName }?.heardAt
+
+    /** A reset sends nothing. The next request must name the bot and start after the reset. */
+    internal fun resetAfterWarning(bot: String, target: String, from: Long?, at: Long): Boolean {
+        val report = reports[bot] ?: return false
+        if (!report.recovery || target != report.target || from == null || from <= (report.heardAt ?: return false)) return false
+        report.heardAt = at
+        return true
+    }
+
+    internal fun repeatWarning(bot: CallBot) {
+        val report = reports[bot.id] ?: return
+        if (report.recovery && report.heardAt == null && !reportPending(bot.id)) reportChange(bot, Corrections.RECOVERY, report.target)
+    }
+
+    internal val activePrompt: Boolean get() = asking != null || waiting.isNotEmpty()
 
     internal fun reportPlayback(event: CallEvent.Playback) {
         val report = reports.values.firstOrNull { it.utterance == event.utteranceId } ?: return
@@ -539,17 +567,18 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         val heard = report.heardAt
         if (heard == null) {
             // A cut, unheard or missing report cannot invite a turn. Retry only on user speech.
-            if (!reportPending(bot.id)) reportChange(bot, "The old request may have acted.")
+            if (!reportPending(bot.id)) reportChange(bot, if (report.recovery)
+                Corrections.RECOVERY else "The old request may have acted.", report.target)
             return false
         }
         if ((turn.spokenFrom ?: Long.MIN_VALUE) <= heard) return false
         if (!report.needsName) return true
-        if (!CorrectionRules.freshRequest(turn.text, bot, bots)) return false
+        if (!CorrectionRules.freshRequest(turn, bot, bots)) return false
         report.needsName = false
         return true
     }
 
-    internal fun reportPending(botId: String) = lines.any { it.beforeReply && it.bot.id == botId }
+    internal fun reportPending(botId: String) = lines.any { it.report != null && it.bot.id == botId }
 
     /** Retire the reading and any answer still with the judge. On rejection only a fresh
      *  reading of a still-open card can take an answer. On acceptance [replaced] removes it. */

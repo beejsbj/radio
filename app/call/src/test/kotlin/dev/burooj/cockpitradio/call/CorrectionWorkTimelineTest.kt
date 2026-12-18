@@ -41,12 +41,14 @@ class CorrectionWorkTimelineTest {
     }
 
     /** A change gets one account of the old job plus a request for fresh words, never a claim of reversal. */
-    private fun CallTimeline.changeReport(prefix: String, notBefore: Long = 0): String {
+    private fun CallTimeline.changeReport(prefix: String, notBefore: Long = 0, offer: Boolean = false): String {
         val reports = speaker.spoken.filter { it.text.startsWith("$prefix ") }
         assertEquals(spoken().toString(), 1, reports.size)
         val report = reports.single()
         assertTrue("premature report at ${report.at}", report.at >= notBefore)
-        assertTrue(report.text.endsWith("I didn't send the change. Check first, then ask Otto again."))
+        val guidance = if (offer) "I didn't send the change. Check first. To send the change, say my name and, I checked, use my correction."
+            else "I didn't send the change. Check first, then ask Otto again."
+        assertEquals("$prefix $guidance", report.text)
         return report.text
     }
 
@@ -757,7 +759,7 @@ class CorrectionWorkTimelineTest {
             call.onlySent(original)
             assertTrue(call.backend.effects.isEmpty())
             assertTrue(call.transcript.any { it.text == "$words $next" })
-            call.changeReport(stopped)
+            call.changeReport(stopped, offer = true)
         }
         call.run(untilMs = 40_000)
         assertEquals(if (continuing) listOf("call-1-turn-1") else emptyList(), call.stoppedTurns())
