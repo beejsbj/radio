@@ -201,7 +201,7 @@ object AskOrChangeRules {
      *   "put it on the list"), or "and" and a new line ("yes, and add eggs too"), which is [Confirmation.rest].
      * - Anything else after a yes is [Reply.Changed]: a retraction ("yeah no", "yes, actually no", "sure, but wait"),
      *   another bot or place ("yes, send it to Rose", "yes but put it on Friday's list"), or drift ("okay so anyway…").
-     * - A leading no ("no", "nah", "never mind", "don't") is [Reply.No]; what follows it is [Confirmation.rest].
+     * - A refusal governs the whole answer. Only "no, but" can introduce a separate clear request.
      * - No leading yes or no: [Reply.Neither], a line of its own, whole.
      */
     fun confirmation(transcript: String, asked: String): Confirmation {
@@ -225,17 +225,21 @@ object AskOrChangeRules {
         // Keep an answer like “Send it?” tied to this offer even on fallback. Other
         // questions without an answer lead remain independent conversation above.
         if (YesOrNoRules.questionOrQuote(transcript)) return Confirmation(Reply.Changed, "")
-        if (reply == Reply.Yes && withdrawn(transcript)) return Confirmation(Reply.Changed, "")
-        val leads = if (reply == Reply.Yes) YES_LEADS else NO_LEADS
+        // Never peel a prohibition off its object. Speech recognition can put a comma
+        // anywhere in "do not, please, delete my notes, Otto".
+        fun original(after: List<String>) = if (after.isEmpty()) "" else
+            transcript.substring(tokens[tokens.size - after.size - 1].range.last + 1).trim()
+        if (reply == Reply.No) {
+            val next = words.drop(1).dropWhile { it == "," }
+            if (words.first() != "no" || next.firstOrNull() != "but") return Confirmation(Reply.No, "")
+            val rest = original(next.drop(1).dropWhile { it == "," })
+            return Confirmation(Reply.No, if (newLine(rest, bot)) rest else "")
+        }
+        if (withdrawn(transcript)) return Confirmation(Reply.Changed, "")
         while (true) {
             // The line asked about, again, first: "send it to Otto" is longer than the yes "send it".
-            val lead = (if (reply == Reply.Yes) pointBack(words, bot) else null)
-                ?: leads.firstOrNull { words.startsWith(*it) } ?: POLITE.firstOrNull { words.startsWith(*it) }
-            // "don't delete my notes", "no, do not cancel it": what follows a negated verb is what he said not to do,
-            // never a new line (Codex P1, round 5).
-            if (reply == Reply.No && lead != null && lead.last() in setOf("don't", "not") &&
-                words.getOrNull(lead.size).let { it != null && it != "," }
-            ) return Confirmation(Reply.No, "")
+            val lead = pointBack(words, bot) ?: YES_LEADS.firstOrNull { words.startsWith(*it) }
+                ?: POLITE.firstOrNull { words.startsWith(*it) }
             words = when {
                 words.firstOrNull() == "," || words.firstOrNull() == bot -> words.drop(1)
                 lead != null -> words.drop(lead.size)
@@ -243,13 +247,10 @@ object AskOrChangeRules {
             }
         }
         if (words.isEmpty()) return Confirmation(reply, "")
-        val joiner = (if (reply == Reply.Yes) YES_JOINERS else NO_JOINERS).firstOrNull { words.startsWith(*it) }
+        val joiner = YES_JOINERS.firstOrNull { words.startsWith(*it) }
         val after = words.drop(joiner?.size ?: 0).dropWhile { it == "," }
-        // At least one leading answer token was consumed. Start after the last consumed
-        // separator, preserving even a sign or quotation mark before the next word.
-        val rest = if (after.isEmpty()) "" else transcript.substring(tokens[tokens.size - after.size - 1].range.last + 1).trim()
+        val rest = original(after)
         return when {
-            reply == Reply.No -> Confirmation(Reply.No, rest)
             joiner == null -> Confirmation(Reply.Changed, "")
             // "okay then", "go ahead and add it", "yes, and put it on the list": the yes, and nothing new.
             after.isEmpty() && joiner.contentEquals(arrayOf("then")) -> Confirmation(Reply.Yes, "")
@@ -488,10 +489,6 @@ object AskOrChangeRules {
 
     /** What joins a new line to a yes ("yes, and add eggs too"). Not "but": "yes, but…" changes the yes. */
     private val YES_JOINERS = listOf("and also", "and then", "and", "also", "plus", "then")
-        .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
-
-    /** What joins a new line to a no ("no, but add eggs"). */
-    private val NO_JOINERS = listOf("but also", "but", "and also", "and", "also", "just", "instead")
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
     /** The line asked about, again: a verb, a pointer ([POINTERS]), and one of these, longest first. */
