@@ -43,7 +43,7 @@ object AddressingRules {
     }
 
     /** [transcript] without what it quotes: a quote left open runs to the end of the line. */
-    private fun unquoted(transcript: String): String =
+    internal fun unquoted(transcript: String): String =
         transcript.replace(Regex("\"[^\"]*(\"|$)|“[^”]*(”|$)"), " ")
 
     /**

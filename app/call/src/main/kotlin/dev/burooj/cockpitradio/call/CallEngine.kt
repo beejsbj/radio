@@ -1675,7 +1675,8 @@ class CallEngine(private val callId: String) {
         leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
 
     private fun needsFreshRequest(verdict: AskVerdict, text: String) =
-        verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed || AskOrChangeRules.containsOptionalLookup(text)
+        verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed || AskOrChangeRules.containsOptionalLookup(text) ||
+            AddressingRules.unquoted(text) != text
 
     private fun excludedAtFallback(turn: JudgeQueue.Line) =
         beganInLive(turn) && (turn.quiet || AskOrChangeRules.withdrawn(turn.text))

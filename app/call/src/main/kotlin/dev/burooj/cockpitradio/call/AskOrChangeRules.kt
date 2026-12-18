@@ -69,12 +69,15 @@ object AskOrChangeRules {
         if (withdrawn(transcript)) return AskVerdict.Talk
         val called = names.map { it.lowercase() }.toSet()
         val mine = to?.lowercase()?.let { setOf(it) } ?: called
-        val sentences = sentences(transcript)
+        // Reported speech supplies neither a recipient nor an instruction. An explicit
+        // request outside a quote still needs consent to pass the entire original line.
+        val ownWords = AddressingRules.unquoted(transcript)
+        val sentences = sentences(ownWords)
         val verdicts = sentences.map { said ->
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
             val own = sentence(said, called, if (named) readTools else null)
-                .let { if (it == AskVerdict.Ask && !named) AskVerdict.Unsure else it }
+                .let { if (it == AskVerdict.Ask && (!named || ownWords != transcript)) AskVerdict.Unsure else it }
             // Only count another instruction after a complete ask. The comma in
             // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
             for (i in said.indices) {
@@ -161,6 +164,7 @@ object AskOrChangeRules {
             YES_LEADS.any { words.startsWith(*it) } -> Reply.Yes
             else -> return Confirmation(Reply.Neither, transcript.trim())
         }
+        if (AddressingRules.unquoted(transcript) != transcript) return Confirmation(Reply.Changed, "")
         if (reply == Reply.Yes && withdrawn(transcript)) return Confirmation(Reply.Changed, "")
         val leads = if (reply == Reply.Yes) YES_LEADS else NO_LEADS
         while (true) {
