@@ -1,5 +1,6 @@
 package dev.burooj.cockpitradio.calling
 
+import android.os.Looper
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.LiveCredential
@@ -17,7 +18,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -33,7 +36,14 @@ class LiveSwitchTest {
     private val frames = LinkedBlockingQueue<String>()
     private val fetching = LinkedBlockingQueue<String>()
     private val rose = CompletableDeferred<String>()
+    private val posts = LinkedBlockingQueue<String>()
+    private val second = CompletableDeferred<Unit>()
     private val gateway = object : Backend by call.backend {
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): dev.burooj.cockpitradio.backend.SendReceipt {
+            posts.add(transcript)
+            if ("eggs" in transcript) second.await()
+            return call.backend.sendVoiceTurn(botId, transcript, clientMessageId)
+        }
         override suspend fun liveCredential(botId: String) =
             LiveCredential("fixture", "2027-01-15T08:10:00Z", server.url("/live").toString(), "test", "Radio")
         override suspend fun memorySummary(botId: String): String {
@@ -72,6 +82,7 @@ class LiveSwitchTest {
     }
 
     @After fun close() {
+        second.complete(Unit)
         rose.complete("late")
         call.close()
         server.close()
@@ -82,6 +93,21 @@ class LiveSwitchTest {
             val frame = frames.poll(5, TimeUnit.SECONDS) ?: error("missing reply request")
             appendLine(frame)
         } while (frame != LiveProtocol.reply())
+    }
+
+    @Test fun endLeavesBothWaitingJobsUnsentAndShowsOnlyTheCount() {
+        rose.complete("rose-fixture")
+        throughReply()
+        for (item in listOf("milk", "eggs", "bread")) {
+            call.says("Rose, add $item to my list")
+            assertTrue(item in throughReply())
+        }
+        assertEquals("Rose, add milk to my list", posts.poll(5, TimeUnit.SECONDS))
+        call.runtime.end()
+        call.waitFor("End does not wait for the first job") { call.runtime.state.value.phase == CallPhase.Ended }
+        assertEquals("a queued job started on End", null, posts.poll(500, TimeUnit.MILLISECONDS))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Call ended. 2 queued jobs were not sent.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test fun switchContextPrecedesTheTurnThatNeedsIt() {

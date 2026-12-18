@@ -401,6 +401,36 @@ class LiveSessionEngineTest {
         checkCalendarFallback()
     }
 
+    @Test fun talkDuringFirstWriteCutsTheReply() = interruptFirstWrite(blocked = true)
+    @Test fun talkBeforeSpeakingCallbackCutsTheReply() = interruptFirstWrite(blocked = false)
+
+    private fun interruptFirstWrite(blocked: Boolean) {
+        player.blockWrite = blocked
+        says("Cancel my appointment")
+        provider.takeTurn()
+        provider.send(audio())
+        if (blocked) check(player.writing.await(5, TimeUnit.SECONDS))
+        else check(heard.poll(5, TimeUnit.SECONDS)?.also { heard.add(it) } == LiveVoiceEvent.Speaking(true))
+        // Neither the engine nor its stop callback knows about this playback yet.
+        handle(CallEvent.TalkPressed(++now))
+        player.release.countDown()
+        handle(CallEvent.TalkReleased(++now))
+        provider.send(audio())
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Want me to pass that to Otto?"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        assertEquals(LiveProtocol.cancel(), provider.received.poll(2, TimeUnit.SECONDS))
+        relay(if (blocked) 1 else 2)
+        assertEquals(1, player.writes)
+        assertTrue(answers.isEmpty())
+        handle(CallEvent.EndOfTurn(++now))
+        says("yes")
+        provider.takeTurn()
+        reply("Please ask again.")
+        relay(3)
+        assertTrue(jobs.isEmpty() && sentToBot.isEmpty())
+        assertEquals(listOf(listOf("Cancel my appointment"), listOf("yes", "Please ask again.")), exchanges)
+    }
+
     @Test fun stoppingAcknowledgementKeepsTheResultAndTheNextAnswerPaired() = stopAcknowledgement(drained = false)
     @Test fun delayedTalkCannotStopTheResultAfterTheAcknowledgementDrained() = stopAcknowledgement(drained = true)
 
@@ -525,11 +555,17 @@ class LiveSessionEngineTest {
 
     private class NullPlayer : LivePlayer {
         @Volatile var writes = 0
+        val writing = CountDownLatch(1)
+        var blockWrite = false
         var failWrite = false
         var failDrain = false
         override fun write(pcm16: ByteArray) {
             check(!failWrite)
             writes++
+            if (blockWrite) {
+                writing.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
         }
         val draining = CountDownLatch(1)
         val release = CountDownLatch(1)

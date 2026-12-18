@@ -342,12 +342,13 @@ class HandOffSendTest {
         assertEquals(2, sends.size)
     }
 
-    @Test fun hangUpFlushesOnlyTheQueuedAskAndIgnoresLateEvidence() {
+    @Test fun hangUpDoesNotSendQueuedJobsOrReactToLateEvidence() {
         report(loseResponse())
         ask("eggs")
         assertEquals(1, sends.size)
+        ask("bread")
         step(CallEvent.EndRequested(++now))
-        assertEquals(2, sends.size)
+        assertEquals(listOf("Otto, add milk to the list"), sends.map { it.text })
         val count = actions.size
         start()
         message("Added milk.")
@@ -519,7 +520,8 @@ class HandOffSendTest {
             assertEquals(listOf(CallAction.EndCall(EndReason.Idle)), actions.filterIsInstance<CallAction.EndCall>())
             assertEquals("no second warning", 1, spoken.size)
         }
-        assertEquals(listOf("Otto, add milk to the list", "Otto, add eggs to the list"), sends.map { it.text })
+        val expected = if (completes) listOf("milk", "eggs") else listOf("milk")
+        assertEquals(expected.map { "Otto, add $it to the list" }, sends.map { it.text })
     }
 
     @Test fun noEvidenceDoesNotHoldTheCallOpenForever() {
@@ -695,6 +697,22 @@ class HandOffSendTest {
         step(CallEvent.Tick(++now))
         assertTrue("still recognising the turn", spoken.isEmpty())
         step(CallEvent.EndOfTurn(++now))
+    }
+
+    @Test fun phoneHoldDefersTheCardUntilResume() = heldApproval(closed = false)
+    @Test fun phoneHoldDropsACardThatClosedBeforeResume() = heldApproval(closed = true)
+
+    private fun heldApproval(closed: Boolean) {
+        report(send())
+        start()
+        step(CallEvent.PhoneHold(++now, held = true))
+        report(RunEvent.ApprovalRequested("otto", "a1", "save the list"))
+        step(CallEvent.Tick(++now))
+        if (closed) report(RunEvent.CardClosed("otto", "a1"))
+        assertTrue("card played during hold", actions.none { it is CallAction.Speak || it is CallAction.PlayCue })
+        step(CallEvent.PhoneHold(++now, held = false))
+        assertEquals(if (closed) 0 else 1, actions.count { it is CallAction.Speak })
+        assertTrue(actions.none { it is CallAction.AnswerApproval })
     }
 
     @Test fun warningWaitsForApprovalAndTalkWithoutReleasingTheJob() {
