@@ -159,6 +159,9 @@ class CallTimeline(val engine: CallEngine) {
 
 private const val CUE_START_MS = 40L
 
+/** How soon a fake tool runs after its turn arrives: well before any judge's answer. */
+const val TOOL_MS = 100L
+
 /** How long an answer to a card takes to come back closed on the stream. */
 const val CARD_ANSWER_MS = 150L
 
@@ -345,6 +348,17 @@ class ScriptedBackend {
 
     val received = mutableListOf<ReceivedTurn>()
 
+    /**
+     * A recording fake tool (T-312): a turn whose words contain a key of [tools] runs that tool [TOOL_MS] after it
+     * arrives, as an agent would act on it at once, before any judge could say the line wasn't for it. Each run is
+     * recorded in [toolCalls], with its time, the tool and the words that ran it. Harmless: it only records. A run
+     * stopped before its tool call never makes it; one already made stays made.
+     */
+    val tools = mutableMapOf<String, String>()
+    val toolCalls: List<Triple<Long, String, String>> get() = toolPlans.map { it.call }
+    private class ToolPlan(val turnId: String, val call: Triple<Long, String, String>) { val at get() = call.first }
+    private val toolPlans = mutableListOf<ToolPlan>()
+
     /** Turns the call asked to stop, by client turn id, with when (T-298; by the backend's turn id since T-301). */
     val stopped = mutableListOf<Pair<Long, String>>()
 
@@ -369,6 +383,8 @@ class ScriptedBackend {
                 TurnStopOutcome.Stopping
             }
         }
+        // A refused stop leaves scheduled tools alone. Completed effects are never reversed.
+        if (outcome == TurnStopOutcome.Stopping) toolPlans.removeAll { it.turnId == turnId && it.at > now }
         val botId = botOf.getValue(turnId)
         if (!stopAnswerLost) report(now + STOP_ANSWER_MS) { t -> CallEvent.TurnStopped(t, botId, turnId, outcome) }
     }
@@ -465,6 +481,8 @@ class ScriptedBackend {
         received += ReceivedTurn(now, botId, text, kind)
         val turnId = "t_${++turns}"
         clientOf[turnId] = clientTurnId
+        tools.filterKeys { text.contains(it, ignoreCase = true) }.values
+            .forEach { toolPlans += ToolPlan(turnId, Triple(now + TOOL_MS, it, text)) }
         botOf[turnId] = botId
         val messageId = "m_$turns"
         val started = now + ((answer as? Answer.Job)?.startAfterMs ?: 80L) to RunEvent.TurnStarted(botId, turnId, clientTurnId)

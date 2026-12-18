@@ -213,7 +213,7 @@ class CorrectionTimelineTest {
             call.run(untilMs = 30_000)
 
             assertEquals(listOf("what's the weather this week", "what about Friday", "and Saturday"), call.sent())
-            assertEquals(10_250L, call.backend.received[1].at)
+            call.checkReplayBoundary()
         }
     }
 
@@ -226,7 +226,7 @@ class CorrectionTimelineTest {
         call.run(untilMs = 30_000)
 
         assertEquals(listOf("what's the weather this week", "what about Friday", "and Saturday"), call.sent())
-        assertEquals(10_250L, call.backend.received[1].at)
+        call.checkReplayBoundary()
         assertTrue(call.backend.received.last().at >= 10_650L)
     }
 
@@ -241,5 +241,15 @@ class CorrectionTimelineTest {
             turns.segment(CallEvent.SpeechSegment(9_850, 8_400, 9_300, "private", OwnVoice.Burooj)) +
             turns.tick(15_000)
         assertEquals(listOf("don't send"), steps.mapNotNull { it.turn })
+    }
+
+    private fun CallTimeline.checkReplayBoundary() {
+        // The command ends the first turn at the interruption verdict. Isolated admission
+        // takes one further 400 ms decision before delivery to the backend.
+        val friday = actions.single {
+            ((it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed)?.transcript == "what about Friday"
+        }
+        assertEquals(10_250L, friday.at)
+        assertEquals(10_650L, backend.received[1].at)
     }
 }

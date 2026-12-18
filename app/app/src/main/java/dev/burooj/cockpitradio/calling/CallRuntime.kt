@@ -778,7 +778,8 @@ class CallRuntime(
          * without it the engine takes every call as locked, and no answer is ever spoken (T-218, pinned by T-345).
          */
         fun callStarted(at: Long, bot: CallBot, mode: CallMode, settings: CallSettings, ownVoice: Boolean, startedLocked: Boolean) =
-            CallEvent.CallStarted(at, bot, mode, settings, ownVoice = ownVoice, startedLocked = startedLocked)
+            CallEvent.CallStarted(at, bot, mode, settings, ownVoice = ownVoice, startedLocked = startedLocked,
+                protectDirect = ownVoice && settings.handsFree)
 
         /**
          * Whether a spoken answer may be sent now (T-218): never from a call started on a locked phone, nor while the

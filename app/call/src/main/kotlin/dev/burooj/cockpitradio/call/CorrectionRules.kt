@@ -49,6 +49,13 @@ object CorrectionRules {
         return words
     }
 
+    /** Splitting "Otto, stop, don't" from its continuation can turn a refusal into an instruction. */
+    internal fun unfinishedNegation(text: String, names: List<String>): Boolean =
+        when (said(text, names)) {
+            listOf("don't"), listOf("dont"), listOf("do", "not") -> true
+            else -> false
+        }
+
     /** The marker [words] start with, and the words after it (lead-ins dropped), or null if none. */
     private fun marked(words: List<String>): Pair<String, List<String>>? {
         val marker = (STRONG + WEAK).map { it.split(' ') }.firstOrNull { words.startsWith(it) } ?: return null

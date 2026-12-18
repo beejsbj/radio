@@ -13,7 +13,7 @@ class CorrectionAdmissionTest {
 
     private fun call(
         reject: Boolean = false, choices: List<String> = listOf("Sam", "Alex"),
-        locked: Boolean = false, approval: Boolean = false,
+        locked: Boolean = false, approval: Boolean = false, admission: Admission = Admission.Isolated,
     ) = CallTimeline(CallEngine("admission")).apply {
         judge = FallbackJudge(Judge { question ->
             if (question is JudgeQuestion.Addressed && question.transcript == correction && reject)
@@ -24,7 +24,7 @@ class CorrectionAdmissionTest {
         judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == correction) 3_800L else null }
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, admission = admission),
             roster = listOf(otto, rose), ownVoice = true, startedLocked = locked) }
         ticks(untilMs = 40_000)
         backend.works("otto", "original", effectAfterMs = 30_000)
@@ -64,7 +64,8 @@ class CorrectionAdmissionTest {
 
     @Test fun `a rejected correction needs a fresh reading and a fresh answer`() {
         for (approval in listOf(false, true)) {
-            val call = call(reject = true, approval = approval)
+            // Exercise the earlier card policy as a control. Isolated also closes the gate below.
+            val call = call(reject = true, approval = approval, admission = Admission.Fast)
             call.burooj.says(if (approval) "yes" else "Sam", 11_000, 11_800)
             call.burooj.says(if (approval) "no" else "Alex", 23_000, 23_800)
             call.run(untilMs = 30_000)
@@ -74,6 +75,21 @@ class CorrectionAdmissionTest {
             val expected = if (approval) CallAction.AnswerApproval("otto", "old", false)
                 else CallAction.AnswerQuestion("otto", "old", "Alex")
             assertEquals(listOf(expected), call.backend.cardAnswers)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test fun `rereading after rejection cannot itself open an isolated gate`() {
+        for (approval in listOf(false, true)) {
+            val call = call(reject = true, approval = approval)
+            call.burooj.says(if (approval) "yes" else "Sam", 11_000, 11_800)
+            call.burooj.says(if (approval) "no" else "Alex", 23_000, 23_800)
+            call.run(untilMs = 30_000)
+            val readings = call.speaker.spoken.filter { if (approval) "wants to" in it.text else "Which recipient" in it.text }
+            assertEquals(2, readings.size)
+            assertTrue(readings.last().at >= 14_150)
+            assertTrue(call.backend.cardAnswers.isEmpty())
             assertTrue(call.backend.stopped.isEmpty())
             assertEquals(listOf(original), call.backend.received.map { it.text })
         }

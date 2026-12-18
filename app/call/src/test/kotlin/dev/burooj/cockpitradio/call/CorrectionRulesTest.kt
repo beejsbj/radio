@@ -13,6 +13,15 @@ class CorrectionRulesTest {
 
     private fun target(text: String, outstanding: List<String> = email) = CorrectionRules.target(text, outstanding, names)
 
+    @Test fun `only the negation on its own overrides a completed pause during replay`() {
+        for (text in listOf("don't", "Otto, don’t", "please do not", "dont")) {
+            assertTrue(text, CorrectionRules.unfinishedNegation(text, names))
+        }
+        for (text in listOf("don't email Sam", "don't do that", "stop", "actually", "no", "Otto")) {
+            assertFalse(text, CorrectionRules.unfinishedNegation(text, names))
+        }
+    }
+
     @Test
     fun `a correction that says "instead" changes the latest request`() {
         assertEquals(0, target("actually, send it to Alex instead"))

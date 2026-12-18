@@ -22,11 +22,16 @@ internal class JudgeQueue {
         val quiet: Boolean = false,
         /** A "bye": with the own-voice gate it waits for the gate like any turn, then ends the call (T-220). */
         val farewell: Boolean = false,
+        /** The spoken address for the judge, with any bot name stripped along with a stop phrase restored. */
+        val addressingText: String = text,
         /** The request this line would change, fixed when spoken, before a later reply can move it. */
         val correction: String? = null,
         /** Keep its owner even if the request finishes before the addressing verdict. */
         val correctionBotId: String? = null,
     ) {
+        /** The last spoken word, before recognition and the end-of-turn wait. */
+        val spokenAt: Long get() = speechEndedAt ?: endedAt
+
         /** Set while the judge is deciding about it, since [askedAt]. */
         var questionId: String? = null
         var askedAt: Long = 0
@@ -39,7 +44,7 @@ internal class JudgeQueue {
         var sent: Sent? = null
     }
 
-    class Sent(val clientTurnId: String, val bot: CallBot, val line: TranscriptLine)
+    class Sent(val clientTurnId: String, val bot: CallBot, val line: TranscriptLine, val neededName: Boolean)
 
     private val lines = ArrayDeque<Line>()
 
@@ -58,6 +63,9 @@ internal class JudgeQueue {
     fun putBack(line: Line) = lines.addFirst(line)
 
     fun removeFront(): Line = lines.removeFirst()
+
+    /** An accepted Stop retires earlier unsent requests, never a run already under way. */
+    fun retireThrough(at: Long): Boolean = lines.removeAll { it.sent == null && !it.farewell && it.spokenAt <= at }
 
     /** Whether [clientTurnId]'s turn is still watched: its reply must wait. */
     fun watching(clientTurnId: String): Boolean = lines.any { it.sent?.clientTurnId == clientTurnId }

@@ -3,7 +3,7 @@
 # `run-as`). Used for the keyword-spotting bundle (DEST=models_kws) and for T-213's synthetic proof
 # audio. Replaces whatever DEST held.
 #
-#   flock -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh SRC_DIR DEST
+#   flock -o -w 1800 /home/admin/.cache/cockpit-radio/phone.lock app/proof/push-private-files.sh SRC_DIR DEST
 set -euo pipefail
 
 src=${1:?usage: push-private-files.sh SRC_DIR DEST}

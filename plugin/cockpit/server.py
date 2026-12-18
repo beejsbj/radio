@@ -833,8 +833,12 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             return _json(contract.error_body("unknown_bot", f"No bot {current!r} here."), 404)
         try:
             verdict = await judge.addressed(transcript.strip(), current, bots)
-        except judging.NoJudge:
-            return _json(contract.error_body("no_judge", "Every judge provider failed: judge on the phone."), 503)
+        except judging.NoJudge as no_judge:
+            # T-312: a chain that failed this time is not one that is off. The phone holds a line it can't place
+            # while the judge fails, and asks again next line; once told the chain is off, it stops asking.
+            if no_judge.reason == "failed":
+                return _json(contract.error_body("judge_failed", "Every judge provider failed: try again."), 503)
+            return _json(contract.error_body("no_judge", "The judge chain is off here: judge on the phone."), 503)
         return _json({"contract": contract.CONTRACT_VERSION, "question": "addressed",
                       "addressed_to_bot": verdict.addressed_to_bot, "bot": verdict.bot,
                       "confidence": verdict.confidence, "provider": verdict.provider, "ms": verdict.ms,

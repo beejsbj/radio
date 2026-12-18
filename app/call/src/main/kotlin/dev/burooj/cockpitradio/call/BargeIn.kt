@@ -44,6 +44,10 @@ internal class BargeIn {
     /** Whether a stretch spoken over the reply is being decided: ducked, its transcript not in or not judged yet. */
     val active: Boolean get() = since != null
 
+    /** The transcript may be a name said before a hold expires. Wait for its verdict. */
+    val pendingAt: Long? get() = stretch?.at
+    val pendingSpeechAt: Long? get() = stretch?.endedAt ?: since?.takeIf { ducked }
+
     /** Speech began over [utterance] at [at]: true if that ducks it. False while a stretch over the same reply is
      *  being decided, or one is with the judge; one left over from an earlier reply, never judged, gives way, and so
      *  does one whose volume the watchdog gave back. */

@@ -407,6 +407,17 @@ class HermesBackendTest {
         }
     }
 
+    @Test fun `a backend whose judge failed this time says so, and it may be asked again`() = runTest {
+        respond(503, Fixtures.read("judge-failed.json"))
+
+        try {
+            backend.judgeAddressed("Rose, what's for dinner", "otto")
+            fail("expected JudgeFailed")
+        } catch (e: BackendException.JudgeFailed) {
+            assertTrue(e.retryable)
+        }
+    }
+
     @Test fun `fetches a bot's face as bytes, and a bot with none as null`() = runTest {
         server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "image/png").body(okio.Buffer().write(byteArrayOf(1, 2, 3))).build())
         respond(404, """{"v":0,"error":{"code":"not_found","message":"no face"}}""")

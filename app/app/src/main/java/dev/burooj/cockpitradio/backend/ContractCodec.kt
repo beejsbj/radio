@@ -161,7 +161,8 @@ object ContractCodec {
         val root = json.parseToJsonElement(body).jsonObject
         val provider = root.string("provider") ?: throw IllegalArgumentException("the judge's answer names no provider")
         return Addressing(
-            toABot = root.bool("addressed_to_bot") ?: true,
+            toABot = (root["addressed_to_bot"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("the judge's answer needs a Boolean addressed_to_bot"),
             botId = root.string("bot"),
             confidence = (root["confidence"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull(),
             provider = provider,

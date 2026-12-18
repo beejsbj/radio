@@ -32,6 +32,8 @@ class DebugCueEventsTest {
                 "needs_yes_or_no" to Cue.NeedsYesOrNo,
                 "switched_to_direct" to Cue.SwitchedToDirect,
                 "no_signal" to Cue.NoSignal,
+                "who_for" to Cue.WhoFor,
+                "repeat_request" to Cue.RepeatRequest,
             ),
             DebugCueEvents.names.associateWith { cuesFor(it).single().cue },
         )

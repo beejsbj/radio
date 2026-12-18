@@ -1,8 +1,0 @@
-T-313 criterion 1, red: CorrectionTimelineTest against the call engine before step 1 (at 3f14cd45), Mac lane, :call:test --tests *CorrectionTimelineTest*.
-The 5 that passed are guards: mm-hm, another voice, echo, and the two unenrolled cases.
-
-CorrectionTimelineTest > speech over a reply whose words never come doesn't swallow a later line FAILED
-CorrectionTimelineTest > words after a stop are kept when he carries on before the verdict FAILED
-CorrectionTimelineTest > his own voice correcting the reply cuts it, and the correction goes whole FAILED
-8 tests completed, 3 failed
-BUILD FAILED in 17s

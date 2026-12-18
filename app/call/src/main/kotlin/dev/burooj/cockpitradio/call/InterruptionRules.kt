@@ -63,9 +63,18 @@ object InterruptionRules {
         )
     }
 
-    /** The stop phrase a stretch begins with, after any lead-ins: its first group. */
-    private fun leadingStop(names: List<String>): Regex =
-        Regex("""^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}($STOP_PHRASE)""", RegexOption.IGNORE_CASE)
+    private fun leadingStop(leadIns: String): Regex =
+        Regex("""^$SEP*(?:(?:$leadIns)$END$SEP+){0,5}($STOP_PHRASE)""", RegexOption.IGNORE_CASE)
+
+    /** The last bot explicitly named before the stop, even if filler follows its name. */
+    internal fun namedBeforeStop(transcript: String, names: List<String>): String? {
+        val bots = names.distinct().sortedByDescending(String::length)
+            .joinToString("|", transform = Regex::escape).ifEmpty { "(?!)" }
+        return leadingStop("(?<bot>$bots)|${leads(emptyList())}").find(transcript)?.groups?.get("bot")?.value
+    }
+
+    /** A spoken stop, distinct from other verified speech that also cuts playback. */
+    internal fun beginsWithStop(transcript: String, names: List<String>): Boolean = stop(names).containsMatchIn(transcript)
 
     /**
      * "Stop" if [transcript] begins with a stop phrase (after any of the lead-ins, or a bot's name in [names]). With
@@ -76,7 +85,7 @@ object InterruptionRules {
      */
     fun interruption(transcript: String, names: List<String> = emptyList(), verified: Boolean = false): JudgeAnswer.Interruption =
         when {
-            stop(names).containsMatchIn(transcript) -> JudgeAnswer.Interruption.Stop
+            beginsWithStop(transcript, names) -> JudgeAnswer.Interruption.Stop
             verified && !backchannel(transcript) -> JudgeAnswer.Interruption.Stop
             else -> JudgeAnswer.Interruption.PlaysOn
         }
@@ -121,7 +130,7 @@ object InterruptionRules {
         val h = words(heard)
         val r = words(reply)
         if (h.isEmpty() || r.isEmpty()) return false
-        val stop = leadingStop(names).find(heard)
+        val stop = leadingStop(leads(names)).find(heard)
         if (stop != null) {
             if (withoutStop(heard, names).isEmpty()) return false
             val phrase = words(stop.groupValues[1])
