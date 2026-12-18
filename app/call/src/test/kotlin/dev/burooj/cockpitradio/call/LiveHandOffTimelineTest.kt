@@ -1095,6 +1095,39 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aLaterNegationStopsTheWholeRequestInLiveAndOnFallback() {
+        for (words in listOf("Otto, send my draft. Wait, don't send it.", "Otto, send my draft. Do not send it.",
+            "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
+            "Otto, make a booking. Do not book anything.")) {
+            for (loss in listOf("none", "during", "after")) {
+                val call = pushToTalkCall()
+                if (loss == "during") call.at(1_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                if (loss == "after") call.liveVoice.refuses() else call.liveVoice.answers("Nothing passed.")
+                call.pressAndSay(words, 500)
+                call.run(12_000)
+                assertEquals("$loss $words", loss != "none", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+                assertEquals("$loss $words", emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue("$loss $words", call.handOffs().isEmpty())
+            }
+        }
+    }
+
+    @Test fun anOfferCannotOutliveItsListedRecipientInTalk() {
+        for (returning in listOf(false, true)) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.refuses()
+            call.pressAndSay("Send my draft to Sam", 500)
+            call.at(5_500) { CallEvent.Roster(it, listOf(rose)) }
+            if (returning) call.at(6_000) { CallEvent.Roster(it, listOf(otto, rose)) }
+            call.pressAndSay("yes", 7_000)
+            call.run(15_000)
+            assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertEquals("returning=$returning", emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue(call.handOffs().isEmpty())
+        }
+    }
+
     @Test fun aWithdrawalBeforeTheQuestionCannotBecomeADirectRequest() {
         for (answer in listOf("No, never mind", "No", "Yes, actually no", "Yes", "forget it")) {
             val call = pushToTalkCall()
