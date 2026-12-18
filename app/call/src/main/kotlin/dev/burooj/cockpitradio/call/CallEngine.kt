@@ -1003,8 +1003,10 @@ class CallEngine(private val callId: String) {
 
     private fun notDoneYet(to: CallBot) = "Never say it is done: the app tells you when ${to.name} has finished."
 
+    private fun refused(to: CallBot) = "${to.name} didn't accept that job. It didn't start."
+
     private fun refusal(to: CallBot, id: String, at: Long) =
-        LostResult(to, "${to.name} didn't accept that job. It didn't start.", at, refusal = id)
+        LostResult(to, refused(to), at, refusal = id)
 
     private fun readResult(at: Long, result: LostResult): List<CallAction> {
         val reading = speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
@@ -1054,7 +1056,7 @@ class CallEngine(private val callId: String) {
         return start(at, next)
     }
 
-    /** Give a hand-off's outcome to the live voice to say, as a turn of its own the live voice answers in order. */
+    /** Queue the phone's reading in the same order as the Live conversation. */
     private fun relay(at: Long, to: CallBot, reply: RunEvent.BotMessage?, uncertain: Boolean = false): List<CallAction> {
         val text = when {
             uncertain -> "I can't confirm whether ${to.name} finished that job. Tell Burooj to check before repeating it."
@@ -1066,7 +1068,7 @@ class CallEngine(private val callId: String) {
         val reading = when {
             uncertain -> checkFirst(to)
             reply != null -> "${to.name} says: ${reply.text}"
-            else -> "${to.name} didn't accept that job. It didn't start."
+            else -> refused(to)
         }
         val relay = Relay(reply, uncertain, PendingLiveResult(reading))
         liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = relay))

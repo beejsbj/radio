@@ -205,15 +205,16 @@ class LiveSession(
         next()
     }
 
-    /** Context from the call (T-226). [spoken]: the live voice says it, in turn after what waits; otherwise it only
-     *  knows it, at once. */
+    /** The phone reads a spoken outcome in turn. Only silent progress goes to the provider. */
     fun context(text: String, spoken: Boolean, pendingResult: PendingLiveResult? = null) {
         val ws = synchronized(lock) {
             if (finished) return
             when {
                 spoken -> {
-                    val frames = if (pendingResult != null) emptyList() else listOf(LiveProtocol.context(text), LiveProtocol.reply())
-                    waiting.addLast(Pending(text.length, frames, pendingResult))
+                    // If the adapter lost the result, let Direct recover it. Never
+                    // ask the provider to invent the missing reading.
+                    if (pendingResult == null) return refuse(LiveRefusal.Network)
+                    waiting.addLast(Pending(text.length, emptyList(), pendingResult))
                     null
                 }
                 !open -> {

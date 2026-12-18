@@ -544,17 +544,15 @@ class LiveSessionTest {
         assertEquals("no reply asked for", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
     }
 
-    @Test fun `spoken context waits for the reply under way, then asks for its own`() {
+    @Test fun aLostResultRouteCannotAskTheProviderToSpeakForTheBot() {
         session.open()
         session.say("how's it going")
         sent(); sent()
-        session.context("Otto has finished, and says: added.", spoken = true)
-        assertEquals("not while the live voice answers", null, provider.received.poll(300, TimeUnit.MILLISECONDS))
-
         reply("Good, thanks.", byteArrayOf(1, 2))
-        assertTrue(sent().contains("Otto has finished, and says: added."))
-        assertEquals("""{"type":"response.create"}""", sent())
-        // The session never logs what the context said.
+        assertEquals(listOf("speaking", "said: Good, thanks.", "quiet"), List(3) { next() })
+        session.context("Otto has finished, and says: added.", spoken = true)
+        assertEquals("refused: network", next())
+        assertTrue(provider.received.isEmpty())
         assertFalse(logs.any { it.contains("added") || it.contains("Otto") })
     }
 

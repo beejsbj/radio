@@ -388,6 +388,29 @@ class LiveSessionEngineTest {
         assertEquals(2, jobs.size)
     }
 
+    @Test fun thePhoneReadsADefinitiveRefusalWithoutAProviderReply() = localNotice(refused = true)
+    @Test fun thePhoneDistinguishesAnUnconfirmedEffectFromRefusal() = localNotice(refused = false)
+
+    private fun localNotice(refused: Boolean) {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Checking.")
+        relay(3)
+        val client = jobs.single().clientTurnId
+        if (refused) handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", null, client, "failure")))
+        else {
+            now += CallEngine.TURN_START_TIMEOUT_MS + 1_000
+            handle(CallEvent.Tick(now))
+        }
+        relay(3)
+        val expected = if (refused) "Otto didn't accept that job. It didn't start."
+            else "I can't confirm whether Otto finished that job. Please check before repeating it."
+        assertEquals(listOf(expected), prompts.toList())
+        assertEquals(listOf("Checking.", expected), answers)
+        assertTrue(provider.received.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+        assertEquals(1, jobs.size)
+    }
+
     @Test fun unrelatedSpeechCannotRetireAResultBeforeThePhoneReadsIt() {
         says("Otto, add milk to my list")
         provider.takeTurn()
