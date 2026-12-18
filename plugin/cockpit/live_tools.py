@@ -393,8 +393,10 @@ class Tools:
         def item(i: Mapping[str, Any]) -> dict[str, Any]:
             task = i.get("task") if isinstance(i.get("task"), Mapping) else i
             start = i.get("start_minute")
+            if start is not None and (type(start) is not int or not 0 <= start < 24 * 60):
+                raise ToolUnavailable("unexpected plan time")
             return {"task": _text(task.get("name")), "status": _text(task.get("status")),
-                    "starts": f"{start // 60:02d}:{start % 60:02d}" if isinstance(start, int) else None}
+                    "starts": f"{start // 60:02d}:{start % 60:02d}" if start is not None else None}
 
         selected = [item(i) for i in items[:MAX_ITEMS] if isinstance(i, Mapping)]
         result = {"date": day.isoformat(), "started": bool(day_plan.get("started_at")), "items": selected}
