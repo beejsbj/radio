@@ -1105,7 +1105,8 @@ class LiveHandOffTimelineTest {
             "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
             "Otto, make a booking. Do not book anything.", "Otto, send my draft. Forget it.",
             "Otto, send my draft to Sam. Please never send it.", "Otto send my draft never send it",
-            "Otto add milk cancel that")) {
+            "Otto, send my draft to Sam. No.", "Otto, send my draft to Sam. Wait, stop.",
+            "Otto, send my draft to Sam. I take that back.", "Otto add milk cancel that")) {
             for (loss in listOf("none", "during", "after")) {
                 val call = pushToTalkCall()
                 if (loss == "during") call.at(1_200) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
@@ -1382,7 +1383,7 @@ class LiveHandOffTimelineTest {
             call.pressAndSay("Otto, add milk", 500)
             call.pressAndSay("Rose, add eggs", 3_500)
             call.at(6_800) { CallEvent.PhoneHold(it, held = true) }
-            if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            if (fallback) call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             call.at(10_500) { CallEvent.PhoneHold(it, held = false) }
             if (tick) call.at(10_600) { CallEvent.Tick(it) }
             call.run(16_000)
