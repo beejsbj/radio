@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.backend.Addressing
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ContractCodec
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.Fallback
@@ -22,6 +23,21 @@ class CallJudgeTest {
     /** A backend whose judge does [judge]. */
     private fun backend(judge: suspend (String, String) -> Addressing): Backend = object : Backend by FakeBackend("""{"contract":"v0","bots":[]}""", "") {
         override suspend fun judgeAddressed(transcript: String, currentBotId: String) = judge(transcript, currentBotId)
+    }
+
+    @Test fun malformedIntentFallsBackWithoutTrustingAReportedName() = runTest {
+        fun judge(field: String) = callJudge(backend { _, _ ->
+            ContractCodec.decodeJudgeAddressed("""{"provider":"synthetic","bot":"otto"$field}""")
+        })
+        val plain = JudgeQuestion.Addressed("check the blue parcel", "otto", bots)
+        for (value in listOf(null, "null", "1", "{}", "[]", "\"true\"", "\"false\"")) {
+            val malformed = judge(value?.let { ""","addressed_to_bot":$it""" }.orEmpty())
+            assertEquals(JudgeAnswer.Addressed(null, fallback = Fallback.Failed), malformed.answer(plain))
+            assertEquals(JudgeAnswer.Addressed("rose", fallback = Fallback.Failed), malformed.answer(roseForDinner))
+        }
+        for (flag in listOf(true, false)) {
+            assertEquals(JudgeAnswer.Addressed("otto", flag), judge(""","addressed_to_bot":$flag""").answer(plain))
+        }
     }
 
     @Test fun `the plugin's answer is the answer, however unsure`() = runTest {

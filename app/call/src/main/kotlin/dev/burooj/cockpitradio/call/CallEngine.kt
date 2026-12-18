@@ -317,10 +317,16 @@ class CallEngine(private val callId: String) {
     /** The wait Burooj hears, added to timings and marks from what goes in and comes out (T-310). */
     private val waits = WaitClock()
 
+    private val placementPending: Boolean get() = verdicts.holding || asides.holding
+    private var cardBlockedThrough = Long.MIN_VALUE
+
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
         now = event.at
+        // Remember the overlap before a verdict or card close. Recognition can finish after either.
+        if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
+            cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
         return waits.saw(event, rules(event))
     }
 
@@ -822,9 +828,14 @@ class CallEngine(private val callId: String) {
         // the press; hands-free's at its first stretch with words.
         // A spoken answer must pass the gate (T-309): once Burooj has turned away, his "yes" is the room's (T-312).
         // A yes or no must neither overtake an unresolved line nor join a held one for a later name to send.
-        if (guarded && (verdicts.holding || asides.holding) && cards.holds(to.id, at) &&
-            YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return emptyList()
-        if (!(guarded && gate?.open == false)) cards.heard(at, text, spokenFrom)?.let { answered ->
+        val pending = guarded && placementPending
+        val blocked = mode == CallMode.Direct && guarded &&
+            ((spokenFrom ?: speechEndedAt ?: at) <= cardBlockedThrough || (pending && cards.hasOpenCard(to.id)))
+        // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
+        // An explicit address still takes the normal ordered path instead of becoming dictation.
+        if (blocked && !callsByName(text, to) && AsideGuard.bareName(text, botsFor(to)) == null) return emptyList()
+        if (pending && cards.holds(to.id, at) && YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return emptyList()
+        if (!blocked && (!guarded || gate?.open == true)) cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }

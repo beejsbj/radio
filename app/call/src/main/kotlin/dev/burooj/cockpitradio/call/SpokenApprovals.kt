@@ -95,6 +95,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
 
+    /** A run's wait can time out without a close event. That never gives speech authority over a card. */
+    internal fun hasOpenCard(botId: String): Boolean = open.values.any { it.first == botId }
+
     /** Cards answered by voice, waiting for the stream to say they closed: what the call answered. */
     private val sent = mutableMapOf<String, Sent>()
 

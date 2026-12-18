@@ -93,6 +93,16 @@ def test_a_low_confidence_answer_is_returned_as_it_is_not_retried_elsewhere():
     assert verdict.attempts == []
 
 
+def test_an_exact_addressing_tie_is_not_permission_even_for_a_confident_name():
+    for name in ("nobody", "rose"):
+        provider = FakeProvider("scripted", answers=says(name, confidence=1.0, to_a_bot=0.5))
+        spare = FakeProvider("unused", answers=says("otto"))
+        verdict = ask(judge.JudgeChain([provider, spare]), transcript="check the blue parcel")
+        assert verdict.addressed_to_bot is False
+        assert verdict.confidence == 1.0
+        assert len(provider.calls) == 1 and not spare.calls
+
+
 def test_an_answer_naming_no_bot_means_the_call_stays_where_it_is():
     verdict = ask(judge.JudgeChain([FakeProvider("jev", answers=says("nobody"))]), "tell Rose's sister I'm late")
     assert verdict.bot is None
