@@ -423,6 +423,10 @@ class LiveSession(
                             if (reply == Reply.Cancelling) {
                                 // Stop already ended playback. Even a completed response can cross a cancel.
                                 reply = Reply.Idle
+                            } else if (event.clientCancelled) {
+                                // A provider cannot acknowledge a stop the app never requested.
+                                refuse(LiveRefusal.Network, words = false)
+                                return
                             } else if (hasAudio != hasWords || (!hasAudio && toolCalls.isEmpty())) {
                                 // Each spoken response needs its own audio and words, in either
                                 // order. Otherwise a later response could borrow a preamble's

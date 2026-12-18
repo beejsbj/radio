@@ -89,7 +89,7 @@ class LiveProtocolTest {
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "content_filter"), done("incomplete", "content_filter"))
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "max_output_tokens"), done("incomplete", "max_output_tokens"))
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "turn_detected"), done("cancelled", "turn_detected"))
-        assertEquals(LiveServerEvent.ReplyDone(null), done("cancelled", "client_cancelled"))
+        assertEquals(LiveServerEvent.ReplyDone(null, clientCancelled = true), done("cancelled", "client_cancelled"))
         // Any other reason is logged as "other": the log never carries what the provider put there.
         assertEquals(LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "other"), done("incomplete", "see my words"))
     }

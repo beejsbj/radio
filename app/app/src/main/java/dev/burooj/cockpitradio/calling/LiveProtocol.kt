@@ -92,9 +92,10 @@ object LiveProtocol {
                     // T-217), set turn_detection to null explicitly, or every interruption reads as turn_detected below
                     // and drops the call to direct.
                     "incomplete" -> LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = cutReason(reason))
-                    "cancelled" -> if (reason == "client_cancelled") LiveServerEvent.ReplyDone(null)
+                    "cancelled" -> if (reason == "client_cancelled") LiveServerEvent.ReplyDone(null, clientCancelled = true)
                         else LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = cutReason(reason))
-                    else -> LiveServerEvent.ReplyDone(null)
+                    "completed" -> LiveServerEvent.ReplyDone(null)
+                    else -> LiveServerEvent.ReplyDone(LiveRefusal.Network, cut = "other")
                 }
             }
             "error" -> {
@@ -138,7 +139,7 @@ sealed interface LiveServerEvent {
     /** The live voice calls one of its read tools (T-226): [arguments] is JSON text. Its reply waits for the output. */
     data class ToolCall(val callId: String, val name: String, val arguments: String) : LiveServerEvent
     /** The reply is over; [refused] when the provider failed it, and [cut] names why when the provider cut it short. */
-    data class ReplyDone(val refused: LiveRefusal?, val cut: String? = null) : LiveServerEvent
+    data class ReplyDone(val refused: LiveRefusal?, val cut: String? = null, val clientCancelled: Boolean = false) : LiveServerEvent
     /** The provider refused: live mode is lost for this call. */
     data class Failed(val reason: LiveRefusal) : LiveServerEvent
     /** An unreadable frame or missing PCM16 data can invalidate an active prompt. */
