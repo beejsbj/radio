@@ -125,14 +125,14 @@ object CorrectionRules {
     // "Stop the email to Sam" identifies work. Require the action as well as the
     // recipient, so a newer timer for Sam cannot win on the recipient alone.
     private fun stopSubject(words: List<String>, names: List<String>): List<String>? {
-        val pause = marked(words)?.takeIf { it.first in PAUSES || it.first == "wait" }
+        val pause = marked(words)?.takeIf { it.first in PAUSES || it.first in listOf("wait", "actually") }
         val request = withoutPoliteness(pause?.second ?: words, names)
         if (request.size < 3 || request[1] !in listOf("the", "that", "this", "my", "our")) return null
         // "Cancel that email" names the work. "Cancel that, email Lee instead" proposes a change.
         // Preserve ordinary requests like "cancel the parcel" for normal admission.
         val cancellation = request.startsWith(listOf("cancel", "that")) && request[2] !in SMALL && "instead" !in request
         if (request.first() != "stop" && !cancellation) return null
-        return request.drop(2).filterNot { it in SMALL }
+        return request.drop(2)
     }
 
     /** A cancellation can overlap the stop grammar. Parse the original before losing "that"
@@ -168,11 +168,44 @@ object CorrectionRules {
         val rest = instructions(marker, words, names).joinToString(" ")
         if (rest.isEmpty()) return marker.takeIf { it in CANCELS }
         if (answerOnly(marker, rest)) return null
-        return "$marker, $rest"
+        // Tokenisation removed the punctuation used to distinguish a question from a command.
+        return if ('?' in text) "$marker, $rest?" else "$marker, $rest"
     }
 
+    // Derive the job from its leading instruction. A timer's reminder and an email's
+    // body are not jobs, even when they contain the exact words of a cancellation.
+    private class Job(val words: List<String>) {
+        private val verb = words.firstOrNull()
+        private val objectWords = words.drop(1).dropWhile { it in ARTICLES }
+        val subject = when (verb) {
+            "email" -> "email"
+            "set" -> objectWords.firstOrNull()?.takeIf { it in setOf("timer", "alarm", "reminder") }
+            "send" -> objectWords.firstOrNull()?.takeIf { it in setOf("email", "message", "report") }
+            else -> null
+        }
+        val recipient = when {
+            verb == "email" -> words.drop(1).dropWhile { it == "to" }.firstOrNull()
+            verb == "send" && objectWords.getOrNull(1) == "to" -> objectWords.getOrNull(2)
+            else -> null
+        }
+        val isSend get() = verb == "email" || verb == "send"
+        val isTimer get() = verb == "set" && subject == "timer"
+
+        fun matches(reference: List<String>): Boolean {
+            if (reference.firstOrNull() != subject) return false
+            return reference.size == 1 || (isSend && reference.size == 3 &&
+                reference[1] == "to" && reference.last() == recipient)
+        }
+
+        // “Use Alex for the report” can refer to “email Sam the report”.
+        fun names(word: String?) = word != null && (subject == word ||
+            (word == "report" && verb == "email" && words.size in 3..4 && words.takeLast(2) == listOf("the", word)))
+    }
+
+    private val ARTICLES = setOf("a", "an", "the", "my", "our", "this", "that")
+
     /** No change means ordinary speech. A change without a unique target needs clarification. */
-    internal data class Change<T : Any>(val target: T?)
+    internal data class Change<T : Any>(val target: T?, val mentioned: T? = null)
 
     internal fun <T : Any> change(text: String, outstanding: Map<T, String>, names: List<String>): Change<T>? {
         if (outstanding.isEmpty()) return null
@@ -182,13 +215,14 @@ object CorrectionRules {
         // "Don't stop the email" must neither stop work nor answer its card.
         val stop = words.indexOfFirst { it == "stop" || it == "cancel" }
         if (stop > 0 && words.take(stop).any { it in NEGATIONS }) return unclear
+        val jobs = outstanding.mapValues { Job(said(it.value, names)) }
         // The recipient after "to" belongs to the change. It cannot identify the original.
         val subject = if (words.startsWith(listOf("change", "that")))
-            words.drop(2).takeWhile { it != "to" }.filterNot { it in SMALL }
+            words.drop(2).takeWhile { it != "to" }
         else stopSubject(words, names)
         if (subject != null) {
             if (subject.isEmpty() || '?' in text) return unclear
-            val matches = outstanding.filterValues { said(it, names).containsAll(subject) }
+            val matches = jobs.filterValues { it.matches(subject) }
             return Change(matches.keys.singleOrNull())
         }
         val (marker, after) = marked(words) ?: return null
@@ -200,39 +234,55 @@ object CorrectionRules {
         // Neither a conversational marker nor a shared word establishes an instruction.
         // Require a change or a repeated action, and never break a tie by recency.
         val content = rest.filter { it.length >= 3 && it !in SMALL && it != "instead" }.toSet()
-        val jobs = outstanding.mapValues { said(it.value, names) }
-        val matches = jobs.filterValues { job -> job.any { it in content } }
+        val mentionsJob = jobs.values.any { job -> job.words.any { it in content } }
         val pointsBack = "instead" in rest || rest.windowed(2).any { it == listOf("the", "other") }
-        if (marker !in STRONG && !pointsBack && matches.isEmpty()) return null
+        if (marker !in STRONG && !pointsBack && !mentionsJob) return null
         if (question) return unclear
         // “Make it fifteen” can adjust a sole timer. It cannot select a different kind of job.
         if (marker == "make it" && rest.singleOrNull()?.let { it.toIntOrNull() != null || it in NUMBERS } == true) {
             val only = jobs.entries.singleOrNull() ?: return unclear
-            val task = only.value
-            return if (task.firstOrNull() == "set" && task.drop(1).dropWhile { it in SMALL }.firstOrNull() == "timer")
-                Change(only.key) else unclear
+            return if (only.value.isTimer) Change(only.key) else unclear
         }
         // "Send it" or a reference to the recipient's address can only refer
         // back to a send. A shared name alone cannot select a timer.
         val address = marker in CANCELS && rest.firstOrNull() in NEGATIONS && "address" in rest
         if (address || (pointsBack && rest.startsWith(listOf("send", "it")))) {
             val only = jobs.entries.singleOrNull() ?: return unclear
-            if (only.value.firstOrNull() !in listOf("email", "send")) return unclear
-            if (address && rest.none { it.endsWith("'s") && it.dropLast(2) in only.value }) return unclear
+            if (!only.value.isSend) return unclear
+            if (address && rest.none { it.endsWith("'s") && it.dropLast(2) == only.value.recipient }) return unclear
             return Change(only.key)
         }
-        val id = matches.keys.singleOrNull() ?: return unclear
-        val job = jobs.getValue(id)
+        // A repeated action or its direct object must identify the job. Never
+        // search the rest of a message or reminder for another action.
         val action = rest.firstOrNull()
-        val repeatsAction = action == job.firstOrNull()
-        // A new recipient or a general verb like "set" cannot identify the original.
-        // Look for the same action or an explicit subject ("make the timer ...").
-        val namesSubject = rest.zipWithNext().any { (before, word) ->
-            before in listOf("the", "my", "our", "this", "that", "more") && word in content && word in job
+        val objectWord = rest.getOrNull(1)?.takeIf { it in ARTICLES }?.let { rest.getOrNull(2) }
+        val ref = when (action) {
+            "set", "send", "make", "change", "stop", "cancel" -> objectWord
+            "use" -> rest.windowed(3).firstOrNull { it[0] == "for" && it[1] in ARTICLES }?.last()
+            "more" -> rest.getOrNull(1).takeIf { marker == "wait no" }
+            else -> null
         }
-        if (!namesSubject && (!repeatsAction || action in listOf("set", "send", "make", "use", "change"))) return unclear
+        val candidates = jobs.filterValues { job ->
+            when (action) {
+                "send" -> job.isSend && job.names(ref)
+                "set" -> job.words.firstOrNull() == "set" && job.names(ref)
+                "make", "use", "change", "stop", "cancel", "more" -> job.names(ref)
+                "email" -> job.isSend && job.subject == "email"
+                // “Check the evening pickup instead” repeats both the action and
+                // the subject. “Check the weather instead” shares only a verb.
+                else -> action in content && action == job.words.firstOrNull() &&
+                    job.words.last() != action && job.words.last() in content &&
+                    (rest.startsWith(job.words) || rest.dropLastWhile { it == "instead" }.lastOrNull() == job.words.last())
+            }
+        }
+        // A second change can mention the same document without repeating
+        // the action. Preserve that link for the stale warning only.
+        if (candidates.isEmpty() && pointsBack && objectWord != null) {
+            return Change(null, mentioned = jobs.filterValues { it.names(objectWord) }.keys.singleOrNull())
+        }
+        val id = candidates.keys.singleOrNull() ?: return unclear
         val change = pointsBack || marker in CANCELS || action in listOf("change", "make", "use", "stop", "cancel") ||
-            (marker == "wait no" && action == "more") || (repeatsAction && (marker in PAUSES || action == "set"))
+            (marker == "wait no" && action == "more") || marker in PAUSES || action == "set"
         return if (change) Change(id) else unclear
     }
 
@@ -248,10 +298,13 @@ object CorrectionRules {
     )
 
     /** Whether [text] only cancels ("scratch that"), asking for nothing in its place. */
-    fun cancelOnly(text: String, names: List<String>): Boolean {
-        val words = said(text, names)
-        if (stopSubject(words, names) != null) return true
-        val (marker, rest) = marked(words) ?: return false
+    fun cancelOnly(text: String, names: List<String>): Boolean =
+        stopSubject(said(text, names), names) != null || bareCancellation(text, names)
+
+    // Once the run that set a timer is over, “stop the timer” is an ordinary request.
+    // Only a fragment like “scratch that” has no meaning without an outstanding job.
+    internal fun bareCancellation(text: String, names: List<String>): Boolean {
+        val (marker, rest) = marked(said(text, names)) ?: return false
         val request = instructions(marker, rest, names)
         return (marker in CANCELS && request.isEmpty()) || (marker in PAUSES && request.joinToString(" ") in AFTER_PAUSE)
     }

@@ -17,6 +17,44 @@ class CorrectionRecoveryTest {
     @Test fun anUnheardWarningCannotReleaseTheHold() = recover(Gap.Unknown, cut = true)
     @Test fun aLateStartStillStopsOnlyTheOldJob() = recover(Gap.NoStart, late = true)
 
+    @Test fun newApprovalAfterReset() = freshApproval(80)
+    @Test fun newApprovalBeforeItsStart() = freshApproval(4_000)
+    @Test fun lockedResetStillCannotApprove() = freshApproval(4_000, locked = true)
+
+    private fun freshApproval(startDelay: Long, locked: Boolean = false) {
+        val otto = CallBot("otto", "Otto")
+        val first = "Otto, email Sam the report"
+        val fresh = "Otto, set a timer"
+        val call = CallTimeline(CallEngine("reset")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            speaker.msPerChar = 25
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                listOf(otto), ownVoice = true, startedLocked = locked, protectDirect = true) }
+            ticks(untilMs = 85_000)
+            backend.works("otto", "email", asks = "send to Sam", startAfterMs = 500_000)
+            backend.works("otto", "timer", asks = "set a timer", startAfterMs = startDelay)
+            burooj.says(first, 1_000, 1_800)
+            burooj.says("Otto, actually, email Alex instead", 6_000, 6_800)
+            burooj.says("Otto, I checked, start fresh", 50_000, 50_800)
+            at(52_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "other", "unidentified", turnId = "other")) }
+            burooj.says(fresh, 55_000, 55_800)
+            burooj.says("yes", 70_000, 70_600)
+        }.run(untilMs = 85_000)
+        assertEquals(listOf(first, fresh), call.backend.received.map { it.text })
+        val spoken = call.speaker.spoken.filter { it.at > 6_000 }
+        assertTrue(spoken.none { "send to Sam" in it.text || "unidentified" in it.text })
+        val reading = spoken.filter { "set a timer" in it.text }
+        assertEquals(1, reading.size)
+        assertTrue(reading.single().at >= call.backend.received.last().at + startDelay)
+        val approval = CallAction.AnswerApproval("otto", "a_t_2", true)
+        assertEquals(if (locked) emptyList() else listOf(approval), call.backend.cardAnswers)
+        assertEquals(if (locked) emptyMap() else mapOf("timer" to 1), call.backend.effects)
+        assertTrue(call.backend.stopped.isEmpty())
+    }
+
     private fun recover(gap: Gap, cut: Boolean = false, late: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val first = "Otto, email Sam the report"

@@ -37,7 +37,11 @@ package dev.burooj.cockpitradio.call
  *
  * The engine owns the call; this class owns only the cards. [mouth] is how it speaks and cues.
  */
-class SpokenApprovals internal constructor(private val callId: String, private val mouth: Mouth) {
+class SpokenApprovals internal constructor(
+    private val callId: String,
+    private val mouth: Mouth,
+    private val currentRun: (String, String) -> Boolean = { _, _ -> false },
+) {
     /** How the cards are heard: [say] speaks as [CallBot], into the transcript; [cue] plays a cue (if the switch is on). */
     internal interface Mouth {
         fun say(at: Long, bot: CallBot, text: String, reading: Boolean = false): List<CallAction>
@@ -287,11 +291,19 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return emptyList()
     }
 
+    // A reset leaves the original ID unresolved. Only the engine can establish
+    // that this card belongs to a different active run of the same bot.
+    private fun identified(bot: String, card: String): Boolean =
+        bot !in awaitingRunId || cardTurns[card]?.let { currentRun(bot, it) } == true
+
+    internal fun runIdentified(at: Long, bot: String): List<CallAction> =
+        if (bot in awaitingRunId) next(at) else emptyList()
+
     /** The next card waiting, if none is being asked and no answer waits to be confirmed. */
     private fun next(at: Long): List<CallAction> {
         if (hold.holds(at)) return emptyList()
         if (asking != null || sent.values.any { at - it.at < CLOSE_WAIT_MS }) return emptyList()
-        val card = waiting.firstOrNull { it.bot.id !in heldBots && it.bot.id !in awaitingRunId } ?: return emptyList()
+        val card = waiting.firstOrNull { it.bot.id !in heldBots && identified(it.bot.id, it.id) } ?: return emptyList()
         waiting.remove(card)
         return ask(at, card)
     }
@@ -317,7 +329,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         // A phone-only notice can already be queued when the correction starts.
         // A held card cannot bury a correction report. Keep earlier notices in order.
         val reportDue = lines.any { it.report != null }
-        val line = lines.firstOrNull { it.cardId == null || (!reportDue && it.bot.id !in awaitingRunId) } ?: return again
+        val line = lines.firstOrNull { it.cardId == null || (!reportDue && identified(it.bot.id, it.cardId)) } ?: return again
         if (line.cardId != null && hold.holds(at)) {
             if (holdTickFor == hold.until) return again
             holdTickFor = hold.until

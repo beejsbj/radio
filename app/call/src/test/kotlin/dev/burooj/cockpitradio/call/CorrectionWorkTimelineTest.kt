@@ -66,6 +66,24 @@ class CorrectionWorkTimelineTest {
         says("email Sam the report", pressAt = 1_000)
     }
 
+    @Test fun stopAfterTimerCreation() = afterCreation("Otto, stop the timer")
+    @Test fun cancelAfterTimerCreation() = afterCreation("Otto, cancel that timer")
+
+    private fun afterCreation(command: String) {
+        val create = "Otto, set a timer"
+        val call = call().apply {
+            backend.works("otto", "created", effectAfterMs = 200)
+            backend.works("otto", "cancelled", effectAfterMs = 200)
+            says(create, 1_000)
+            says("Otto, scratch that", 10_000)
+            says(command, 15_000)
+        }.run(untilMs = 25_000)
+        call.onlySent(create, command)
+        assertEquals(listOf(create, command), call.transcript.filter { it.speaker == Speaker.Burooj }.map { it.text })
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(mapOf("created" to 1, "cancelled" to 1), call.backend.effects)
+    }
+
     // Criterion 2: stop only the matching request. Only fresh instructions can start new work.
 
     @Test

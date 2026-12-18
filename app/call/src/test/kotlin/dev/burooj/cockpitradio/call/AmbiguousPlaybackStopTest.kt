@@ -19,6 +19,8 @@ class AmbiguousPlaybackStopTest {
     @Test fun stopAfterTheCut() = interrupt("Otto, no wait", next = "stop")
     @Test fun stopBeforeTheVerdict() = interrupt("Otto, no wait", next = "stop", delay = 3_700)
     @Test fun explicitStopNamesTheOlderJob() = interrupt("Otto, no wait, stop the email", change = true)
+    @Test fun aQuestionCannotStopAnEmail() = interrupt("Otto, no wait, email Alex instead?")
+    @Test fun aSplitQuestionCannotStopAnEmail() = interrupt("Otto, no wait", next = "email Alex instead?", delay = 3_700)
     @Test fun emailNamesTheOlderJob() = interrupt("Otto, no wait, email Alex instead", change = true)
     @Test fun splitEmailNamesTheOlderJob() = interrupt("Otto, no wait", next = "email Alex instead", change = true)
 
@@ -68,7 +70,7 @@ class AmbiguousPlaybackStopTest {
         if (next == aside) assertTrue(call.transcript.none { aside in it.text })
         if ("stop the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
         // Only a local clarification can play between the interruption and the first job finishing.
-        if (second == email) assertTrue(call.events.any {
+        if (second == email || first.endsWith("?") || next?.endsWith("?") == true) assertTrue(call.events.any {
             it is CallEvent.Playback && it.state == PlaybackState.Started && it.at in 11_200L until 24_000L
         })
     }

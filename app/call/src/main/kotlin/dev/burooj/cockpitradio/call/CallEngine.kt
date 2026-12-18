@@ -128,7 +128,12 @@ class CallEngine(private val callId: String) {
     private val cards = SpokenApprovals(callId, object : SpokenApprovals.Mouth {
         override fun say(at: Long, bot: CallBot, text: String, reading: Boolean) = speak(at, bot, text, cutIfDucked = reading)
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
-    })
+    }, ::currentRun)
+
+    private fun currentRun(botId: String, turnId: String): Boolean {
+        val client = backendTurns[turnId] ?: return false
+        return sentTurns[client]?.bot?.id == botId && corrections.of(client) == null && corrections.waiting(botId) == null
+    }
 
     private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection) {
         CorrectionRules.unfinishedNegation(it, botNames())
@@ -937,7 +942,7 @@ class CallEngine(private val callId: String) {
         // A completed "Otto, don't" cannot lend its address to a second thought.
         // Keep an identified correction, never use the join to start work or answer a card.
         if (joinedNegation && change?.target == null) return emptyList()
-        if (mode == CallMode.Direct && change == null && CorrectionRules.cancelOnly(request, botNames())) return emptyList()
+        if (mode == CallMode.Direct && change == null && CorrectionRules.bareCancellation(request, botNames())) return emptyList()
         if (change != null) {
             cards.hold(owner.id)
         } else if (!reserved) {
@@ -954,7 +959,7 @@ class CallEngine(private val callId: String) {
         }
         val line = JudgeQueue.Line(text, endedAt = saidAt, speechEndedAt = speechEndedAt, quiet = quiet,
             addressingText = addressingText, correctionText = request, correction = change?.target,
-            correctionBotId = change?.let { owner.id }, spokenFrom = spokenFrom)
+            correctionBotId = change?.let { owner.id }, mentioned = change?.mentioned, spokenFrom = spokenFrom)
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
         // A name said while another line still waits for its verdict waits behind it, and claims once that line is
         // placed or held, so Radio doesn't ask again for it (#48 round 2, Sonnet N3).
@@ -1326,7 +1331,9 @@ class CallEngine(private val callId: String) {
         val runId = finished?.run?.turnId ?: backendTurns.entries.firstOrNull { it.value == target }?.key
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
-        for (line in verdicts.all) if (line.correction == target) line.correctionSuperseded = true
+        for (line in verdicts.all) {
+            if (line.correction == target || line.mentioned == target) line.correctionSuperseded = true
+        }
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
         proposal = if (protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
@@ -1594,6 +1601,8 @@ class CallEngine(private val callId: String) {
                 val turn = client?.let { sentTurns[it] }
                 if (turn != null) {
                     if (turn.bot.id != run.botId || backendTurns[run.turnId]?.let { it != client } == true) return emptyList()
+                    // A replay must not attribute a second run's card to this request.
+                    if (backendTurns.any { (id, owner) -> owner == client && id != run.turnId }) return emptyList()
                     backendTurns[run.turnId] = client
                     turn.started = true
                     turn.lastHeardAt = event.at
@@ -1607,7 +1616,7 @@ class CallEngine(private val callId: String) {
                     correction.turnId = run.turnId
                     return cards.replaced(event.at, run.botId, correction.target, run.turnId) + CallAction.StopBotTurn(correction.bot, run.turnId)
                 }
-                emptyList()
+                if (turn != null) cards.runIdentified(event.at, run.botId) else emptyList()
             }
             is RunEvent.BotMessage -> {
                 val turnId = run.turnId

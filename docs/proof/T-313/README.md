@@ -51,6 +51,31 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `ccc27d44` a timer to email Sam could be stopped as an email.
+  In `AmbiguousCorrectionTest`, try stopping, cancelling and changing
+  the email. Check zero stop IDs and one timer effect. Add an actual
+  email and require its ID alone to be stopped. Reverse the nouns and
+  check a message about a timer. A recipient mentioned only in the
+  message must not identify the email.
+- “Shred the report instead” must not stop an email about the report.
+  Queue it behind an email correction that is still awaiting admission.
+  Once the first change is admitted, require the second-change warning
+  instead of a new job. Count only the stop for the first change.
+- On the same revision, after timer creation completed, both “stop the
+  timer” and “cancel that timer” disappeared. In `CorrectionWorkTimelineTest`,
+  check each command reaches the bot once through push-to-talk, appears in
+  the transcript and has one fake effect. No run gets a stop by ID.
+  The intervening “scratch that” must stay local.
+- On `ccc27d44`, “stop the email” also stopped an address lookup.
+  Over a route reply, “no wait, email Alex instead?” stopped a job.
+  In `AmbiguousPlaybackStopTest`, try one stretch and a split question.
+  Expect the route audio to stop and a clarification to play. Both
+  original effects must run and no replacement can start.
+- In `CorrectionRecoveryTest`, lose both the original start and finish.
+  After the warning and explicit reset, a new timer approval went
+  unread on `ccc27d44`. Check it before and after its own start event.
+  Keep the old and unidentified cards silent. Require a fresh reading,
+  one timer effect with a fresh eligible yes and none on a locked start.
 - On `91ea7d36`, “Otto, don’t stop the email” stopped the email. “Do not
   cancel the timer” stopped a second job. Check both original effects and
   zero stop IDs, new sends or answers in the three `Ambiguous` suites.

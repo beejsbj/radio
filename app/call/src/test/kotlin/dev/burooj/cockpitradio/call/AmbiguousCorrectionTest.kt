@@ -10,6 +10,29 @@ class AmbiguousCorrectionTest {
     private val timer = "Otto, set a timer"
     private val invoice = "Otto, email Sam the invoice"
 
+    private val reminder = "Otto, set a timer to email Sam"
+    @Test fun anEmailInATimerCannotBeCancelled() = ask("Otto, cancel that email", first = reminder)
+    @Test fun anEmailInATimerCannotBeChanged() = ask("Otto, change that email to Alex", first = reminder)
+    @Test fun aReminderCannotStandInForAnEmailToSam() = ask("Otto, stop the email to Sam", first = reminder)
+    @Test fun aMessageAboutATimerIsNotATimer() = ask("Otto, stop the timer", first = "Otto, email Alex about the timer")
+    @Test fun aReminderDoesNotHideTheEmail() = ask("Otto, cancel that email", reminder, stopFirst = true)
+    @Test fun changingTheEmailLeavesTheReminderAlone() =
+        ask("Otto, change that email to Alex", reminder, stopFirst = true, first = invoice)
+    @Test fun anEmailInATimerIsNotTheSubjectOfAChange() = ask("Otto, actually, send the email tomorrow instead", first = reminder)
+    @Test fun aTimerInAnEmailCannotBeAdjusted() = ask("Otto, actually, set the timer for five instead", first = "Otto, email Sam the timer")
+    @Test fun aLateMentionIsNotTheRecipient() =
+        ask("Otto, stop the email to Sam", first = "Otto, email Alex about Sam")
+
+    @Test fun anEmailReminderIsNotASend() = ask("Otto, cancel that email", first = "Otto, set an email reminder")
+    @Test fun sendingTimerDetailsIsNotSettingATimer() =
+        ask("Otto, stop the timer", first = "Otto, send the timer details to Alex")
+    @Test fun aMarkerDoesNotDiscardTheRecipient() = ask("Otto, actually, stop the email to Sam")
+    @Test fun theRecipientCanIdentifyOneEmail() = ask("Otto, stop the email to Alex", invoice, stopFirst = true)
+    @Test fun aCheckOfSomethingElseIsNotTheJob() =
+        ask("Otto, actually, check the weather instead", first = "Otto, check the email")
+
+    @Test fun anAddressLookupIsNotAnEmail() = ask("Otto, stop the email", first = "Otto, find Sam’s email address")
+
     @Test fun doNotStopLeavesTheEmailAlone() = ask("Otto, don't stop the email")
     @Test fun doNotCancelLeavesTheTimerAlone() = ask("Otto, do not cancel the timer", timer)
     @Test fun negatingACancelAfterAPauseKeepsBothJobs() = ask("Otto, no wait, don’t cancel the timer", timer)
@@ -29,6 +52,7 @@ class AmbiguousCorrectionTest {
         ask("Otto, make it fifteen", first = "Otto, set a timer for ten minutes", stopFirst = true)
     @Test fun aNumberCannotSelectAnEmail() = ask("Otto, make it fifteen")
     @Test fun aDifferentRequestCannotSelectATimer() = ask("Otto, make it an email", first = timer)
+    @Test fun aSharedDocumentCannotTurnAnotherActionIntoAStop() = ask("Otto, actually, shred the report instead")
     @Test fun aQuestionAfterIMean() = ask("Otto, I mean what time is it?")
     @Test fun aSharedActionWithoutAChange() = ask("Otto, I mean email Alex about lunch")
     @Test fun aSpokenQuestionWithoutPunctuation() = ask("Otto, no, when is the report due")

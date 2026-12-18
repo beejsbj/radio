@@ -321,6 +321,7 @@ class CorrectionAdmissionTest {
         assertTrue(call.speaker.spoken.single { it.text == notice }.at >= 14_950L)
     }
 
+    @Test fun queuedReferenceToAnAlreadyChangedReport() = checkQueued("Otto, actually, shred the report instead")
     @Test fun `queued retry cannot repeat the email after the first stop settles`() = checkQueued(changed)
     @Test fun `queued cancel cannot become a new job after the first stop settles`() = checkQueued("Otto, cancel that", clarify)
     @Test fun `queued revision cannot switch to the replacement after the first stop settles`() = checkQueued(revised)
