@@ -18,6 +18,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -302,6 +303,7 @@ class LiveSessionEngineTest {
         if (outcome == "completed") {
             reply("Otto says he added milk.")
             relay(3)
+            assertEquals(listOf("Checking.", "Otto says he added milk."), answers)
             provider.socket.close(1011, null)
             relay(1)
         } else {
