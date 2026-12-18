@@ -56,6 +56,9 @@ object AskOrChangeRules {
         // cannot delegate the contradiction to the bot.
         var sawAction = false
         for ((i, word) in words.withIndex()) {
+            // "Why not" can be a yes. After an action, even "never send" or
+            // "not the draft" makes the original instruction unsafe to pass.
+            if (sawAction && (word == "not" || word == "never")) return true
             val negative = word == "don't" || word == "dont" || (word == "not" && words.getOrNull(i - 1) == "do")
             if (negative && (sawAction || i == words.lastIndex)) return true
             if (sawAction && word in HOLDS && words.getOrNull(i + 1) in POINTERS) return true
@@ -208,22 +211,25 @@ object AskOrChangeRules {
             after.isEmpty() && joiner.contentEquals(arrayOf("then")) -> Confirmation(Reply.Yes, "")
             after.isNotEmpty() && after.all { it == "," || it in THANKS } -> Confirmation(Reply.Yes, "")
             pointBack(after, bot)?.let { it.size == after.size } == true -> Confirmation(Reply.Yes, "")
-            newLine(after, bot) -> Confirmation(Reply.Yes, rest)
+            newLine(rest, bot) -> Confirmation(Reply.Yes, rest)
             else -> Confirmation(Reply.Changed, "")
         }
     }
 
-    /**
-     * Whether [after], what follows "yes, and", is a line of its own ("add eggs too") rather than the yes taken back
-     * ("and no", "then never mind", "and actually don't", "and cancel that") or talk (PR #45 round 5). Only a line the
-     * rules read as work passes; whatever else he meant, his line is not passed and the voice says so.
-     */
-    private fun newLine(after: List<String>, bot: String): Boolean {
-        val words = after.filter { it != "," }.dropWhile { it in FILLERS || it in SOFTENERS }
-        if (words.isEmpty() || NO_LEADS.any { words.startsWith(*it) } || words.first() in HOLDS) return false
-        if (open(words, setOf(bot)).words.getOrNull(1) in POINTERS) return false
-        return decide(after.joinToString(" "), listOf(bot), bot) != AskVerdict.Talk
+    // A yes can carry one clear instruction, not an uncertain request or another
+    // clause that might qualify the yes. Keep the original words for delivery.
+    private fun newLine(rest: String, bot: String): Boolean {
+        // The comma after the recipient and the separators in 1.5 or 5:30
+        // do not split the instruction. Other clauses need a fresh turn.
+        val single = sentences(rest.replace(NUMBER_SEPARATOR, "")).filter { it.isNotEmpty() }.singleOrNull()
+            ?: return false
+        val words = if (single.take(2) == listOf(bot, ",")) single.drop(2) else single
+        if (words.any { it in HOLDS || it in QUALIFIERS }) return false
+        return sentence(words, setOf(bot)) == AskVerdict.Ask
     }
+
+    private val NUMBER_SEPARATOR = Regex("""(?<=\d)[.:](?=\d)""")
+    private val QUALIFIERS = setOf(",", "but", "except", "instead", "or", "and", "then", "unless", "if", "dont")
 
     /**
      * Whether [said] is said by name to one of [mine]: first ("Otto, add milk"), as "ask Otto to …", or last
@@ -386,9 +392,6 @@ object AskOrChangeRules {
         "wait", "hold", "hang", "scratch", "stop", "cancel", "forget", "undo", "not", "maybe", "never", "nope", "nah",
         "no", "don't", "skip", "leave",
     )
-
-    /** What may come between a joiner and a retraction: "and actually no", "then again maybe not". */
-    private val SOFTENERS = setOf("actually", "then", "again", "also", "just", "so", "like")
 
     /** Sounds before an answer that say nothing. */
     private val FILLERS = setOf("um", "uh", "oh", "hmm", "erm", "well", "ah")
