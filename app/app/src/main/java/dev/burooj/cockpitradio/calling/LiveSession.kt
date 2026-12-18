@@ -261,7 +261,8 @@ class LiveSession(
         }
     }
 
-    /** The engine holds queued replies from a Talk press through the end of recognition. */
+    /** Hold new replies through recognition. Only Talk cuts an admitted reply.
+     *  Hands-free interruptions use the normal duck and stop decisions. */
     internal fun allowPlayback(allowed: Boolean, interrupt: Boolean) {
         synchronized(lock) {
             if (playbackAllowed.value == allowed) return
@@ -435,14 +436,14 @@ class LiveSession(
                 while (true) {
                     val ready = synchronized(lock) {
                         if (op.generation != generation.get()) return
-                        if (phoneHeld.value || !playbackAllowed.value) false else {
+                        if (phoneHeld.value || (!playbackAllowed.value && playing != op.playback)) false else {
                             playing = op.playback
                             true
                         }
                     }
                     if (ready) break
                     phoneHeld.first { !it }
-                    playbackAllowed.first { it }
+                    playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
                 }
                 player.write(op.pcm16) { op.generation == generation.get() }
                 // Stop can also race a blocking write. Flush any remainder before the

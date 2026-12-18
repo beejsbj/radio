@@ -393,8 +393,9 @@ class CallEngine(private val callId: String) {
      *  while a reply is awaited or plays, when [status] says something else. */
     val micOpen: Boolean get() = active && gateOpen
 
-    /** A reply may already be waiting in the Live session when Talk opens. Keep it there through recognition. */
-    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && !talking()
+    /** Hold the first frame through recognition, even if synthesis began before the caller spoke. */
+    val livePlaybackAllowed: Boolean get() = active && mode == CallMode.Live && !talking() &&
+        !(settings.handsFree && handsFree.inProgress)
 
     val status: CallStatus
         get() = when {
@@ -432,6 +433,8 @@ class CallEngine(private val callId: String) {
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
+        // The event ending a hands-free stretch can also tick the reply timer.
+        if (mode == CallMode.Live && settings.handsFree && handsFree.inProgress) liveQuietSince = event.at
         val actions = when (event) {
             is CallEvent.CallStarted -> start(event)
             is CallEvent.TalkPressed -> talkPressed(event)
@@ -796,7 +799,7 @@ class CallEngine(private val callId: String) {
 
     /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
     private fun liveTimedOut(at: Long): List<CallAction> {
-        if (talking() || heldSince != null) return emptyList()
+        if (!livePlaybackAllowed || heldSince != null) return emptyList()
         val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)
