@@ -507,6 +507,28 @@ class BargeInTimelineTest {
     }
 
     @Test
+    fun `a named request while an aside is held renews the queued card hold without answering it`() {
+        val call = CallTimeline(CallEngine("call-1")).apply {
+            judge = FallbackJudge(chain = null)
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster, ownVoice = true, startedLocked = false) }
+            backend.answers("otto", long)
+            burooj.says("Otto, check the weather", 1_000, 2_500)
+            at(5_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "start a timer")) }
+            burooj.says("stop", 6_000, 6_300)
+            burooj.says("pass the salt", 9_000, 9_500)
+            burooj.says("Otto, check Friday", 14_000, 15_000)
+            ticks(untilMs = 30_000)
+        }.run(untilMs = 30_000)
+
+        assertEquals(listOf("Otto, check the weather", "Otto, check Friday"), call.sent())
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(25_550L, call.cardSpeechAt("Yes or no?"))
+    }
+
+    @Test
     fun `turns after stopping a reply renew the queued card hold only up to one minute`() {
         val call = replyWithCardQueued(locked = true)
         for (from in 12_000L..60_000L step 8_000L)

@@ -153,6 +153,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return emptyList()
     }
 
+    internal fun renewStopHold(startedAt: Long, at: Long) = hold.turn(startedAt, at)
+
     /**
      * Burooj's turn [text], whose speech began at [spokenFrom]: the answer to the card being asked, or null when it is
      * a turn for the bot. Kept from the bot (an empty list, or the card read again) when it began over the reading.
@@ -160,8 +162,6 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun heard(at: Long, text: String, spokenFrom: Long?): List<CallAction>? {
         val stopped = stoppedCard
         stoppedCard = null
-        // A turn begun inside the stop's hold renews it, though it ends after (T-355).
-        hold.turn(spokenFrom ?: at, at)
         // Said with the stop, in the stretch that stopped the reading ("stop, yes"): not an answer to a card he didn't
         // hear whole, so an answer to it goes to neither; anything else is for the bot (PR #42 rounds 3 and 4).
         if (stopped != null && spokenFrom != null && spokenFrom <= stopped.stretchFrom) {
