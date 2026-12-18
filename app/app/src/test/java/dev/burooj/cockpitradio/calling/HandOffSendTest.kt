@@ -102,6 +102,57 @@ class HandOffSendTest {
         """{"type":"turn.completed","bot":"otto","seq":3,"data":{"turn_id":"a","client_message_id":"$client",$fields}}""",
     ))
 
+    private fun delete(id: String = "message", bot: String = "otto") {
+        val event = ContractCodec.decodeEvent(
+            """{"type":"message.deleted","seq":3,"bot":"$bot","data":{"message_id":"$id","turn_id":"a"}}""",
+        )
+        report(event.toRunEvent())
+    }
+
+    @Test fun deletedAnswerInLiveIsNeverReported() = deletedAnswer(direct = false)
+    @Test fun deletedAnswerInDirectIsNeverReported() = deletedAnswer(direct = true)
+    @Test fun deletedEarlyAnswerStaysWithdrawnAcrossReplay() = deletedAnswer(direct = false, early = true)
+    @Test fun deletedAnswerWhileHeldDoesNotEscapeAtThePause() = deletedAnswer(direct = false, held = true)
+    @Test fun deletedAnswerCanBeReplacedInLive() = deletedAnswer(direct = false, replace = true)
+    @Test fun deletedAnswerCanBeReplacedInDirect() = deletedAnswer(direct = true, replace = true)
+
+    private fun deletedAnswer(direct: Boolean, early: Boolean = false, held: Boolean = false, replace: Boolean = false) {
+        report(send())
+        if (!early) start()
+        message("Withdrawn.")
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        if (held) {
+            step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(true)))
+            finish()
+        }
+        delete()
+        if (replace) stream(ConversationEvent.BotText(4, "otto", "new", "a", "Replacement.", complete = true))
+        message("Withdrawn.") // a replay cannot revive a deletion or displace the replacement
+        if (early) start()
+        if (!held) wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        else step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(false)))
+        val result = if (direct) actions.filterIsInstance<CallAction.Speak>().map { it.text } else spoken
+        assertTrue(result.toString(), result.single().contains(if (replace) "Replacement." else "check before repeating", true))
+        step(CallEvent.EndRequested(++now))
+        assertTrue(actions.none { "Withdrawn." in it.toString() })
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun unrelatedDeletionInLivePreservesTheAnswer() = unrelatedDeletion(false)
+    @Test fun unrelatedDeletionInDirectPreservesTheAnswer() = unrelatedDeletion(true)
+
+    private fun unrelatedDeletion(direct: Boolean) {
+        report(send())
+        start()
+        message("Kept.")
+        delete(bot = "rose")
+        delete(id = "other")
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        finish()
+        val result = if (direct) actions.filterIsInstance<CallAction.Speak>().map { it.text } else spoken
+        assertTrue(result.single().contains("Kept."))
+    }
+
     @Test fun provisionalOutcomeCannotCertifyOpenTextOrAllowARepeat() =
         checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":false""") }
 
