@@ -347,27 +347,34 @@ object AskOrChangeRules {
     // Leave signs and word-internal hyphens alone. Only classification uses this text.
     private val CLAUSE_BREAK = Regex("""[—–&]|(?<!\S)[+\-]+(?!\S)""")
 
-    // Retry comparison shares the address separators used in admission. Keep
-    // signs, decimals, hyphens and names in the payload, and send the original text.
+    private val WORD = Regex("""[\p{L}\p{N}']+|,""")
+    private val END = Regex("[.?!;:]+")
+
+    // Keep offsets into the lower-case line so comparison can retain punctuation
+    // inside the payload, even when a pause was transcribed as several dashes.
+    private fun pauses(line: String): String {
+        val words = line.replace('’', '\'').replace(CLAUSE_BREAK) { ",".padEnd(it.value.length) }
+        return IN_VALUE.replace(words) { it.value.dropLast(1) + " " }
+    }
+
+    // Use the same opening as admission. Never rebuild the request from tokens:
+    // prices, signs and names inside the job must survive the comparison.
     internal fun jobKey(recipient: String, text: String): String {
-        val name = Regex.escape(recipient.trim().lowercase())
-        val pause = """(?:,|${CLAUSE_BREAK.pattern})"""
-        val gap = """(?:\s|$pause)+"""
-        val called = """(?:(?:hey|hi)$gap)?$name"""
-        val delegated = """(?:ask|tell|get)$gap$name${gap}to|have$gap$name"""
-        val address = Regex("""^(?:$called|$delegated)$gap""")
-        return text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
-            .replace(Regex("""$pause\s*$name$"""), "").trimEnd()
-            .replace(address, "")
-            .replace(Regex(""",?\s+"""), " ")
+        val name = recipient.trim().lowercase()
+        val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
+        val first = pauses(line).split(END, limit = 2).first()
+        val tokens = WORD.findAll(first).toList()
+        val opening = open(tokens.map { it.value }, setOf(name))
+        val verb = tokens.getOrNull(opening.payloadAt)
+        val job = if (opening.payloadAt > 0 && verb != null && verb.value in ACTION_WORDS)
+            line.substring(verb.range.first) else line
+        val closing = Regex("""(?:,|${CLAUSE_BREAK.pattern})\s*${Regex.escape(name)}$""")
+        return job.replace(closing, "").trimEnd().replace(Regex(""",?\s+"""), " ")
     }
 
     /** Each sentence's words and commas, lower case. */
-    private fun sentences(transcript: String): List<List<String>> {
-        val words = transcript.lowercase().replace('’', '\'').replace(CLAUSE_BREAK, ",")
-        return IN_VALUE.replace(words) { it.value.dropLast(1) + " " }.split(Regex("[.?!;:]+"))
-            .map { Regex("[\\p{L}\\p{N}']+|,").findAll(it).map { m -> m.value }.toList() }
-    }
+    private fun sentences(transcript: String): List<List<String>> =
+        pauses(transcript.lowercase()).split(END).map { WORD.findAll(it).map { m -> m.value }.toList() }
 
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
         val start = open(said, names)
@@ -424,6 +431,7 @@ object AskOrChangeRules {
     /** A sentence's [words] from its verb on, and which of the bots it may be said to it [named], if any. */
     private class Opened(
         val words: List<String>, val named: String?, val tentative: Boolean = false, val diverted: Boolean = false,
+        val payloadAt: Int = 0,
     )
 
     /** An apparent address to somebody else after the bot can be a private aside. */
@@ -436,6 +444,7 @@ object AskOrChangeRules {
         var words = said
         var named: String? = null
         var tentative = false
+        var otherRecipientAt: Int? = null
         while (true) {
             val proposal = TENTATIVE.firstOrNull { words.startsWith(*it) }
             val lead = LEADS.firstOrNull { words.startsWith(*it) }
@@ -449,7 +458,10 @@ object AskOrChangeRules {
                 first in names -> words.drop(1).also { named = first }
                 // "tell Otto to add milk", "ask Rose to …", "get Otto to …": the ask is what follows "to".
                 first in setOf("tell", "ask", "get") && words.getOrNull(2) == "to" ->
-                    words.drop(3).also { if (words[1] in names) named = words[1] }
+                    words.drop(3).also {
+                        if (words[1] in names) named = words[1]
+                        else if (otherRecipientAt == null) otherRecipientAt = said.size - words.size
+                    }
                 // "have Otto add milk".
                 first == "have" && words.getOrNull(1) in names -> words.drop(2).also { named = words[1] }
                 // "ask Otto if the invoice came in": a question for the bot to look into (round 5).
@@ -459,7 +471,9 @@ object AskOrChangeRules {
                 words.size > 2 && words[1] == "," && first !in ACTION_WORDS ->
                     return Opened(emptyList(), null, diverted = named != null)
                 // What is left, from the verb on; "let Otto know …" names him too.
-                else -> return Opened(words.filter { it != "," }, if (first == "let" && words.getOrNull(1) in names) words[1] else named, tentative)
+                else -> return Opened(words.filter { it != "," },
+                    if (first == "let" && words.getOrNull(1) in names) words[1] else named, tentative,
+                    payloadAt = otherRecipientAt ?: (said.size - words.size))
             }
         }
     }
