@@ -254,13 +254,16 @@ object AskOrChangeRules {
         return words.take(2 + tail.size).toTypedArray()
     }
 
-    // A decimal, time or address inside the instruction is not a new sentence.
-    private val SENTENCE_BREAK = Regex("""[?!;]+|[.:]+(?![\p{L}\p{N}])""")
+    // Preserve boundaries even in “milk.Cancel”. For classification only,
+    // skip a separator between digits or the first domain dot in an address.
+    private val IN_VALUE = Regex("""(?<=\d)[.:](?=\d)|@[\p{L}\p{N}-]+\.(?=\p{L})""")
 
     /** Each sentence's words and commas, lower case. */
-    private fun sentences(transcript: String): List<List<String>> =
-        transcript.lowercase().replace('’', '\'').split(SENTENCE_BREAK)
+    private fun sentences(transcript: String): List<List<String>> {
+        val words = transcript.lowercase().replace('’', '\'')
+        return IN_VALUE.replace(words) { it.value.dropLast(1) + " " }.split(Regex("[.?!;:]+"))
             .map { Regex("[\\p{L}\\p{N}']+|,").findAll(it).map { m -> m.value }.toList() }
+    }
 
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
         val words = opening(said, names)

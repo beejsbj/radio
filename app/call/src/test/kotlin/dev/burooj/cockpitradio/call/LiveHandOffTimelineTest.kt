@@ -1123,6 +1123,7 @@ class LiveHandOffTimelineTest {
                 call.run(12_000)
                 assertEquals("$loss $words", loss != "none", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
                 assertEquals("$loss $words", emptyList<ReceivedTurn>(), call.backend.received)
+                if (loss == "none") assertTrue(words, "passed nothing" in call.noteFor(words).orEmpty())
                 assertTrue("$loss $words", call.handOffs().isEmpty())
             }
         }
