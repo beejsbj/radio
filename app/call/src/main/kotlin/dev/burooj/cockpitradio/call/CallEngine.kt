@@ -334,6 +334,15 @@ class CallEngine(private val callId: String) {
             line.retired = true
             asked = false
         }
+
+        // Recognition can omit the comma. Only the exact name and answer are local
+        // to this offer. Do not loosen addressing for any other hands-free speech.
+        fun namedAnswer(text: String, bots: List<CallBot>): Boolean {
+            if (namedPrompt == null || bots.singleOrNull { it.name.equals(line.bot.name, true) }?.id != line.bot.id)
+                return false
+            return Regex("""${Regex.escape(line.bot.name)},?\s+(yes|no)[.!]?""", RegexOption.IGNORE_CASE)
+                .matches(text.trim())
+        }
     }
 
     private var question: Question? = null
@@ -789,9 +798,12 @@ class CallEngine(private val callId: String) {
         val line = TranscriptLine(at, Speaker.Burooj, turn.text)
         // Record authority against the original roster. A later bot switch cannot supply it.
         val verdict = turn.answer
+        val namedAnswer = !turn.quiet && claimed == null && question?.line?.bot?.id == to.id &&
+            question?.namedAnswer(turn.text, botsFor(to)) == true
         val placed = when {
             !protectDirect -> true
             claimed != null -> claimed
+            namedAnswer && verdict?.fallback == Fallback.NoJudge -> true
             verdict != null && verdict.fallback == null -> verdict.toABot && (verdict.botId == null || verdict.botId == to.id)
             else -> AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId == to.id
         }
@@ -804,7 +816,7 @@ class CallEngine(private val callId: String) {
             return cue(Cue.RepeatRequest)
         }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            mayTransfer = placed && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
+            mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         val names = (roster + to).map { it.name }
@@ -818,11 +830,9 @@ class CallEngine(private val callId: String) {
         val note = when {
             // With no judge, a bare yes could be addressed to somebody in the room.
             // Do not treat an answer to an old offer as an independent Direct request.
-            pending?.namedPrompt != null && answersPassQuestion(live.text, pending.line.bot.name) &&
-                (!placed || to.id != pending.line.bot.id ||
-                    AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId != to.id) -> {
+            pending?.namedPrompt != null && answersPassQuestion(live.text, pending.line.bot.name) && (!placed || !namedAnswer) -> {
                 live.mayTransfer = false
-                "Nothing was passed on. Ask him to repeat the full request and name the bot before saying yes."
+                "The app has passed nothing on. Ask him to repeat the full request and name the bot before saying yes."
             }
             // An unnamed request in an open conversation can get an offer, never a send.
             // A failed judge, a held line and a possible echo cannot create such an offer.
