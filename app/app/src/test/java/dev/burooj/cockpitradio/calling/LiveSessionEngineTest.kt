@@ -287,6 +287,50 @@ class LiveSessionEngineTest {
         finishEmptyWithSecondWaiting(listOf("second"))
     }
 
+    @Test fun aDeletedWaitingResultNeverReachesTheSocket() = waitingResult(deletedBy = "otto")
+    @Test fun anotherBotsDeletionCannotRemoveAWaitingResult() = waitingResult(deletedBy = "rose")
+
+    private fun waitingResult(deletedBy: String) {
+        for (item in listOf("milk", "eggs")) {
+            says("Otto, add $item to my list")
+            provider.takeTurn()
+            reply("Checking.")
+            relay(3)
+        }
+        for ((index, item) in listOf("milk", "eggs").withIndex()) {
+            val client = jobs[index].clientTurnId
+            handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", item, client)))
+            handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", item, item, "Added $item.", true)))
+            handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", item, client, "success")))
+        }
+        provider.takeTurn()
+        player.block = true
+        try {
+            reply("Added milk.")
+            relay(1)
+            check(player.draining.await(5, TimeUnit.SECONDS))
+            handle(CallEvent.Run(++now, RunEvent.MessageDeleted(deletedBy, "eggs")))
+        } finally {
+            player.release.countDown()
+        }
+        relay(2)
+        if (deletedBy == "otto") {
+            assertEquals("withdrawn result reached the provider", null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+            provider.expectSkipped("Otto has finished, and says: Added eggs.")
+        } else {
+            provider.takeTurn()
+            reply("Added eggs.")
+            relay(3)
+        }
+        says("How about dinner?")
+        provider.takeTurn()
+        reply("Soup?")
+        relay(3)
+        assertEquals(listOf("How about dinner?", "Soup?"), exchanges.last())
+        assertEquals(if (deletedBy == "otto") 0 else 1, answers.count { it == "Added eggs." })
+        assertEquals(2, jobs.size)
+    }
+
     @Test fun failedRelayCannotConsumeTheVerifiedResult() = resultRelay("failed")
     @Test fun disconnectedRelayCannotConsumeTheVerifiedResult() = resultRelay("disconnect")
     @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")
@@ -537,6 +581,10 @@ class LiveSessionEngineTest {
 
         private val expected = ArrayDeque<List<String>>()
         fun expect(frames: List<String>) { expected.addLast(frames) }
+
+        fun expectSkipped(text: String) {
+            assertEquals(listOf(LiveProtocol.context(text), LiveProtocol.reply()), expected.removeFirst())
+        }
 
         fun takeTurn() {
             for (frame in expected.removeFirst()) assertEquals(frame, received.poll(5, TimeUnit.SECONDS))

@@ -1125,6 +1125,30 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aRefusedJobIsReportedOnceAfterTheRecoveredResultAtPhoneResume() {
+        val call = pushToTalkCall()
+        repeat(2) { call.liveVoice.answers("Okay.") }
+        call.backend.answers("otto", "Added milk.", afterMs = 4_800)
+        call.backend.refuses("otto")
+        call.pressAndSay("Otto, add milk", 500)
+        call.pressAndSay("Otto, add eggs", 3_500)
+        call.at(7_200) { CallEvent.PhoneHold(it, held = true) }
+        call.at(7_400) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.at(9_000) { CallEvent.PhoneHold(it, held = false) }
+        call.run(20_000)
+        val relays = call.liveVoice.contexts.filter { it.third }
+        assertEquals(2, relays.size)
+        assertTrue(relays.all { it.first < 7_200 } && "not done" in relays.last().second)
+        assertEquals(listOf("Otto, add milk"), call.backend.received.map { it.text })
+        val milkEnd = call.events.filterIsInstance<CallEvent.Playback>().first { it.state == PlaybackState.Finished }.at
+        assertEquals(milkEnd, call.actions.single { it.value is CallAction.NoAnswer }.at)
+        assertTrue(call.cues().none { it.value == Cue.NoSignal })
+        assertEquals(listOf("Added milk.", "Otto didn't accept that job. It didn't start."), call.speaker.spoken.map { it.text })
+        assertEquals(9_000 + call.speaker.firstAudioMs, call.speaker.spoken.first().at)
+        assertEquals(milkEnd + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
+        assertEquals(otto, call.engine.status.unanswered)
+    }
+
     @Test fun resumeRelaysAWaitingResultBeforeTheNextCompletion() = checkResumeOrder()
 
     @Test fun resumeRelaysAWaitingWarningBeforeTheNextCompletion() = checkResumeOrder(failed = true)
