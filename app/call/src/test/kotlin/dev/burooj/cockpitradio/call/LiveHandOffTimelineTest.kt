@@ -1396,9 +1396,12 @@ class LiveHandOffTimelineTest {
                 call.liveVoice.ignores()
                 call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             } else {
-                call.liveVoice.wordsAfterPlayback = true
                 call.liveVoice.answers("Okay.")
-                call.liveVoice.answers("Otto says: Sent.")
+                call.liveVoice.ignores()
+                // The actual local player reports the words after drain, just before quiet.
+                call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+                call.at(5_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Otto says: Sent.")) }
+                call.at(5_001) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
             }
             call.backend.answers("otto", "Sent.", afterMs = 800)
             call.pressAndSay(job, 500)
