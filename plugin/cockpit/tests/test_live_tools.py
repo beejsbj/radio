@@ -112,6 +112,31 @@ def test_the_read_tools_return_data():
         {"task": "Call the depot", "status": "in_progress", "starts": None}]}
 
 
+@pytest.mark.parametrize("count,more,partial", [(14, False, False), (14, True, True), (15, False, True), (16, False, True)])
+def test_calendar_discloses_a_possible_cut_without_fetching_more(count, more, partial):
+    async def events(args):
+        assert "--max=15" in args
+        entries = [dict(EVENTS[0], summary=f"Meeting {i}") for i in range(count)]
+        return json.dumps({"events": entries, "nextPageToken": "private-cursor"} if more else entries)
+
+    tools = live_tools.Tools(CONFIGURED, now=lambda: NOW, run=events)
+    result = _call(tools, "calendar")
+    assert len(result["events"]) == min(count, 15)
+    assert "Meeting 15" not in str(result) and "private-cursor" not in str(result)
+    assert result.get("possibly_incomplete", False) is partial
+
+
+@pytest.mark.parametrize("count,partial", [(20, False), (21, True)])
+def test_plan_discloses_an_omitted_task_without_revealing_it(count, partial):
+    async def plan(url, params, headers):
+        return {"date": params["date"], "plan": {"items": [{"name": f"Task {i}"} for i in range(count)]}}
+
+    tools = live_tools.Tools(CONFIGURED, now=lambda: NOW, fetch=plan, token=Sources().token)
+    result = _call(tools, "todays_plan")
+    assert len(result["items"]) == 20 and "Task 20" not in str(result)
+    assert result.get("possibly_incomplete", False) is partial
+
+
 def test_each_source_is_reached_read_only():
     sources = Sources()
     tools = sources.tools()
