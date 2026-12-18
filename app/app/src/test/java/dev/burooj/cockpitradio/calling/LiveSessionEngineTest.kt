@@ -191,14 +191,17 @@ class LiveSessionEngineTest {
         finishEmptyWithSecondWaiting(listOf("first", "second"))
     }
 
-    @Test fun aSilentContinuationCannotBorrowThePreamblesAudio() = continuationPrompt(false)
-    @Test fun anAudibleContinuationCanAskForConsent() = continuationPrompt(true)
+    @Test fun aSilentContinuationCannotBorrowThePreamblesAudio() = continuationPrompt(audible = false)
+    @Test fun aWordlessContinuationCannotBorrowThePreamblesQuestion() = continuationPrompt(transcribed = false)
+    @Test fun anAudibleContinuationCanAskForConsent() = continuationPrompt()
 
-    private fun continuationPrompt(audible: Boolean) {
+    private fun continuationPrompt(audible: Boolean = true, transcribed: Boolean = true) {
+        val prompt = "Should I pass that on to Otto?"
+        val preamble = if (transcribed) "Sure." else prompt
         says("Cancel my appointment")
         provider.takeTurn()
         provider.send(audio())
-        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Sure."}""")
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"$preamble"}""")
         provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"current_time","arguments":"{}"}""")
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         relay(1)
@@ -207,14 +210,15 @@ class LiveSessionEngineTest {
         session.toolResult("c1", "{}")
         provider.takeTurn()
         if (audible) provider.send(audio())
-        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Should I pass that on to Otto?"}""")
+        if (transcribed) provider.send("""{"type":"response.output_audio_transcript.done","transcript":"$prompt"}""")
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         relay(2) // the words or a refusal, then quiet
         says("yes")
         assertEquals(if (audible) 2 else 1, player.writes)
-        assertEquals(if (audible) listOf("Cancel my appointment") else emptyList(), jobs.map { it.text })
+        val complete = audible && transcribed
+        assertEquals(if (complete) listOf("Cancel my appointment") else emptyList(), jobs.map { it.text })
         assertEquals(emptyList<String>(), sentToBot)
-        if (!audible) assertEquals(emptyList<String>(), answers)
+        assertEquals(if (complete) listOf("$preamble $prompt") else emptyList(), answers)
     }
 
     @Test fun emptyToolContinuationWithoutPreambleTransfersOnlyTheOrdinaryTurn() {
