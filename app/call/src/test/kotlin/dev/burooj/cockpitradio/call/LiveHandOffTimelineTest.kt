@@ -380,6 +380,7 @@ class LiveHandOffTimelineTest {
     private val namedPrompt = "Say the name before yes. Want me to pass that to Otto?"
 
     private fun enrolledOffer(
+        request: String = compound,
         prompt: String = namedPrompt,
         answer: String = "Otto, yes",
         start: Long = 9_000,
@@ -393,11 +394,22 @@ class LiveHandOffTimelineTest {
         liveVoice.answers(prompt)
         liveVoice.answers("Okay.")
         backend.ignores(otto.id)
-        burooj.says(compound, 1_000, 2_000)
+        burooj.says(request, 1_000, 2_000)
         interrupt()
         burooj.says(answer, start, start + 600)
         ticks(untilMs = 42_000)
         run(start + 4_000)
+    }
+
+    @Test fun anUnnamedListRequestNeedsTheNamedAnswerBeforeDispatch() {
+        val request = "add buy cat food to my list"
+        val yes = enrolledOffer(request)
+        assertTrue(yes.noteFor(request).orEmpty(), namedPrompt in yes.noteFor(request).orEmpty())
+        assertEquals(listOf(request), yes.handOffs().map { it.value.text })
+        assertTrue(yes.handOffs().single().at > 9_600)
+        for (answer in listOf("yes", "no", "Otto, no", "Otto, yes, wait no")) {
+            assertTrue(answer, enrolledOffer(request, answer = answer).backend.received.isEmpty())
+        }
     }
 
     @Test fun enrolledHandsFreeTellsTheCallerHowToConfirmWithTheJudgeOff() {
