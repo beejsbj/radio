@@ -698,7 +698,7 @@ class LiveHandOffTimelineTest {
         call.pressAndSay("No, never mind", 3_500)
         call.at(5_100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         call.run(20_000)
-        assertTrue(call.backend.received.none { "appointment" in it.text })
+        assertTrue(call.backend.received.isEmpty())
     }
 
     @Test fun aWarningWaitingAtHangUpCannotTurnWordsIntoACompletedJob() {

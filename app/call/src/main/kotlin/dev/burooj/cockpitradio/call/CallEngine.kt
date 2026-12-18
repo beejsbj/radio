@@ -293,6 +293,8 @@ class CallEngine(private val callId: String) {
         var heard: Boolean = false,
         val relay: Relay? = null,
         var handedOff: Boolean = false,
+        /** A later answer closed this question. The old request is no longer pending Direct delivery. */
+        var retired: Boolean = false,
     )
 
     /** A hand-off's outcome for the live voice to say: [reply] is the bot's result, or null when the run didn't finish. */
@@ -309,6 +311,7 @@ class CallEngine(private val callId: String) {
     }
 
     private var question: Question? = null
+    private var interruptedQuestion: Pair<Long, String>? = null
 
     /** Hand-offs waiting for their bot's run before them to end: the gateway's `busy_input_mode: interrupt` would cut
      *  that run short for a new voice turn (PR #45 round 3, N3). Started in order, one at a time per bot. */
@@ -660,7 +663,13 @@ class CallEngine(private val callId: String) {
         settings = effective(settings)
         handsFree.settings = settings
         // The starting bot can predate the roster. A listed target that left it cannot receive the turn.
-        val (unanswered, skipped) = liveTurns.partition { turn ->
+        // Recognition can finish after the socket drops. Never dispatch the original ask
+        // ahead of a possible withdrawal, or send the answer itself as a fresh Direct turn.
+        if (talking() || handsFree.inProgress || verdicts.holding) question?.let {
+            it.line.retired = true
+            interruptedQuestion = at to it.line.bot.name
+        }
+        val (unanswered, skipped) = liveTurns.filterNot { it.retired }.partition { turn ->
             turn.mayTransfer && (!turn.listed || roster.any { it.id == turn.bot.id })
         }
         liveTurns.clear()
@@ -725,7 +734,10 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>(append(line))
         val names = (roster + to).map { it.name }
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
-        val pending = if (turn.quiet) null else question?.also { question = null }?.takeIf { at - it.line.sentAt <= CONFIRM_MS }
+        val pending = if (turn.quiet) null else question?.also {
+            question = null
+            it.line.retired = true
+        }?.takeIf { at - it.line.sentAt <= CONFIRM_MS }
         val note = when {
             turn.quiet || !placed -> notPassed(to)
             pending == null -> decided(at, live, live.text, names, actions)
@@ -775,7 +787,8 @@ class CallEngine(private val callId: String) {
      */
     private fun unasked(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String? {
         val (reply, rest) = AskOrChangeRules.confirmation(live.text, asked.bot.name)
-        if (reply != AskOrChangeRules.Reply.Yes && reply != AskOrChangeRules.Reply.Changed) return null
+        if (reply == AskOrChangeRules.Reply.No) return answered(at, asked, live, names, actions)
+        if (reply == AskOrChangeRules.Reply.Neither) return null
         live.handedOff = true
         return "Burooj said yes, but not to the app's question (\"Want me to pass that to ${asked.bot.name}?\"), so the app " +
             "has NOT passed his earlier line to ${asked.bot.name}. Tell him so in a few words, and that he can say it " +
@@ -1511,6 +1524,20 @@ class CallEngine(private val callId: String) {
         at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, inTranscript: Boolean = false,
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
+        interruptedQuestion?.let { (lostAt, name) ->
+            interruptedQuestion = null
+            if ((turn.spokenFrom ?: turn.spokenAt) <= lostAt &&
+                AskOrChangeRules.confirmation(turn.text, name).reply != AskOrChangeRules.Reply.Neither
+            ) return emptyList()
+        }
+        // An ordinary voice turn to a busy bot can interrupt the job the caller just asked
+        // to keep running. Do not promise automatic delivery, including on a later hang-up.
+        if (sentTurns.values.any { it.handOff && !it.parked && it.bot.id == to.id }) {
+            if (turn.quiet) return emptyList()
+            val notice = "${to.name} may still be working. I didn't send that. Please ask again once the job finishes."
+            lostResults.addLast(LostResult(to, notice, at))
+            return nextReply(at)
+        }
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)
         val clientTurnId = "$callId-turn-${++turnCount}"
@@ -1551,6 +1578,7 @@ class CallEngine(private val callId: String) {
                 if (turn != null) {
                     backendTurns[run.turnId] = client
                     turn.started = true
+                    if (turn.handOff && !turn.parked) readyReplies.remove(client)
                     turn.lastHeardAt = event.at
                     earlyMessages.remove(run.turnId)?.let { replies[client] = it }
                 } else if (client != null && verdicts.watching(client)) {
@@ -1895,7 +1923,7 @@ class CallEngine(private val callId: String) {
         // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
         readyReplies.forEach { client ->
-            val bot = sentTurns[client]?.takeUnless { it.failed }?.bot ?: return@forEach
+            val bot = sentTurns[client]?.takeIf { it.parked && !it.failed }?.bot ?: return@forEach
             replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it)) }
         }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
