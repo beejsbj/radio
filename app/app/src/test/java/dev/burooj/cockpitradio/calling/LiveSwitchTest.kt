@@ -41,6 +41,7 @@ class LiveSwitchTest {
     ))
     private val server = MockWebServer()
     private val frames = LinkedBlockingQueue<String>()
+    private val localQuestions = LinkedBlockingQueue<String>()
     private val finished = LinkedBlockingQueue<Unit>()
     private val fetching = LinkedBlockingQueue<String>()
     private val rose = CompletableDeferred<String>()
@@ -90,6 +91,10 @@ class LiveSwitchTest {
     private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null)) {
         call.start(gateway = backend, judge = judge, live = { credential, listener ->
             LiveSession(credential, player, object : LiveSession.Listener by listener {
+                override suspend fun renderQuestion(text: String): ByteArray {
+                    localQuestions.add(text)
+                    return byteArrayOf(1, 2)
+                }
                 override fun onSpeaking(stop: (() -> Unit)?) {
                     listener.onSpeaking(stop)
                     if (stop == null) finished.add(Unit)
@@ -252,6 +257,43 @@ class LiveSwitchTest {
         assertEquals("a queued job started on End", null, posts.poll(500, TimeUnit.MILLISECONDS))
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("Call ended. 2 queued jobs were not sent.", ShadowToast.getTextOfLatestToast())
+    }
+
+    private fun offerToRose() {
+        startCall(gateway)
+        call.waitFor("roster in Live") {
+            call.runtime.state.value.let { it.mode == CallMode.Live && "rose" in it.botNames }
+        }
+        call.says("Rose, send it")
+        assertEquals("rose", fetching.poll(5, TimeUnit.SECONDS))
+        rose.complete("rose-fixture")
+        assertEquals("Want me to pass that to Rose?", localQuestions.poll(5, TimeUnit.SECONDS))
+        assertEquals(Unit, finished.poll(5, TimeUnit.SECONDS))
+        assertTrue("a local offer reached the provider", frames.isEmpty())
+        assertTrue(posts.isEmpty())
+    }
+
+    @Test fun aLocalQuestionKeepsTheSwitchForTheNextProviderTurn() {
+        offerToRose()
+        call.says("no")
+        val first = throughSpokenReply()
+        assertTrue(first, first.indexOf("now with Rose") in 0 until first.indexOf("rose-fixture"))
+        assertTrue(first, first.indexOf("rose-fixture") in 0 until first.indexOf("Burooj said no"))
+        call.says("how are you")
+        val both = first + throughSpokenReply()
+        assertEquals(both, 1, "rose-fixture".toRegex().findAll(both).count())
+        assertTrue(both, "send it" !in both && "Want me to pass" !in both)
+        assertTrue(posts.isEmpty())
+    }
+
+    @Test fun aLocalQuestionCannotCarryRosePastANewSwitch() {
+        offerToRose()
+        call.says("Otto, how are you")
+        assertEquals("otto", fetching.poll(5, TimeUnit.SECONDS))
+        val first = throughSpokenReply()
+        assertTrue(first, first.indexOf("otto-fixture") in 0 until first.indexOf("Otto, how are you"))
+        assertTrue(first, "rose-fixture" !in first && "now with Rose" !in first && "send it" !in first)
+        assertTrue(posts.isEmpty())
     }
 
     @Test fun switchContextPrecedesTheTurnThatNeedsIt() {
