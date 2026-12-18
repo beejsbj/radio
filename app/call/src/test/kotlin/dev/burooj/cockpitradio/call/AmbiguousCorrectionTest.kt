@@ -36,6 +36,9 @@ class AmbiguousCorrectionTest {
         ask("Otto, cancel that email to Sam about travel instead", first = sam)
     @Test fun aPauseCannotEraseTheRecipient() = ask("Otto, wait, cancel that email to Sam instead", first = taylor)
     @Test fun aCancellationQuestionIsNotAnInstruction() = ask("$cancelSam?", first = sam)
+    @Test fun aRepeatedCancellationMustStillMatch() = ask("Otto, stop stop sending the email to Sam", first = taylor)
+    @Test fun aRepeatedCancellationTargetsOneJob() =
+        ask("Otto, stop stop sending the email to Sam", taylor, first = sam, stopFirst = true)
     @Test fun stoppingASendKeepsTheRecipient() = ask("Otto, stop sending the email to Sam", first = taylor)
     @Test fun stoppingASendSelectsOnlyTheNamedJob() =
         ask("Otto, stop sending the email to Sam", taylor, first = sam, stopFirst = true)

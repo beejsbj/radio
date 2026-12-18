@@ -51,6 +51,12 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `fe9335e4`, “stop, stop sending the email to Sam” bypassed the job
+  check. Run both cancellation suites below with and without playback.
+  With Taylor’s job alone, expect local clarification and one original
+  effect. With jobs for Sam and Taylor, stop only Sam’s job and count
+  only Taylor’s effect. Test a third stop without commas, a late verdict,
+  a question, a negation and the speech-only “stop stop talking”.
 - On `b26e962c`, “cancel that email to Sam instead” stopped Taylor’s email.
   During playback, “stop sending the email to Sam” reached the bot without
   “stop”. In `AmbiguousCorrectionTest` and `AmbiguousPlaybackStopTest`,

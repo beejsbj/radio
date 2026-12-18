@@ -42,6 +42,20 @@ class AmbiguousPlaybackStopTest {
 
     private val stopSam = "Otto, stop sending the email to Sam"
     private val taylor = "Otto, email Taylor the report"
+    private val repeated = "Otto, stop, stop sending the email to Sam"
+    @Test fun twoStopsCannotStartWork() = interrupt(repeated, second = null, original = taylor, clarify = true)
+    @Test fun twoStopsKeepTheNamedJob() = interrupt(repeated, second = taylor, change = true)
+    @Test fun repeatedStopWithoutCommas() =
+        interrupt("Otto stop stop stop the email to Sam", second = taylor, change = true, delay = 3_700)
+    @Test fun aRepeatedStopQuestionCannotCancel() = interrupt("$repeated?", second = taylor, clarify = true)
+    @Test fun repeatedStopWithFiller() =
+        interrupt("Otto, stop, please stop sending the email to Sam", second = taylor, change = true)
+    @Test fun aRepeatedPauseKeepsTheJob() =
+        interrupt("Otto, wait wait, stop sending the email to Sam", second = taylor, change = true)
+    @Test fun aRepeatAfterAPauseCannotStartWork() =
+        interrupt("Otto, wait, stop stop sending the email to Sam", original = taylor, clarify = true)
+    @Test fun aNegatedRepeatCannotCancel() = interrupt("Otto, don't stop stop sending the email to Sam")
+    @Test fun repeatedSpeechStopLeavesJobsAlone() = interrupt("Otto, stop stop talking")
     @Test fun aStopCannotBecomeASend() = interrupt(stopSam, second = null, original = taylor, clarify = true)
     @Test fun anExplicitRecipientCanIdentifyTheSend() = interrupt(stopSam, second = taylor, change = true)
     @Test fun aDelayedStopCannotBecomeASend() = interrupt(stopSam, delay = 3_700, original = taylor, clarify = true)
@@ -94,7 +108,7 @@ class AmbiguousPlaybackStopTest {
         }
         assertEquals(effects, call.backend.effects)
         if (next == aside) assertTrue(call.transcript.none { aside in it.text })
-        if (first == stopSam || "stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
+        if ("stop sending" in first || "stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
         // Only a local clarification can play between the interruption and the first job finishing.
         if (clarify || second == email || first.endsWith("?") || next?.endsWith("?") == true) assertTrue(call.events.any {
             it is CallEvent.Playback && it.state == PlaybackState.Started && it.at in 11_200L until 24_000L

@@ -127,8 +127,14 @@ object CorrectionRules {
     private fun stopSubject(words: List<String>, names: List<String>): List<String>? {
         val lead = marked(words)?.takeUnless { it.first in REFUSALS }
         val direct = words.firstOrNull() in listOf("stop", "cancel")
-        val request = withoutPoliteness(if (direct) words else lead?.second ?: words, names)
-        if (request.size < 2 || request.first() !in listOf("stop", "cancel")) return null
+        val phrase = withoutPoliteness(if (direct) words else lead?.second ?: words, names)
+        // Playback can consume every “stop” in “stop, stop sending”. Match the
+        // last verb in the opening run, before stripping playback or choosing
+        // a job. Never search past a negation or into the body of a request.
+        val verb = phrase.takeWhile { it == "stop" || it == "cancel" || it == "wait" || it in LEAD_INS }
+            .indexOfLast { it == "stop" || it == "cancel" }
+        if (verb < 0 || verb == phrase.lastIndex) return null
+        val request = phrase.drop(verb)
 
         // “Cancel that, email Lee instead” gives a new instruction. In “cancel
         // that email to Sam instead”, Sam constrains the job to be stopped.
