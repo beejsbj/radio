@@ -1824,7 +1824,9 @@ class CallEngine(private val callId: String) {
             earlyMessages.remove(run.botId to run.turnId)?.let { replies[client] = it }
         }
         val reply = replies[client]
-        if (run.outcome != "success") {
+        // T-320: ordinary Direct replies may play at a provisional boundary. A Live hand-off
+        // needs its own confirmed outcome, even when it finishes after fallback to Direct.
+        if (run.outcome != "success" && (turn.handOff || run.outcome != "provisional")) {
             // A run may have changed something before failing or being cancelled.
             // Only an explicit refusal before a run began establishes no dispatch.
             val unknownEffect = turn.handOff && run.turnId != null

@@ -214,7 +214,7 @@ sealed interface RunEvent {
     /** The backend restarted, so any turn it was running is lost. */
     data class BackendRestarted(override val botId: String) : RunEvent
 
-    /** The turn ended: `success`, `failure` or `cancelled`. */
+    /** The turn ended. Only `success` confirms a result. A `provisional` reply may play in ordinary Direct. */
     data class TurnCompleted(
         override val botId: String,
         val turnId: String?,

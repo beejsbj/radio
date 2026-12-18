@@ -207,7 +207,12 @@ object ContractCodec {
             "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, d.string("turn_id"), d.string("outcome") ?: "success", at, d.string("client_message_id"),
+                seq, bot, d.string("turn_id"), when (val outcome = d.string("outcome")) {
+                    null -> "unknown"
+                    // Older v0 plugins also use success to close a reply before the run's hook.
+                    "success" -> if (d["outcome_confirmed"] == JsonPrimitive(true)) outcome else "provisional"
+                    else -> outcome
+                }, at, d.string("client_message_id"),
             )
             "tool.started" -> ConversationEvent.ToolStarted(
                 seq, bot, d.string("tool_id") ?: "", d.string("turn_id"), d.string("label") ?: "", at,
