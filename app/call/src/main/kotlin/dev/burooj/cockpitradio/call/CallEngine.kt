@@ -600,6 +600,8 @@ class CallEngine(private val callId: String) {
                 lastActiveAt = at
                 // Its first audio answers the oldest turn not yet answered: that turn's time to first audio.
                 val turn = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
+                // A new result can ask a different question. Disarm at first audio, even if cut short.
+                if (turn.relay != null) question?.asked = false
                 turn.heard = true
                 listOfNotNull(turn.timing?.let { CallAction.RecordTiming(it.copy(firstAudioAt = at)) })
             } else {
@@ -623,8 +625,9 @@ class CallEngine(private val callId: String) {
                 val turn = liveTurns.removeFirstOrNull()
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
-                question?.takeIf { turn != null && turn.id == it.replyTo }?.let { q ->
-                    if (AskOrChangeRules.asksToPass(live.text, q.line.bot.name)) q.asked = true
+                question?.let { q ->
+                    if (turn?.relay != null) q.asked = false
+                    else if (turn?.id == q.replyTo) q.asked = AskOrChangeRules.asksToPass(live.text, q.line.bot.name)
                 }
                 // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }

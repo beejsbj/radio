@@ -63,23 +63,17 @@ object AskOrChangeRules {
         }
     }
 
-    /**
-     * Whether the live voice's [said] asks Burooj to pass a line on to [bot]: it ends with a question that says "pass"
-     * and the bot's name ("Want me to pass that to Otto?"), the question the engine's note tells it to ask. Only then
-     * is his next yes an answer to it (PR #45 round 4).
-     */
+    /** Only complete, affirmative questions for this recipient can arm a hand-off. Matching words
+     *  anywhere in a question also accepts the opposite instruction ("hold off on passing that"). */
     fun asksToPass(said: String, bot: String): Boolean {
-        val text = said.trim().lowercase()
-        if (!text.endsWith("?")) return false
-        val question = text.dropLast(1).split(Regex("[.?!]")).last()
-        val word = Regex("[\\p{L}\\p{N}']+")
-        val words = word.findAll(question).map { it.value }.toList()
-        // The bot's whole name, in order: "Burooj Inc" is two words (Codex on #45).
-        val name = word.findAll(bot.lowercase()).map { it.value }.toList()
-        // A yes-or-no question about this line: not "what should I pass…", "…to Rose, or wait for Otto?" (round 5).
-        return words.any { it == "pass" || it == "passing" } && name.isNotEmpty() && name in words.windowed(name.size) &&
-            words.any { it in POINTERS } &&
-            words.firstOrNull() !in QUESTIONS && "or" !in words
+        if (bot.isBlank()) return false
+        val name = bot.trim().lowercase()
+        return when (said.trim().lowercase()) {
+            "want me to pass that to $name?", "do you want me to pass that to $name?",
+            "should i pass that to $name?", "should i pass that on to $name?",
+            "sure. should i pass that on to $name?", "passing that to $name, okay?" -> true
+            else -> false
+        }
     }
 
     /** His answer to "Want me to pass that to Otto?" ([confirmation]). */
@@ -109,7 +103,13 @@ object AskOrChangeRules {
      */
     fun confirmation(transcript: String, asked: String): Confirmation {
         val bot = asked.lowercase()
-        var words = sentences(transcript).flatMap { it + "," }.dropLastWhile { it == "," }
+        // Keep source positions. The normalized words decide consent but cannot reconstruct
+        // the next instruction's case, addresses, decimal points or time separators.
+        val tokens = CONFIRMATION_TOKEN.findAll(transcript).toList()
+            .dropLastWhile { it.value.first() in ",.?!;:" }
+        var words = tokens.map {
+            if (it.value.first() in ".?!;:") "," else it.value.lowercase().replace('’', '\'')
+        }
         words = words.dropWhile { it == "," || it in FILLERS || it == bot }
         val reply = when {
             NO_LEADS.any { words.startsWith(*it) } -> Reply.No
@@ -135,7 +135,9 @@ object AskOrChangeRules {
         if (words.isEmpty()) return Confirmation(reply, "")
         val joiner = (if (reply == Reply.Yes) YES_JOINERS else NO_JOINERS).firstOrNull { words.startsWith(*it) }
         val after = words.drop(joiner?.size ?: 0).dropWhile { it == "," }
-        val rest = after.joinToString(" ").replace(" ,", ",")
+        // At least one leading answer token was consumed. Start after the last consumed
+        // separator, preserving even a sign or quotation mark before the next word.
+        val rest = if (after.isEmpty()) "" else transcript.substring(tokens[tokens.size - after.size - 1].range.last + 1).trim()
         return when {
             reply == Reply.No -> Confirmation(Reply.No, rest)
             joiner == null -> Confirmation(Reply.Changed, "")
@@ -340,6 +342,8 @@ object AskOrChangeRules {
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
     /** What joins a new line to a yes ("yes, and add eggs too"). Not "but": "yes, but…" changes the yes. */
+    private val CONFIRMATION_TOKEN = Regex("""[\p{L}\p{N}'’]+|,|[.?!;:]+""")
+
     private val YES_JOINERS = listOf("and also", "and then", "and", "also", "plus", "then")
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
