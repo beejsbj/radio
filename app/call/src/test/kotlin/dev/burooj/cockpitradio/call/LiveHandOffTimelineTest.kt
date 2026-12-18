@@ -679,6 +679,64 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aWithdrawalBeforeTheQuestionCannotBecomeADirectRequest() {
+        for (answer in listOf("No, never mind", "No", "Yes, actually no", "Yes", "forget it")) {
+            val call = pushToTalkCall()
+            call.liveVoice.ignores()
+            call.pressAndSay("Cancel my appointment", 500)
+            call.pressAndSay(answer, 3_500)
+            call.run(20_000)
+            assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertEquals(answer, emptyList<ReceivedTurn>(), call.backend.received)
+        }
+    }
+
+    @Test fun refusalDuringRecognitionCannotOvertakeAWithdrawal() {
+        val call = pushToTalkCall()
+        call.liveVoice.ignores()
+        call.pressAndSay("Cancel my appointment", 500)
+        call.pressAndSay("No, never mind", 3_500)
+        call.at(5_100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.run(20_000)
+        assertTrue(call.backend.received.none { "appointment" in it.text })
+    }
+
+    @Test fun aWarningWaitingAtHangUpCannotTurnWordsIntoACompletedJob() {
+        for (completed in listOf(false, true)) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Passing that.")
+            call.backend.ignores("otto")
+            call.pressAndSay("Otto, add milk", 500)
+            call.at(22_000) { CallEvent.TalkPressed(it) }
+            call.at(24_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "call-1-handoff-1")) }
+            call.at(24_500) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", true)) }
+            if (completed) call.at(24_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success")) }
+            call.at(25_000) { CallEvent.EndRequested(it) }
+            call.run(30_000)
+            assertEquals(if (completed) listOf("Added milk.") else emptyList(),
+                call.transcript.filter { it.speaker == Speaker.Bot("otto") }.map { it.text })
+            assertTrue(call.liveVoice.contexts.none { it.third })
+        }
+    }
+
+    @Test fun anUnansweredLookupCannotInterruptWorkAtFallback() {
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Passing it on.")
+        call.liveVoice.ignores()
+        call.backend.ignores("otto")
+        call.pressAndSay("Otto, add milk", 500)
+        call.pressAndSay("What time is it?", 6_000)
+        call.at(19_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "call-1-handoff-1")) }
+        call.at(19_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", true)) }
+        call.at(19_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success")) }
+        call.pressAndSay("What time is it?", 26_000)
+        call.run(31_000)
+        assertEquals(listOf("Otto, add milk", "What time is it?"), call.backend.received.map { it.text })
+        assertTrue(call.backend.received.last().at > 26_000)
+        assertTrue(call.speaker.spoken.any { "ask again" in it.text })
+        assertEquals(1, call.speaker.spoken.count { it.text == "Added milk." })
+    }
+
     @Test
     fun consentMustBeginAfterTheQuestionFinishes() {
         for (before in listOf(true, false)) {

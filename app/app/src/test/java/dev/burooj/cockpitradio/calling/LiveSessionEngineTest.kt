@@ -70,9 +70,16 @@ class LiveSessionEngineTest {
     /** The engine's actions, done as the runtime does: live turns to the session, voice turns noted. */
     private fun handle(event: CallEvent) {
         for (action in engine.handle(event)) when (action) {
-            is CallAction.SendToLiveVoice -> session.say(action.text)
+            is CallAction.SendToLiveVoice -> {
+                val note = requireNotNull(action.note)
+                provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(action.text))
+                session.say(action.text, note)
+            }
             is CallAction.StartHandOff -> jobs += action
-            is CallAction.PassContextToLiveVoice -> session.context(action.text, action.spoken)
+            is CallAction.PassContextToLiveVoice -> {
+                if (action.spoken) provider.expect(listOf(LiveProtocol.context(action.text), LiveProtocol.reply()))
+                session.context(action.text, action.spoken)
+            }
             CallAction.StopPlayback -> session.stop()
             is CallAction.SendVoiceTurn -> sentToBot += action.text
             else -> Unit
@@ -199,6 +206,7 @@ class LiveSessionEngineTest {
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         relay(1)
         check(tool.await(5, TimeUnit.SECONDS))
+        provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
         session.toolResult("c1", "{}")
         provider.takeTurn() // output and response.create. Leave the connected socket silent.
         session.checkProgress(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS + 1))
@@ -216,8 +224,12 @@ class LiveSessionEngineTest {
             socket.send(frame)
         }
 
-        /** A turn's two frames: the words, then the request for a reply. */
-        fun takeTurn() = repeat(2) { received.poll(5, TimeUnit.SECONDS) ?: error("no turn came") }
+        private val expected = ArrayDeque<List<String>>()
+        fun expect(frames: List<String>) { expected.addLast(frames) }
+
+        fun takeTurn() {
+            for (frame in expected.removeFirst()) assertEquals(frame, received.poll(5, TimeUnit.SECONDS))
+        }
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened.put(webSocket)
