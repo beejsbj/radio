@@ -217,7 +217,7 @@ class AskOrChangeRulesTest {
             "yes, and add eggs too" to "add eggs too", "yeah, also remind me to call mum" to "remind me to call mum",
             // Round 5: "then" alone, politeness after "and", and the line again after "and" are the yes and nothing new.
             "okay then" to "", "yes, and thanks" to "", "go ahead and add it" to "", "yes, and put it on the list" to "",
-            "yes, and Otto, add eggs" to "otto, add eggs",
+            "yes, and Otto, add eggs" to "Otto, add eggs",
         )) assertEquals(answer, AskOrChangeRules.Confirmation(AskOrChangeRules.Reply.Yes, rest), AskOrChangeRules.confirmation(answer, "Otto"))
     }
 
@@ -264,7 +264,8 @@ class AskOrChangeRulesTest {
         for (said in listOf("Want me to pass that to Otto?", "Sure. Should I pass that on to Otto?", "Passing that to Otto, okay?")) {
             assertTrue(said, AskOrChangeRules.asksToPass(said, "Otto"))
         }
-        for (said in listOf("What list?", "Want me to pass that to Otto? Or not.", "Want me to pass that to Rose?",
+        for (said in listOf("Should I hold off on passing that to Otto?", "Should I not pass that to Otto?",
+            "Don't pass that to Otto, okay?", "What list?", "Want me to pass that to Otto? Or not.", "Want me to pass that to Rose?",
             "I'll pass that to Otto.", "Should I add it to the shopping list?",
             // Round 5: not a yes-or-no question about this line.
             "What should I pass to Otto?", "Want me to pass that to Otto, or just note it myself?",

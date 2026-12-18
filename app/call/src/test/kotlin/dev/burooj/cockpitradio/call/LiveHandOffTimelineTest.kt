@@ -414,6 +414,53 @@ class LiveHandOffTimelineTest {
         assertEquals(2, call.backend.received.size)
     }
 
+    @Test fun aYesAfterASpokenResultCannotAuthorizeAnOlderCancellation() {
+        val call = call()
+        val check = "Otto, check my email"
+        call.liveVoice.answers("Checking.")
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Two invoices. Want the dates?")
+        call.liveVoice.answers("Please ask again.")
+        call.backend.answers("otto", "Two invoices.", afterMs = 9_000)
+        call.burooj.says(check, 1_000, 2_000)
+        call.burooj.says("Cancel my appointment", 5_000, 6_000)
+        call.burooj.says("yes", 16_000, 16_400)
+        call.run(26_000)
+
+        assertEquals(listOf("Checking.", "Want me to pass that to Otto?", "Two invoices. Want the dates?"),
+            call.transcript.filter { it.speaker == Speaker.Hermes && it.at < 16_000 }.map { it.text })
+        assertEquals(listOf(check), call.backend.received.map { it.text })
+        assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
+    }
+
+    @Test fun consentingToWaitNeverAuthorizesPassingTheJob() {
+        val call = call()
+        call.liveVoice.answers("Should I hold off on passing that to Otto?")
+        call.liveVoice.answers("Nothing sent.")
+        call.burooj.says("Cancel my appointment", 1_000, 2_000)
+        call.burooj.says("yes", 8_000, 8_400)
+        call.run(18_000)
+        assertTrue(call.backend.received.isEmpty())
+        assertTrue(call.noteFor("yes").orEmpty().contains("NOT passed"))
+    }
+
+    @Test fun theNextInstructionReachesTheBotWithItsOriginalTimeRecipientAndQuantity() {
+        val initial = "I need to buy cat food"
+        for ((answer, job) in listOf("No, but " to "Otto, remind me at 5:30 to email Pat@example.com",
+            "Yes, and " to "Otto, add 1.5 cups of rice.")) {
+            val call = call()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Okay.")
+            call.backend.answers("otto", "First done.")
+            call.backend.answers("otto", "Second done.")
+            call.burooj.says(initial, 1_000, 2_000)
+            call.burooj.says(answer + job, 8_000, 9_000)
+            call.run(20_000)
+            val expected = if (answer.startsWith("Yes")) listOf(initial, job) else listOf(job)
+            assertEquals(expected, call.backend.received.map { it.text })
+        }
+    }
+
     // PR #45 round 3, B1 (Opus): a natural yes to "Want me to pass that to Otto?" passes the line he was asked about,
     // never the answer itself; a yes that only points back at that line ("send it", "add it") adds nothing.
     @Test
@@ -450,7 +497,7 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 40_000)
 
         val handOffs = call.handOffs()
-        assertEquals(listOf("I need to buy cat food", "otto, add eggs too"), handOffs.map { it.value.text })
+        assertEquals(listOf("I need to buy cat food", "Otto, add eggs too"), handOffs.map { it.value.text })
         val firstDone = call.events.filterIsInstance<CallEvent.Run>().first { it.event is RunEvent.TurnCompleted }.at
         assertTrue("the second waits for the first, not to interrupt it", handOffs[1].at >= firstDone)
         assertTrue(call.noteFor("yes, and Otto, add eggs too")!!.contains("as a second job"))
