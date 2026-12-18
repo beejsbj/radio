@@ -299,23 +299,59 @@ class LiveHandOffTimelineTest {
         assertTrue(call.noteFor("add milk to list")!!.startsWith("The app has passed nothing"))
     }
 
-    // Sonnet 3, round 3: a cue's echo between the question and his answer answers nothing, so his yes still counts.
-    @Test
-    fun `a quiet turn between the question and his yes leaves the question standing`() {
-        val call = call()
+    @Test fun onlyAnAudibleInterruptionDisarmsThePassQuestion() {
+        for (spoken in listOf(false, true)) {
+            val call = call()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            if (spoken) call.liveVoice.answers("Would you like me to repeat that?") else call.liveVoice.ignores()
+            call.liveVoice.answers("Okay.")
+            call.burooj.says("Cancel my appointment", 1_000, 2_000)
+            call.at(8_000) { CallEvent.CueSounding(it, true, "Working.") }
+            call.at(8_900) { CallEvent.CueSounding(it, false, "Working.") }
+            call.burooj.stretch("yes", 8_100, 8_800).forEach { (t, make) -> call.at(t, make) }
+            call.burooj.says("yes please", 14_000, 14_600)
+            call.run(18_000)
+            assertTrue(call.liveVoice.received.any { it.second == "yes" })
+            val expected = if (spoken) emptyList() else listOf("Cancel my appointment")
+            assertEquals(expected, call.handOffs().map { it.value.text })
+            assertEquals(expected, call.backend.received.map { it.text })
+            assertTrue(call.handOffs().all { it.at >= 14_600 })
+        }
+    }
+
+    @Test fun closingAnInterveningCardCannotRestoreAnOlderPassQuestion() {
+        val call = pushToTalkCall(locked = false)
         call.liveVoice.answers("Want me to pass that to Otto?")
-        call.liveVoice.answers("Hm?")
-        call.liveVoice.answers("Okay, Otto's on it.")
-        call.burooj.says("I need to buy cat food", fromMs = 1_000, toMs = 2_000)
-        call.at(8_000) { CallEvent.CueSounding(it, true, "Working.") }
-        call.at(8_900) { CallEvent.CueSounding(it, false, "Working.") }
-        call.burooj.stretch("yes", 8_100, 8_800).forEach { (t, make) -> call.at(t, make) }
-        call.burooj.says("yes please", fromMs = 14_000, toMs = 14_600)
+        call.liveVoice.answers("Please ask again.")
+        call.pressAndSay("Cancel my appointment", 500)
+        call.at(7_000) { CallEvent.Run(it, approval) }
+        call.at(13_000) { CallEvent.Run(it, RunEvent.CardClosed("otto", "a_1")) }
+        call.pressAndSay("yes", 15_000)
+        call.run(22_000)
+        assertTrue(call.speaker.spoken.single().text.contains("Yes or no?"))
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertTrue(call.backend.received.isEmpty())
+    }
 
-        call.run(untilMs = 30_000)
-
-        assertEquals(listOf("I need to buy cat food"), call.handOffs().map { it.value.text })
-        assertTrue("on his own yes, not the echo", call.handOffs().single().at >= 14_600)
+    @Test fun yesAfterAnotherBotsResultNeedsAFreshReadingOfTheApproval() {
+        val call = pushToTalkCall(locked = false)
+        call.liveVoice.answers("Checking.")
+        call.liveVoice.answers("Hello.")
+        call.liveVoice.answers("Two invoices. Want the dates?")
+        call.backend.answers("otto", "Two invoices.", afterMs = 7_000)
+        call.pressAndSay("Otto, check my email", 500)
+        call.pressAndSay("Rose, hello", 4_000)
+        call.at(8_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("rose", "save", "save the list")) }
+        call.pressAndSay("yes", 16_000)
+        call.run(23_000)
+        val first = call.speaker.spoken.first()
+        assertTrue(first.text.contains("Rose") && first.text.contains("Yes or no?"))
+        assertTrue(call.liveVoice.contexts.single { it.third }.first in first.at until 16_000)
+        assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+        assertEquals(listOf(first.text, first.text), call.speaker.spoken.map { it.text })
+        call.pressAndSay("yes", 24_000)
+        call.run(32_000)
+        assertEquals(listOf(CallAction.AnswerApproval("rose", "save", true)), call.backend.cardAnswers)
     }
 
     // A failed run and an accepted job with a missing stream are different (T-356).

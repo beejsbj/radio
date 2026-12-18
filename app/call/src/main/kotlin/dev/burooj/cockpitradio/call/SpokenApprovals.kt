@@ -376,6 +376,12 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** The hold's end the call has been asked to wake for. */
     private var holdTickFor: Long? = null
 
+    /** The next answer could be for another speaker. Require a fresh reading before
+     *  accepting it. Keep the card open so the first attempted answer requests that reading. */
+    internal fun interveningReply() {
+        asking?.heardAt = null
+    }
+
     /** The last card line said, read out or only told: a stop over it holds the cards behind it (T-355). */
     private var cardLine: String? = null
 

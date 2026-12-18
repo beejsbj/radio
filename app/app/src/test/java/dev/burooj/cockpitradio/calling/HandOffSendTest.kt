@@ -243,6 +243,23 @@ class HandOffSendTest {
         assertEquals(1, sends.size)
     }
 
+    @Test fun aStartedRunOutlivesTheTalkCeilingEvenWhenItsReceiptWasLost() {
+        report(loseResponse())
+        start()
+        step(CallEvent.TalkPressed(++now))
+        repeat(30) {
+            now += 60_000
+            report(RunEvent.Tool("otto", "a", "fixture", false))
+            step(CallEvent.Tick(now))
+        }
+        assertTrue(actions.none { it is CallAction.EndCall })
+        step(CallEvent.TalkReleased(++now))
+        step(CallEvent.EndOfTurn(++now))
+        message("Added milk.")
+        finish()
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+    }
+
     @Test fun noEvidenceDoesNotHoldTheCallOpenForever() {
         report(loseResponse())
         now += CallEngine.TURN_START_TIMEOUT_MS

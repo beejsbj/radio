@@ -619,11 +619,13 @@ class CallEngine(private val callId: String) {
                 // Audio that trails the switch to direct mode is the closed session's: the call isn't speaking.
                 if (mode != CallMode.Live) return emptyList()
                 liveSpeaking = true
+                // Even an answer to a quiet turn can ask a new question. Only this
+                // reply's own completed prompt can arm a hand-off again.
+                question?.asked = false
+                cards.interveningReply()
                 lastActiveAt = at
                 // Its first audio answers the oldest turn not yet answered: that turn's time to first audio.
                 val turn = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
-                // A new result can ask a different question. Disarm at first audio, even if cut short.
-                if (turn.relay != null) question?.asked = false
                 turn.heard = true
                 listOfNotNull(turn.timing?.let { CallAction.RecordTiming(it.copy(firstAudioAt = at)) })
             } else {
@@ -1710,6 +1712,8 @@ class CallEngine(private val callId: String) {
      *  get here, so a result already queued for playback keeps its place. */
     private fun progress(client: String, turn: SentTurn, at: Long) {
         turn.lastHeardAt = at
+        // A matching run also proves receipt when the HTTP answer was lost.
+        turn.awaitingReceipt = false
         if (turn.handOff) readyReplies.remove(client)
     }
 
@@ -1982,7 +1986,10 @@ class CallEngine(private val callId: String) {
     private fun playback(event: CallEvent.Playback): List<CallAction> {
         // A reply beginning or ending is the exchange still going: the idle quiet counts from it (T-220).
         lastActiveAt = event.at
-        if (event.state != PlaybackState.Started && event.utteranceId == playing) playing = null
+        if (event.utteranceId == playing) {
+            if (event.state == PlaybackState.Started) question?.asked = false
+            else playing = null
+        }
         cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.
         val recorded = awaitingAudio.remove(event.utteranceId)?.let { timing ->
