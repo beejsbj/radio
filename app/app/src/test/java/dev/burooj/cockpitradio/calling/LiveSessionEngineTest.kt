@@ -145,6 +145,26 @@ class LiveSessionEngineTest {
         assertEquals(emptyList<String>(), sentToBot)
     }
 
+    @Test fun aDamagedSecondChunkCannotAuthorizeWork() = twoChunkPrompt(damaged = true)
+    @Test fun aCompleteTwoChunkQuestionStillAcceptsYes() = twoChunkPrompt(damaged = false)
+
+    private fun twoChunkPrompt(damaged: Boolean) {
+        says("Cancel my appointment")
+        provider.takeTurn()
+        provider.send(audio())
+        relay(1) // Playback of the prefix really started.
+        provider.send(if (damaged) """{"type":"response.output_audio.delta","delta":"%%%"}""" else audio())
+        val prompt = "Want me to pass that to Otto?"
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"$prompt"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(2)
+        says("yes")
+        assertEquals(if (damaged) 1 else 2, player.writes)
+        assertEquals(if (damaged) emptyList() else listOf("Cancel my appointment"), jobs.map { it.text })
+        assertEquals(emptyList<String>(), sentToBot)
+        assertEquals(if (damaged) emptyList() else listOf(prompt), answers)
+    }
+
     @Test fun aFailedPromptWriteCannotTurnYesIntoWork() = failedPrompt(write = true)
     @Test fun aFailedPromptDrainCannotTurnYesIntoWork() = failedPrompt(write = false)
 
