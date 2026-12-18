@@ -10,6 +10,44 @@ class OtherBotApprovalTest {
     @Test fun noAfterCancellingOttoDeniesOnlyRose() = answer("no")
     @Test fun aLockedStartStillForbidsApproval() = answer("yes", locked = true)
 
+    @Test fun namingOttoCannotReleaseACancelledApproval() = cancelled("Otto, yes")
+    @Test fun theNameCanFollowTheLateAnswer() = cancelled("Yes, Otto")
+    @Test fun aNamedDenialCannotStartWork() = cancelled("Otto, no")
+    @Test fun aNamedGoAheadCannotStartWork() = cancelled("Hey Otto, go ahead")
+    @Test fun aNamedOkayCannotStartWork() = cancelled("Otto, okay")
+    @Test fun aQuestionAboutYesCannotStartWork() = cancelled("Otto, yes?")
+    @Test fun theStaleAnswerCannotComeBackAfterRestart() = cancelled("Otto, yes", restart = true)
+    @Test fun aLockedStartCannotTurnTheLateYesIntoWork() = cancelled("Otto, yes", locked = true)
+    @Test fun anotherRequestCanStartWithYes() = cancelled("Otto, yes, what time is it?", fresh = true)
+
+    private fun cancelled(words: String, restart: Boolean = false, locked: Boolean = false, fresh: Boolean = false) {
+        val otto = CallBot("otto", "Otto")
+        val original = "Otto, email Sam the report"
+        val call = CallTimeline(CallEngine("cancel")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                listOf(otto), ownVoice = true, startedLocked = locked, protectDirect = true) }
+            ticks(untilMs = 38_000)
+            backend.works("otto", "email", asks = "email Sam the report")
+            backend.works("otto", "second", effectAfterMs = 500)
+            burooj.says(original, 1_000, 1_800)
+            burooj.says("Otto, cancel the email", 11_000, 11_800)
+            if (restart) at(20_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            burooj.says(words, 24_000, 24_800)
+        }.run(untilMs = 38_000)
+        val read = call.speaker.spoken.single { "email Sam the report" in it.text }
+        assertTrue(read.at < 11_000)
+        assertEquals(listOf("cancel-turn-1"), call.backend.stopped.map { it.second })
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(if (fresh) mapOf("second" to 1) else emptyMap(), call.backend.effects)
+        val expected = if (fresh) listOf(original, words) else listOf(original)
+        assertEquals(expected, call.backend.received.map { it.text })
+        assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+    }
+
     private fun answer(words: String, locked: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val rose = CallBot("rose", "Rose")

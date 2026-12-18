@@ -916,7 +916,8 @@ class CallEngine(private val callId: String) {
         val pending = guarded && placementPending
         val blocked = mode == CallMode.Direct && guarded &&
             ((spokenFrom ?: speechEndedAt ?: saidAt) <= cardBlockedThrough || (pending && cards.hasOpenCard(to.id)))
-        val named = if (blocked || sentTurns.isNotEmpty()) AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId else null
+        val named = if (blocked || sentTurns.isNotEmpty() || cards.hasReplacements)
+            AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId else null
         val claim = guarded && (asides.holding || verdicts.holding) && AsideGuard.bareName(text, botsFor(to)) != null
         // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
         // An explicit address still takes the normal ordered path instead of becoming dictation.
@@ -951,7 +952,7 @@ class CallEngine(private val callId: String) {
             if (!claim && cards.suspendedAnswer(text, named)) return emptyList()
             if (pending && cards.holds(to.id, at) && YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return emptyList()
             if (!blocked && !claim && (!guarded || gate?.open == true)) {
-                (cards.lateAnswer(at, to, text, spokenFrom) ?: cards.heard(at, text, spokenFrom))?.let { answered ->
+                (cards.lateAnswer(at, owner, text, spokenFrom) ?: cards.heard(at, text, spokenFrom))?.let { answered ->
                     lastActiveAt = at
                     return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
                 }
@@ -1560,6 +1561,7 @@ class CallEngine(private val callId: String) {
             }
         }
         // Also covers a late verdict, a held line claimed by a bare name and settlement at End.
+        if (cards.staleAnswer(turn.spokenFrom ?: at, to, turn.text)) return emptyList()
         if (!cards.freshAfterReport(to, turn, botsFor(to))) return emptyList()
         // A watched line must not count its own run as earlier work on a no_judge verdict.
         val neededName = watch && needsName(to)

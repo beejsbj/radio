@@ -10,6 +10,32 @@ class AmbiguousCorrectionTest {
     private val timer = "Otto, set a timer"
     private val invoice = "Otto, email Sam the invoice"
 
+    @Test fun insteadInsideAQuestionCannotSelectATrain() =
+        ask("Otto, tell me why Sam chose to instead take the train.", first = "Otto, tell Lee about the train")
+    @Test fun aFullWidthQuestionCannotSelectAnEmail() = ask("Otto, email Alex instead？")
+    @Test fun anArabicQuestionMarkCannotSelectAnEmail() = ask("Otto, email Alex instead؟")
+
+    private val dentistVisit = "Otto, check the dentist appointment on Thursday"
+    private val rentPayment = "Otto, check the rent payment on Friday"
+    private val newDay = "Otto, no wait, check the dentist appointment on Friday instead"
+    @Test fun theNewDayCannotSelectAnUnrelatedPayment() = ask(newDay, rentPayment, first = dentistVisit, stopFirst = true)
+    @Test fun theDayAloneCannotSelectTheOnlyJob() = ask(newDay, first = rentPayment)
+    @Test fun aChangeOfDayCanIdentifyAnAppointment() = ask(newDay, first = dentistVisit, stopFirst = true)
+    @Test fun twoDaysForTheSameAppointmentNeedClarification() =
+        ask(newDay, "Otto, check the dentist appointment on Monday", first = dentistVisit)
+    @Test fun twoTypesOfAppointmentAreDifferent() =
+        ask(newDay, first = "Otto, check the vet appointment on Friday")
+    @Test fun twoPaymentsDoNotMatchJustBecauseTheyEndInPayment() =
+        ask("Otto, check the rent payment instead", first = "Otto, check the mortgage payment")
+    @Test fun aSharedOpeningCannotHideAnExtraQualifier() =
+        ask("Otto, check the rent payment for June instead", first = "Otto, check the rent payment")
+    @Test fun anotherActionCannotMatchOnTheLastWord() =
+        ask("Otto, book the evening flight to London instead", first = "Otto, book the afternoon train to London")
+    @Test fun aTimeOfDayCannotHideAnotherSubject() =
+        ask("Otto, check the evening school pickup instead", first = "Otto, check the morning parcel pickup")
+    @Test fun aSharedDayWithoutASubjectCannotChooseWork() =
+        ask("Otto, check on Friday instead", first = "Otto, check on Thursday")
+
     private val ten = "Otto, set the timer for ten minutes"
     @Test fun aPlainDurationCorrectionCannotStartAnotherTimer() =
         ask("Otto, set the timer for five minutes instead", first = ten, stopFirst = true)

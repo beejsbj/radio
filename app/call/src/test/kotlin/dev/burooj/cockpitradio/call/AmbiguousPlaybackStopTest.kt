@@ -54,6 +54,17 @@ class AmbiguousPlaybackStopTest {
         interrupt("Otto, set the timer for five minutes instead", original = "Otto, set the timer for ten minutes",
             second = email, change = true)
 
+    @Test fun aQuestionAfterThePlaybackStopKeepsItsPunctuation() =
+        interrupt("Otto, wait, email Alex instead？", second = null, clarify = true)
+
+    private val dentistVisit = "Otto, check the dentist appointment on Thursday"
+    private val rentPayment = "Otto, check the rent payment on Friday"
+    private val newDay = "check the dentist appointment on Friday instead"
+    @Test fun theAppointmentSurvivesASplitChangeOfDay() =
+        interrupt("Otto, no wait", next = newDay, original = dentistVisit, second = rentPayment, delay = 3_700, change = true)
+    @Test fun theDayCannotSelectAPaymentOverPlayback() =
+        interrupt("Otto, $newDay", original = rentPayment, second = null, clarify = true)
+
     private val rent = "Otto, set a reminder for rent"
     private val dentist = "Otto, set a reminder for the dentist"
     @Test fun aDifferentReminderOverPlaybackLeavesRentAlone() =

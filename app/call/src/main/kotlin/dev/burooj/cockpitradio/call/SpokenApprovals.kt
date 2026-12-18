@@ -458,7 +458,7 @@ class SpokenApprovals internal constructor(
 
     /** [botId]'s backend restarted: its cards went with it. */
     internal fun restarted(at: Long, botId: String): List<CallAction> {
-        replaced.remove(botId)
+        // A restart cannot turn a stale answer into a fresh request.
         open.values.removeAll { it.first == botId }
         if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
         waiting.removeAll { it.bot.id == botId }
@@ -505,19 +505,22 @@ class SpokenApprovals internal constructor(
         return next(at)
     }
 
+    internal val hasReplacements get() = replaced.isNotEmpty()
+
+    internal fun staleAnswer(at: Long, bot: CallBot, text: String): Boolean {
+        val since = replaced[bot.id] ?: return false
+        return at - since <= REPLACED_MS && CorrectionRules.answerAfterCorrection(text, bot)
+    }
+
     /** [text], said to [bot] after a correction replaced its request: kept, with word that nothing was approved, if it
      *  is a clear yes or no meant for the card that went (T-313: a late yes authorises neither version). Else null. */
     internal fun lateAnswer(at: Long, bot: CallBot, text: String, spokenFrom: Long?): List<CallAction>? {
-        val since = replaced[bot.id] ?: return null
-        if (at - since > REPLACED_MS) {
-            replaced.remove(bot.id)
-            return null
-        }
-        if (YesOrNoRules.judge(text) == JudgeAnswer.YesOrNo.Unclear) return null
+        if (!staleAnswer(spokenFrom ?: at, bot, text)) return null
         // A correction may have switched bots while another bot's card was waiting.
         // Let heard() check that answer against the actual reading and the lock.
         val a = asking
-        if (a != null && a.card.bot.id != bot.id && a.card.bot.id !in heldBots && a.judging == null &&
+        if (a != null && a.card.bot.id != bot.id && YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear &&
+            a.card.bot.id !in heldBots && a.judging == null &&
             !a.cut && spokenFrom != null && a.heardAt?.let { spokenFrom >= it } == true && readsAsAnswer(a.card, text)) return null
         lines.addLast(Line(bot, CHANGED))
         return emptyList()

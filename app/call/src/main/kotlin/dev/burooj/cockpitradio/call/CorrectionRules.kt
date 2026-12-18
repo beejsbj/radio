@@ -31,6 +31,21 @@ object CorrectionRules {
 
     private fun tokens(text: String): List<String> = WORD.findAll(text).map { it.value.lowercase().replace('’', '\'') }.toList()
 
+    private fun questionMark(text: String) = text.any { it in "?？؟" }
+
+    // For rejecting stale answers only. Never pass these stripped words to
+    // an approval or a bot. “Otto, yes, what time is it?” is a new request.
+    internal fun answerAfterCorrection(text: String, bot: CallBot): Boolean {
+        val words = tokens(text).dropWhile { it == "hey" }
+        fun answer(rest: List<String>) = YesOrNoRules.judge(rest.joinToString(" ")) != JudgeAnswer.YesOrNo.Unclear
+        if (answer(words)) return true
+        return listOf(bot.name, bot.id).any { name ->
+            val address = tokens(name)
+            val i = if (address.isEmpty()) -1 else words.windowed(address.size).indexOf(address)
+            i >= 0 && answer(words.take(i) + words.drop(i + address.size))
+        }
+    }
+
     private fun List<String>.startsWith(phrase: List<String>) = size >= phrase.size && subList(0, phrase.size) == phrase
 
     /** [text]'s words without the lead-ins and bot names before them. */
@@ -82,7 +97,7 @@ object CorrectionRules {
         // Keep questions reserved locally in matches(). Only an instruction
         // may reuse saved words or end a wait for the original outcome.
         fun named(text: String, bot: CallBot) =
-            text.none { it in "?？؟" } && tokens(text) == tokens(bot.name) + words
+            !questionMark(text) && tokens(text) == tokens(bot.name) + words
         fun begins(text: String, bot: CallBot) = (tokens(bot.name) + words).startsWith(tokens(text))
         fun matches(text: String) = tokens(text).takeLast(words.size) == words
     }
@@ -202,7 +217,7 @@ object CorrectionRules {
         if (rest.isEmpty()) return marker.takeIf { it in CANCELS }
         if (answerOnly(marker, rest)) return null
         // Tokenisation removed the punctuation used to distinguish a question from a command.
-        return if ('?' in text) "$marker, $rest?" else "$marker, $rest"
+        return if (questionMark(text)) "$marker, $rest?" else "$marker, $rest"
     }
 
     // Derive the job from its leading instruction. A timer's reminder and an email's
@@ -264,11 +279,30 @@ object CorrectionRules {
             return verb == "email" && document(words) == proposed
         }
 
+        // A shared ending (“on Friday”) or a common opening cannot identify
+        // the job. For a lookup, allow just one recognised time to change
+        // and require the entire subject to stay in place.
+        fun matchesRequest(request: List<String>): Boolean {
+            if (words.size < 2 || words.size != request.size || verb != request.first()) return false
+            if (words == request) return true
+            if (verb != "check") return false
+            val i = words.indices.singleOrNull { words[it] != request[it] } ?: return false
+            val first = if (words[1] in ARTICLES) 2 else 1
+            return when {
+                i == first && i < words.lastIndex -> words[i] in DAY_PARTS && request[i] in DAY_PARTS
+                i == words.lastIndex && i > first + 1 && words[i - 1] == "on" ->
+                    words[i] in WEEKDAYS && request[i] in WEEKDAYS
+                else -> false
+            }
+        }
+
         // “Use Alex for the report” can refer to “email Sam the report”.
         fun names(word: String?) = word != null && (subject == word ||
             (word == "report" && verb == "email" && words.size in 3..4 && words.takeLast(2) == listOf("the", word)))
     }
 
+    private val DAY_PARTS = setOf("morning", "afternoon", "evening", "night")
+    private val WEEKDAYS = setOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
     private val SCHEDULED_JOBS = setOf("timer", "alarm", "reminder")
     private val SEND_OBJECTS = setOf("email", "message", "report")
     private val ARTICLES = setOf("a", "an", "the", "my", "our", "this", "that")
@@ -300,7 +334,7 @@ object CorrectionRules {
             val (marker, after) = prefix ?: return unclear
             if (marker in REFUSALS) return unclear
             val rest = instructions(marker, after, names)
-            if ('?' in text || rest.size != 5 || rest.first() != "email" ||
+            if (questionMark(text) || rest.size != 5 || rest.first() != "email" ||
                 rest.subList(2, 4) != listOf("instead", "of") || rest[1] == rest.last()) return unclear
             val before = listOf("email", "to", rest.last())
             return Change(jobs.filterValues { it.matches(before) }.keys.singleOrNull())
@@ -312,14 +346,14 @@ object CorrectionRules {
             if (original.firstOrNull() in SCHEDULED_JOBS) original else original.takeWhile { it != "to" }
         } else stopSubject(words, names)
         if (subject != null) {
-            if (subject.isEmpty() || '?' in text) return unclear
+            if (subject.isEmpty() || questionMark(text)) return unclear
             val matches = jobs.filterValues { it.matches(subject) }
             return Change(matches.keys.singleOrNull())
         }
         val (marker, after) = prefix ?: return null
         val rest = instructions(marker, after, names)
         if (rest.isEmpty() && marker !in CANCELS) return null
-        val question = '?' in text || rest.firstOrNull() in QUESTIONS
+        val question = questionMark(text) || rest.firstOrNull() in QUESTIONS
         if (cancelOnly(text, names)) return if (question) unclear else Change(outstanding.keys.singleOrNull())
 
         // Neither a conversational marker nor a shared word establishes an instruction.
@@ -383,11 +417,7 @@ object CorrectionRules {
                 "make", "use", "change", "stop", "cancel", "more" ->
                     if (ref in SCHEDULED_JOBS) job.matchesSchedule(reference) else job.names(ref)
                 "email" -> job.matchesEmail(request)
-                // “Check the evening pickup instead” repeats both the action and
-                // the subject. “Check the weather instead” shares only a verb.
-                else -> action in content && action == job.words.firstOrNull() &&
-                    job.words.last() != action && job.words.last() in content &&
-                    (rest.startsWith(job.words) || rest.dropLastWhile { it == "instead" }.lastOrNull() == job.words.last())
+                else -> action in content && job.matchesRequest(request)
             }
         }
         // A second change can mention the same document without repeating

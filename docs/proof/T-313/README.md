@@ -51,6 +51,22 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `43324351`, changing a Thursday dentist appointment lookup to Friday
+  stopped the rent lookup that ended in “Friday”. In `AmbiguousCorrectionTest`
+  and `AmbiguousPlaybackStopTest`, require the appointment’s stop ID and only
+  the rent effect. Repeat across a 3.7 s interruption delay. With only rent
+  running, or two possible appointments, require clarification and no stop.
+  Also compare two types of payment, two pickups and an extra qualifier.
+- Also on `43324351`, “tell me why Sam chose to instead take the train”
+  stopped a request to tell Lee about a train. Require clarification and
+  only the original effect. Repeat the question controls with ？ and ؟,
+  including a fullwidth question mark after a playback stop.
+- In `OtherBotApprovalTest`, cancel the email after the approval reading,
+  then say “Otto, yes”. The old engine sent a second turn and its effect ran.
+  Count one stop, no card answers, no second send and no effect. Repeat with
+  a denial, a trailing name, a locked start and a backend restart. A separate
+  question starting with “yes” must still reach Otto. Keep the fresh Rose
+  approval and denial controls.
 - On `66266a50`, changing a dentist reminder stopped rent. “Set the timer
   for five minutes instead” ran both timers. In `AmbiguousCorrectionTest`
   and `AmbiguousPlaybackStopTest`, compare matching, different and duplicate
