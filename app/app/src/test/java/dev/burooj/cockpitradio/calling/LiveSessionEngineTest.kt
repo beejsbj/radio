@@ -382,7 +382,7 @@ class LiveSessionEngineTest {
 
     private class Provider : WebSocketListener() {
         @Volatile var onReplyRequested: (() -> Unit)? = null
-        private val received = LinkedBlockingQueue<String>()
+        val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()
         val socket: WebSocket by lazy { opened.poll(5, TimeUnit.SECONDS) ?: error("never opened") }
 
