@@ -722,6 +722,31 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
+    fun `a spoken stop holds failures before and after the cut and releases the next job once`() {
+        for (delay in listOf(6_600L, 12_000L)) {
+            val call = call(cues = false)
+            call.liveVoice.answers("Checking.")
+            call.liveVoice.answers("Queued.")
+            call.backend.fails("otto", afterMs = delay)
+            call.backend.ignores("otto")
+            call.burooj.says("Otto, add eggs to my list", 1_000, 2_000)
+            call.burooj.says("Otto, add milk to my list", 4_000, 5_000)
+            call.at(8_000) { CallEvent.Run(it, approval) }
+            call.burooj.says("stop", 9_600, 10_000)
+            call.run(untilMs = 25_000)
+
+            val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+            val release = cut + StopHold.HOLD_MS
+            assertTrue(call.completedAt() in 8_301L until release)
+            assertEquals(delay == 6_600L, call.completedAt() < cut)
+            assertEquals(listOf(Triple(release, failure, true)), call.liveVoice.contexts.filter { it.third })
+            assertEquals(listOf("Otto, add eggs to my list", "Otto, add milk to my list"), call.backend.received.map { it.text })
+            assertEquals(release, call.handOffs().last().at)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+        }
+    }
+
+    @Test
     fun `a failed hand-off stays behind an earlier result during card playback`() {
         val call = failureDuringCard(RunEvent.QuestionAsked("rose", "q_1", "Which list should I use?"))
         call.liveVoice.answers("Rose is on it.")
