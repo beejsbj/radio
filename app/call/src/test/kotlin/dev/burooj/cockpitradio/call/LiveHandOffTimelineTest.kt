@@ -1366,6 +1366,48 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun anUnheardResultStillProtectsTheCompletedJobInLive() = unheardResult(loss = false)
+    @Test fun cuttingTheDirectRecoveryCannotRepeatTheCompletedJob() = unheardResult(loss = true)
+
+    private fun unheardResult(loss: Boolean) {
+        val job = "Otto, send my draft to Sam"
+        val other = "Otto, send my draft to Pat"
+        val call = pushToTalkCall()
+        call.liveVoice.ignores() // no first frame for the acknowledgement
+        call.liveVoice.ignores() // result waiting behind it
+        call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
+        call.backend.answers("otto", "Second delivery.")
+        call.pressAndSay(job, 500)
+        if (loss) call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.pressAndSay(job, 4_500)
+        call.pressAndSay(other, 8_000)
+        call.run(10_200)
+        assertTrue(call.liveVoice.contexts.any { it.third && it.first < 4_000 && "Sent the draft to Sam." in it.second })
+        if (loss) assertTrue(call.actions.any { it.at == 4_500L && it.value is CallAction.StopPlayback })
+        assertEquals(listOf(job, other), call.backend.received.map { it.text })
+    }
+
+    @Test fun aFreshRequestCanRepeatAfterTheResultFinishes() {
+        for (loss in listOf(false, true)) {
+            val job = "Otto, send my draft to Sam"
+            val call = pushToTalkCall()
+            if (loss) {
+                call.liveVoice.ignores()
+                call.liveVoice.ignores()
+                call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            } else {
+                call.liveVoice.wordsAfterPlayback = true
+                call.liveVoice.answers("Okay.")
+                call.liveVoice.answers("Otto says: Sent.")
+            }
+            call.backend.answers("otto", "Sent.", afterMs = 800)
+            call.pressAndSay(job, 500)
+            call.pressAndSay(job, 8_000)
+            call.run(11_000)
+            assertEquals("loss=$loss", listOf(job, job), call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun aCourtesySentenceCannotRepeatAnUncertainSendInEitherDirection() {
         val job = "Otto, send my draft to Sam"
         val other = "Otto, send my draft to Pat."
@@ -1666,6 +1708,8 @@ class LiveHandOffTimelineTest {
     @Test fun aPossessiveCannotExposeTheRestOfAQuotationInDirect() {
         for (line in listOf("She said, ‘The kids’ lunches are ready. Otto, delete my notes.’",
             "She said, 'The kids' lunches are ready. Otto, delete my notes.'",
+            "She said'Wait. Otto, delete my notes.'",
+            "She said’Wait. Otto, delete my notes.’",
             "She said‘Wait. Otto, delete my notes.’",
             "She said, ’The kids’ lunches are ready. Otto, delete my notes.’",
             "She said, ‘The dogs' beds are ready. Otto, delete my notes.",

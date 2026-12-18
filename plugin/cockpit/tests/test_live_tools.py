@@ -31,6 +31,7 @@ CONFIGURED = live_tools.ToolSettings(home=HOME, gog="/opt/gog", tududi_url="http
 TOKEN = "tududi-test-token"
 
 FORECAST = {
+    "timezone": "America/Toronto",
     "current": {"temperature_2m": -3.1, "apparent_temperature": -8.0, "precipitation": 0.2, "weather_code": 71,
                 "wind_speed_10m": 18.0},
     "daily": {"time": ["2026-12-15", "2026-12-16"], "temperature_2m_max": [-1.0, 2.0],
@@ -125,6 +126,21 @@ def test_forecast_requires_finite_measurements_in_every_row(monkeypatch, missing
             patch.setitem(FORECAST["current"], key, missing)
             with pytest.raises(live_tools.ToolUnavailable):
                 _call(Sources().tools(), "weather", {"days": 2})
+
+
+@pytest.mark.parametrize("days", [1, 2])
+@pytest.mark.parametrize("zone", ["America/Toronto", "Not/AZone", None])
+def test_forecast_must_start_today_where_requested(monkeypatch, days, zone):
+    monkeypatch.setitem(FORECAST, "timezone", zone)
+    monkeypatch.setitem(FORECAST["daily"], "time", ["2026-12-14", "2026-12-15"])
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather", {"days": days})
+
+
+def test_forecast_today_can_differ_from_the_callers_day(monkeypatch):
+    monkeypatch.setitem(FORECAST, "timezone", "Pacific/Auckland")
+    monkeypatch.setitem(FORECAST["daily"], "time", ["2026-12-16", "2026-12-17"])
+    assert _call(Sources().tools(), "weather")["days"][0]["date"] == "2026-12-16"
 
 
 def test_the_read_tools_return_data():
