@@ -368,11 +368,9 @@ class Tools:
                 raise ToolUnavailable("unexpected calendar range")
             selected.append({"title": _text(event.get("summary")), "start": first, "end": last,
                              "place": _text(event.get("location"))})
-        result = {"from": day.isoformat(), "days": days, "events": selected}
-        # The CLI already limits the page. At the cap even an exact fit can hide more.
-        if len(events) >= MAX_EVENTS or (isinstance(parsed, dict) and parsed.get("nextPageToken")):
-            result["possibly_incomplete"] = True
-        return result
+        # An aggregate can omit a calendar even on a short or empty page. Results-only
+        # output does not prove which sources succeeded or whether another page exists.
+        return {"from": day.isoformat(), "days": days, "events": selected, "possibly_incomplete": True}
 
     async def _todays_plan(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         day = _day(arguments, self.now().astimezone(self.zone).date())
