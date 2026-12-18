@@ -292,6 +292,9 @@ class Tools:
                    for row in (now, *columns[1:]) for value in row):
                 raise ToolUnavailable("incomplete forecast")
             dates = [date.fromisoformat(day) for day in columns[0]]
+            zone = data["timezone"]
+            if not isinstance(zone, str) or dates[0] != self.now().astimezone(ZoneInfo(zone)).date():
+                raise ToolUnavailable("unexpected forecast day")
             if any((later - earlier).days != 1 for earlier, later in zip(dates, dates[1:])):
                 raise ToolUnavailable("incomplete forecast")
             return {
