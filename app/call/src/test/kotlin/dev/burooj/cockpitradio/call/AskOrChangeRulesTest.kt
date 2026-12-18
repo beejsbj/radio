@@ -190,6 +190,17 @@ class AskOrChangeRulesTest {
         assertEquals(AskVerdict.Ask, AskOrChangeRules.decide("Otto, add milk to my list", names, to = "Otto"))
     }
 
+    @Test fun aLookupCannotBorrowAnotherSentencesRecipient() {
+        for (tools in listOf(emptySet(), setOf("calendar", "todays_plan"))) {
+            for (lookup in listOf("Check my calendar", "Check my plan", "What's on my calendar today?")) {
+                assertEquals(AskVerdict.Talk, AskOrChangeRules.decide(lookup, names, "Otto", tools))
+                assertEquals(AskVerdict.Mixed, AskOrChangeRules.decide("Otto, add milk. $lookup", names, "Otto", tools))
+            }
+        }
+        assertEquals(AskVerdict.Ask, decide("Otto, add milk and eggs"))
+        assertEquals(AskVerdict.Mixed, decide("Otto, add milk and buy eggs"))
+    }
+
     @Test fun `talk, and questions the live voice answers with its own tools`() {
         for (line in listOf(
             "how's it going",

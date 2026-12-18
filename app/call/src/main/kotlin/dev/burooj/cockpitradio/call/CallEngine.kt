@@ -1594,8 +1594,12 @@ class CallEngine(private val callId: String) {
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         if (excludedAtFallback(turn)) return emptyList()
-        if (beganInLive(turn) && AskOrChangeRules.decide(turn.text, (roster + to).map { it.name },
-                to.name, liveReadTools) == AskVerdict.Mixed) return cue(Cue.RepeatRequest)
+        if (beganInLive(turn)) {
+            val names = (roster + to).map { it.name }
+            if (AskOrChangeRules.containsOptionalLookup(turn.text) ||
+                AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools) == AskVerdict.Mixed
+            ) return cue(Cue.RepeatRequest)
+        }
         interruptedQuestion?.let { (lostAt, name) ->
             if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null
             else if (!inTranscript && answersPassQuestion(turn.text, name)) return emptyList()

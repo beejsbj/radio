@@ -86,12 +86,20 @@ object AskOrChangeRules {
             own
         }
         return when {
-            AskVerdict.Ask in verdicts && AskVerdict.Unsure in verdicts -> AskVerdict.Mixed
+            AskVerdict.Ask in verdicts && (AskVerdict.Unsure in verdicts || sentences.any(::optionalLookup)) ->
+                AskVerdict.Mixed
             AskVerdict.Ask in verdicts -> AskVerdict.Ask
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
         }
     }
+
+    // A read tool and a bot are different recipients. Even an available read tool
+    // does not authorize copying the lookup into a larger job or a Direct retry.
+    fun containsOptionalLookup(text: String) = sentences(text).any(::optionalLookup)
+
+    private fun optionalLookup(words: List<String>) =
+        ("calendar" in words || "plan" in words) && words.any { it in LOOKS || it in QUESTIONS }
 
     /** Only complete, affirmative questions for this recipient can arm a hand-off. Matching words
      *  anywhere in a question also accepts the opposite instruction ("hold off on passing that"). */
