@@ -544,6 +544,7 @@ class CallRuntime(
     }
 
     private fun handle(event: CallEvent?) {
+        if (event is CallEvent.Tick) live?.checkProgress()
         if (event != null) for (action in engine.handle(event)) perform(action)
     }
 

@@ -116,7 +116,7 @@ package dev.burooj.cockpitradio.call
  * engine start the run. While the run works, each tool it
  * starts is passed to the live voice silently ([CallAction.PassContextToLiveVoice]), with no cue over its voice; once the
  * run has finished, and only then, its result is given to the live voice to say, and lands in the transcript under the
- * bot's name. A run that fails or goes unanswered is given to the live voice as not done. If live mode is lost
+ * bot's name. A failed run is reported as such. Silence leaves its outcome unknown. If live mode is lost
  * meanwhile, the result is spoken in the bot's own voice, as in direct mode. Nothing the live voice says starts a
  * run or counts as one: its words are only its own line.
  */
@@ -255,6 +255,8 @@ class CallEngine(private val callId: String) {
         var parked: Boolean = false,
         /** The run failed while Talk was held, even if a bot message arrived first (T-226). */
         var failed: Boolean = false,
+        /** Silence leaves the run in the queue until its outcome arrives, even after warning once. */
+        var warned: Boolean = false,
     )
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
@@ -262,6 +264,7 @@ class CallEngine(private val callId: String) {
 
     /** Turns sent and not yet completed, by client turn id. */
     private val sentTurns = linkedMapOf<String, SentTurn>()
+    private val awaitingReply: Boolean get() = sentTurns.values.any { !it.warned }
 
     /** Backend turn id to client turn id, for the turns this call sent. */
     private val backendTurns = mutableMapOf<String, String>()
@@ -293,7 +296,7 @@ class CallEngine(private val callId: String) {
     )
 
     /** A hand-off's outcome for the live voice to say: [reply] is the bot's result, or null when the run didn't finish. */
-    private class Relay(val reply: String?)
+    private class Relay(val reply: String?, val uncertain: Boolean)
 
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
@@ -302,6 +305,7 @@ class CallEngine(private val callId: String) {
      *  next turn answers it only once that reply [asked] it (T-226; PR #45 rounds 2 and 4). */
     private class Question(val line: LiveTurn, val replyTo: String) {
         var asked = false
+        var finishedAt: Long? = null
     }
 
     private var question: Question? = null
@@ -349,7 +353,7 @@ class CallEngine(private val callId: String) {
             // Hands-free the gate stays open, so listening is what's left when nothing else is on.
             settings.handsFree && gateOpen -> when {
                 speaking -> CallStatus(speaking = true)
-                sentTurns.isNotEmpty() || verdicts.holding || liveTurns.isNotEmpty() -> CallStatus(asking = true)
+                awaitingReply || verdicts.holding || liveTurns.isNotEmpty() -> CallStatus(asking = true)
                 // Until Burooj speaks again ([CallEvent.SpeechStarted]).
                 unanswered != null -> CallStatus(unanswered = unanswered)
                 gate?.open == false -> CallStatus(gateClosed = true)
@@ -358,7 +362,7 @@ class CallEngine(private val callId: String) {
             gateOpen -> CallStatus(talking = true)
             windowOpenedAt != null -> CallStatus(recognising = true)
             speaking -> CallStatus(speaking = true)
-            sentTurns.isNotEmpty() || verdicts.holding || liveTurns.isNotEmpty() -> CallStatus(asking = true)
+            awaitingReply || verdicts.holding || liveTurns.isNotEmpty() -> CallStatus(asking = true)
             else -> CallStatus(unanswered = unanswered)
         }
 
@@ -608,6 +612,8 @@ class CallEngine(private val callId: String) {
                 liveSpeaking = false
                 lastActiveAt = at
                 liveQuietSince = at
+                // The transcript may arrive during playback. Only the audible end arms consent.
+                question?.takeIf { it.asked && it.finishedAt == null }?.finishedAt = at
                 if (liveLost) return switchToDirectIfLost(at)
                 // A reply that ended without its words (cut short): its turn is released, so the next reply's words
                 // go with the turn they answer. Burooj's line is still kept in Radio's conversation.
@@ -627,7 +633,7 @@ class CallEngine(private val callId: String) {
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.let { q ->
                     if (turn?.relay != null) q.asked = false
-                    else if (turn?.id == q.replyTo) q.asked = AskOrChangeRules.asksToPass(live.text, q.line.bot.name)
+                    else if (turn?.id == q.replyTo) q.asked = turn.heard && AskOrChangeRules.asksToPass(live.text, q.line.bot.name)
                 }
                 // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
@@ -670,6 +676,7 @@ class CallEngine(private val callId: String) {
             when {
                 // A hand-off's outcome the live voice never said: the bot says it (T-226). One that wasn't done is told
                 // as direct mode tells a turn with no answer, so Burooj never takes it for done (PR #45 round 2).
+                relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
                 relay != null -> if (relay.reply != null) lostResults.addLast(LostResult(turn.bot, relay.reply, turn.sentAt)) else actions += notDone(turn)
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> Unit
@@ -722,7 +729,8 @@ class CallEngine(private val callId: String) {
         val note = when {
             turn.quiet || !placed -> notPassed(to)
             pending == null -> decided(at, live, live.text, names, actions)
-            pending.asked -> answered(at, pending.line, live, names, actions)
+            pending.asked && pending.finishedAt?.let { (turn.spokenFrom ?: Long.MIN_VALUE) > it } == true ->
+                answered(at, pending.line, live, names, actions)
             else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
         }
         actions += CallAction.SendToLiveVoice(turn.text, id, note)
@@ -856,10 +864,13 @@ class CallEngine(private val callId: String) {
     }
 
     /** Give a hand-off's outcome to the live voice to say, as a turn of its own the live voice answers in order. */
-    private fun relay(at: Long, to: CallBot, reply: String?): List<CallAction> {
-        val text = if (reply != null) "${to.name} has finished, and says: $reply" else
-            "${to.name} could not finish that job. It is not done; tell Burooj so."
-        liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = Relay(reply)))
+    private fun relay(at: Long, to: CallBot, reply: String?, uncertain: Boolean = false): List<CallAction> {
+        val text = when {
+            uncertain -> "I can't confirm whether ${to.name} finished that job. Tell Burooj to check before repeating it."
+            reply != null -> "${to.name} has finished, and says: $reply"
+            else -> "${to.name} could not finish that job. It is not done; tell Burooj so."
+        }
+        liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = Relay(reply, uncertain)))
         return listOf(CallAction.PassContextToLiveVoice(text, spoken = true))
     }
 
@@ -1068,7 +1079,7 @@ class CallEngine(private val callId: String) {
             question = null
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }
-        val line = JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet)
+        val line = JudgeQueue.Line(text, endedAt = at, speechEndedAt = speechEndedAt, quiet = quiet, spokenFrom = spokenFrom)
         // Live mode takes the same road, the gate's judge step included; [dispatch] gives the turn to the live voice.
         // A name said while another line still waits for its verdict waits behind it, and claims once that line is
         // placed or held, so Radio doesn't ask again for it (#48 round 2, Sonnet N3).
@@ -1662,7 +1673,7 @@ class CallEngine(private val callId: String) {
      *  being said, held, sent or answered, or a reply playing, is not quiet. */
     private fun gateQuiet(at: Long) {
         if (!listening) return
-        val busy = speaking || sentTurns.isNotEmpty() || verdicts.holding || liveTurns.isNotEmpty() || handsFree.pending().isNotEmpty()
+        val busy = speaking || awaitingReply || verdicts.holding || liveTurns.isNotEmpty() || handsFree.pending().isNotEmpty()
         gate?.quiet(at, busy)
     }
 
@@ -1688,7 +1699,7 @@ class CallEngine(private val callId: String) {
             else -> windowOpenedAt != null
         }
         // With Talk on, a reply held for it is not use of the call: a forgotten Talk still ends it (T-293).
-        val sentInUse = sentTurns.values.any { !(talkOn && it.parked) }
+        val sentInUse = sentTurns.values.any { !it.warned && !(talkOn && it.parked) }
         if (sentInUse || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
@@ -1737,9 +1748,32 @@ class CallEngine(private val callId: String) {
                 continue
             }
             val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
-            if (at - turn.lastHeardAt >= limit) actions += noAnswer(at, client)
+            if (at - turn.lastHeardAt >= limit) actions += unansweredRun(at, client, turn)
         }
         return actions
+    }
+
+    /** Silence cannot prove failure, even after a receipt. Wait for matching evidence without resending. */
+    private fun unansweredRun(at: Long, client: String, turn: SentTurn): List<CallAction> {
+        if (!turn.handOff) return noAnswer(at, client)
+        if (turn.warned) return emptyList()
+        val stopped = heldBack(at, client)
+        if (playing != null || talking() || stopped) {
+            // Leave the run open to evidence while its warning waits behind the card or Talk.
+            if (client !in readyReplies) readyReplies.addLast(client)
+            return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
+        }
+        turn.warned = true
+        lastActiveAt = at
+        return warn(at, turn.bot)
+    }
+
+    private fun checkFirst(to: CallBot) =
+        "I can't confirm whether ${to.name} finished that job. Please check before repeating it."
+
+    private fun warn(at: Long, to: CallBot): List<CallAction> {
+        return if (mode == CallMode.Live) relay(at, to, reply = null, uncertain = true)
+        else speakReply(at, to, checkFirst(to), timing = null, worked = false, inTranscript = false)
     }
 
     private fun noAnswer(at: Long, client: String): List<CallAction> {
@@ -1818,7 +1852,11 @@ class CallEngine(private val callId: String) {
             readyReplies.remove(client)
             val turn = sentTurns[client] ?: continue
             // A bot message can precede a failed TurnCompleted. Only the run's outcome decides what to relay.
-            actions += if (turn.failed) noAnswer(at, client) else speakReply(at, client)
+            actions += when {
+                !turn.parked -> unansweredRun(at, client, turn)
+                turn.failed -> noAnswer(at, client)
+                else -> speakReply(at, client)
+            }
         }
         return actions
     }

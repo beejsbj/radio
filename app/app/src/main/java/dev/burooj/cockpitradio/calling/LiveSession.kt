@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.LiveRefusal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,8 +71,22 @@ class LiveSession(
     private var open = false
     // One response.create at a time on this ordered socket. Only response.done ends that response,
     // even after a local cancel. A tool continuation is another response for the same spoken turn.
-    private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Cancelling }
+    // After the provider finishes, Talk still addresses the audible reply until playback drains.
+    private enum class Reply { Idle, Receiving, WaitingForTools, Continuing, Draining, Cancelling }
     private var reply = Reply.Idle
+    private var progressNs: Long? = null
+
+    /** After first audio the engine's initial reply timer has stopped. Bound gaps in the
+     *  stream, including a read that never returns or a silent continuation on an open socket. */
+    internal fun checkProgress(nowNs: Long = System.nanoTime()) {
+        synchronized(lock) {
+            val last = progressNs ?: return
+            if (!finished && nowNs - last >= TimeUnit.MILLISECONDS.toNanos(CallEngine.LIVE_REPLY_TIMEOUT_MS)) {
+                refuse(LiveRefusal.Network, words = false)
+            }
+        }
+    }
+
     private var finished = false
     /** What waits to be said, each as the frames that send it. */
     private val waiting = ArrayDeque<Pending>()
@@ -194,6 +209,7 @@ class LiveSession(
             toolCalls.clear()
             val ws = socket ?: return
             reply = Reply.Continuing
+            progressNs = System.nanoTime()
             log("live: tool outputs sent count=${outputs.size}")
             outputs.forEach { (id, output) -> ws.send(LiveProtocol.toolOutput(id, output)) }
             ws.send(LiveProtocol.reply())
@@ -204,13 +220,14 @@ class LiveSession(
     fun stop() {
         synchronized(lock) {
             toolCalls.clear()
+            progressNs = null
             when (reply) {
                 Reply.Receiving, Reply.Continuing -> {
                     reply = Reply.Cancelling
                     socket?.send(LiveProtocol.cancel())
                 }
                 // response.done already arrived. No further end will come to free the session.
-                Reply.WaitingForTools -> reply = Reply.Idle
+                Reply.WaitingForTools, Reply.Draining -> reply = Reply.Idle
                 Reply.Cancelling, Reply.Idle -> Unit
             }
             // Invalidate queued playback before a racing response.done can start the next turn.
@@ -324,6 +341,10 @@ class LiveSession(
                     speaking = false
                     listener.onSpeaking(false)
                 }
+                synchronized(lock) {
+                    if (op.generation == generation.get() && reply == Reply.Draining) reply = Reply.Idle
+                }
+                next()
             }
             is Op.Stopped -> {
                 // Cut short: its words, if any came, are not what was heard.
@@ -358,7 +379,10 @@ class LiveSession(
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (synchronized(lock) { finished }) return
             when (val event = LiveProtocol.read(text)) {
-                is LiveServerEvent.Audio -> receiveOutput { queue.trySend(Op.Play(generation.get(), event.pcm16)) }
+                is LiveServerEvent.Audio -> receiveOutput {
+                    progressNs = System.nanoTime()
+                    queue.trySend(Op.Play(generation.get(), event.pcm16))
+                }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
                 is LiveServerEvent.Said -> receiveOutput {
@@ -379,17 +403,19 @@ class LiveSession(
                     } else {
                         // A reply that called tools carries on once their output is back, as the same reply: its audio
                         // and words go on, and it ends (for the engine) only when the whole answer has. Otherwise it
-                        // ends now, and the next turn goes.
+                        // ends after the last audible frame, when the player releases the next turn.
                         val tools = synchronized(lock) {
-                            if (finished || reply == Reply.Idle || reply == Reply.WaitingForTools) return
+                            if (finished || reply == Reply.Idle || reply == Reply.WaitingForTools || reply == Reply.Draining) return
                             if (reply == Reply.Cancelling) {
                                 // Stop already ended playback. Even a completed response can cross a cancel.
                                 reply = Reply.Idle
                             } else if (toolCalls.isEmpty()) {
+                                progressNs = null
+                                reply = Reply.Draining
                                 queue.trySend(Op.End(generation.get()))
-                                reply = Reply.Idle
                             } else {
                                 reply = Reply.WaitingForTools
+                                progressNs = System.nanoTime()
                             }
                             reply == Reply.WaitingForTools
                         }
