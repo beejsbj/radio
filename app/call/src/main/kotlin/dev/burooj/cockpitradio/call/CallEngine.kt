@@ -831,8 +831,7 @@ class CallEngine(private val callId: String) {
                 if (alreadySent(asked.bot, asked.text)) return duplicate(asked.bot) + then()
                 val queued = handOffBusy(asked.bot)
                 actions += startHandOff(at, asked)
-                "Burooj said yes: the app has passed his earlier line to $bot as a job, and " +
-                    queueNotice(asked.bot, queued) +
+                "Burooj said yes: " + jobNotice(asked.bot, queued, "his earlier line", also = false).replaceFirstChar { it.lowercase() } +
                     "Say so in a few words. ${notDoneYet(asked.bot)}${then()}"
             }
             AskOrChangeRules.Reply.No -> "Burooj said no: the app has passed nothing from his earlier line to $bot. " +
@@ -882,8 +881,7 @@ class CallEngine(private val callId: String) {
                 }
                 val queued = handOffBusy(to)
                 actions += if (also) handOff(at, to, text) else startHandOff(at, live)
-                "The app has passed $which to ${to.name} as ${if (also) "a second job" else "a job"}, and " +
-                    queueNotice(to, queued) +
+                jobNotice(to, queued, which, also) +
                     "Say so in a few words. ${notDoneYet(to)}"
             }
             AskVerdict.Unsure, AskVerdict.Mixed -> {
@@ -897,11 +895,14 @@ class CallEngine(private val callId: String) {
         }
     }
 
-    private fun queueNotice(to: CallBot, queued: Boolean) = when {
-        !queued -> "The app is waiting for ${to.name} to confirm. "
-        sentTurns.values.any { it.bot.id == to.id && it.warned } ->
-            "The app is still waiting for confirmation of the earlier job. The new job is queued and may not start. "
-        else -> "The new job can start once the job before it is done. "
+    private fun jobNotice(to: CallBot, queued: Boolean, which: String, also: Boolean): String {
+        val job = if (also) "a second job" else "a job"
+        if (!queued) return "The app has passed $which to ${to.name} as $job, and is waiting for ${to.name} to confirm. "
+        val why = if (sentTurns.values.any { it.bot.id == to.id && it.warned }) {
+            "The app is still waiting for confirmation of the earlier job. "
+        } else "It can start once the job before it is done. "
+        return "The app queued $which as $job for ${to.name} on the phone. It has not sent it. " +
+            why + "Tell Burooj that ending the call discards waiting jobs. "
     }
 
     // Recognition may vary capitalization, pauses and terminal punctuation. Preserve content
@@ -2162,10 +2163,9 @@ class CallEngine(private val callId: String) {
         asides.clear()
         // A live turn the voice was asking about starts nothing: only Burooj's yes would have started it (T-226).
         question = null
-        // A hand-off still waiting for the run before it was promised to Burooj as passed: it goes now. Known cost: it
-        // may interrupt that run, as the gateway's busy-input mode does to any voice turn (PR #45 round 3, N3). T-354's
-        // watcher past the call's end is to hold it until that run ends instead.
-        actions += queuedHandOffs
+        // End cannot release several jobs into an interruptible bot or reorder their POSTs.
+        // Already started jobs continue. The phone reports only the count of those left behind.
+        val unsent = queuedHandOffs.size
         queuedHandOffs.clear()
         // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
@@ -2189,7 +2189,7 @@ class CallEngine(private val callId: String) {
             playing = null
             actions += CallAction.StopPlayback
         }
-        actions += CallAction.EndCall(reason)
+        actions += CallAction.EndCall(reason, unsent)
         // Replies held for Talk or a stop are dropped with the call, their words already in the transcript above: the
         // engine says nothing after the end (Opus on #53, N1).
         readyReplies.clear()

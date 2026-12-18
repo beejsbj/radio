@@ -102,7 +102,7 @@ sealed interface CallAction {
     /** A turn's timings are complete (T-214): its reply began to play, or never will. */
     data class RecordTiming(val timing: TurnTiming) : CallAction
 
-    data class EndCall(val reason: EndReason) : CallAction
+    data class EndCall(val reason: EndReason, val unsentHandOffs: Int = 0) : CallAction
 
     /** Feed the engine a [CallEvent.Tick] at [at] (call time), so a timed rule can fire then
      *  (T-213: the end of a pause). An earlier event may make it moot; the engine ignores those. */

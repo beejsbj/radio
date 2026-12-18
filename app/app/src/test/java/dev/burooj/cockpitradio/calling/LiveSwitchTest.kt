@@ -4,6 +4,7 @@ import android.os.Looper
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
 import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallMode
 import kotlinx.coroutines.CompletableDeferred
 import mockwebserver3.MockResponse
@@ -39,7 +40,7 @@ class LiveSwitchTest {
     private val posts = LinkedBlockingQueue<String>()
     private val second = CompletableDeferred<Unit>()
     private val gateway = object : Backend by call.backend {
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): dev.burooj.cockpitradio.backend.SendReceipt {
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt {
             posts.add(transcript)
             if ("eggs" in transcript) second.await()
             return call.backend.sendVoiceTurn(botId, transcript, clientMessageId)

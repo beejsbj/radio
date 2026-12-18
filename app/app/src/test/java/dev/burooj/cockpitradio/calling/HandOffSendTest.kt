@@ -349,6 +349,7 @@ class HandOffSendTest {
         ask("bread")
         step(CallEvent.EndRequested(++now))
         assertEquals(listOf("Otto, add milk to the list"), sends.map { it.text })
+        assertEquals(2, actions.filterIsInstance<CallAction.EndCall>().single().unsentHandOffs)
         val count = actions.size
         start()
         message("Added milk.")
@@ -450,6 +451,7 @@ class HandOffSendTest {
         ask("eggs")
         val note = actions.filterIsInstance<CallAction.SendToLiveVoice>().last().note.orEmpty()
         assertTrue(note, note.contains("still waiting") && !note.contains("is working on it"))
+        assertTrue(note, "has not sent it" in note && "ending the call" in note && "has passed" !in note)
         assertEquals(1, sends.size)
     }
 
@@ -517,7 +519,7 @@ class HandOffSendTest {
             assertTrue(actions.none { it is CallAction.EndCall })
             now += CallEngine.IDLE_END_MS
             step(CallEvent.Tick(now))
-            assertEquals(listOf(CallAction.EndCall(EndReason.Idle)), actions.filterIsInstance<CallAction.EndCall>())
+            assertEquals(listOf(CallAction.EndCall(EndReason.Idle, unsentHandOffs = 1)), actions.filterIsInstance<CallAction.EndCall>())
             assertEquals("no second warning", 1, spoken.size)
         }
         val expected = if (completes) listOf("milk", "eggs") else listOf("milk")

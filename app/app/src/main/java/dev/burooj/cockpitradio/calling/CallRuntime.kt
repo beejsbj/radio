@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
@@ -682,7 +683,14 @@ class CallRuntime(
                     "waitFrom=${it.waitFrom} cues=${it.cues.size} stalls=${it.stalls?.count} stallMs=${it.stalls?.ms} playbackEnd=${it.playbackEnd}")
                 feel.timing(it, playbackPlace(context))
             }
-            is CallAction.EndCall -> finish()
+            is CallAction.EndCall -> {
+                val count = action.unsentHandOffs
+                if (count > 0) context.mainExecutor.execute {
+                    val unsent = if (count == 1) "1 queued job was" else "$count queued jobs were"
+                    Toast.makeText(context, "Call ended. $unsent not sent.", Toast.LENGTH_LONG).show()
+                }
+                finish()
+            }
             // A card's spoken answer, and the lock check at that moment (T-218; tested through CardAnswers, T-345).
             is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> cardAnswers.handle(action)
             // Not emitted by any rule yet (see CallAction).
