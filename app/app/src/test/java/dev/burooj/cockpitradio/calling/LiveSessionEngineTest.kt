@@ -379,9 +379,13 @@ class LiveSessionEngineTest {
         relay(1)
         if (drained) provider.takeTurn() // The result has started. Hold the previous callbacks.
         else check(player.draining.await(5, TimeUnit.SECONDS))
-        val press = now + 1_000
+        val press = (now + 1_000).also { now = it }
         handle(CallEvent.TalkPressed(press))
-        if (!drained) {
+        if (drained) {
+            relay(2) // delayed acknowledgement words and quiet
+            reply("Added milk.") // Already requested. It must not play into Talk.
+            assertEquals("result played while talking", null, heard.poll(250, TimeUnit.MILLISECONDS))
+        } else {
             relay(1) // the stopped acknowledgement
             assertEquals("result started over the open microphone", null, provider.received.poll(250, TimeUnit.MILLISECONDS))
         }
@@ -396,11 +400,10 @@ class LiveSessionEngineTest {
         if (drained) {
             assertEquals("a stop meant for the acknowledgement cancelled the result", null,
                 provider.received.poll(250, TimeUnit.MILLISECONDS))
-            relay(2) // acknowledgement words and quiet
         } else {
             provider.takeTurn()
+            reply("Added milk.")
         }
-        reply("Added milk.")
         relay(3)
         provider.takeTurn()
         reply("Nothing else.")
@@ -411,6 +414,19 @@ class LiveSessionEngineTest {
         assertEquals(acknowledged + listOf("Added milk.", "Nothing else."), answers)
         assertEquals(emptyList<String>(), sentToBot)
         assertEquals(1, jobs.size)
+    }
+
+    @Test fun forgottenTalkWithALiveReplyWaitingStillClosesTheMicrophone() {
+        says("What time is it?")
+        provider.takeTurn()
+        val press = now + 1_000
+        handle(CallEvent.TalkPressed(press))
+        handle(CallEvent.Tick(press + CallEngine.LIVE_REPLY_TIMEOUT_MS))
+        assertTrue(engine.micOpen)
+        assertEquals(emptyList<String>(), sentToBot)
+        handle(CallEvent.Tick(press + CallEngine.TALK_ON_CEILING_MS))
+        assertTrue(!engine.micOpen)
+        assertEquals(emptyList<String>(), sentToBot)
     }
 
     @Test fun stalledToolContinuationReleasesTheSpeakerWithoutCountingThePreamble() {
