@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -64,13 +63,16 @@ object LiveProtocol {
         val o = runCatching { json.parseToJsonElement(frame).jsonObject }.getOrNull() ?: return LiveServerEvent.Damaged
         return when (o.text("type")) {
             "response.output_audio.delta" -> {
-                val value = (o["delta"] as? JsonPrimitive)?.takeIf { it.isString } ?: return LiveServerEvent.Damaged
-                val pcm = runCatching { Base64.getDecoder().decode(value.content) }.getOrNull()
+                val value = o.text("delta") ?: return LiveServerEvent.Damaged
+                val pcm = runCatching { Base64.getDecoder().decode(value) }.getOrNull()
                 if (pcm == null || pcm.isEmpty() || pcm.size % 2 != 0) LiveServerEvent.Damaged
                 else LiveServerEvent.Audio(pcm)
             }
             "response.output_audio.done" -> LiveServerEvent.AudioDone
-            "response.output_audio_transcript.done" -> LiveServerEvent.Said(o.text("transcript").orEmpty())
+            "response.output_audio_transcript.done" -> {
+                val words = o.text("transcript")
+                if (words.isNullOrBlank()) LiveServerEvent.Damaged else LiveServerEvent.Said(words)
+            }
             "response.function_call_arguments.done" -> {
                 val callId = o.text("call_id")
                 val name = o.text("name")
@@ -125,7 +127,8 @@ object LiveProtocol {
     private fun cutReason(reason: String?): String =
         reason?.takeIf { it in setOf("turn_detected", "max_output_tokens", "content_filter") } ?: "other"
 
-    private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.text(name: String): String? =
+        (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
 /** A frame from the live voice, as the call reads it. */
@@ -142,7 +145,7 @@ sealed interface LiveServerEvent {
     data class ReplyDone(val refused: LiveRefusal?, val cut: String? = null, val clientCancelled: Boolean = false) : LiveServerEvent
     /** The provider refused: live mode is lost for this call. */
     data class Failed(val reason: LiveRefusal) : LiveServerEvent
-    /** An unreadable frame or missing PCM16 data can invalidate an active prompt. */
+    /** An unreadable frame, invalid PCM16 or missing words invalidate an active reply. */
     data object Damaged : LiveServerEvent
     data object Other : LiveServerEvent
 }

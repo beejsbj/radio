@@ -512,7 +512,7 @@ class LiveSession(
             if (synchronized(lock) { finished }) return
             when (val event = LiveProtocol.read(text)) {
                 LiveServerEvent.Damaged -> receiveOutput {
-                    // A later transcript cannot restore a missing part of a spoken question.
+                    // Do not let a damaged reply consume a verified result.
                     refuse(LiveRefusal.Network)
                 }
                 is LiveServerEvent.Audio -> receiveOutput {
@@ -523,7 +523,6 @@ class LiveSession(
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
                 is LiveServerEvent.Said -> receiveOutput {
-                    if (event.text.isBlank()) return@receiveOutput
                     hasWords = true
                     queue.trySend(Op.Said(generation.get(), event.text))
                 }
