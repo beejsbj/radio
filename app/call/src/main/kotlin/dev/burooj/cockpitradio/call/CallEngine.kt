@@ -323,9 +323,7 @@ class CallEngine(private val callId: String) {
     )
 
     /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
-    private class Relay(val reply: RunEvent.BotMessage?, val uncertain: Boolean) {
-        val pending = reply?.let { PendingLiveResult() }
-    }
+    private class Relay(val reply: RunEvent.BotMessage?, val uncertain: Boolean, val pending: PendingLiveResult)
 
     private val liveTurns = ArrayDeque<LiveTurn>()
     private var liveCount = 0
@@ -1063,7 +1061,14 @@ class CallEngine(private val callId: String) {
             reply != null -> "${to.name} has finished, and says: ${reply.text}"
             else -> "${to.name} could not finish that job. It is not done; tell Burooj so."
         }
-        val relay = Relay(reply, uncertain)
+        // Read the actual outcome on the phone. A completed provider response
+        // cannot establish that the caller heard the bot's words.
+        val reading = when {
+            uncertain -> checkFirst(to)
+            reply != null -> "${to.name} says: ${reply.text}"
+            else -> "${to.name} didn't accept that job. It didn't start."
+        }
+        val relay = Relay(reply, uncertain, PendingLiveResult(reading))
         liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, text, sentAt = at, timing = null, relay = relay))
         return listOf(CallAction.PassContextToLiveVoice(text, spoken = true, pendingResult = relay.pending))
     }
@@ -1835,7 +1840,7 @@ class CallEngine(private val callId: String) {
                 // that response still owns its place ahead of the next turn.
                 liveTurns.removeAll { turn ->
                     val relay = turn.relay
-                    relay?.reply?.let(::matches) == true && relay.pending?.withdraw() == true
+                    relay?.reply?.let(::matches) == true && relay.pending.withdraw()
                 }
                 emptyList()
             }

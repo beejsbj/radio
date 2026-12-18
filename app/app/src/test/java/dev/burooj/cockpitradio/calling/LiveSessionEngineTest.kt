@@ -49,6 +49,8 @@ class LiveSessionEngineTest {
     private var omitLocalRoute = false
     private var locallyRendered: ByteArray? = byteArrayOf(4, 5)
     private val prompts = LinkedBlockingQueue<String>()
+    private var beforeAudio: CountDownLatch? = null
+    private var betweenFrames: CountDownLatch? = null
     private lateinit var readId: String
     private val tool = CountDownLatch(1)
     private val cues = mutableListOf<Cue>()
@@ -71,12 +73,16 @@ class LiveSessionEngineTest {
             override fun onSpeaking(stop: (() -> Unit)?) {
                 if (stop != null) starts.put(stop)
                 heard.put(LiveVoiceEvent.Speaking(stop != null))
-                if (stop != null) started.countDown()
+                if (stop != null) {
+                    started.countDown()
+                    betweenFrames?.let { check(it.await(5, TimeUnit.SECONDS)) }
+                }
             }
             override fun onInterruptedBeforeStart() = heard.put(LiveVoiceEvent.InterruptedBeforeStart)
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
-            override suspend fun renderQuestion(text: String): ByteArray? {
+            override suspend fun renderLocalSpeech(text: String): ByteArray? {
                 prompts.put(text)
+                beforeAudio?.let { check(it.await(5, TimeUnit.SECONDS)) }
                 return locallyRendered
             }
             override fun onQuestionPlayed(route: LiveTurnRoute) =
@@ -112,7 +118,7 @@ class LiveSessionEngineTest {
             is CallAction.Speak -> direct += action.text
             is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
-                if (action.spoken) provider.expect(listOf(LiveProtocol.context(action.text), LiveProtocol.reply()))
+                if (action.spoken) checkNotNull(action.pendingResult)
                 session.context(action.text, action.spoken, action.pendingResult)
             }
             CallAction.StopPlayback -> stopLivePlayback?.invoke()
@@ -348,16 +354,14 @@ class LiveSessionEngineTest {
             reply("Checking.")
             relay(3)
         }
+        player.block = true
         for ((index, item) in listOf("milk", "eggs").withIndex()) {
             val client = jobs[index].clientTurnId
             handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", item, client)))
             handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", item, item, "Added $item.", true)))
             handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", item, client, "success")))
         }
-        provider.takeTurn()
-        player.block = true
         try {
-            reply("Added milk.")
             relay(1)
             check(player.draining.await(5, TimeUnit.SECONDS))
             // Milk was already requested and must still consume its own callbacks.
@@ -369,19 +373,18 @@ class LiveSessionEngineTest {
         relay(2)
         if (deletedBy == "otto") {
             assertEquals("withdrawn result reached the provider", null, provider.received.poll(250, TimeUnit.MILLISECONDS))
-            provider.expectSkipped("Otto has finished, and says: Added eggs.")
+            assertEquals(listOf("Otto says: Added milk."), prompts.toList())
         } else {
-            provider.takeTurn()
-            reply("Added eggs.")
             relay(3)
+            assertEquals(listOf("Otto says: Added milk.", "Otto says: Added eggs."), prompts.toList())
         }
         says("How about dinner?")
         provider.takeTurn()
         reply("Soup?")
         relay(3)
         assertEquals(listOf("How about dinner?", "Soup?"), exchanges.last())
-        assertEquals(listOf("Added milk."), exchanges[2])
-        assertEquals(if (deletedBy == "otto") 0 else 1, answers.count { it == "Added eggs." })
+        assertEquals(listOf("Otto says: Added milk."), exchanges[2])
+        assertEquals(if (deletedBy == "otto") 0 else 1, answers.count { it == "Otto says: Added eggs." })
         assertEquals(2, jobs.size)
     }
 
@@ -414,6 +417,9 @@ class LiveSessionEngineTest {
     @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")
     @Test fun aBooleanTranscriptCannotConsumeTheVerifiedResult() = resultRelay("damaged", transcriptJson = "false")
     @Test fun aNumericTranscriptCannotConsumeTheVerifiedResult() = resultRelay("damaged", transcriptJson = "42")
+    @Test fun localSynthesisFailureLeavesOneDirectReading() = resultRelay("synthesis")
+    @Test fun localWriteFailureLeavesOneDirectReading() = resultRelay("write")
+    @Test fun localDrainFailureLeavesOneDirectReading() = resultRelay("drain")
 
     @Test fun phoneHoldBeforeTheFirstResultFrame() = resultRelay("completed", hold = Hold.BeforeAudio)
     @Test fun phoneHoldEndingWithTalkOpenKeepsTheResultWaiting() = resultRelay("completed", hold = Hold.ThenTalk)
@@ -425,33 +431,42 @@ class LiveSessionEngineTest {
     private fun resultRelay(outcome: String, hold: Hold? = null, transcriptJson: String? = null) {
         says("Otto, add milk to my list")
         provider.takeTurn()
-        reply("Checking.")
-        relay(3)
+        // A provider failure now happens on the acknowledgement, with the
+        // verified reading queued behind it. No provider request for that reading.
+        val providerFails = outcome in listOf("failed", "disconnect", "damaged")
+        if (!providerFails) {
+            reply("Checking.")
+            relay(3)
+        }
+        val first = hold == Hold.BeforeAudio || hold == Hold.ThenTalk
+        if (first) beforeAudio = CountDownLatch(1)
+        if (hold == Hold.BetweenFrames) {
+            locallyRendered = ByteArray(LiveProtocol.SAMPLE_RATE / 5 + 2) { 1 }
+            betweenFrames = CountDownLatch(1)
+        }
+        player.block = hold == Hold.DuringDrain
+        player.failWrite = outcome == "write"
+        player.failDrain = outcome == "drain"
+        if (outcome == "synthesis") locallyRendered = null
         val client = jobs.single().clientTurnId
         handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
         handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true)))
         val done = RunEvent.TurnCompleted("otto", "run", client, "success")
         handle(CallEvent.Run(1_600, done))
         now = 1_600
-        provider.takeTurn()
         if (outcome == "completed") {
-            if (hold == null) {
-                reply("Otto says he added milk.")
-                relay(3)
-            } else {
-                val beforeAudio = hold == Hold.BeforeAudio || hold == Hold.ThenTalk
-                if (!beforeAudio) {
-                    player.block = hold == Hold.DuringDrain
-                    if (player.block) reply("Otto says he added milk.") else provider.send(audio())
+            if (hold == null) relay(3) else {
+                if (first) assertEquals("Otto says: Added milk.", prompts.poll(5, TimeUnit.SECONDS))
+                else {
                     relay(1)
                     if (player.block) check(player.draining.await(5, TimeUnit.SECONDS))
                 }
                 handle(CallEvent.PhoneHold(++now, held = true))
                 val before = player.writes
-                if (hold == Hold.BetweenFrames) {
-                    session.checkProgress(System.nanoTime() + TimeUnit.SECONDS.toNanos(10))
-                }
-                if (hold == Hold.DuringDrain) player.release.countDown() else reply("Otto says he added milk.")
+                beforeAudio?.countDown()
+                betweenFrames?.countDown()
+                player.release.countDown()
+                session.checkProgress(System.nanoTime() + TimeUnit.SECONDS.toNanos(10))
                 assertEquals("event during $hold", null, heard.poll(300, TimeUnit.MILLISECONDS))
                 assertEquals("audio during $hold", before, player.writes)
                 now += CallEngine.LIVE_REPLY_TIMEOUT_MS + 1_000
@@ -465,40 +480,37 @@ class LiveSessionEngineTest {
                     handle(CallEvent.TalkReleased(++now))
                     handle(CallEvent.EndOfTurn(++now))
                 }
-                relay(if (beforeAudio) 3 else 2)
+                relay(if (first) 3 else 2)
                 assertEquals(before + if (hold == Hold.DuringDrain) 0 else 1, player.writes)
             }
-            assertEquals(listOf("Checking.", "Otto says he added milk."), answers)
+            assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
             provider.socket.close(1011, null)
             relay(1)
-        } else if (transcriptJson != null) {
+        } else if (providerFails) {
             provider.send(audio())
             relay(1)
-            provider.send("""{"type":"response.output_audio_transcript.done","transcript":$transcriptJson}""")
-            provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
-            relay(2) // Refusal and quiet. Previously the bogus words and quiet.
-            provider.socket.close(1011, null)
-            handle(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
-        } else {
-            provider.send(audio())
-            relay(1)
-            provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Otto says…"}""")
+            val words = transcriptJson ?: "\"Otto says…\""
+            provider.send("""{"type":"response.output_audio_transcript.done","transcript":$words}""")
             if (outcome == "disconnect") provider.socket.close(1011, null)
-            else provider.send("""{"type":"response.done","response":{"status":"failed"}}""")
-            while (stopLivePlayback != null) relay(1)
+            else {
+                val status = if (transcriptJson == null) "failed" else "completed"
+                provider.send("""{"type":"response.done","response":{"status":"$status"}}""")
+            }
+            relay(2)
+            assertTrue(answers.isEmpty() && exchanges.isEmpty() && prompts.isEmpty())
+            if (transcriptJson != null) assertTrue(transcriptJson !in transcript)
+        } else {
+            relay(if (outcome == "drain") 3 else 1)
+            assertEquals(listOf("Checking."), answers)
+            assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
         }
         handle(CallEvent.Run(now + 100, done))
         handle(CallEvent.Tick(now + 200))
         assertEquals(if (outcome == "completed") emptyList() else listOf("Added milk."), direct)
-        if (transcriptJson != null) {
-            assertEquals(listOf("Checking."), answers)
-            assertTrue(transcriptJson !in transcript)
-            assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
-        }
         assertEquals(1, transcript.count { it == "Added milk." })
         assertTrue("Otto says…" !in transcript && exchanges.none { "Otto says…" in it })
         assertEquals(1, jobs.size)
-        assertTrue(sentToBot.isEmpty())
+        assertTrue(sentToBot.isEmpty() && provider.received.isEmpty())
     }
 
     @Test fun `credit running out mid-reply loses no turn`() {
@@ -612,6 +624,7 @@ class LiveSessionEngineTest {
 
     private fun stopAcknowledgement(drained: Boolean) {
         player.block = !drained
+        if (drained) beforeAudio = CountDownLatch(1)
         says("Otto, add milk to my list")
         provider.takeTurn()
         val client = jobs.single().clientTurnId
@@ -621,7 +634,7 @@ class LiveSessionEngineTest {
         reply("Passing it on.")
         now = 1_600
         relay(1)
-        if (drained) provider.takeTurn() // The result has started. Hold the previous callbacks.
+        if (drained) assertEquals("Otto says: Added milk.", prompts.poll(5, TimeUnit.SECONDS))
         else check(player.draining.await(5, TimeUnit.SECONDS))
         val press = (now + 1_000).also { now = it }
         handle(CallEvent.TalkPressed(press))
@@ -629,7 +642,7 @@ class LiveSessionEngineTest {
             assertEquals("a stop meant for the acknowledgement cancelled the result", null,
                 provider.received.poll(250, TimeUnit.MILLISECONDS))
             relay(2) // delayed acknowledgement words and quiet
-            reply("Added milk.") // Already requested. It must not play into Talk.
+            beforeAudio!!.countDown() // Already rendering. It must not play into Talk.
             assertEquals("result played while talking", null, heard.poll(250, TimeUnit.MILLISECONDS))
         } else {
             relay(1) // the stopped acknowledgement
@@ -644,10 +657,6 @@ class LiveSessionEngineTest {
         now = release + 300
         handle(CallEvent.EndOfTurn(now))
         handle(CallEvent.Tick(now + 1)) // time spent behind Talk is not a provider stall
-        if (!drained) {
-            provider.takeTurn()
-            reply("Added milk.")
-        }
         relay(3)
         provider.takeTurn()
         reply("Nothing else.")
@@ -655,7 +664,7 @@ class LiveSessionEngineTest {
         provider.socket.close(1011, null)
         relay(1)
         val acknowledged = if (drained) listOf("Passing it on.") else emptyList()
-        assertEquals(acknowledged + listOf("Added milk.", "Nothing else."), answers)
+        assertEquals(acknowledged + listOf("Otto says: Added milk.", "Nothing else."), answers)
         assertEquals(emptyList<String>(), sentToBot)
         assertEquals(1, jobs.size)
     }
@@ -710,10 +719,6 @@ class LiveSessionEngineTest {
 
         private val expected = ArrayDeque<List<String>>()
         fun expect(frames: List<String>) { expected.addLast(frames) }
-
-        fun expectSkipped(text: String) {
-            assertEquals(listOf(LiveProtocol.context(text), LiveProtocol.reply()), expected.removeFirst())
-        }
 
         fun takeTurn() {
             for (frame in expected.removeFirst()) assertEquals(frame, received.poll(5, TimeUnit.SECONDS))

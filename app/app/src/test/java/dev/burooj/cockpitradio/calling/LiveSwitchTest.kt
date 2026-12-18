@@ -91,7 +91,7 @@ class LiveSwitchTest {
     private fun startCall(backend: Backend, judge: Judge = FallbackJudge(null)) {
         call.start(gateway = backend, judge = judge, live = { credential, listener ->
             LiveSession(credential, player, object : LiveSession.Listener by listener {
-                override suspend fun renderQuestion(text: String): ByteArray {
+                override suspend fun renderLocalSpeech(text: String): ByteArray {
                     localQuestions.add(text)
                     return byteArrayOf(1, 2)
                 }

@@ -340,8 +340,8 @@ class CallRuntime(
         }
         override fun onInterruptedBeforeStart() = liveEvent(LiveVoiceEvent.InterruptedBeforeStart)
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
-        override suspend fun renderQuestion(text: String) =
-            CueLibrary.renderQuestion(context, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE)
+        override suspend fun renderLocalSpeech(text: String) =
+            CueLibrary.renderLocalSpeech(context, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE)
         override fun onQuestionPlayed(route: LiveTurnRoute) =
             liveEvent(LiveVoiceEvent.Said(checkNotNull(route.question), route))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))

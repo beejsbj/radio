@@ -73,9 +73,9 @@ object CueLibrary {
             }
         }
 
-    /** Consent uses the phone's cue voice, even with optional cues off. Never substitute
-     * a previous wording or a clip for another recipient. Only a fixed app prompt is rendered. */
-    suspend fun renderQuestion(context: Context, voice: String, text: String, rate: Int): ByteArray? =
+    /** Read each offer or hand-off outcome in the cue voice, even with optional cues off.
+     * Never cache the words or reuse a clip for another recipient. */
+    suspend fun renderLocalSpeech(context: Context, voice: String, text: String, rate: Int): ByteArray? =
         withContext(Dispatchers.IO) {
             one.withLock {
                 if (!SpeechModels.ready(context)) return@withLock null

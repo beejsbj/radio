@@ -15,12 +15,12 @@ class LiveTurnRoute internal constructor() {
     internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
 }
 
-/** Shared by exactly one message relay and its queued socket request. Withdrawal and
- *  submission can race on different threads. Only one may take the pending result. */
-class PendingLiveResult internal constructor() {
+/** Shared by one relay and its queued local reading. Withdrawal and
+ *  playback can race on different threads. Only one may take the pending result. */
+class PendingLiveResult internal constructor(val reading: String) {
     private val pending = AtomicBoolean(true)
     internal fun withdraw() = pending.getAndSet(false)
-    fun beginSending() = pending.getAndSet(false)
+    fun beginReading() = pending.getAndSet(false)
 }
 
 /**

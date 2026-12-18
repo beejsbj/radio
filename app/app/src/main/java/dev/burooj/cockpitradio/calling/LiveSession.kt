@@ -70,7 +70,7 @@ class LiveSession(
         fun onSpeaking(stop: (() -> Unit)?)
         fun onInterruptedBeforeStart()
         fun onSaid(text: String)
-        suspend fun renderQuestion(text: String): ByteArray? = null
+        suspend fun renderLocalSpeech(text: String): ByteArray? = null
         fun onQuestionPlayed(route: LiveTurnRoute) {}
         fun onRefused(reason: LiveRefusal)
 
@@ -148,10 +148,10 @@ class LiveSession(
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray, val playback: Long) : Op
-        class Question(override val generation: Int, val route: LiveTurnRoute, val playback: Long) : Op
+        class Reading(override val generation: Int, val text: String, val question: LiveTurnRoute?, val playback: Long) : Op
         class Said(override val generation: Int, val text: String) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
-        class End(override val generation: Int, val words: Boolean = true, val question: LiveTurnRoute? = null) : Op
+        class End(override val generation: Int, val words: Boolean = true, val local: Reading? = null) : Op
         class Stopped(override val generation: Int, val interrupted: Boolean) : Op
         class Refused(override val generation: Int, val reason: LiveRefusal) : Op
     }
@@ -208,16 +208,16 @@ class LiveSession(
     /** Context from the call (T-226). [spoken]: the live voice says it, in turn after what waits; otherwise it only
      *  knows it, at once. */
     fun context(text: String, spoken: Boolean, pendingResult: PendingLiveResult? = null) {
-        val frame = LiveProtocol.context(text)
         val ws = synchronized(lock) {
             if (finished) return
             when {
                 spoken -> {
-                    waiting.addLast(Pending(text.length, listOf(frame, LiveProtocol.reply()), pendingResult))
+                    val frames = if (pendingResult != null) emptyList() else listOf(LiveProtocol.context(text), LiveProtocol.reply())
+                    waiting.addLast(Pending(text.length, frames, pendingResult))
                     null
                 }
                 !open -> {
-                    early += frame
+                    early += LiveProtocol.context(text)
                     null
                 }
                 else -> socket
@@ -225,7 +225,7 @@ class LiveSession(
         }
         if (ws != null) {
             log("live: context chars=${text.length}")
-            ws.send(frame)
+            ws.send(LiveProtocol.context(text))
         }
         if (spoken) next()
     }
@@ -332,7 +332,7 @@ class LiveSession(
             when (val entry = waiting.removeFirstOrNull() ?: return null) {
                 is Switch -> nextSwitch = entry.context
                 // A message may have been deleted while a preceding reply was playing.
-                is Pending -> if (entry.result?.beginSending() != false) return entry
+                is Pending -> if (entry.result?.beginReading() != false) return entry
             }
         }
     }
@@ -344,11 +344,12 @@ class LiveSession(
             val pending = nextPending() ?: return
             currentRoute = pending.route
             playback++
-            // Never request a provider response for an offer. While the phone reads
-            // it, Draining rejects stray socket frames and keeps later replies queued.
-            pending.route?.takeIf { it.question != null }?.let {
+            // The phone owns offers and work reports. Ignore unrelated provider
+            // frames while reading and leave the next switch for a conversation.
+            val local = pending.result?.reading ?: pending.route?.question
+            if (local != null) {
                 reply = Reply.Draining
-                queue.trySend(Op.Question(generation.get(), it, playback))
+                queue.trySend(Op.Reading(generation.get(), local, pending.route, playback))
                 return
             }
             reply = Reply.Receiving
@@ -416,8 +417,8 @@ class LiveSession(
         if (op is Op.Refused) return reportRefusal(op.reason)
         if (op.generation != generation.get()) return
         when (op) {
-            is Op.Question -> {
-                val audio = checkNotNull(listener.renderQuestion(checkNotNull(op.route.question)))
+            is Op.Reading -> {
+                val audio = checkNotNull(listener.renderLocalSpeech(op.text))
                 check(audio.isNotEmpty() && audio.size % 2 == 0)
                 // Reuse Talk interruption, phone hold and the same checked drain.
                 val chunk = LiveProtocol.SAMPLE_RATE / 5 // 100 ms of PCM16
@@ -425,7 +426,7 @@ class LiveSession(
                     if (op.generation != generation.get()) return
                     play(Op.Play(op.generation, audio.copyOfRange(i, minOf(i + chunk, audio.size)), op.playback))
                 }
-                play(Op.End(op.generation, question = op.route))
+                play(Op.End(op.generation, local = op))
             }
             is Op.Play -> {
                 // Either Talk holds this frame, or Talk can stop this exact write. Never
@@ -465,7 +466,9 @@ class LiveSession(
                     if (op.generation != generation.get()) return
                     playing = null
                 }
-                if (op.question != null) listener.onQuestionPlayed(op.question)
+                val local = op.local
+                if (local?.question != null) listener.onQuestionPlayed(local.question)
+                else if (local != null) listener.onSaid(local.text)
                 else if (op.words) said?.let { listener.onSaid(it) }
                 said = null
                 if (speaking) {
