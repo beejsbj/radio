@@ -886,13 +886,13 @@ class CallEngine(private val callId: String) {
     }
 
     /**
-     * [live] is Burooj's answer to "Want me to pass [asked] to Otto?" (PR #45 round 3, B1): a leading yes passes [asked],
+     * [live] is Burooj's answer to "Want me to pass [asked] to Otto?" (PR #45 round 3, B1): a plain yes passes [asked],
      * in its own words, and never the answer; what follows the yes or no is a line of its own. The note says what the
      * app did with each, so the voice claims nothing it didn't do.
      */
     private fun answered(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String {
         val bot = asked.bot.name
-        val (reply, rest) = AskOrChangeRules.confirmation(live.text, asked.bot.name)
+        val (reply, rest) = AskOrChangeRules.answerToOffer(live.text, asked.bot.name, asked.text)
         // His words answered the question: they never go to the bot as a turn of their own, whatever follows them
         // (Sonnet, round 3; Opus B2, round 4). A run his answer starts is a hand-off of its own.
         if (reply != AskOrChangeRules.Reply.Neither) live.handedOff = true
@@ -922,7 +922,7 @@ class CallEngine(private val callId: String) {
      * [live] isn't a yes: it is a line of its own.
      */
     private fun unasked(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String? {
-        val (reply, rest) = AskOrChangeRules.confirmation(live.text, asked.bot.name)
+        val (reply, rest) = AskOrChangeRules.answerToOffer(live.text, asked.bot.name, asked.text)
         if (reply == AskOrChangeRules.Reply.No || reply == AskOrChangeRules.Reply.Changed)
             return answered(at, asked, live, names, actions)
         if (reply == AskOrChangeRules.Reply.Neither) return null

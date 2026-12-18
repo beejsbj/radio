@@ -266,6 +266,35 @@ object AskOrChangeRules {
         }
     }
 
+    // Parsing a new imperative does not establish that it is separate work.
+    // Decide against the actual offer before committing either part. Only a
+    // simple shopping addition has an independent object we accept in one turn.
+    fun answerToOffer(transcript: String, asked: String, offer: String): Confirmation {
+        val answer = confirmation(transcript, asked)
+        if (answer.reply != Reply.Yes) return answer
+        val listAnswer = sentences(transcript).flatten().any { it == "list" || it == "put" || it == "add" }
+        if (answer.rest.isEmpty() && !listAnswer) return answer
+        val changed = Confirmation(Reply.Changed, "")
+        val original = sentences(offer).filter { it.isNotEmpty() }.singleOrNull() ?: return changed
+        val prefix = WANTS.firstOrNull { original.startsWith(*it) } ?: return changed
+        val job = original.drop(prefix.size)
+        if (job.firstOrNull() != "buy" || !item(job.drop(1))) return changed
+        if (answer.rest.isEmpty()) return answer
+        val extra = sentences(answer.rest).first()
+        val request = if (extra.firstOrNull() == asked.lowercase()) extra.drop(1).dropWhile { it == "," } else extra
+        return if (request.firstOrNull() == "add" && item(request.drop(1).dropLastWhile { it == "too" })) answer else changed
+    }
+
+    // An item or a measured quantity. No destination, reference or next clause.
+    private fun item(words: List<String>): Boolean {
+        val name = words.dropWhile { it.toIntOrNull() != null }
+        val item = if (name.size >= 3 && name[1] == "of" && name.size < words.size) name.drop(2) else name
+        return item.size in 1..2 && words.none {
+            it in ACTION_WORDS || it in QUALIFIERS || it in HOLDS || it in POINTERS || it in BOT_TOPICS ||
+                it in setOf("from", "to", "on", "for", "with", "without")
+        }
+    }
+
     // A yes can carry one clear instruction, not an uncertain request or another
     // clause that might qualify the yes. Keep the original words for delivery.
     private fun newLine(rest: String, bot: String): Boolean {

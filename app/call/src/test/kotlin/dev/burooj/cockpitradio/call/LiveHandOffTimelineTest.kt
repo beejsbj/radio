@@ -1293,7 +1293,7 @@ class LiveHandOffTimelineTest {
 
     @Test fun aSecondInstructionCannotChangeTheRecipientAfterTheOriginalIsSent() {
         for (answer in listOf("Yes, and change the recipient from Sam to Alex.",
-            "Yes, and Otto, send the draft to Alex.", "Yes, and add Alex too.", "Yes.")) {
+            "Yes, and Otto, send the draft to Alex.", "Yes, and add Alex too.", "Yes, put it on the list.", "Yes.")) {
             for (loss in listOf(false, true)) {
                 val call = pushToTalkCall()
                 call.liveVoice.answers("Want me to pass that to Otto?")
