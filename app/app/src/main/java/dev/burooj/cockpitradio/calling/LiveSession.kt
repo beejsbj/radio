@@ -420,10 +420,11 @@ class LiveSession(
                             if (reply == Reply.Cancelling) {
                                 // Stop already ended playback. Even a completed response can cross a cancel.
                                 reply = Reply.Idle
-                            } else if (!hasAudio && (hasWords || toolCalls.isEmpty())) {
-                                // A silent tool call can continue. A transcript cannot borrow the
-                                // audio of another response, and an empty final answer has no end
-                                // the engine could pair with this turn.
+                            } else if (hasAudio != hasWords || (!hasAudio && toolCalls.isEmpty())) {
+                                // Each spoken response needs its own audio and words, in either
+                                // order. Otherwise a later response could borrow a preamble's
+                                // question or audio. Only a tool call can be wholly silent.
+                                log("live: incomplete response audio=$hasAudio words=$hasWords")
                                 refuse(LiveRefusal.Network, words = false)
                                 return
                             } else if (toolCalls.isEmpty()) {
