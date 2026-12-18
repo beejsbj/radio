@@ -195,9 +195,9 @@ class LiveModeTimelineTest {
         // the real session reports it in (round 3; LiveSessionEngineTest joins the two).
         val call = call()
         repeat(3) { call.liveVoice.ignores() }
-        call.burooj.says("first", fromMs = 1_000, toMs = 1_500)
-        call.burooj.says("second", fromMs = 2_000, toMs = 2_500)
-        call.burooj.says("third", fromMs = 3_000, toMs = 3_500)
+        call.burooj.says("Hello.", fromMs = 1_000, toMs = 1_500)
+        call.burooj.says("How are you?", fromMs = 2_000, toMs = 2_500)
+        call.burooj.says("What time is it?", fromMs = 3_000, toMs = 3_500)
         call.live(4_000, LiveVoiceEvent.Speaking(started = true))
         call.live(4_001, LiveVoiceEvent.Said("One."))
         call.live(5_000, LiveVoiceEvent.Speaking(started = false))
@@ -208,8 +208,8 @@ class LiveModeTimelineTest {
         call.run(untilMs = 20_000)
 
         assertEquals("the first was answered; the cut-off second and the third go to the bot",
-            listOf("second", "third"), call.backend.received.map { it.text })
-        assertEquals("first", call.kept().single().lines.first().text)
+            listOf("How are you?", "What time is it?"), call.backend.received.map { it.text })
+        assertEquals("Hello.", call.kept().single().lines.first().text)
     }
 
     @Test

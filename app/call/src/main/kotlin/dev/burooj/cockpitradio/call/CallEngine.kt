@@ -1720,10 +1720,11 @@ class CallEngine(private val callId: String) {
     private fun beganInLive(turn: JudgeQueue.Line) =
         leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true
 
-    private fun needsFreshRequest(verdict: AskVerdict, text: String) =
-        verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed || verdict == AskVerdict.Choice ||
-            AskOrChangeRules.containsOptionalLookup(text) ||
-            AddressingRules.unquoted(text) != text
+    private fun needsFreshRequest(verdict: AskVerdict, text: String) = when (verdict) {
+        AskVerdict.Ask -> AskOrChangeRules.containsOptionalLookup(text) || AddressingRules.unquoted(text) != text
+        AskVerdict.Talk -> !AskOrChangeRules.canTransferConversation(text)
+        AskVerdict.Unsure, AskVerdict.Mixed, AskVerdict.Choice -> true
+    }
 
     private fun excludedAtFallback(turn: JudgeQueue.Line) =
         beganInLive(turn) && (turn.quiet || AskOrChangeRules.withdrawn(turn.text))

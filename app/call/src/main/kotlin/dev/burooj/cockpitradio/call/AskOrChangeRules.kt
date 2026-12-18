@@ -122,6 +122,19 @@ object AskOrChangeRules {
         }
     }
 
+    // Talk is the default for unfamiliar words, including missed asks. Only a whole
+    // conversational phrase can cross to a bot without a new request after Live loss.
+    fun canTransferConversation(text: String) =
+        text.trim().trimEnd('.', '!', '?').trimEnd().lowercase().replace('’', '\'')
+            .replace(Regex("""\s+"""), " ") in CONVERSATION
+
+    private val CONVERSATION = setOf(
+        "hi", "hello", "hey", "good morning", "good afternoon", "good evening",
+        "how are you", "how's it going", "how are you doing", "what's up",
+        "what time is it", "what's the time", "what day is it", "which day is it", "what's the date",
+        "what's the weather", "what's the weather like", "will it rain",
+    )
+
     // A read tool and a bot are different recipients. Even an available read tool
     // does not authorize copying the lookup into a larger job or a Direct retry.
     fun containsOptionalLookup(text: String) = sentences(text).any(::optionalLookup)

@@ -131,9 +131,9 @@ class LiveSessionEngineTest {
     }
 
     private fun threeTurnsThenTheSecondIsCut(cut: () -> Unit) {
-        says("first")
-        says("second")
-        says("third")
+        says("Hello.")
+        says("How are you?")
+        says("What time is it?")
         provider.takeTurn()
         reply("One.")
         relay(3) // speaking, said, quiet
@@ -223,11 +223,11 @@ class LiveSessionEngineTest {
     @Test fun `a dropped connection mid-reply loses no turn`() {
         threeTurnsThenTheSecondIsCut { provider.socket.close(1011, null) }
 
-        assertEquals("the cut turn and the one behind it go to the bot", listOf("second", "third"), sentToBot)
+        assertEquals("the cut turn and the one behind it go to the bot", listOf("How are you?", "What time is it?"), sentToBot)
     }
 
     private fun finishEmptyWithSecondWaiting(expectedDirect: List<String>) {
-        says("second")
+        says("How are you?")
         now += 300 // EndOfTurn
         // If the session releases the next turn, answer it. The engine used to file this
         // answer under the first turn and send the second to Direct again at timeout.
@@ -243,9 +243,9 @@ class LiveSessionEngineTest {
     }
 
     @Test fun emptyCompletionTransfersBothUnansweredTurnsOnce() {
-        says("first")
+        says("Hello.")
         provider.takeTurn()
-        finishEmptyWithSecondWaiting(listOf("first", "second"))
+        finishEmptyWithSecondWaiting(listOf("Hello.", "How are you?"))
     }
 
     @Test fun aSilentContinuationCannotBorrowThePreamblesAudio() = continuationPrompt(audible = false)
@@ -287,7 +287,7 @@ class LiveSessionEngineTest {
         provider.expect(listOf(LiveProtocol.toolOutput("c1", "{}"), LiveProtocol.reply()))
         session.toolResult("c1", "{}")
         provider.takeTurn()
-        finishEmptyWithSecondWaiting(listOf("second"))
+        finishEmptyWithSecondWaiting(listOf("How are you?"))
     }
 
     @Test fun aDeletedWaitingResultNeverReachesTheSocket() = waitingResult(deletedBy = "otto")
@@ -422,7 +422,7 @@ class LiveSessionEngineTest {
             )
         }
 
-        assertEquals(listOf("second", "third"), sentToBot)
+        assertEquals(listOf("How are you?", "What time is it?"), sentToBot)
     }
 
     @Test fun `a reply the provider cuts short loses no turn, even with some of its words`() {
@@ -435,7 +435,7 @@ class LiveSessionEngineTest {
             )
         }
 
-        assertEquals(listOf("second", "third"), sentToBot)
+        assertEquals(listOf("How are you?", "What time is it?"), sentToBot)
     }
 
     @Test fun aToolCallAfterTransferCannotStartTheRead() {
