@@ -8,6 +8,9 @@ import dev.burooj.cockpitradio.call.CallAction
 import dev.burooj.cockpitradio.call.RunEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Follows one bot's live stream for the length of a call, reconnecting where it left off. It owns
@@ -32,12 +35,21 @@ internal class BotStreamFollower(
     private val onUnauthorized: (String?) -> Unit,
     private val log: (String) -> Unit,
 ) {
-    /** Where the next connection resumes; null until the stream has opened. */
+    /** A live-only connection has no replay point until its first event. */
     var cursor: StreamCursor? = null
         private set
 
-    suspend fun sendHandOff(action: CallAction.StartHandOff): RunEvent? =
-        CallRuntime.sendHandOff(backend, action, log)
+    private val subscribed = MutableStateFlow(false)
+
+    /** Subscribe before the one-shot POST. A timeout here is a definite non-send.
+     * Never time out the POST itself as a refusal: the bot may already have acted. */
+    suspend fun sendHandOff(action: CallAction.StartHandOff): RunEvent? {
+        require(action.bot.id == botId)
+        if (withTimeoutOrNull(5_000L) { subscribed.first { it } } == null) {
+            return RunEvent.TurnCompleted(botId, null, action.clientTurnId, "failure")
+        }
+        return CallRuntime.sendHandOff(backend, action, log)
+    }
 
     suspend fun run() {
         var epoch: String? = null
@@ -51,6 +63,7 @@ internal class BotStreamFollower(
                         // The numbering began again: resume from the start of the new epoch, not
                         // from the old epoch's seq.
                         if (event.restarted) cursor = StreamCursor(event.epoch, event.seq)
+                        subscribed.value = true
                         onOpened()
                     } else {
                         cursor = StreamCursor(epoch, event.seq)
@@ -64,6 +77,10 @@ internal class BotStreamFollower(
                 return
             } catch (e: Exception) {
                 log("bot stream dropped: ${e.message}")
+            } finally {
+                // With a cursor the next connection replays. Without one, wait for a fresh
+                // subscription. Ending the call still lets its already queued sends finish.
+                if (cursor == null && !isDone()) subscribed.value = false
             }
             delay(backoffMs)
             backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
