@@ -200,14 +200,15 @@ object ContractCodec {
             "turn.started" -> ConversationEvent.TurnStarted(
                 seq, bot, turnId ?: "", d.string("client_message_id"), at,
             )
-            "message.delta" -> ConversationEvent.BotText(
-                seq, bot, d.string("message_id") ?: "", turnId, d.string("text") ?: "", complete = false, at = at,
-                kind = d.string("kind") ?: TEXT,
-            )
-            "message.completed" -> ConversationEvent.BotText(
-                seq, bot, d.string("message_id") ?: "", turnId, d.string("text") ?: "", complete = true, at = at,
-                kind = d.string("kind") ?: TEXT,
-            )
+            "message.delta", "message.completed" -> {
+                // A malformed update must not replace an earlier answer in the call or chat.
+                val text = (d["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: return ConversationEvent.Unknown(seq, bot, type, at)
+                ConversationEvent.BotText(
+                    seq, bot, d.string("message_id") ?: "", turnId, text, complete = type == "message.completed", at = at,
+                    kind = d.string("kind") ?: TEXT,
+                )
+            }
             "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
