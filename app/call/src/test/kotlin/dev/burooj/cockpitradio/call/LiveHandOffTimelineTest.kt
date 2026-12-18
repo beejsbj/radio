@@ -747,12 +747,29 @@ class LiveHandOffTimelineTest {
     }
 
     @Test
-    fun `a hand-off sent before fallback also waits after stopping the first bot's Direct reply`() {
-        val call = call(cues = false)
+    fun `the no signal cue for a hand-off that fails after fallback waits for the card`() {
+        val call = failureDuringCard(approval)
+        call.at(7_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.run(untilMs = 22_000)
+
+        val end = call.events.filterIsInstance<CallEvent.Playback>().single { it.state == PlaybackState.Finished }.at
+        assertTrue(call.completedAt() in call.speaker.spoken.single().at until end)
+        assertEquals(end, call.cues().single { it.value == Cue.NoSignal }.at)
+        assertTrue(call.liveVoice.contexts.none { it.third } && call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test
+    fun `either outcome waits after stopping the first bot's Direct reply`() {
+        for (failed in listOf(false, true)) checkFallbackHold(failed)
+    }
+
+    private fun checkFallbackHold(failed: Boolean) {
+        val call = call()
         call.liveVoice.answers("Checking.")
         call.liveVoice.answers("Checking.")
         call.backend.answers("otto", "The long route goes over the bridge, along the river and past the station.", afterMs = 6_000)
-        call.backend.answers("rose", "No mail.", afterMs = 7_000)
+        if (failed) call.backend.fails("rose", afterMs = 7_000)
+        else call.backend.answers("rose", "No mail.", afterMs = 7_000)
         call.burooj.says("Otto, check the long route", 1_000, 2_000)
         call.burooj.says("Rose, check my email", 4_000, 5_000)
         call.at(7_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
@@ -761,6 +778,11 @@ class LiveHandOffTimelineTest {
 
         val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
         assertEquals(2, call.handOffs().count { it.at < 7_500 })
+        if (failed) {
+            assertEquals(cut + StopHold.HOLD_MS, call.cues().single { it.value == Cue.NoSignal }.at)
+            assertEquals(1, call.speaker.spoken.size)
+            return
+        }
         assertEquals(2, call.speaker.spoken.size)
         assertEquals("No mail.", call.speaker.spoken.last().text)
         assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)

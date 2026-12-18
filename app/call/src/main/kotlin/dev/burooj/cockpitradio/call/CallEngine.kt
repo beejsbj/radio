@@ -1747,10 +1747,10 @@ class CallEngine(private val callId: String) {
         val quiet = sentTurns[client]?.quiet == true
         val timing = sentTurns[client]?.timing
         val handOff = sentTurns[client]?.handOff == true
-        // A card can be playing while Talk is idle. Queue the failure with the other results until
-        // both the direct speaker and Talk are free, then nextReply relays it in order.
+        // Keep the failure behind direct playback, Talk and a spoken stop. After fallback, the
+        // No signal cue needs the same hold as the live voice. Choose the output only on release.
         val stopped = handOff && heldBack(at, client)
-        val held = sentTurns[client]?.takeIf { handOff && mode == CallMode.Live && (playing != null || talking() || stopped) }
+        val held = sentTurns[client]?.takeIf { handOff && (playing != null || talking() || stopped) }
         if (held != null) {
             held.failed = true
             held.parked = true
