@@ -390,6 +390,30 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun stoppingTheFirstRecoveredResultHoldsTheSecondEvenAfterBothRunsFinished() {
+        val call = call()
+        val first = "The long route follows the river to the old station, and crosses the bridge by the park."
+        call.liveVoice.answers("Checking.")
+        call.liveVoice.answers("That too.")
+        repeat(2) { call.liveVoice.ignores() }
+        call.backend.answers("otto", first, afterMs = 2_000)
+        call.backend.answers("otto", "No mail.", afterMs = 2_000)
+        call.burooj.says("Otto, check the route", 1_000, 2_000)
+        call.burooj.says("Otto, check my email", 4_000, 5_000)
+        call.at(10_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.burooj.says("stop", 11_000, 11_600)
+        call.run(32_000)
+
+        val completed = call.events.filterIsInstance<CallEvent.Run>().filter { it.event is RunEvent.TurnCompleted }
+        assertEquals(2, completed.count { it.at < 10_000 })
+        assertEquals(2, call.liveVoice.contexts.count { it.third && it.first < 10_000 })
+        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        assertEquals(listOf(first, "No mail."), call.speaker.spoken.map { it.text })
+        assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
+        assertEquals(1, call.transcript.count { it.text == "No mail." })
+        assertEquals(2, call.backend.received.size)
+    }
+
     // PR #45 round 3, B1 (Opus): a natural yes to "Want me to pass that to Otto?" passes the line he was asked about,
     // never the answer itself; a yes that only points back at that line ("send it", "add it") adds nothing.
     @Test
