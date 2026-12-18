@@ -285,7 +285,7 @@ class Tools:
                 "now": {"temperature_c": current["temperature_2m"], "feels_like_c": current["apparent_temperature"],
                         "precipitation_mm": current["precipitation"], "wind_kmh": current["wind_speed_10m"],
                         "sky": WEATHER_WORDS.get(current["weather_code"], "unknown")},
-                "days": [{"date": d, "high_c": hi, "low_c": lo, "chance_of_rain_percent": p,
+                "days": [{"date": d, "high_c": hi, "low_c": lo, "chance_of_precipitation_percent": p,
                           "sky": WEATHER_WORDS.get(code, "unknown")}
                          for d, hi, lo, p, code in zip(daily["time"], daily["temperature_2m_max"],
                                                        daily["temperature_2m_min"],
