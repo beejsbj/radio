@@ -331,8 +331,8 @@ class LiveSessionEngineTest {
         reply("Passing it on.")
         now = 1_600
         relay(1)
-        check(player.draining.await(5, TimeUnit.SECONDS))
-        if (drained) provider.takeTurn() // Player already requested the result. Hold the previous callbacks.
+        if (drained) provider.takeTurn() // The result has started. Hold the previous callbacks.
+        else check(player.draining.await(5, TimeUnit.SECONDS))
         says("what else")
         if (drained) {
             assertEquals("a stop meant for the acknowledgement cancelled the result", null,
