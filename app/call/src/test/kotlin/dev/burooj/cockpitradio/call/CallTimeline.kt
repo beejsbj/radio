@@ -369,7 +369,8 @@ class ScriptedBackend {
             .forEach { toolPlans += ToolPlan(turnId, Triple(now + TOOL_MS, it, text)) }
         val messageId = "m_$turns"
         val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
-        return when (answer) {
+        val receipt = if (kind == TurnKind.HandOff) listOf(now to RunEvent.HandOffAccepted(botId, clientTurnId)) else emptyList()
+        return receipt + when (answer) {
             is Answer.Reply -> {
                 val half = RunEvent.BotMessage(botId, turnId, messageId, answer.text.take(answer.text.length / 2), complete = false)
                 val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true)

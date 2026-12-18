@@ -116,7 +116,8 @@ package dev.burooj.cockpitradio.call
  * engine start the run. While the run works, each tool it
  * starts is passed to the live voice silently ([CallAction.PassContextToLiveVoice]), with no cue over its voice; once the
  * run has finished, and only then, its result is given to the live voice to say, and lands in the transcript under the
- * bot's name. A failed run is reported as such. Silence leaves its outcome unknown. If live mode is lost
+ * bot's name. A refusal or failed run is given to the live voice as not done. A missing send receipt leaves
+ * the hand-off open for run events, even past its timeout (T-356). If live mode is lost
  * meanwhile, the result is spoken in the bot's own voice, as in direct mode. Nothing the live voice says starts a
  * run or counts as one: its words are only its own line.
  */
@@ -183,7 +184,7 @@ class CallEngine(private val callId: String) {
     private val heldTimings = mutableMapOf<String, TurnTiming>()
     private var questionCount = 0
 
-    /** Turns whose reply is in and may be spoken, waiting for the reply playing now to end (PR #34 round 2, N1). */
+    /** Outcomes and provisional warnings waiting for the speaker or Talk, in arrival order. */
     private val readyReplies = ArrayDeque<String>()
 
     /** Hand-off results live mode lost before saying them, already in the transcript: said one at a time, in the
@@ -236,12 +237,14 @@ class CallEngine(private val callId: String) {
     private var turnCount = 0
     private var utteranceCount = 0
 
+    private enum class MissingResult { Failed, Unconfirmed }
+
     /** A turn sent and not yet answered: who it went to, whether the backend started it, and when
      *  the call last heard anything about it. [timing] is its timings so far (T-214). [quiet]: made only
      *  of what a cue's echo can be, so no cue is played for it (T-219). */
     private class SentTurn(
         val bot: CallBot,
-        var started: Boolean,
+        var backendId: String? = null,
         var lastHeardAt: Long,
         /** Null for a hand-off: the live turn it came from has the timings (T-226). */
         val timing: TurnTiming?,
@@ -250,31 +253,41 @@ class CallEngine(private val callId: String) {
         var working: Boolean = false,
         val quiet: Boolean = false,
         /** Started by the engine from a live turn the judge heard as an ask (T-226). */
-        val handOff: Boolean = false,
+        val job: String? = null,
+        /** The send may still be in flight, or its response lost. Never retry it (T-356). */
+        var awaitingReceipt: Boolean = job != null,
+        /** The call has warned once and can go idle, but this job still holds its bot's queue. */
+        var warned: Boolean = false,
         /** Its outcome is in and waits for the judge, Talk, a stop or another reply. */
         var parked: Boolean = false,
-        /** The run failed while Talk was held, even if a bot message arrived first (T-226). */
-        var failed: Boolean = false,
-        /** Silence leaves the run in the queue until its outcome arrives, even after warning once. */
-        var warned: Boolean = false,
-    )
+        /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
+        var missingResult: MissingResult? = null,
+    ) {
+        val handOff get() = job != null
+    }
 
     /** Replies asked to play, by utterance id, with their turn's timing, until the first audio (T-214). */
     private val awaitingAudio = linkedMapOf<String, TurnTiming>()
 
     /** Turns sent and not yet completed, by client turn id. */
     private val sentTurns = linkedMapOf<String, SentTurn>()
-    private val awaitingReply: Boolean get() = sentTurns.values.any { !it.warned }
 
-    /** Backend turn id to client turn id, for the turns this call sent. */
-    private val backendTurns = mutableMapOf<String, String>()
+    /** A backend turn belongs to one bot. Only its own messages and completion can answer it. */
+    private fun clientFor(botId: String, turnId: String): String? =
+        sentTurns.entries.firstOrNull { it.value.bot.id == botId && it.value.backendId == turnId }?.key
+
+    private val awaitingReply: Boolean get() = sentTurns.values.any { !it.warned }
 
     /** The latest complete bot message of each of this call's turns, by client turn id. */
     private val replies = mutableMapOf<String, String>()
 
     /** Complete messages for backend turns not (yet) known to be this call's: the stream may carry
      *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
-    private val earlyMessages = mutableMapOf<String, String>()
+    private val earlyMessages = mutableMapOf<Pair<String, String>, String>()
+
+    // The inverse ordering on reconnect: the run succeeded but its complete message is missing.
+    // Keep the binding for this backend epoch without holding up the next job.
+    private val missingWords = mutableMapOf<Pair<String, String>, Pair<String, SentTurn>>()
 
     private var playing: String? = null
 
@@ -297,7 +310,7 @@ class CallEngine(private val callId: String) {
         var retired: Boolean = false,
     )
 
-    /** A hand-off's outcome for the live voice to say: [reply] is the bot's result, or null when the run didn't finish. */
+    /** A hand-off's result, failure or warning. A warning never becomes a failure at fallback. */
     private class Relay(val reply: String?, val uncertain: Boolean)
 
     private val liveTurns = ArrayDeque<LiveTurn>()
@@ -317,6 +330,8 @@ class CallEngine(private val callId: String) {
      *  that run short for a new voice turn (PR #45 round 3, N3). Started in order, one at a time per bot. */
     private val queuedHandOffs = ArrayDeque<CallAction.StartHandOff>()
     private var handOffCount = 0
+    // A restart or a success without words releases the queue, but repeating the same job is still unsafe.
+    private val unconfirmedJobs = mutableSetOf<Pair<String, String>>()
 
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
@@ -681,6 +696,7 @@ class CallEngine(private val callId: String) {
             turn.mayTransfer && (!turn.listed || roster.any { it.id == turn.bot.id })
         }
         liveTurns.clear()
+        val pending = question
         question = null
         val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
         actions += cue(Cue.SwitchedToDirect)
@@ -696,7 +712,10 @@ class CallEngine(private val callId: String) {
                 relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
                 relay != null -> if (relay.reply != null) lostResults.addLast(LostResult(turn.bot, relay.reply, turn.sentAt)) else actions += notDone(turn)
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
-                turn.handedOff -> Unit
+                turn.handedOff -> if (pending?.replyTo == turn.id && pending.line !== turn) {
+                    // The first job was sent, but the question about the rest never reached him.
+                    lostResults.addLast(LostResult(pending.line.bot, "Please ask again about: ${pending.line.text}", turn.sentAt))
+                }
                 else -> {
                     val timing = turn.timing ?: continue
                     val again = JudgeQueue.Line(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt)
@@ -772,10 +791,11 @@ class CallEngine(private val callId: String) {
         val then = { if (rest.isEmpty()) "" else " As for what he said after that: " + decided(at, live, rest, names, actions, also = true) }
         return when (reply) {
             AskOrChangeRules.Reply.Yes -> {
+                if (alreadySent(asked.bot, asked.text)) return duplicate(asked.bot) + then()
                 val queued = handOffBusy(asked.bot)
                 actions += startHandOff(at, asked)
                 "Burooj said yes: the app has passed his earlier line to $bot as a job, and " +
-                    (if (queued) "$bot will start on it once the job before it is done. " else "$bot is working on it. ") +
+                    queueNotice(asked.bot, queued) +
                     "Say so in a few words. ${notDoneYet(asked.bot)}${then()}"
             }
             AskOrChangeRules.Reply.No -> "Burooj said no: the app has passed nothing from his earlier line to $bot. " +
@@ -815,10 +835,14 @@ class CallEngine(private val callId: String) {
         val which = if (also) "that" else "this line of Burooj's"
         return when (AskOrChangeRules.decide(text, names, to.name)) {
             AskVerdict.Ask -> {
+                if (alreadySent(to, text)) {
+                    live.handedOff = true
+                    return duplicate(to)
+                }
                 val queued = handOffBusy(to)
                 actions += if (also) handOff(at, to, text) else startHandOff(at, live)
                 "The app has passed $which to ${to.name} as ${if (also) "a second job" else "a job"}, and " +
-                    (if (queued) "${to.name} will start on it once the job before it is done. " else "${to.name} is working on it. ") +
+                    queueNotice(to, queued) +
                     "Say so in a few words. ${notDoneYet(to)}"
             }
             AskVerdict.Unsure -> {
@@ -831,6 +855,29 @@ class CallEngine(private val callId: String) {
             AskVerdict.Talk -> if (also) "the app has passed nothing of it to ${to.name}." else notPassed(to)
         }
     }
+
+    private fun queueNotice(to: CallBot, queued: Boolean) = when {
+        !queued -> "The app is waiting for ${to.name} to confirm. "
+        sentTurns.values.any { it.bot.id == to.id && it.warned } ->
+            "The app is still waiting for confirmation of the earlier job. The new job is queued and may not start. "
+        else -> "The new job can start once the job before it is done. "
+    }
+
+    // Recognition may vary capitalization, pauses and terminal punctuation. Preserve content
+    // such as decimal points, signs and the order of the words themselves.
+    private fun jobKey(text: String) = text.trim().trimEnd('.', '?', '!').lowercase()
+        .replace(Regex(""",?\s+"""), " ")
+
+    private fun alreadySent(to: CallBot, text: String): Boolean {
+        if (unconfirmedJobs.isEmpty() && queuedHandOffs.isEmpty() && sentTurns.values.none { it.handOff }) return false
+        val key = jobKey(text)
+        return (to.id to key) in unconfirmedJobs ||
+            sentTurns.values.any { it.bot.id == to.id && it.job?.let(::jobKey) == key } ||
+            queuedHandOffs.any { it.bot.id == to.id && jobKey(it.text) == key }
+    }
+
+    private fun duplicate(to: CallBot) =
+        "The app already tried to pass this job to ${to.name}. It hasn't sent it again. Ask him to check before repeating it."
 
     private fun notPassed(to: CallBot) =
         "The app has passed nothing from this line of Burooj's to ${to.name}. Don't say you are passing it on, or that " +
@@ -868,7 +915,7 @@ class CallEngine(private val callId: String) {
     }
 
     private fun start(at: Long, action: CallAction.StartHandOff): List<CallAction> {
-        sentTurns[action.clientTurnId] = SentTurn(action.bot, started = false, lastHeardAt = at, timing = null, handOff = true)
+        sentTurns[action.clientTurnId] = SentTurn(action.bot, lastHeardAt = at, timing = null, job = action.text)
         return listOf(action)
     }
 
@@ -1437,7 +1484,7 @@ class CallEngine(private val callId: String) {
     private fun takeBack(sent: JudgeQueue.Sent): List<CallAction> {
         // Its run is stopped by its id (T-301). Even once completed: a completion may be a follow-up's (T-320), and
         // "already finished" is the route's own answer. Not yet started: stopped when it starts.
-        val turnId = backendTurns.entries.firstOrNull { it.value == sent.clientTurnId }?.key ?: untrackedStarts[sent.clientTurnId]
+        val turnId = sentTurns[sent.clientTurnId]?.backendId ?: untrackedStarts[sent.clientTurnId]
         // No id yet, tracked or not (a send reported failed may still have been taken): stopped when it starts (T-342).
         val stop = if (turnId != null) listOf(CallAction.StopBotTurn(sent.bot, turnId))
         else emptyList<CallAction>().also { takenBack[sent.clientTurnId] = sent.bot }
@@ -1536,6 +1583,10 @@ class CallEngine(private val callId: String) {
             if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null
             else if (!inTranscript && answersPassQuestion(turn.text, name)) return emptyList()
         }
+        if (alreadySent(to, turn.text)) {
+            lostResults.addLast(LostResult(to, checkFirst(to), at))
+            return nextReply(at)
+        }
         // An ordinary voice turn to a busy bot can interrupt the job the caller just asked
         // to keep running. Do not promise automatic delivery, including on a later hang-up.
         if (sentTurns.values.any { it.handOff && !it.parked && it.bot.id == to.id }) {
@@ -1550,7 +1601,7 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
-        sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
+        sentTurns[clientTurnId] = SentTurn(to, lastHeardAt = at, timing = timing, quiet = turn.quiet)
         val line = TranscriptLine(at, Speaker.Burooj, turn.text)
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
@@ -1571,22 +1622,32 @@ class CallEngine(private val callId: String) {
         return CallAction.AppendTranscript(line)
     }
 
-    private fun run(event: CallEvent.Run): List<CallAction> =
-        when (val run = event.event) {
+    private fun run(event: CallEvent.Run): List<CallAction> {
+        return when (val run = event.event) {
+            is RunEvent.HandOffAccepted -> {
+                sentTurns[run.clientTurnId]?.takeIf { it.bot.id == run.botId && it.awaitingReceipt && !it.parked }?.let {
+                    it.awaitingReceipt = false
+                    if (it.backendId == null) progress(run.clientTurnId, it, event.at)
+                }
+                emptyList()
+            }
             is RunEvent.TurnStarted -> {
                 val client = run.clientTurnId
+                val key = run.botId to run.turnId
+                if (client != null && missingWords[key]?.first != client) missingWords.remove(key)
                 // A turn taken back before it started: stop it now that it has an id (T-301).
-                client?.let { takenBack.remove(it) }?.let { bot ->
-                    earlyMessages.remove(run.turnId)
+                client?.let { takenBack[it] }?.takeIf { it.id == run.botId }?.let { bot ->
+                    takenBack.remove(client)
+                    earlyMessages.remove(key)
                     return listOf(CallAction.StopBotTurn(bot, run.turnId))
                 }
                 val turn = client?.let { sentTurns[it] }
                 if (turn != null) {
-                    backendTurns[run.turnId] = client
-                    turn.started = true
-                    if (turn.handOff && !turn.parked) readyReplies.remove(client)
-                    turn.lastHeardAt = event.at
-                    earlyMessages.remove(run.turnId)?.let { replies[client] = it }
+                    if (turn.bot.id != run.botId || turn.parked || turn.backendId != null ||
+                        clientFor(run.botId, run.turnId) != null) return emptyList()
+                    turn.backendId = run.turnId
+                    progress(client, turn, event.at)
+                    earlyMessages.remove(key)?.let { replies[client] = it }
                 } else if (client != null && verdicts.watching(client)) {
                     untrackedStarts[client] = run.turnId
                 }
@@ -1594,12 +1655,31 @@ class CallEngine(private val callId: String) {
             }
             is RunEvent.BotMessage -> {
                 val turnId = run.turnId
-                val client = turnId?.let { backendTurns[it] }
-                if (client != null) sentTurns[client]?.lastHeardAt = event.at
+                val client = turnId?.let { clientFor(run.botId, it) }
+                if (turnId != null && run.complete && run.text.isNotBlank()) {
+                    val missed = missingWords.remove(run.botId to turnId)
+                    if (missed != null && (client == null || client == missed.first)) {
+                        val (id, turn) = missed
+                        val reply = run.text.trim()
+                        // Replace a pending warning. A warning already spoken isn't itself the answer.
+                        readyReplies.remove(id)
+                        turn.job?.let { unconfirmedJobs.remove(turn.bot.id to jobKey(it)) }
+                        turn.missingResult = null
+                        turn.parked = false
+                        sentTurns[id] = turn
+                        replies[id] = reply
+                        return speakReply(event.at, id)
+                    }
+                }
+                if (client != null) {
+                    val turn = sentTurns.getValue(client)
+                    if (turn.parked) return emptyList()
+                    progress(client, turn, event.at)
+                }
                 if (run.complete && run.text.isNotBlank()) {
                     when {
                         client != null -> replies[client] = run.text.trim()
-                        turnId != null -> earlyMessages[turnId] = run.text.trim()
+                        turnId != null -> earlyMessages[run.botId to turnId] = run.text.trim()
                     }
                 }
                 emptyList()
@@ -1611,11 +1691,27 @@ class CallEngine(private val callId: String) {
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
             is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
-            is RunEvent.BackendRestarted ->
+            is RunEvent.BackendRestarted -> {
+                missingWords.keys.removeAll { it.first == run.botId }
+                earlyMessages.keys.removeAll { it.first == run.botId }
                 // A reply already in (parked: waiting for the judge or for the reply playing) is still spoken (T-342, N5).
-                cards.restarted(event.at, run.botId) + sentTurns.filterValues { !it.parked }.keys.toList().flatMap { noAnswer(event.at, it) }
+                cards.restarted(event.at, run.botId) + sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
+                    .flatMap { (client, turn) ->
+                        // A known run ended with that backend. A request still in flight might reach the new one.
+                        if (turn.handOff && turn.backendId != null) noAnswer(event.at, client, MissingResult.Unconfirmed)
+                        else unansweredRun(event.at, client, turn)
+                    }
+            }
             else -> emptyList()
         }
+    }
+
+    /** Fresh evidence supersedes a warning that has not yet been spoken. Only unfinished turns
+     *  get here, so a result already queued for playback keeps its place. */
+    private fun progress(client: String, turn: SentTurn, at: Long) {
+        turn.lastHeardAt = at
+        if (turn.handOff) readyReplies.remove(client)
+    }
 
     /**
      * Any tool event keeps its turn alive (a bot can run tools for minutes without a message). The
@@ -1623,8 +1719,10 @@ class CallEngine(private val callId: String) {
      * nothing and the turn isn't marked, so a "done" never follows a "working" that wasn't heard.
      */
     private fun toolRan(at: Long, run: RunEvent.Tool): List<CallAction> {
-        val turn = run.turnId?.let { backendTurns[it] }?.let { sentTurns[it] } ?: return emptyList()
-        turn.lastHeardAt = at
+        val client = run.turnId?.let { clientFor(run.botId, it) } ?: return emptyList()
+        val turn = sentTurns.getValue(client)
+        if (turn.parked) return emptyList()
+        progress(client, turn, at)
         // A hand-off's progress goes to the live voice silently, with no cue over its voice (T-226).
         if (turn.handOff && mode == CallMode.Live) {
             return if (run.finished) emptyList() else listOf(CallAction.PassContextToLiveVoice("${turn.bot.name} is working: ${run.name}.", spoken = false))
@@ -1633,8 +1731,7 @@ class CallEngine(private val callId: String) {
         // heard again as the next turn, one backend turn per loop.
         if (run.finished || !settings.cues || turn.working || turn.quiet) return emptyList()
         // Not for a line the judge may yet hear as meant for the room (PR #34 round 2, N2).
-        val client = run.turnId?.let { backendTurns[it] }
-        if (client != null && verdicts.watching(client)) return emptyList()
+        if (verdicts.watching(client)) return emptyList()
         turn.working = true
         return cue(Cue.Working)
     }
@@ -1650,11 +1747,33 @@ class CallEngine(private val callId: String) {
     }
 
     private fun turnCompleted(at: Long, run: RunEvent.TurnCompleted): List<CallAction> {
-        run.turnId?.let { earlyMessages.remove(it) }
-        val client = run.clientTurnId?.takeIf { it in sentTurns } ?: run.turnId?.let { backendTurns[it] }
-            ?: return emptyList()
+        // The stream can resume after the start. A completion carrying both ids then joins its early
+        // message to the hand-off. If we saw the start, every supplied id must agree with it.
+        val bound = run.turnId?.let { clientFor(run.botId, it) }
+        val client = run.clientTurnId ?: bound
+        val turn = client?.let { sentTurns[it] }
+        if (turn == null) {
+            if (bound == null) run.turnId?.let { earlyMessages.remove(run.botId to it) }
+            return emptyList()
+        }
+        if (turn.bot.id != run.botId || turn.parked || (bound != null && bound != client)) return emptyList()
+        // A direct send can still fail locally after a start (T-342). A hand-off has stronger
+        // evidence by then: only the matching backend run may finish it.
+        if (turn.backendId != null && turn.backendId != run.turnId && (run.turnId != null || turn.handOff)) return emptyList()
+        // A completion gets its own place in the queue, even if it replaces a pending warning.
+        if (turn.handOff) readyReplies.remove(client)
+        if (run.turnId != null) {
+            turn.backendId = run.turnId
+            earlyMessages.remove(run.botId to run.turnId)?.let { replies[client] = it }
+        }
         val reply = replies[client]
-        if (run.outcome != "success" || reply.isNullOrBlank()) return noAnswer(at, client)
+        if (run.outcome != "success") return noAnswer(at, client)
+        // A successful run can outlive both the send response and its message. Release the bot,
+        // but don't invent the result or invite a repeat.
+        if (reply.isNullOrBlank()) {
+            if (turn.handOff && run.turnId != null) missingWords[run.botId to run.turnId] = client to turn
+            return noAnswer(at, client, if (turn.handOff) MissingResult.Unconfirmed else MissingResult.Failed)
+        }
         // The judge hasn't yet said the turn was for a bot: its reply waits (T-298).
         if (verdicts.watching(client)) {
             sentTurns[client]?.parked = true
@@ -1667,7 +1786,7 @@ class CallEngine(private val callId: String) {
     private fun speakReply(at: Long, client: String): List<CallAction> {
         val reply = replies[client] ?: return emptyList()
         val held = heldBack(at, client)
-        if (playing != null || talking() || held) {
+        if (playing != null || talking() || held || (sentTurns[client]?.handOff == true && holdHandOff())) {
             sentTurns[client]?.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
             return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
@@ -1733,7 +1852,7 @@ class CallEngine(private val callId: String) {
             else -> windowOpenedAt != null
         }
         // With Talk on, a reply held for it is not use of the call: a forgotten Talk still ends it (T-293).
-        val sentInUse = sentTurns.values.any { !it.warned && !(talkOn && it.parked) }
+        val sentInUse = sentTurns.values.any { !it.warned && !(talkOn && (it.parked || it.awaitingReceipt)) }
         if (sentInUse || liveTurns.isNotEmpty() || speaking || turnUnderWay) {
             // The call is being used: the quiet starts again when this is over.
             lastActiveAt = at
@@ -1781,7 +1900,7 @@ class CallEngine(private val callId: String) {
                 turn.lastHeardAt = at
                 continue
             }
-            val limit = if (turn.started) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
+            val limit = if (turn.backendId != null) TURN_QUIET_TIMEOUT_MS else TURN_START_TIMEOUT_MS
             if (at - turn.lastHeardAt >= limit) actions += unansweredRun(at, client, turn)
         }
         return actions
@@ -1792,7 +1911,7 @@ class CallEngine(private val callId: String) {
         if (!turn.handOff) return noAnswer(at, client)
         if (turn.warned) return emptyList()
         val stopped = heldBack(at, client)
-        if (playing != null || talking() || stopped) {
+        if (holdHandOff() || stopped) {
             // Leave the run open to evidence while its warning waits behind the card or Talk.
             if (client !in readyReplies) readyReplies.addLast(client)
             return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
@@ -1810,10 +1929,10 @@ class CallEngine(private val callId: String) {
         else speakReply(at, to, checkFirst(to), timing = null, worked = false, inTranscript = false)
     }
 
-    private fun noAnswer(at: Long, client: String): List<CallAction> {
+    private fun noAnswer(at: Long, client: String, result: MissingResult = MissingResult.Failed): List<CallAction> {
         lastActiveAt = at
         // A turn the judge still watches may yet be taken back, and forgetting it forgets its run's id: keep the id (B1).
-        if (verdicts.watching(client)) backendTurns.entries.firstOrNull { it.value == client }?.key?.let { untrackedStarts[client] = it }
+        if (verdicts.watching(client)) sentTurns[client]?.backendId?.let { untrackedStarts[client] = it }
         // A quiet turn (likely a cue's echo) plays no cue at all: its "no signal" would leak back as the next
         // quiet turn, and so on for as long as the backend keeps failing.
         val quiet = sentTurns[client]?.quiet == true
@@ -1822,14 +1941,23 @@ class CallEngine(private val callId: String) {
         // Keep the failure behind direct playback, Talk and a spoken stop. After fallback, the
         // No signal cue needs the same hold as the live voice. Choose the output only on release.
         val stopped = handOff && heldBack(at, client)
-        val held = sentTurns[client]?.takeIf { handOff && (playing != null || talking() || stopped) }
+        val held = sentTurns[client]?.takeIf { handOff && (holdHandOff() || stopped) }
         if (held != null) {
-            held.failed = true
+            held.missingResult = result
             held.parked = true
             if (client !in readyReplies) readyReplies.addLast(client)
             return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
+        val warned = sentTurns[client]?.warned == true
+        if (result == MissingResult.Unconfirmed) {
+            val turn = sentTurns.getValue(client)
+            turn.job?.let { unconfirmedJobs += turn.bot.id to jobKey(it) }
+        }
         val to = forget(client) ?: return emptyList()
+        if (result == MissingResult.Unconfirmed) {
+            val warning = if (warned) emptyList() else warn(at, to)
+            return warning + nextHandOff(at, to)
+        }
         // A hand-off that didn't finish: the live voice tells Burooj it isn't done (T-226).
         if (handOff && mode == CallMode.Live) return relay(at, to, reply = null) + nextHandOff(at, to)
         unanswered = to
@@ -1847,7 +1975,6 @@ class CallEngine(private val callId: String) {
     /** Stops tracking [client]'s turn; anything that arrives for it later is ignored. */
     private fun forget(client: String): CallBot? {
         val turn = sentTurns.remove(client) ?: return null
-        backendTurns.values.removeAll { it == client }
         replies.remove(client)
         return turn.bot
     }
@@ -1871,9 +1998,11 @@ class CallEngine(private val callId: String) {
      *  him; the ones in wait until [endOfTurn] (T-342, N4). Hands-free is not held: its gate stays open the whole call, and a playing reply is ducked when he speaks (T-217). */
     private fun talking(): Boolean = !settings.handsFree && (gateOpen || windowOpenedAt != null)
 
+    private fun holdHandOff() = speaking || talking() || heldSince != null || (settings.handsFree && handsFree.inProgress)
+
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
-        if (playing == null && !talking()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
+        if (!holdHandOff()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
             lostResults.remove(result)
             return speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
         }
@@ -1882,13 +2011,16 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         while (playing == null && !talking()) {
             // One held back by a stop keeps its place; a later one may play first (T-355).
-            val client = readyReplies.firstOrNull { it !in sentTurns || !heldBack(at, it) } ?: break
+            val client = readyReplies.firstOrNull {
+                !heldBack(at, it) && (sentTurns[it]?.handOff != true || !holdHandOff())
+            } ?: break
             readyReplies.remove(client)
             val turn = sentTurns[client] ?: continue
-            // A bot message can precede a failed TurnCompleted. Only the run's outcome decides what to relay.
+            // An unfinished run has only a warning here. Its message alone cannot establish success.
+            val missing = turn.missingResult
             actions += when {
                 !turn.parked -> unansweredRun(at, client, turn)
-                turn.failed -> noAnswer(at, client)
+                missing != null -> noAnswer(at, client, missing)
                 else -> speakReply(at, client)
             }
         }
@@ -1929,7 +2061,7 @@ class CallEngine(private val callId: String) {
         // A reply that is in but waits (behind another, or held by a stop) is never played now; its words still reach
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
         readyReplies.forEach { client ->
-            val bot = sentTurns[client]?.takeIf { it.parked && !it.failed }?.bot ?: return@forEach
+            val bot = sentTurns[client]?.takeIf { it.parked && it.missingResult == null }?.bot ?: return@forEach
             replies[client]?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it)) }
         }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).

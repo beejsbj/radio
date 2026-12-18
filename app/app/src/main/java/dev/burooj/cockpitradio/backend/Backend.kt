@@ -53,6 +53,10 @@ interface Backend {
      */
     suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt
 
+    /** A Live hand-off is a voice turn whose POST must not be replayed on an ambiguous failure. */
+    suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        sendVoiceTurn(botId, transcript, clientMessageId)
+
     /**
      * Hand [transcript], a message Burooj recorded outside a call, to [botId] (T-224): the words the phone
      * recognised, never audio, with the same [clientMessageId] and idempotency rules as [sendText]. The bot

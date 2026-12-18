@@ -1,0 +1,463 @@
+package dev.burooj.cockpitradio.calling
+
+import dev.burooj.cockpitradio.backend.BackendException
+import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.HermesBackend
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.CallBot
+import dev.burooj.cockpitradio.call.CallEngine
+import dev.burooj.cockpitradio.call.CallEvent
+import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.LiveRefusal
+import dev.burooj.cockpitradio.call.LiveVoiceEvent
+import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.RunEvent
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** T-356. Drive the runtime's actual send and stream adapters through the engine, with a lost 202. */
+class HandOffSendTest {
+    private val backend = FakeBackend("""{"contract":"v0","bots":[{"id":"otto","name":"Otto"}]}""", null)
+    private val engine = CallEngine("call")
+    private val actions = mutableListOf<CallAction>()
+    private var now = 0L
+    private val sends get() = actions.filterIsInstance<CallAction.StartHandOff>()
+    private val spoken get() = actions.filterIsInstance<CallAction.PassContextToLiveVoice>().filter { it.spoken }.map { it.text }
+    private val first get() = sends.first().clientTurnId
+
+    init {
+        step(CallEvent.CallStarted(now, CallBot("otto", "Otto"), CallMode.Live))
+        ask("milk")
+    }
+
+    private fun step(event: CallEvent) { actions += engine.handle(event) }
+
+    private fun ask(item: String, name: String = "Otto") {
+        step(CallEvent.TalkPressed(++now))
+        val from = now
+        now += 1_000
+        step(CallEvent.TalkReleased(now))
+        val to = now
+        step(CallEvent.SpeechSegment(++now, from, to, "$name, add $item to the list"))
+        step(CallEvent.EndOfTurn(++now))
+        if (name == "Rose") {
+            val question = actions.filterIsInstance<CallAction.AskJudge>().single()
+            step(CallEvent.JudgeAnswered(++now, question.questionId, JudgeAnswer.Addressed("rose")))
+        }
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Passing it on.")))
+    }
+
+    private fun send() = runBlocking { CallRuntime.sendHandOff(backend, sends.single()) {} }
+    private fun report(event: RunEvent?) { if (event != null) step(CallEvent.Run(++now, event)) }
+    private fun stream(event: ConversationEvent) = report(requireNotNull(event.toRunEvent()))
+    private fun start(id: String = "a", bot: String = "otto", client: String = first) =
+        stream(ConversationEvent.TurnStarted(1, bot, id, client))
+    private fun message(text: String, bot: String = "otto", id: String = "a") =
+        stream(ConversationEvent.BotText(2, bot, "message", id, text, complete = true))
+    private fun finish(outcome: String = "success", bot: String = "otto", id: String = "a", client: String? = null) =
+        stream(ConversationEvent.TurnCompleted(3, bot, id, outcome, clientMessageId = client))
+
+    private fun loseResponse(): RunEvent? {
+        backend.dropNextResponse = true
+        val result = send()
+        assertEquals(listOf(first), backend.delivered.map { it.clientMessageId })
+        assertTrue("no retry even under the same id", backend.voiceTurns.isEmpty())
+        return result
+    }
+
+    @Test fun delayedStartAndCompletionReleaseOnlyTheNextAsk() {
+        report(loseResponse())
+        ask("eggs")
+        assertEquals(1, sends.size)
+        start()
+        message("Added milk.")
+        assertEquals(emptyList<String>(), spoken)
+        finish()
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(listOf("Otto, add milk to the list", "Otto, add eggs to the list"), sends.map { it.text })
+    }
+
+    @Test fun realFailureAfterTheLostResponseWinsOverAnEarlierMessage() {
+        val lost = loseResponse()
+        start()
+        message("Added milk.")
+        report(lost)
+        assertEquals(emptyList<String>(), spoken)
+        finish("failure")
+        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), spoken)
+    }
+
+    @Test fun wrongBotOrRunCannotSupplyTheResultOrReleaseTheQueue() {
+        report(loseResponse())
+        ask("eggs")
+        start("wrong", bot = "rose")
+        finish("failure", bot = "rose", id = "wrong")
+        start()
+        start("other")
+        finish("failure", id = "other")
+        finish("failure", client = "foreign")
+        finish("failure", bot = "rose")
+        assertTrue(spoken.isEmpty())
+        message("Added milk.")
+        message("Wrong bot.", bot = "rose")
+        finish()
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        assertEquals(2, sends.size)
+    }
+
+    @Test fun duplicateEvidenceCannotRewriteAResultHeldDuringTalk() {
+        val lost = loseResponse()
+        report(lost)
+        start()
+        start()
+        step(CallEvent.TalkPressed(++now))
+        message("Added milk.")
+        finish()
+        report(lost)
+        message("Too late.")
+        finish("failure")
+        assertTrue(spoken.isEmpty())
+        step(CallEvent.TalkReleased(++now))
+        step(CallEvent.EndOfTurn(++now))
+        finish()
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+    }
+
+    @Test fun slowSendStaysTrackedPastTheStartTimeoutWithoutInvitingARetry() {
+        val lost = loseResponse()
+        ask("eggs")
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        report(lost)
+        step(CallEvent.Tick(++now))
+        assertEquals(1, sends.size)
+        assertEquals(listOf("I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it."), spoken)
+        start()
+        message("Added milk.")
+        finish()
+        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals(2, sends.size)
+    }
+
+    @Test fun hangUpFlushesOnlyTheQueuedAskAndIgnoresLateEvidence() {
+        report(loseResponse())
+        ask("eggs")
+        assertEquals(1, sends.size)
+        step(CallEvent.EndRequested(++now))
+        assertEquals(2, sends.size)
+        val count = actions.size
+        start()
+        message("Added milk.")
+        finish()
+        assertEquals(count, actions.size)
+    }
+
+    @Test fun changingPunctuationOnFallbackCannotRepeatPossiblyDeliveredWork() {
+        report(loseResponse())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        step(CallEvent.TalkPressed(++now))
+        val from = now
+        now += 1_000
+        step(CallEvent.TalkReleased(now))
+        val to = now
+        step(CallEvent.SpeechSegment(++now, from, to, "Otto add MILK to the list."))
+        step(CallEvent.EndOfTurn(++now))
+
+        assertEquals(1, sends.size)
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn })
+        assertTrue(actions.filterIsInstance<CallAction.Speak>().single().text.contains("check before repeating"))
+    }
+
+    @Test fun fallbackNeverResendsAndTheBotCanStillAnswer() {
+        report(loseResponse())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        start()
+        message("Added milk.")
+        finish()
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn || it is CallAction.NoAnswer })
+        assertEquals(listOf("Added milk."), actions.filterIsInstance<CallAction.Speak>().map { it.text })
+    }
+
+    @Test fun anUnreadableReceiptOrProxyErrorIsNotARefusal() {
+        for (failure in listOf(BackendException.BadAnswer(Exception()), BackendException.Http(502, "bad gateway"))) {
+            backend.failNextSend = failure
+            report(send())
+            assertEquals(emptyList<String>(), spoken)
+        }
+    }
+
+    @Test fun drainAfterRedirectCanReturn503EvenWhenTheJobWasDelivered() {
+        MockWebServer().use { server ->
+            server.start()
+            val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
+            server.enqueue(MockResponse.Builder().code(503).body("""{"error":{"code":"not_accepted"}}""").build())
+            report(runBlocking { CallRuntime.sendHandOff(client, sends.single()) {} })
+            assertEquals(1, server.requestCount)
+            assertTrue("a drain response cannot disprove delivery", spoken.isEmpty())
+            start()
+            message("Added milk.")
+            finish()
+            assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun evenAnImmediateRetryHeaderCannotReplayAHandOff() {
+        MockWebServer().use { server ->
+            server.start()
+            val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
+            server.enqueue(MockResponse.Builder().code(503).addHeader("Retry-After", "0").build())
+            server.enqueue(MockResponse.Builder().code(503).build())
+            report(runBlocking { CallRuntime.sendHandOff(client, sends.single()) {} })
+            assertEquals("the HTTP stack must not replay a possible effect", 1, server.requestCount)
+            assertTrue(spoken.isEmpty())
+            start()
+            message("Added milk.")
+            finish()
+            assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+        }
+    }
+
+    @Test fun aCompletionWithBothIdsCanRecoverAMissedStart() {
+        report(loseResponse())
+        message("Added milk.")
+        finish(client = first)
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+    }
+
+    @Test fun aJobWaitingBehindAnUnconfirmedSendIsNeverPromisedAsRunning() {
+        report(loseResponse())
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
+        ask("eggs")
+        val note = actions.filterIsInstance<CallAction.SendToLiveVoice>().last().note.orEmpty()
+        assertTrue(note, note.contains("still waiting") && !note.contains("is working on it"))
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun noEvidenceDoesNotHoldTheCallOpenForever() {
+        report(loseResponse())
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        assertTrue(spoken.single().contains("can't confirm"))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
+        now += CallEngine.IDLE_END_MS
+        step(CallEvent.Tick(now))
+        assertEquals(1, actions.filterIsInstance<CallAction.EndCall>().size)
+    }
+
+    @Test fun aSuccessWithoutTheResultIsNotProofOfFailure() {
+        report(loseResponse())
+        start()
+        ask("eggs")
+        finish()
+        assertTrue(spoken.single().contains("can't confirm"))
+        assertEquals(2, sends.size)
+    }
+
+    @Test fun delayedStreamAfterReceiptCannotTurnAnAcceptedJobIntoFailure() {
+        report(send())
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        assertTrue(spoken.single().contains("can't confirm"))
+        start()
+        message("Added milk.")
+        finish()
+        finish()
+        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals(2, spoken.size)
+    }
+
+    @Test fun aReceiptAndSuccessfulCompletionWithoutWordsCannotMeanFailure() {
+        report(send())
+        start()
+        finish()
+        assertTrue(spoken.single().contains("can't confirm"))
+    }
+
+    @Test fun successfulCompletionCanRecoverItsWordsAfterReconnectOnlyOnce() {
+        report(send())
+        start()
+        finish()
+        assertTrue(spoken.single().contains("can't confirm"))
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
+        // Resuming the same epoch is deliberately invisible to the engine. Only a restart clears pending words.
+        assertNull(ConversationEvent.StreamOpened(3, "otto", "epoch", restarted = false).toRunEvent())
+        message("Wrong bot.", bot = "rose")
+        message("Recovered.")
+        message("Replayed.")
+        finish()
+        assertEquals(2, spoken.size)
+        assertEquals("Otto has finished, and says: Recovered.", spoken.last())
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun missingWordsCannotBeSuppliedByAnotherEpoch() {
+        report(send())
+        start()
+        finish()
+        report(RunEvent.BackendRestarted("otto"))
+        message("Stale.")
+        assertTrue(spoken.single().contains("can't confirm"))
+    }
+
+    @Test fun aRestartAfterStartFreesOttoForDifferentWorkWithoutRepeatingTheFirstAsk() {
+        report(loseResponse())
+        start()
+        ask("milk")
+        ask("eggs")
+        report(RunEvent.BackendRestarted("otto"))
+        assertTrue(spoken.single().contains("can't confirm"))
+        assertEquals(listOf("Otto, add milk to the list", "Otto, add eggs to the list"), sends.map { it.text })
+        message("Old answer")
+        finish()
+        assertEquals(1, spoken.size)
+        assertEquals(2, sends.size)
+    }
+
+    @Test fun aRepeatWhileUnconfirmedDoesNotExecuteAgainOnCompletionOrHangUp() {
+        report(loseResponse())
+        ask("milk")
+        start()
+        message("Added milk.")
+        finish()
+        step(CallEvent.EndRequested(++now))
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun liveSpeechHoldsTheWarningUntilMatchingEvidenceCanSupersedeIt() {
+        report(loseResponse())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(true)))
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        assertTrue(spoken.isEmpty())
+        start()
+        message("Added milk.")
+        finish()
+        assertTrue(spoken.isEmpty())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(false)))
+        step(CallEvent.Tick(++now))
+        assertEquals(listOf("Otto has finished, and says: Added milk."), spoken)
+    }
+
+    @Test fun directFallbackReportsUncertaintyOnceWithoutSendingTheJobAgain() {
+        report(loseResponse())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Quota)))
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        step(CallEvent.Tick(++now))
+        assertTrue(actions.filterIsInstance<CallAction.Speak>().single().text.contains("check before repeating", true))
+        assertEquals(1, sends.size)
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn || it is CallAction.NoAnswer })
+    }
+
+    @Test fun knownRefusalStillFailsImmediately() {
+        backend.failNextSend = BackendException.NotRouted("otto")
+        report(send())
+        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), spoken)
+        ask("eggs")
+        assertEquals(2, sends.size)
+    }
+
+    private fun play(card: RunEvent): String {
+        report(card)
+        val id = actions.filterIsInstance<CallAction.Speak>().single().utteranceId
+        step(CallEvent.Playback(++now, id, PlaybackState.Started))
+        return id
+    }
+
+    private fun cutWithTalk(id: String) {
+        step(CallEvent.TalkPressed(++now))
+        step(CallEvent.Playback(++now, id, PlaybackState.Stopped))
+        step(CallEvent.TalkReleased(++now))
+        step(CallEvent.Tick(++now))
+        assertTrue("still recognising the turn", spoken.isEmpty())
+        step(CallEvent.EndOfTurn(++now))
+    }
+
+    @Test fun warningWaitsForApprovalAndTalkWithoutReleasingTheJob() {
+        report(loseResponse())
+        ask("eggs")
+        val id = play(RunEvent.ApprovalRequested("otto", "a1", "save the list"))
+        report(RunEvent.BackendRestarted("otto"))
+        step(CallEvent.Playback(++now, "old", PlaybackState.Finished))
+        assertTrue(spoken.isEmpty())
+        cutWithTalk(id)
+        assertTrue(spoken.single().contains("can't confirm"))
+        assertEquals(1, sends.size)
+        start()
+        message("Added milk.")
+        finish()
+        assertEquals("Otto has finished, and says: Added milk.", spoken.last())
+        assertEquals(2, sends.size)
+    }
+
+    @Test fun matchingStartCancelsAWarningHeldBehindAQuestion() {
+        report(loseResponse())
+        val id = play(RunEvent.QuestionAsked("otto", "q1", "Which list?"))
+        report(RunEvent.BackendRestarted("otto"))
+        start()
+        step(CallEvent.Playback(++now, id, PlaybackState.Finished))
+        assertTrue(spoken.isEmpty())
+        finish("failure")
+        assertEquals(listOf("Otto could not finish that job. It is not done; tell Burooj so."), spoken)
+    }
+
+    @Test fun explicitRefusalAndLaterCompletionKeepTheirOrderAcrossQuestionAndTalk() {
+        report(loseResponse())
+        step(CallEvent.Roster(++now, listOf(CallBot("otto", "Otto"), CallBot("rose", "Rose"))))
+        ask("eggs", "Rose")
+        val id = play(RunEvent.QuestionAsked("rose", "q1", "Which list?"))
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        backend.failNextSend = BackendException.NotRouted("rose")
+        report(runBlocking { CallRuntime.sendHandOff(backend, sends.last()) {} })
+        message("Added milk.")
+        finish(client = first)
+        finish("failure", client = first)
+        assertTrue(spoken.isEmpty())
+        cutWithTalk(id)
+        assertEquals(listOf(
+            "Rose could not finish that job. It is not done; tell Burooj so.",
+            "Otto has finished, and says: Added milk.",
+        ), spoken)
+    }
+
+    @Test fun timeoutWarningStaysBehindAnEarlierResultUntilApprovalEnds() {
+        report(loseResponse())
+        step(CallEvent.Roster(++now, listOf(CallBot("otto", "Otto"), CallBot("rose", "Rose"))))
+        ask("eggs", "Rose")
+        val id = play(RunEvent.ApprovalRequested("rose", "a1", "save the list"))
+        start("b", "rose", sends.last().clientTurnId)
+        message("Added eggs.", "rose", "b")
+        finish(bot = "rose", id = "b")
+        now += CallEngine.TURN_START_TIMEOUT_MS
+        step(CallEvent.Tick(now))
+        step(CallEvent.Tick(++now))
+        assertTrue(spoken.isEmpty())
+        step(CallEvent.Playback(++now, id, PlaybackState.Finished))
+        assertEquals(listOf(
+            "Rose has finished, and says: Added eggs.",
+            "I can't confirm whether Otto finished that job. Tell Burooj to check before repeating it.",
+        ), spoken)
+    }
+
+    @Test fun hangingUpDuringAPendingWarningDoesNotPublishAnUnconfirmedMessage() {
+        report(loseResponse())
+        start()
+        message("Added milk.")
+        play(RunEvent.ApprovalRequested("otto", "a1", "save the list"))
+        report(RunEvent.BackendRestarted("otto"))
+        step(CallEvent.EndRequested(++now))
+        assertTrue(spoken.isEmpty())
+        assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Added milk." })
+    }
+}

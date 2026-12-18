@@ -22,6 +22,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.File
@@ -117,6 +118,20 @@ class HermesBackend(
 
     override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
+
+    override suspend fun sendHandOff(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        withContext(Dispatchers.IO) {
+            // A gateway can return 503 with Retry-After: 0 after delivery (T-382). Prevent even
+            // an automatic OkHttp follow-up, without changing ordinary messages or Direct turns.
+            val bytes = ContractCodec.encodeSend(transcript, clientMessageId, ContractCodec.VOICE_TURN).toByteArray()
+            val body = object : RequestBody() {
+                override fun contentType() = JSON
+                override fun contentLength() = bytes.size.toLong()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+            }
+            exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
+        }
 
     override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_MESSAGE)

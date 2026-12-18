@@ -684,14 +684,8 @@ class CallRuntime(
             return
         }
         sends.launch {
-            try {
-                backend.sendVoiceTurn(bot.id, action.text, action.clientTurnId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "hand-off not sent (${e::class.simpleName})")
-                // The run ends here as a failure: the live voice says it isn't done.
-                post { CallEvent.Run(now(), RunEvent.TurnCompleted(bot.id, null, action.clientTurnId, "failure")) }
+            sendHandOff(backend, action) { Log.w(TAG, it) }?.let { run ->
+                post { CallEvent.Run(now(), run) }
             }
         }
     }
@@ -875,6 +869,29 @@ class CallRuntime(
 
         /** How long a proof call's bot takes to answer (T-217's barge-in proofs). */
         const val PROOF_REPLY_DELAY_MS = 1_000L
+
+        /** One attempt. A lost response says nothing about what the bot did. Only a definite refusal ends
+         *  the hand-off here. Even a 503 not_accepted can follow an applied redirect (T-382). */
+        internal suspend fun sendHandOff(
+            backend: Backend,
+            action: CallAction.StartHandOff,
+            log: (String) -> Unit,
+        ): RunEvent? = try {
+            val receipt = backend.sendHandOff(action.bot.id, action.text, action.clientTurnId)
+            if (receipt.botId == action.bot.id && receipt.clientMessageId == action.clientTurnId)
+                RunEvent.HandOffAccepted(receipt.botId, receipt.clientMessageId)
+            else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val refused = when (e) {
+                is BackendException.Http -> e.status in 400..499 && e.status != 408
+                is BackendException -> !e.retryable || e is BackendException.NotRouted
+                else -> false
+            }
+            log("hand-off ${if (refused) "refused" else "unconfirmed"} (${e::class.simpleName})")
+            if (refused) RunEvent.TurnCompleted(action.bot.id, null, action.clientTurnId, "failure") else null
+        }
 
         /** A proof call's bot answering [clientTurnId] with [reply], as the backend's stream would: no bot run. */
         fun proofReplyEvents(botId: String, clientTurnId: String, reply: String): List<RunEvent> {

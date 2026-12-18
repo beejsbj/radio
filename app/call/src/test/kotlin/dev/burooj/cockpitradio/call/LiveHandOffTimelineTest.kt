@@ -318,7 +318,7 @@ class LiveHandOffTimelineTest {
         assertTrue("on his own yes, not the echo", call.handOffs().single().at >= 14_600)
     }
 
-    // Sonnet K6: a run that fails or never answers is told to the live voice as not done.
+    // A failed run and an accepted job with a missing stream are different (T-356).
 
     @Test
     fun `a failed run is told to the live voice as not done, never as finished`() {
@@ -617,6 +617,13 @@ class LiveHandOffTimelineTest {
         assertEquals("the yes passed the line it answered, and the eggs only got a question",
             listOf("I need to buy cat food"), answeredThenLost("yes, and add eggs too").handOffs().map { it.value.text })
         assertTrue("a no passes nothing", answeredThenLost("no, but add eggs to my list").handOffs().isEmpty())
+    }
+
+    @Test fun `after losing Live the unconfirmed rest is heard once as a request to repeat it`() {
+        val call = answeredThenLost("yes, and add eggs too")
+        val reminder = call.speaker.spoken.single { it.text.contains("add eggs too") }
+        assertTrue(reminder.text.contains("ask again", ignoreCase = true))
+        assertEquals(listOf("I need to buy cat food"), call.backend.received.map { it.text })
     }
 
     // Sonnet's blocker, Opus 1: a yes he takes back, or changes, passes nothing; the voice says so.
@@ -932,6 +939,27 @@ class LiveHandOffTimelineTest {
             assertEquals(listOf(Triple(release, failure, true)), call.liveVoice.contexts.filter { it.third })
             assertEquals(listOf("Otto, add eggs to my list", "Otto, add milk to my list"), call.backend.received.map { it.text })
             assertEquals(release, call.handOffs().last().at)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+        }
+    }
+
+    @Test fun successAndUncertaintyRespectTheSameLiveStopHold() {
+        for (success in listOf(true, false)) {
+            val call = call(cues = false)
+            call.liveVoice.answers("Checking.")
+            if (success) call.backend.answers("otto", "Saved.", afterMs = 19_000)
+            else call.backend.ignores("otto")
+            call.burooj.says("Otto, save the route", 1_000, 2_000)
+            // Stop a different bot's card shortly before Otto's start timeout.
+            call.burooj.says("Rose, how are you", 13_000, 14_000)
+            call.liveVoice.answers("Fine.")
+            call.at(18_000) { CallEvent.Run(it, approval.copy(botId = "rose")) }
+            call.burooj.says("stop", 19_600, 20_000)
+            call.run(35_000)
+            val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+            val result = call.liveVoice.contexts.single { it.third }
+            assertEquals(cut + StopHold.HOLD_MS, result.first)
+            assertTrue(if (success) result.second.endsWith("Saved.") else "can't confirm" in result.second)
             assertTrue(call.backend.cardAnswers.isEmpty())
         }
     }

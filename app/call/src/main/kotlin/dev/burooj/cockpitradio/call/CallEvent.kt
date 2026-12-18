@@ -160,6 +160,9 @@ enum class PlaybackState { Started, Finished, Stopped }
 sealed interface RunEvent {
     val botId: String
 
+    /** The hand-off's send returned a matching receipt. It may arrive after the run events. */
+    data class HandOffAccepted(override val botId: String, val clientTurnId: String) : RunEvent
+
     /** The backend started a turn for the message the call sent as [clientTurnId]. */
     data class TurnStarted(override val botId: String, val turnId: String, val clientTurnId: String?) : RunEvent
 
