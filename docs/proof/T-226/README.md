@@ -4,6 +4,15 @@ PR #45 targets main and includes the Live baseline from #36. All timeline eviden
 
 The engine can prove who started a job and which run supplied its result. The scripted false “Done!” produces no bot result or completion cue, but the caller can still hear those words. Live plays provider audio before receiving its transcript. Preventing that audible false claim remains open.
 
+## Fallback and confirmation checks
+
+Queue `app/build.sh --offline :call:test --tests '*LiveHandOffTimelineTest' --tests '*LiveDirectSplitTimelineTest' :app:testDebugUnitTest --tests '*HandOffSendTest'` on the Android build host.
+
+- A short cue echo and a withdrawn request reach neither bot send path if Live drops during recognition, during the addressing decision or just after it. An ordinary Direct call retains its own admission rules.
+- “Otto, add milk. Cancel my appointment.” and a named ask followed by a disabled calendar lookup each need confirmation. A fresh yes sends the complete original line once. Losing Live before that answer sends neither instruction. The rules recognize a limited set of verbs and joins. They cannot establish who heard every clause of natural speech.
+- A named lookup with an unavailable calendar or plan tool offers a hand-off. An unnamed lookup grants no such authority. A failed or cancelled job may already have changed something, so an identical request is suppressed for the rest of that call.
+- A yes after another bot's result requires a fresh reading of the open card, including after fallback. Closing an intervening card cannot restore an earlier question.
+
 Run the consent and fallback cases with `cockpit resources run --profile local-small -- app/build.sh :call:test --tests '*LiveHandOffTimelineTest' --tests '*AskOrChangeRulesTest'`. Check the fake bot's exact words, including decimal points and times. A spoken result between a question and “yes” must not authorize the older request. Stopping the first of two recovered results holds the second for ten seconds, extended by speech up to a minute.
 
 For the socket and engine together, queue `app/build.sh :app:testDebugUnitTest --tests '*LiveSession*Test'`. Stop the acknowledgment while the next result waits, then ask a third question. Only the two complete answers should be heard and fallback should send nothing. After a tool preamble, leave the socket connected but silent for eight seconds. The app should end Live and recover the unanswered question once.
