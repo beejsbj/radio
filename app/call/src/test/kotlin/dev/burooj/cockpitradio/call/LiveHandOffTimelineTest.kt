@@ -455,6 +455,7 @@ class LiveHandOffTimelineTest {
 
     private fun roomAndCard(
         card: RunEvent, reply: String, voice: OwnVoice?, locked: Boolean = false, fallback: Boolean = false,
+        setup: CallTimeline.() -> Unit = {},
     ) = CallTimeline(CallEngine("room")).apply {
         judge = FallbackJudge(null)
         burooj.handsFree = true
@@ -470,6 +471,7 @@ class LiveHandOffTimelineTest {
             burooj.stretch(words, 10_000, 10_800, voice = voice).forEach { (time, event) -> at(time, event) }
         }
         if (fallback) at(11_700) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        setup()
         burooj.says(reply, 12_500, 13_100)
         burooj.says("Radio, that felt off", 17_000, 17_700)
         burooj.says(if (card is RunEvent.ApprovalRequested) "yes" else "route B", 19_000, 19_800)
@@ -497,6 +499,16 @@ class LiveHandOffTimelineTest {
     @Test fun aYesToSomeoneElseCannotApproveAnOpenCard() {
         roomAndCard(approval, "yes", OwnVoice.SomeoneElse)
             .checkPrivateAnswer("yes", CallAction.AnswerApproval("otto", "a_1", true))
+    }
+
+    @Test fun closingTheCardWhileTheCallerAnswersTheRoomKeepsTheReplyPrivate() {
+        val aside = "fixture porch is over there"
+        val call = roomAndCard(RunEvent.QuestionAsked("otto", "q", "Which route?"), aside, OwnVoice.SomeoneElse) {
+            at(12_900) { CallEvent.Run(it, RunEvent.CardClosed("otto", "q")) }
+        }
+        assertTrue(call.backend.cardAnswers.isEmpty())
+        assertEquals(1, call.speaker.spoken.size)
+        assertTrue(call.actions.none { aside in it.value.toString() })
     }
 
     @Test fun aRoomAnswerCannotBecomeFreeTextOnACardEvenAfterFallback() {
