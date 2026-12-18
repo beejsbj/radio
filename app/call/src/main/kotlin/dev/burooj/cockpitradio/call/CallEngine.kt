@@ -831,7 +831,8 @@ class CallEngine(private val callId: String) {
         }
         // While the bot works, an unplaced line may be an aside to a customer. Once
         // sent to the provider or appended, a later rejection cannot keep it private.
-        if (!placed && sentTurns.values.any { it.handOff }) {
+        val names = (roster + to).map { it.name }
+        if ((!placed && sentTurns.values.any { it.handOff }) || AskOrChangeRules.diverted(turn.text, names)) {
             if (turn.quiet) return emptyList()
             question?.line?.retired = true
             question = null
@@ -841,7 +842,6 @@ class CallEngine(private val callId: String) {
             mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text))
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
-        val names = (roster + to).map { it.name }
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
         val pending = if (turn.quiet) null else question
         // Removing a recipient ends the offer in Talk too. Rejoining cannot revive

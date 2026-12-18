@@ -1129,6 +1129,7 @@ class LiveHandOffTimelineTest {
     @Test fun anInstructionAddressedToTheRoomStaysThereEvenOnLiveLoss() {
         for (words in listOf("Otto, wait — Sam, send the draft", "Otto, wait, send the draft",
             "Hey Otto, honey, turn off the stove", "Otto, Sam, set the table",
+            "Otto, Rose, send the draft",
             "Otto, sorry, Sam, cancel your plans, we're going out")) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()

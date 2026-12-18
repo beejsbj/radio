@@ -23,7 +23,7 @@ enum class AskVerdict {
  * live voice, so the voice is told whether a run started rather than guessing (ADR 0002; PR #45 round 2).
  *
  * Each sentence is read after what may open it: fillers and greetings ("okay", "hey"), "please", a bot's name, with or
- * without a comma ("Otto, add milk", "hey Otto add milk"), any first word called with a comma, the ways of asking
+ * without a comma ("Otto, add milk", "hey Otto add milk"), the ways of asking
  * ("can you", "go ahead and", "tell Otto to"). Then:
  * - A verb that only does something ("add", "remind", "cancel", "schedule"), "make a note", "remember to",
  *   "don't forget", "let Sam know" or "turn off the lights": an [AskVerdict.Ask]. Followed by what makes it a noun
@@ -362,7 +362,13 @@ object AskOrChangeRules {
     private fun opening(said: List<String>, names: Set<String>): List<String> = open(said, names).words
 
     /** A sentence's [words] from its verb on, and which of the bots it may be said to it [named], if any. */
-    private class Opened(val words: List<String>, val named: String?)
+    private class Opened(val words: List<String>, val named: String?, val diverted: Boolean = false)
+
+    /** An apparent address to somebody else after the bot can be a private aside. */
+    fun diverted(text: String, names: Collection<String>): Boolean {
+        val called = names.map { it.lowercase() }.toSet()
+        return sentences(text).any { open(it, called).diverted }
+    }
 
     private fun open(said: List<String>, names: Set<String>): Opened {
         var words = said
@@ -373,6 +379,7 @@ object AskOrChangeRules {
             words = when {
                 first == "," -> words.drop(1)
                 lead != null -> words.drop(lead.size)
+                first in names && named != null && first != named -> return Opened(emptyList(), null, diverted = true)
                 first in names -> words.drop(1).also { named = first }
                 // "tell Otto to add milk", "ask Rose to …", "get Otto to …": the ask is what follows "to".
                 first in setOf("tell", "ask", "get") && words.getOrNull(2) == "to" ->
@@ -382,7 +389,10 @@ object AskOrChangeRules {
                 // "ask Otto if the invoice came in": a question for the bot to look into (round 5).
                 first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT -> return Opened(listOf("ask"), words[1])
                 // Any first word called with a comma ("Sam, add milk"), unless it is the verb itself ("add, um, milk").
-                words.size > 2 && words[1] == "," && words[0] !in DOERS && words[0] !in NOUN_VERBS -> words.drop(2)
+                words.size > 2 && words[1] == "," && words[0] !in DOERS && words[0] !in NOUN_VERBS -> {
+                    if (named != null) return Opened(emptyList(), null, diverted = true)
+                    words.drop(2)
+                }
                 // What is left, from the verb on; "let Otto know …" names him too.
                 else -> return Opened(words.filter { it != "," }, if (first == "let" && words.getOrNull(1) in names) words[1] else named)
             }

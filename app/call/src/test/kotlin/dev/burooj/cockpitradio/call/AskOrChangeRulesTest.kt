@@ -143,7 +143,8 @@ class AskOrChangeRulesTest {
     )
 
     @Test fun aLaterAddresseeClearsTheEarlierBotName() {
-        val words = listOf("Otto, wait — Sam, send the draft", "Otto, Sam, add milk", "Hey Otto, honey, turn off the stove",
+        val words = listOf("Otto, wait — Sam, send the draft", "Otto, Sam, add milk",
+            "Otto, Rose, send the draft", "Hey Otto, honey, turn off the stove",
             "Otto, sorry, Sam, cancel your plans, we're going out")
         assertEquals(emptyList<String>(), words.filter { decide(it) == AskVerdict.Ask })
         assertEquals(AskVerdict.Ask, decide("Otto, please, add milk"))
