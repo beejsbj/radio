@@ -38,7 +38,7 @@ data class FeelSettings(
 
 /**
  * The mode switch (T-225; spec story 33). [Auto]: live while the backend can mint a live credential, direct
- * otherwise. [Live]: live, and a cue says so when it can't be. [Direct]: never live, so never paid.
+ * otherwise. [Live]: live when available, with an optional fallback cue. [Direct]: never live, so never paid.
  */
 enum class ModeChoice { Auto, Live, Direct }
 
@@ -234,7 +234,7 @@ object FeelPage {
                     title = "Mode",
                     help = "Live uses prepaid credit. The Live voice never hands off work. The app does. " +
                         "Direct uses the bot’s voice on your phone for free. Auto uses Live while credit lasts. " +
-                        "A cue marks the automatic switch to Direct between turns. Then unanswered requests can go " +
+                        "The automatic switch to Direct can be silent. Then unanswered requests can go " +
                         "to the bot and start work. With a voice print, repeat unplaced requests with the bot’s name. " +
                         "Changes apply next call.",
                     options = listOf(ModeChoice.Auto to "Auto", ModeChoice.Live to "Live", ModeChoice.Direct to "Direct"),

@@ -115,7 +115,7 @@ class EnrolledDirectTest {
     @Test fun talkingHelpExplainsThePrintAndTheCostOfAWait() {
         fun help(key: String) = FeelPage.sections.flatMap { it.switches }.single { it.key == key }.help
         listOf("Direct", "voice print", "4 s per judge check", "10 s", "repeat").forEach { assertTrue(it, it in help("hands_free")) }
-        listOf("never hands off", "automatic switch to Direct", "unanswered requests can go to the bot", "repeat unplaced requests")
+        listOf("never hands off", "automatic switch to Direct can be silent", "unanswered requests can go to the bot", "repeat unplaced requests")
             .forEach { assertTrue(it, it in help("mode")) }
     }
 }
