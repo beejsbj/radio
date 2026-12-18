@@ -185,6 +185,7 @@ class AskOrChangeRulesTest {
         val requests = asksAndChanges.filter { '.' !in it } + listOf(
             "don't forget to send my draft to Sam", "don't let me forget my notes",
             "I need to buy groceries", "tell Sam to log -3.50", "can you cancel tomorrow's run",
+            "ask Otto if the parcel arrived", "-3.50 for Sam",
         )
         for (request in requests) {
             for (lead in listOf("Otto, ", "Okay. Otto, ", "Please, Otto — ")) {
@@ -192,6 +193,7 @@ class AskOrChangeRulesTest {
                 assertEquals(line, key(request), key(line))
             }
         }
+        assertTrue(key("Otto, -3.50 for Sam") != key("Otto, +3.50 for Sam"))
         assertTrue(key("Otto, don't forget to send the draft") != key("Otto, send the draft"))
     }
 

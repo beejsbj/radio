@@ -202,15 +202,9 @@ object AskOrChangeRules {
     data class Confirmation(val reply: Reply, val rest: String)
 
     /**
-     * Burooj's answer to "Want me to pass that to [asked]?" (PR #45 rounds 3 and 4). Not the approvals' closed set: a
-     * natural yes carries words.
-     * - A leading yes ("yes", "yeah", "please do", "go ahead", "pass it on") is [Reply.Yes] only when what follows it is
-     *   nothing, politeness ("thanks", "please", the bot's name), the line asked about again ("send it", "add it",
-     *   "put it on the list"), or "and" and a new line ("yes, and add eggs too"), which is [Confirmation.rest].
-     * - Anything else after a yes is [Reply.Changed]: a retraction ("yeah no", "yes, actually no", "sure, but wait"),
-     *   another bot or place ("yes, send it to Rose", "yes but put it on Friday's list"), or drift ("okay so anyway…").
-     * - A refusal governs the whole answer. Only "no, but" can introduce a separate clear request.
-     * - No leading yes or no: [Reply.Neither], a line of its own, whole.
+     * Parse a possible answer and retain any separate instruction in its original words.
+     * Only [answerToOffer] checks consent against the pending job. “Yes, send it”
+     * can parse as a yes here and still change the action the caller was asked about.
      */
     fun confirmation(transcript: String, asked: String): Confirmation {
         val bot = asked.lowercase()
@@ -372,7 +366,7 @@ object AskOrChangeRules {
     // prices, signs and names inside the job must survive the comparison.
     internal fun jobKey(recipient: String, text: String): String {
         val name = recipient.trim().lowercase()
-        val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase()
+        val line = text.trim().trimEnd('.', '?', '!').trimEnd().lowercase().replace('’', '\'')
         // Recognition may split an accepted preface off with a full stop.
         // Skip only that preface. A preceding instruction belongs to the job.
         val parts = pauses(line).split(END, limit = 3)
@@ -383,16 +377,21 @@ object AskOrChangeRules {
         val tokens = if (skip) tail else first
         val names = setOf(name)
         val opening = open(tokens.map { it.value }, names)
-        val verb = tokens.getOrNull(opening.payloadAt)
-        val start = if ((skip || opening.payloadAt > 0) && verb != null && verb.value in ACTION_WORDS)
-            (if (skip) tailOffset else 0) + verb.range.first else 0
+        // A confirmed request need not begin with an action verb. Keep the
+        // entire payload, including “don't forget” and any signed amount.
+        val offset = if (skip) tailOffset else 0
+        val start = if (opening.payloadAt in 1 until tokens.size) {
+            val before = tokens[opening.payloadAt - 1].range.last + 1
+            val part = if (skip) parts.last() else parts.first()
+            offset + before + part.substring(before).takeWhile { it.isWhitespace() }.length
+        } else offset
         // Compare the same payload whether a retry keeps the courtesy, the
         // address, both or neither. Never trim a later sentence as a preface.
         val last = tail.map { it.value }
         val cut = last.closingPause(names, allowCompound = true) ?: last.withoutCourtesy().size
         val end = tail.getOrNull(cut)?.let { tailOffset + it.range.first }
         return line.substring(start, end?.takeIf { it > start } ?: line.length)
-            .trimEnd().replace(Regex(""",?\s+"""), " ")
+            .trim().replace(Regex(""",?\s+"""), " ")
     }
 
     /** Each sentence's words and commas, lower case. */
@@ -494,7 +493,8 @@ object AskOrChangeRules {
                 // "have Otto add milk".
                 first == "have" && words.getOrNull(1) in names -> words.drop(2).also { named = words[1] }
                 // "ask Otto if the invoice came in": a question for the bot to look into (round 5).
-                first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT -> return Opened(listOf("ask"), words[1], tentative)
+                first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT ->
+                    return Opened(listOf("ask"), words[1], tentative, payloadAt = otherRecipientAt ?: (said.size - words.size))
                 // Never skip an unknown prefix to find an actionable verb.
                 // A later clause can still make the line unsure, never a named ask.
                 words.size > 2 && words[1] == "," && first !in ACTION_WORDS ->
