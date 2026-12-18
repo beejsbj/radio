@@ -147,13 +147,13 @@ class LiveModeTimelineTest {
         call.liveVoice.ignores()
         call.backend.answers("otto", "Noted.")
         call.burooj.says("note that the van needs oil", fromMs = 1_000, toMs = 2_500)
+        call.burooj.says("note that the van needs oil", fromMs = 31_000, toMs = 32_500)
 
         call.run(untilMs = 30_000)
 
         val switch = call.modeSwitches().single()
         assertTrue("after the live voice's wait (${switch.at} ms)", switch.at - 2_500 >= CallEngine.LIVE_REPLY_TIMEOUT_MS)
         assertTrue("a timeout cannot grant consent to make the note", call.backend.received.isEmpty())
-        call.burooj.says("note that the van needs oil", fromMs = 31_000, toMs = 32_500)
         call.run(untilMs = 40_000)
         assertEquals(listOf("note that the van needs oil"), call.backend.received.map { it.text })
     }
