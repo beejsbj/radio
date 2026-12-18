@@ -272,8 +272,10 @@ object AskOrChangeRules {
     fun answerToOffer(transcript: String, asked: String, offer: String): Confirmation {
         val answer = confirmation(transcript, asked)
         if (answer.reply != Reply.Yes) return answer
-        val listAnswer = sentences(transcript).flatten().any { it == "list" || it == "put" || it == "add" }
-        if (answer.rest.isEmpty() && !listAnswer) return answer
+        // “Do it” and “pass it on” confirm the offer. An action like “book
+        // it” can reverse a cancellation even though it points at the same object.
+        val words = sentences(transcript).flatten()
+        if (answer.rest.isEmpty() && words.none { it in ACTION_WORDS || it == "list" }) return answer
         val changed = Confirmation(Reply.Changed, "")
         val original = sentences(offer).filter { it.isNotEmpty() }.singleOrNull() ?: return changed
         val prefix = WANTS.firstOrNull { original.startsWith(*it) } ?: return changed
@@ -525,7 +527,7 @@ object AskOrChangeRules {
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
     /** The line asked about, again: a verb, a pointer ([POINTERS]), and one of these, longest first. */
-    private val POINT_BACK_VERBS = setOf("send", "add", "put", "pass", "do", "book", "forward")
+    private val POINT_BACK_VERBS = setOf("send", "add", "put", "pass", "do")
     private val POINT_BACK_TAILS = listOf(
         // A specific list, owner or third party can change the destination.
         "on the list", "to the list", "on to <bot>", "along to <bot>", "over to <bot>", "to <bot>",
