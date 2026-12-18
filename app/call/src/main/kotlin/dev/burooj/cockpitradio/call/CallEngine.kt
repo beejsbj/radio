@@ -738,7 +738,7 @@ class CallEngine(private val callId: String) {
         val then = { if (rest.isEmpty()) "" else " As for what he said after that: " + decided(at, live, rest, names, actions, also = true) }
         return when (reply) {
             AskOrChangeRules.Reply.Yes -> {
-                val queued = busy(asked.bot)
+                val queued = handOffBusy(asked.bot)
                 actions += startHandOff(at, asked)
                 "Burooj said yes: the app has passed his earlier line to $bot as a job, and " +
                     (if (queued) "$bot will start on it once the job before it is done. " else "$bot is working on it. ") +
@@ -780,7 +780,7 @@ class CallEngine(private val callId: String) {
         val which = if (also) "that" else "this line of Burooj's"
         return when (AskOrChangeRules.decide(text, names, to.name)) {
             AskVerdict.Ask -> {
-                val queued = busy(to)
+                val queued = handOffBusy(to)
                 actions += if (also) handOff(at, to, text) else startHandOff(at, live)
                 "The app has passed $which to ${to.name} as ${if (also) "a second job" else "a job"}, and " +
                     (if (queued) "${to.name} will start on it once the job before it is done. " else "${to.name} is working on it. ") +
@@ -825,7 +825,7 @@ class CallEngine(private val callId: String) {
     private fun handOff(at: Long, bot: CallBot, text: String): List<CallAction> {
         val action = CallAction.StartHandOff(bot, text, "$callId-handoff-${++handOffCount}")
         lastActiveAt = at
-        if (busy(bot)) {
+        if (handOffBusy(bot)) {
             queuedHandOffs.addLast(action)
             return emptyList()
         }
@@ -838,7 +838,7 @@ class CallEngine(private val callId: String) {
     }
 
     /** Whether [bot] still works on a turn of this call, or has hand-offs waiting already. */
-    private fun busy(bot: CallBot): Boolean =
+    private fun handOffBusy(bot: CallBot): Boolean =
         sentTurns.values.any { it.bot.id == bot.id } || queuedHandOffs.any { it.bot.id == bot.id }
 
     /** [bot]'s turn has ended: start its next queued hand-off, if it has no other turn running. */
