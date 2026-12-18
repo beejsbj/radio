@@ -652,24 +652,29 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun yesAfterAnotherBotsResultNeedsAFreshReadingOfTheApproval() {
-        for (fallback in listOf(false, true)) checkCardAfterRelay(fallback)
+        for (loss in listOf(null, 8_500L, 3_900L)) checkCardAfterRelay(loss)
     }
 
-    private fun checkCardAfterRelay(fallback: Boolean) {
+    @Test fun firstAskRecognizedAfterLiveLossCannotLeaveAnotherBotsCardArmed() {
+        checkCardAfterRelay(2_100L)
+    }
+
+    private fun checkCardAfterRelay(loss: Long?) {
         val call = pushToTalkCall(locked = false)
         call.liveVoice.answers("Checking.")
         call.liveVoice.answers("Hello.")
         call.liveVoice.answers("Two invoices. Want the dates?")
         call.backend.answers("otto", "Two invoices. Want the dates?", afterMs = 7_000)
+        call.backend.answers("rose", "Hello.")
         call.pressAndSay("Otto, check my email", 500)
         call.pressAndSay("Rose, hello", 4_000)
         call.at(8_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("rose", "save", "save the list")) }
-        if (fallback) call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         call.pressAndSay("yes", 16_000)
         call.run(23_000)
-        val first = call.speaker.spoken.first()
-        assertTrue(first.text.contains("Rose") && first.text.contains("Yes or no?"))
-        val relayAt = if (fallback) call.speaker.spoken.single { "Two invoices" in it.text }.at
+        val first = call.speaker.spoken.first { "Rose" in it.text && "Yes or no?" in it.text }
+        assertEquals("loss at $loss", listOf("Otto, check my email"), call.handOffs().map { it.value.text })
+        val relayAt = if (loss != null) call.speaker.spoken.single { "Two invoices" in it.text }.at
             else call.liveVoice.contexts.single { it.third }.first
         assertTrue(relayAt in first.at until 16_000)
         assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
@@ -1377,7 +1382,7 @@ class LiveHandOffTimelineTest {
             call.pressAndSay("Otto, add milk", 500)
             call.pressAndSay("Rose, add eggs", 3_500)
             call.at(6_800) { CallEvent.PhoneHold(it, held = true) }
-            if (fallback) call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
             call.at(10_500) { CallEvent.PhoneHold(it, held = false) }
             if (tick) call.at(10_600) { CallEvent.Tick(it) }
             call.run(16_000)
