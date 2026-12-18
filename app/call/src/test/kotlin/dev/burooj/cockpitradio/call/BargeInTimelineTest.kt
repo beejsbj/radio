@@ -26,12 +26,13 @@ class BargeInTimelineTest {
         style: BargeInStyle = BargeInStyle.DuckThenJudge,
         judge: Judge = chainOff,
         reply: String = long,
+        startedLocked: Boolean = true,
     ) = CallTimeline(CallEngine("call-1")).apply {
         this.judge = FallbackJudge(judge)
         burooj.handsFree = true
         burooj.checksVoice = enrolled
         val settings = CallSettings(handsFree = true, gateQuietMs = 10_000, bargeIn = style)
-        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = enrolled) }
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, roster = roster, ownVoice = enrolled, startedLocked = startedLocked) }
         ticks(untilMs = 40_000)
         backend.answers("otto", reply)
         // Sent at 3.05 s; the reply is in at 4.27 s and its audio starts at 4.57 s.
@@ -483,6 +484,37 @@ class BargeInTimelineTest {
         call.run(untilMs = 30_000)
 
         assertEquals(listOf("what's the weather this week", "and tomorrow", "what about Friday"), call.sent())
+    }
+
+    private fun replyWithCardQueued(locked: Boolean) = call(startedLocked = locked).apply {
+        at(5_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "start a timer")) }
+        burooj.says("stop", fromMs = 6_000, toMs = 6_300)
+    }
+
+    private fun CallTimeline.cardSpeechAt(prompt: String) = actions.single {
+        (it.value as? CallAction.Speak)?.text == "Otto wants to start a timer. $prompt"
+    }.at
+
+    @Test
+    fun `a stop over a reply holds the queued card for ten seconds`() {
+        val call = replyWithCardQueued(locked = false).run(untilMs = 30_000)
+
+        assertEquals(long, call.speaker.spoken.first().text)
+        assertEquals(listOf(7_250L), call.speaker.stoppedAt)
+        assertEquals(17_250L, call.cardSpeechAt("Yes or no?"))
+        assertEquals(listOf("what's the weather this week"), call.sent())
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test
+    fun `turns after stopping a reply renew the queued card hold only up to one minute`() {
+        val call = replyWithCardQueued(locked = true)
+        for (from in 12_000L..60_000L step 8_000L)
+            call.burooj.says("what about Friday", fromMs = from, toMs = from + 1_200)
+
+        call.run(untilMs = 80_000)
+
+        assertEquals(67_250L, call.cardSpeechAt("Approve it on the phone."))
     }
 
     @Test
