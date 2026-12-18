@@ -658,7 +658,7 @@ class CallRuntime(
                 if (live == null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(LiveRefusal.Network)) }
                 else sendLive { session, context ->
                     val note = if (context == null) action.note else listOfNotNull(context, action.note).joinToString("\n")
-                    session.say(action.text, note)
+                    session.say(action.text, note, action.route)
                 }
             }
             is CallAction.KeepLiveExchange -> keepLiveExchange(action)

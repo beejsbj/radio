@@ -310,6 +310,7 @@ class CallEngine(private val callId: String) {
         val sentAt: Long,
         val timing: TurnTiming?,
         val line: TranscriptLine? = null,
+        val route: LiveTurnRoute = LiveTurnRoute(),
         var mayTransfer: Boolean = true,
         val listed: Boolean = false,
         var heard: Boolean = false,
@@ -748,7 +749,8 @@ class CallEngine(private val callId: String) {
         }
         // The starting bot can predate the roster. A listed target that left it cannot receive the turn.
         val (unanswered, skipped) = liveTurns.filterNot { it.retired }.partition { turn ->
-            turn.mayTransfer && (!turn.listed || roster.any { it.id == turn.bot.id })
+            turn.mayTransfer && (!turn.listed || roster.any { it.id == turn.bot.id }) &&
+                (turn.handedOff || turn.relay != null || turn.route.beginTransfer())
         }
         liveTurns.clear()
         val pending = question
@@ -856,7 +858,7 @@ class CallEngine(private val callId: String) {
                 answered(at, pending.line, live, names, actions)
             else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
         }
-        actions += CallAction.SendToLiveVoice(turn.text, id, note)
+        actions += CallAction.SendToLiveVoice(turn.text, id, note, live.route)
         return actions
     }
 

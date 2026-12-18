@@ -7,6 +7,7 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
 import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
+import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
@@ -45,6 +46,7 @@ class LiveSessionEngineTest {
     private var stopLivePlayback: (() -> Unit)? = null
     private val player = NullPlayer()
     private val tool = CountDownLatch(1)
+    private val cues = mutableListOf<Cue>()
     private val jobs = mutableListOf<CallAction.StartHandOff>()
     private val answers = mutableListOf<String>()
     private val transcript = mutableListOf<String>()
@@ -85,8 +87,9 @@ class LiveSessionEngineTest {
             is CallAction.SendToLiveVoice -> {
                 val note = requireNotNull(action.note)
                 provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(action.text))
-                session.say(action.text, note)
+                session.say(action.text, note, action.route)
             }
+            is CallAction.PlayCue -> cues += action.cue
             is CallAction.StartHandOff -> jobs += action
             is CallAction.AppendTranscript -> transcript += action.line.text
             is CallAction.Speak -> direct += action.text
@@ -435,6 +438,18 @@ class LiveSessionEngineTest {
         assertEquals(listOf("second", "third"), sentToBot)
     }
 
+    @Test fun aToolCallAfterTransferCannotStartTheRead() {
+        says("How are you?")
+        provider.takeTurn()
+        // Hold the socket open after the engine switches, before the runtime closes it.
+        handle(CallEvent.Credit(now + 400, liveAvailable = false))
+        assertEquals(listOf("How are you?"), sentToBot)
+        provider.send("""{"type":"response.function_call_arguments.done","call_id":"c1","name":"calendar","arguments":"{}"}""")
+        provider.socket.close(1011, null)
+        relay(1)
+        assertEquals("the tool callback must not run", 1L, tool.count)
+    }
+
     @Test fun droppedReadKeepsTheMeetingQuestionOutOfDirect() = droppedRead("What meetings do I have today?", true)
     @Test fun droppedReadWithoutAudioKeepsTheAppointmentOutOfDirect() = droppedRead("When is my next appointment?", false)
 
@@ -452,6 +467,7 @@ class LiveSessionEngineTest {
         provider.socket.close(1011, null)
         relay(if (preamble) 2 else 1)
         assertEquals(listOf("How are you?"), sentToBot)
+        assertEquals(1, cues.count { it == Cue.RepeatRequest })
         assertTrue(jobs.isEmpty() && answers.isEmpty() && exchanges.isEmpty())
         says(question) // A fresh Direct request is still his to make.
         assertEquals(listOf("How are you?", question), sentToBot)

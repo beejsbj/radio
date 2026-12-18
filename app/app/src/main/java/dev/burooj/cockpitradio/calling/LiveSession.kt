@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.LiveRefusal
+import dev.burooj.cockpitradio.call.LiveTurnRoute
 import dev.burooj.cockpitradio.call.PendingLiveResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,7 +115,10 @@ class LiveSession(
     /** What waits to be said, each as the frames that send it. */
     private val waiting = ArrayDeque<Pending>()
 
-    private class Pending(val chars: Int, val frames: List<String>, val result: PendingLiveResult? = null)
+    private class Pending(
+        val chars: Int, val frames: List<String>, val result: PendingLiveResult? = null, val route: LiveTurnRoute? = null,
+    )
+    private var currentRoute: LiveTurnRoute? = null
 
     /** Silent context given before the session opened: sent as it opens. */
     private val early = mutableListOf<String>()
@@ -179,10 +183,11 @@ class LiveSession(
 
     /** Give the live voice one of Burooj's turns, with [note], the call's silent word on it, just before it (T-226):
      *  both go when the voice is free, so a note never lands on the reply before. */
-    fun say(text: String, note: String? = null) {
+    fun say(text: String, note: String? = null, route: LiveTurnRoute? = null) {
         synchronized(lock) {
             if (finished) return
-            waiting.addLast(Pending(text.length, listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)))
+            val frames = listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)
+            waiting.addLast(Pending(text.length, frames, route = route))
         }
         next()
     }
@@ -317,6 +322,7 @@ class LiveSession(
             do {
                 pending = waiting.removeFirstOrNull() ?: return
             } while (pending.result?.beginSending() == false)
+            currentRoute = pending.route
             playback++
             reply = Reply.Receiving
             hasAudio = false
@@ -484,6 +490,9 @@ class LiveSession(
                     queue.trySend(Op.Said(generation.get(), event.text))
                 }
                 is LiveServerEvent.ToolCall -> receiveOutput {
+                    // Claim the actual turn before starting the lookup, even without audio.
+                    // A timeout may already have transferred it while the socket was closing.
+                    if (currentRoute?.beginRead() == false) return@receiveOutput
                     toolCalls[event.callId] = null
                     // At once, not behind the preamble's audio in the player's queue: the tool runs while it plays
                     // (PR #45 round 3, N5).

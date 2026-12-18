@@ -1,6 +1,15 @@
 package dev.burooj.cockpitradio.call
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** Shared by the engine and the socket for one unanswered turn. A read can race
+ *  fallback. More reads may follow the first, but the turn cannot take both routes. */
+class LiveTurnRoute internal constructor() {
+    private val owner = AtomicReference<CallMode?>()
+    fun beginRead() = owner.compareAndSet(null, CallMode.Live) || owner.get() == CallMode.Live
+    internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
+}
 
 /** Shared by exactly one message relay and its queued socket request. Withdrawal and
  *  submission can race on different threads. Only one may take the pending result. */
@@ -54,7 +63,9 @@ sealed interface CallAction {
     /** Live mode: give the live voice Burooj's turn (T-225), with [note], the call's silent word on it: whether the app
      *  passed it to a bot (T-226). The note goes in just before the turn, for the voice alone. [clientTurnId] is the
      *  live turn's own id, as its timing names it (T-351). */
-    data class SendToLiveVoice(val text: String, val clientTurnId: String, val note: String? = null) : CallAction
+    data class SendToLiveVoice(
+        val text: String, val clientTurnId: String, val note: String? = null, val route: LiveTurnRoute = LiveTurnRoute(),
+    ) : CallAction
 
     /**
      * Live mode (T-225): an exchange with the live voice, [lines] (Burooj's turn, then what the live voice said),
