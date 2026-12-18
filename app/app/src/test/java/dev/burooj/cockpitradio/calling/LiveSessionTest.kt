@@ -638,7 +638,6 @@ class LiveSessionTest {
         @Volatile var failing = false
         /** When set, the next write waits for it. */
         @Volatile var gate: java.util.concurrent.CountDownLatch? = null
-        val atWrite = java.util.concurrent.CountDownLatch(1)
         @Volatile var waiting = 0
         /** When set, the next write blocks until [stop] is called from another thread, then fails, as an output stopped mid-write may. */
         @Volatile var failWriteWhenStopped = false
@@ -652,7 +651,7 @@ class LiveSessionTest {
                 writeFailures.countDown()
                 throw IllegalStateException("the live voice's audio write failed (-6)")
             }
-            gate?.let { gate = null; waiting++; atWrite.countDown(); it.await(5, TimeUnit.SECONDS) }
+            gate?.let { gate = null; waiting++; it.await(5, TimeUnit.SECONDS) }
             if (!current()) return
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())

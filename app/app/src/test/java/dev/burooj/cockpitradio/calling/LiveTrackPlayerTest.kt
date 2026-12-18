@@ -99,9 +99,9 @@ class LiveTrackPlayerTest {
         player.write(ByteArray(4))
         player.phoneHold(true)
         player.phoneHold(true)
-        assertEquals(AudioTrack.PLAYSTATE_PAUSED, track.stateForPlayback)
+        assertEquals(AudioTrack.PLAYSTATE_PAUSED, track.playState)
         player.phoneHold(false)
-        assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.stateForPlayback)
+        assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.playState)
         track.played = 2
         player.drain()
         assertEquals(1, track.writes)
@@ -128,15 +128,14 @@ class LiveTrackPlayerTest {
     ) {
         var writes = 0
         var played = 0
-        var stateForPlayback = PLAYSTATE_PLAYING
+        var stateForPlayback: Int? = null
         var duringWrite: (() -> Unit)? = null
-        override fun play() { stateForPlayback = PLAYSTATE_PLAYING }
         var failPause = false
         override fun pause() {
             check(!failPause)
-            stateForPlayback = PLAYSTATE_PAUSED
+            super.pause()
         }
-        override fun getPlayState(): Int = stateForPlayback
+        override fun getPlayState(): Int = stateForPlayback ?: super.getPlayState()
         override fun getPlaybackHeadPosition(): Int {
             // Advance the simulated clock beyond the four-frame deadline without a real wait.
             ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
