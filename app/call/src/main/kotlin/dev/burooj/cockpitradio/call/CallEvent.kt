@@ -34,8 +34,11 @@ sealed interface CallEvent {
     ) : CallEvent
 
     /** The backend's bot list arrived: [bots] are the bots the call can move to from now on, each
-     *  with its voice (T-215). It replaces the roster the call had. */
-    data class Roster(override val at: Long, val bots: List<CallBot>) : CallEvent
+     *  with its voice (T-215). [unsentHandOffIds] names only attempts the runtime
+     *  revoked before admission while waiting for a missing bot's stream. */
+    data class Roster(
+        override val at: Long, val bots: List<CallBot>, val unsentHandOffIds: Set<String> = emptySet(),
+    ) : CallEvent
 
     /** Burooj tapped the talk control on (pressed) or off (released). The runtime also reports an
      *  interruption (a phone call, another app's audio, a dead microphone) as a release. In a

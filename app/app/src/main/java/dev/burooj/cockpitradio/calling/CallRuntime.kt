@@ -204,8 +204,9 @@ class CallRuntime(
     private var gateWanted = false
     // The bots whose streams this call follows: its own, and each one it has moved to.
     private val followed = mutableMapOf<String, BotStreamFollower>()
-    // End and the IO sender compete for each id. Only admitted POSTs can outlive the call.
-    private val waitingForStream = mutableSetOf<String>()
+    // Admission, End and a missing recipient compete for each id under the same lock.
+    // Once admitted, a POST may already have reached the bot and cannot be recalled.
+    private val waitingForStream = mutableMapOf<String, CallBot>()
     // The live voice, while the call is in live mode (T-225).
     @Volatile private var live: LiveSession? = null
     // Only the serial queue touches a switch. Identity also distinguishes Rose -> Otto -> Rose.
@@ -743,10 +744,10 @@ class CallRuntime(
         }
         val stream = follow(bot.id)
         val id = action.clientTurnId
-        synchronized(waitingForStream) { waitingForStream.add(id) }
+        synchronized(waitingForStream) { waitingForStream[id] = bot }
         sends.launch {
             val run = stream.sendHandOff(action) {
-                synchronized(waitingForStream) { waitingForStream.remove(id) }
+                synchronized(waitingForStream) { waitingForStream.remove(id) != null }
             }
             if (run != null) post {
                 // A subscription timeout never reached the POST.
@@ -818,8 +819,16 @@ class CallRuntime(
             null
         } ?: return
         val roster = bots.map { if (it.id == bot.id) bot else CallBot(it.id, it.name, voiceEngine.voiceFor(it)) }
-        _state.update { state -> state.copy(botNames = roster.associate { it.id to it.name }) }
-        post { CallEvent.Roster(now(), roster) }
+        post {
+            // Publish the list only after a reconnect can no longer admit these jobs.
+            val unsent = synchronized(waitingForStream) {
+                val missing = waitingForStream.filterValues { it !in roster }.keys
+                waitingForStream.keys.removeAll(missing)
+                missing
+            }
+            _state.update { state -> state.copy(botNames = roster.associate { it.id to it.name }) }
+            CallEvent.Roster(now(), roster, unsent)
+        }
     }
 
     /** Follow [botId]'s stream from now until the call ends, once per bot. Serial queue only. */

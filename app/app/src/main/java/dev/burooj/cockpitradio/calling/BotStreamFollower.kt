@@ -48,7 +48,7 @@ internal class BotStreamFollower(
         if (withTimeoutOrNull(5_000L) { subscribed.first { it } } == null) {
             return RunEvent.TurnCompleted(botId, null, action.clientTurnId, "failure")
         }
-        if (!admit()) return null // End already counted the unsent job.
+        if (!admit()) return null // End or a roster change already accounted for this attempt.
         return CallRuntime.sendHandOff(backend, action, log)
     }
 

@@ -492,7 +492,11 @@ class CallEngine(private val callId: String) {
                 // must not revive it. Keep tracking the job that actually went out.
                 val removed = queuedHandOffs.filterNot { availableForLive(it.bot) }
                 queuedHandOffs.removeAll(removed.toSet())
-                for (target in removed.map { it.bot }.distinct()) {
+                val unsent = event.unsentHandOffIds.mapNotNull { id ->
+                    val turn = sentTurns[id] ?: return@mapNotNull null
+                    if (turn.handOff && !availableForLive(turn.bot)) forget(id) else null
+                }
+                for (target in (removed.map { it.bot } + unsent).distinct()) {
                     lostResults.addLast(LostResult(target,
                         "I didn't send the work waiting for ${target.name}. That bot was missing from the list.", event.at))
                 }
