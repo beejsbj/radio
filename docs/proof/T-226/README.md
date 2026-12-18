@@ -6,6 +6,10 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- In Talk, lose Live at 2.1 seconds or 2.8 seconds, on either side of recognition at 2.25 seconds. “I’d like milk added to my list” and “Get me a ticket for Friday” must reach neither send path. Drop the connection during “How are you?” with “What time is it?” waiting. Each unanswered question transfers once if no tool has started.
+- Try “Otto, send my draft to Sam or delete it?” without punctuation too. A yes cannot choose. The app sends nothing. “Otto, add milk and eggs” starts one job.
+- In enrolled hands-free Live, hold the address verdict for three seconds and press End at 3.5 seconds. Expect one unsent job and no send action even if Live failed at 3.2 seconds. In the phone harness, hold the verdict with the target stream open or still to open. Neither may post after End. A POST already admitted still counts as sent.
+
 - At 0.5 seconds press Talk and ask “Send my draft to Sam”. Let “Want me to pass that to Otto?” finish. At 6 seconds try “Send it?”, “Do it?” and “Yes?” on separate calls, then lose Live. Expect no hand-off or Direct turn. “Yes.” sends the original draft request once. A separate “How’s it going?” can still transfer. Try “Yes?” after a spoken approval too. Expect a new reading before the judge sees any answer.
 - Withdraw a named request in the same breath with “Wait, don’t.”, “No.”, “Wait, stop.”, “I take that back.” or “Please never send it.” Try a refusal during recognition and another after the turn. Expect no send. These tests preserve the supplied punctuation. They cannot tell whether a recognizer keeps a question mark.
 - Answer the draft offer with “Yes, and add eggs. Never send my draft.” and “Yes and add eggs but never send the draft”. End Live just before or after the answer. Neither the draft nor the eggs should reach a bot. The simple “yes, and add eggs too” still passes the original once and leaves the extra request for confirmation.
