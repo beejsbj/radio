@@ -342,6 +342,7 @@ class CallEngine(private val callId: String) {
 
     /** The provider refused: the call moves to direct mode at the next gap between turns. */
     private var liveLost = false
+    private var leftLiveAt: Long? = null
 
     /** A reply of either kind is being heard: the bot's, or the live voice's. */
     private val speaking: Boolean get() = playing != null || liveSpeaking
@@ -682,6 +683,7 @@ class CallEngine(private val callId: String) {
     private fun switchToDirectIfLost(at: Long): List<CallAction> {
         if (!liveLost || mode != CallMode.Live || liveSpeaking) return emptyList()
         liveLost = false
+        leftLiveAt = at
         mode = CallMode.Direct
         settings = effective(settings)
         handsFree.settings = settings
@@ -1510,6 +1512,7 @@ class CallEngine(private val callId: String) {
     /** [head], held, was spoken to [answer]'s bot (null: to no bot by name). Move the call if that is another bot of
      *  the roster, and send the turn. With the own-voice gate, a turn it turns away is dropped instead (T-216). */
     private fun decided(at: Long, head: JudgeQueue.Line, answer: JudgeAnswer.Addressed): List<CallAction> {
+        if (excludedAtFallback(head)) return emptyList()
         if (unavailableAddress(answer)) {
             asides.clear()
             gate?.close()
@@ -1576,6 +1579,11 @@ class CallEngine(private val callId: String) {
         return actions
     }
 
+    /** Recognition, the addressing verdict or hang-up can settle a Live line after the switch. */
+    private fun excludedAtFallback(turn: JudgeQueue.Line) =
+        leftLiveAt?.let { (turn.spokenFrom ?: turn.spokenAt) <= it } == true &&
+            (turn.quiet || AskOrChangeRules.withdrawn(turn.text))
+
     /** Send [turn] to [to] as one voice turn, or in live mode to the live voice (T-225). With [watch], the judge is
      *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back. [inTranscript]:
      *  its line is already in the call's transcript (a live turn that fell back to direct mode). */
@@ -1583,6 +1591,7 @@ class CallEngine(private val callId: String) {
         at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, inTranscript: Boolean = false,
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
+        if (excludedAtFallback(turn)) return emptyList()
         interruptedQuestion?.let { (lostAt, name) ->
             if ((turn.spokenFrom ?: turn.spokenAt) > lostAt) interruptedQuestion = null
             else if (!inTranscript && answersPassQuestion(turn.text, name)) return emptyList()
