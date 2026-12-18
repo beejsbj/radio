@@ -189,11 +189,8 @@ object ContractCodec {
         val at = envelope.string("at") ?: ""
         // A JSON number or Boolean cannot identify a run, even when its printed
         // form matches a real string ID. Unbound messages may omit it or use null.
-        val turnId = d["turn_id"]?.takeUnless { it is JsonNull }?.let {
-            if (it !is JsonPrimitive || !it.isString || it.content.isBlank())
-                return ConversationEvent.Unknown(seq, bot, type, at)
-            it.content
-        }
+        // Keep independent events such as withdrawal keyed by their own message ID.
+        val turnId = (d["turn_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
         return when (type) {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
