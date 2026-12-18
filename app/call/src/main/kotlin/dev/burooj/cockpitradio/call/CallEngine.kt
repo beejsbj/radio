@@ -782,10 +782,16 @@ class CallEngine(private val callId: String) {
         val pending = if (turn.quiet) null else question?.also {
             question = null
             it.line.retired = true
-        }?.takeIf { at - it.line.sentAt <= CONFIRM_MS }
+        }
+        // Expiry ends permission. It cannot turn a late answer into an independent request.
+        val expired = pending != null && at - pending.line.sentAt > CONFIRM_MS
         val note = when {
             turn.quiet || !placed -> notPassed(to)
-            pending == null -> decided(at, live, live.text, names, actions)
+            expired && answersPassQuestion(live.text, pending.line.bot.name) -> {
+                live.mayTransfer = false
+                "The question expired. The app passed nothing on. Ask him to repeat the full request."
+            }
+            pending == null || expired -> decided(at, live, live.text, names, actions)
             pending.asked && pending.finishedAt?.let { (turn.spokenFrom ?: Long.MIN_VALUE) > it } == true ->
                 answered(at, pending.line, live, names, actions)
             else -> unasked(at, pending.line, live, names, actions) ?: decided(at, live, live.text, names, actions)
@@ -1622,8 +1628,9 @@ class CallEngine(private val callId: String) {
         } else false
         if (!inTranscript) interruptedQuestion?.let { (lostAt, name) ->
             val start = turn.spokenFrom ?: turn.spokenAt
-            if (start > lostAt) interruptedQuestion = null
-            if (start <= lostAt + CONFIRM_MS && answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
+            // Only a new turn retires the lost prompt. A quiet echo or a long pause cannot do so.
+            if (start > lostAt && !turn.quiet) interruptedQuestion = null
+            if (answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
         }
         if (alreadySent(to, turn.text)) {
             lostResults.addLast(LostResult(to, checkFirst(to), at))
