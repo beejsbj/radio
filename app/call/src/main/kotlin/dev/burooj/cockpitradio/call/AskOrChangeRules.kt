@@ -351,7 +351,14 @@ object AskOrChangeRules {
     }
 
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
-        val words = opening(said, names)
+        val start = open(said, names)
+        val request = request(start.words, names, namedTools)
+        // A question about feasibility can name the bot and a real action.
+        // Ask before passing it on, even if recognition dropped the question mark.
+        return if (start.tentative && request == AskVerdict.Ask) AskVerdict.Unsure else request
+    }
+
+    private fun request(words: List<String>, names: Set<String>, namedTools: Set<String>?): AskVerdict {
         val verb = words.firstOrNull() ?: return AskVerdict.Talk
         val next = words.getOrNull(1)
         if (IDIOMS.any { words.startsWith(*it) }) return AskVerdict.Talk
@@ -395,11 +402,10 @@ object AskOrChangeRules {
         return AskVerdict.Talk
     }
 
-    /** The sentence's words from its verb on: what may open it is dropped, and commas once that is done. */
-    private fun opening(said: List<String>, names: Set<String>): List<String> = open(said, names).words
-
     /** A sentence's [words] from its verb on, and which of the bots it may be said to it [named], if any. */
-    private class Opened(val words: List<String>, val named: String?, val diverted: Boolean = false)
+    private class Opened(
+        val words: List<String>, val named: String?, val tentative: Boolean = false, val diverted: Boolean = false,
+    )
 
     /** An apparent address to somebody else after the bot can be a private aside. */
     fun diverted(text: String, names: Collection<String>): Boolean {
@@ -410,11 +416,14 @@ object AskOrChangeRules {
     private fun open(said: List<String>, names: Set<String>): Opened {
         var words = said
         var named: String? = null
+        var tentative = false
         while (true) {
+            val proposal = TENTATIVE.firstOrNull { words.startsWith(*it) }
             val lead = LEADS.firstOrNull { words.startsWith(*it) }
             val first = words.firstOrNull()
             words = when {
                 first == "," -> words.drop(1)
+                proposal != null -> words.drop(proposal.size).also { tentative = true }
                 lead != null -> words.drop(lead.size)
                 first in names && named != null && first != named -> return Opened(emptyList(), null, diverted = true)
                 first in names -> words.drop(1).also { named = first }
@@ -424,13 +433,13 @@ object AskOrChangeRules {
                 // "have Otto add milk".
                 first == "have" && words.getOrNull(1) in names -> words.drop(2).also { named = words[1] }
                 // "ask Otto if the invoice came in": a question for the bot to look into (round 5).
-                first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT -> return Opened(listOf("ask"), words[1])
+                first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT -> return Opened(listOf("ask"), words[1], tentative)
                 // Never skip an unknown prefix to find an actionable verb.
                 // A later clause can still make the line unsure, never a named ask.
                 words.size > 2 && words[1] == "," && first !in ACTION_WORDS ->
                     return Opened(emptyList(), null, diverted = named != null)
                 // What is left, from the verb on; "let Otto know …" names him too.
-                else -> return Opened(words.filter { it != "," }, if (first == "let" && words.getOrNull(1) in names) words[1] else named)
+                else -> return Opened(words.filter { it != "," }, if (first == "let" && words.getOrNull(1) in names) words[1] else named, tentative)
             }
         }
     }
@@ -540,11 +549,15 @@ object AskOrChangeRules {
         "we should",
     ).map { it.split(" ").toTypedArray() }
 
+    private val TENTATIVE = listOf(
+        "would it be possible to", "is it possible to", "can we", "let's", "maybe",
+    ).map { it.split(" ").toTypedArray() }
+
     /** What may open an ask before its verb, longest first where one starts another. */
     private val LEADS = listOf(
         "go ahead and", "i need you to", "i want you to", "i'd like you to", "can you please", "could you please",
-        "would it be possible to", "is it possible to", "make sure you", "make sure to", "let's", "maybe",
-        "would you please", "will you please", "can you", "could you", "would you", "will you", "can we",
+        "make sure you", "make sure to",
+        "would you please", "will you please", "can you", "could you", "would you", "will you",
         "please", "okay", "ok", "so", "and", "hey", "hi", "um", "uh", "oh", "right", "also", "now", "just",
         "then", "quickly", "actually", "yeah", "well",
     ).map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
