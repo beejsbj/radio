@@ -45,6 +45,8 @@ class LiveSessionEngineTest {
     private val tool = CountDownLatch(1)
     private val jobs = mutableListOf<CallAction.StartHandOff>()
     private val answers = mutableListOf<String>()
+    private val transcript = mutableListOf<String>()
+    private val direct = mutableListOf<String>()
     private val exchanges = mutableListOf<List<String>>()
     private val engine = CallEngine("call-1")
     private val sentToBot = mutableListOf<String>()
@@ -82,6 +84,8 @@ class LiveSessionEngineTest {
                 session.say(action.text, note)
             }
             is CallAction.StartHandOff -> jobs += action
+            is CallAction.AppendTranscript -> transcript += action.line.text
+            is CallAction.Speak -> direct += action.text
             is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
                 if (action.spoken) provider.expect(listOf(LiveProtocol.context(action.text), LiveProtocol.reply()))
@@ -147,6 +151,8 @@ class LiveSessionEngineTest {
         provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
         relay(2)
         assertEquals(listOf("Done! I added cat food."), answers)
+        assertEquals(listOf("cat food, we're out", "Done! I added cat food."), transcript)
+        assertEquals(listOf(transcript), exchanges)
         assertEquals(0, jobs.size)
         assertEquals(emptyList<String>(), sentToBot)
     }
@@ -275,6 +281,44 @@ class LiveSessionEngineTest {
         session.toolResult("c1", "{}")
         provider.takeTurn()
         finishEmptyWithSecondWaiting(listOf("second"))
+    }
+
+    @Test fun failedRelayCannotConsumeTheVerifiedResult() = resultRelay("failed")
+    @Test fun disconnectedRelayCannotConsumeTheVerifiedResult() = resultRelay("disconnect")
+    @Test fun completedRelayIsNotRepeatedInDirect() = resultRelay("completed")
+
+    private fun resultRelay(outcome: String) {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Checking.")
+        relay(3)
+        val client = jobs.single().clientTurnId
+        handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
+        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true)))
+        val done = RunEvent.TurnCompleted("otto", "run", client, "success")
+        handle(CallEvent.Run(1_600, done))
+        now = 1_600
+        provider.takeTurn()
+        if (outcome == "completed") {
+            reply("Otto says he added milk.")
+            relay(3)
+            provider.socket.close(1011, null)
+            relay(1)
+        } else {
+            provider.send(audio())
+            relay(1)
+            provider.send("""{"type":"response.output_audio_transcript.done","transcript":"Otto says…"}""")
+            if (outcome == "disconnect") provider.socket.close(1011, null)
+            else provider.send("""{"type":"response.done","response":{"status":"failed"}}""")
+            while (stopLivePlayback != null) relay(1)
+        }
+        handle(CallEvent.Run(now + 100, done))
+        handle(CallEvent.Tick(now + 200))
+        assertEquals(if (outcome == "completed") emptyList() else listOf("Added milk."), direct)
+        assertEquals(1, transcript.count { it == "Added milk." })
+        assertTrue("Otto says…" !in transcript && exchanges.none { "Otto says…" in it })
+        assertEquals(1, jobs.size)
+        assertTrue(sentToBot.isEmpty())
     }
 
     @Test fun `credit running out mid-reply loses no turn`() {
