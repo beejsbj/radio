@@ -49,6 +49,32 @@ class LiveDirectSplitTimelineTest {
 
     private val endsAt = 3_050L
 
+    @Test fun aCueEchoCannotBecomeWorkWhileWaitingForAnAddress() =
+        checkFallback("Rose, add milk", echo = true)
+
+    @Test fun aWithdrawalCannotBecomeWorkWhileWaitingForAnAddress() =
+        checkFallback("Rose, add milk. Never mind.", echo = false)
+
+    private fun checkFallback(words: String, echo: Boolean) {
+        // Lose Live during judgment, after judgment and during recognition respectively.
+        for (loss in listOf(endsAt + 200, endsAt + JUDGE_MS + 200, endsAt - 300)) {
+            val judge = LineJudge(mapOf(words to JudgeAnswer.Addressed("rose")))
+            val call = call(CallMode.Live, judge)
+            call.liveVoice.ignores()
+            if (echo) {
+                call.at(900) { CallEvent.CueSounding(it, true, "Working.") }
+                call.at(2_600) { CallEvent.CueSounding(it, false, "Working.") }
+            }
+            call.burooj.says(words, 1_000, 2_500)
+            call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(14_000)
+            assertTrue("no fallback at $loss", call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            if (loss > endsAt) assertEquals(listOf(words), judge.asked)
+            assertTrue("loss=$loss: ${call.backend.received}", call.backend.received.isEmpty())
+            assertTrue(call.actions.none { it.value is CallAction.StartHandOff || it.value is CallAction.SendVoiceTurn })
+        }
+    }
+
     private fun CallTimeline.botSends(): List<Long> = actions.filter { it.value is CallAction.SendVoiceTurn }.map { it.at }
     private fun CallTimeline.takeBacks(): List<CallAction> =
         actions.map { it.value }.filter { it is CallAction.TakeBackTurn || it is CallAction.StopBotTurn }

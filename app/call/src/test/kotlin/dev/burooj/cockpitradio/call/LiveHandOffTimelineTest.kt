@@ -324,6 +324,26 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aNamedAskCannotCarryAnUnconfirmedSecondRequest() {
+        for (words in listOf(
+            "Otto, add milk. Cancel my appointment.",
+            "Cancel my appointment. Otto, add milk.",
+            "Otto, add milk. Otto, check my calendar.",
+            "Otto, add milk, then cancel my appointment.",
+        )) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.pressAndSay(words, 500)
+            call.run(7_000)
+            assertEquals(words, emptyList<String>(), call.backend.received.map { it.text })
+            assertTrue(words, "Want me to pass" in call.noteFor(words).orEmpty())
+            call.pressAndSay("yes", 8_000)
+            call.run(12_000)
+            assertEquals(words, listOf(words), call.handOffs().map { it.value.text })
+            assertEquals(words, listOf(words), call.backend.received.map { it.text })
+        }
+    }
+
     @Test fun cueEchoCannotReachABotOnRefusalOrTimeout() {
         for (silence in listOf(true, false)) {
             val call = call()
