@@ -1113,17 +1113,17 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun anOfferCannotOutliveItsListedRecipientInTalk() {
-        for (returning in listOf(false, true)) {
+        for (returning in listOf(false, true)) for (answer in listOf("yes", "yes, and Otto, add eggs")) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Want me to pass that to Otto?")
             call.liveVoice.refuses()
             call.pressAndSay("Send my draft to Sam", 500)
             call.at(5_500) { CallEvent.Roster(it, listOf(rose)) }
             if (returning) call.at(6_000) { CallEvent.Roster(it, listOf(otto, rose)) }
-            call.pressAndSay("yes", 7_000)
+            call.pressAndSay(answer, 7_000)
             call.run(15_000)
             assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
-            assertEquals("returning=$returning", emptyList<ReceivedTurn>(), call.backend.received)
+            assertEquals("returning=$returning $answer", emptyList<ReceivedTurn>(), call.backend.received)
             assertTrue(call.handOffs().isEmpty())
         }
     }

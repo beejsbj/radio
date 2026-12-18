@@ -825,17 +825,20 @@ class CallEngine(private val callId: String) {
             return cue(Cue.RepeatRequest)
         }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
-            mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text), listed = protectDirect && roster.any { it.id == to.id })
+            mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text),
+            listed = roster.any { it.id == to.id })
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
         val names = (roster + to).map { it.name }
         // A quiet turn (likely a cue's echo) answers nothing, so it leaves a question standing.
-        val pending = if (turn.quiet) null else question?.also {
+        val pending = if (turn.quiet) null else question
+        // Removing a recipient ends the offer in Talk too. Rejoining cannot revive
+        // it or turn a second instruction attached to a stale yes into a new job.
+        val expired = pending != null && (pending.line.retired || at - pending.line.sentAt > CONFIRM_MS)
+        pending?.let {
             question = null
             it.line.retired = true
         }
-        // Expiry ends permission. It cannot turn a late answer into an independent request.
-        val expired = pending != null && at - pending.line.sentAt > CONFIRM_MS
         val note = when {
             // With no judge, a bare yes could be addressed to somebody in the room.
             // Do not treat an answer to an old offer as an independent Direct request.
