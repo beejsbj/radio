@@ -50,13 +50,13 @@ class HandOffSendTest {
 
     private fun step(event: CallEvent) { actions += engine.handle(event) }
 
-    private fun ask(item: String, name: String = "Otto") {
+    private fun ask(item: String, name: String = "Otto", text: String = "$name, add $item to the list") {
         step(CallEvent.TalkPressed(++now))
         val from = now
         now += 1_000
         step(CallEvent.TalkReleased(now))
         val to = now
-        step(CallEvent.SpeechSegment(++now, from, to, "$name, add $item to the list"))
+        step(CallEvent.SpeechSegment(++now, from, to, text))
         step(CallEvent.EndOfTurn(++now))
         if (name == "Rose" && actions.none { it is CallAction.SwitchBot }) {
             val question = actions.filterIsInstance<CallAction.AskJudge>().single()
@@ -284,6 +284,7 @@ class HandOffSendTest {
         ask("milk")
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
         ask("milk")
+        ask("milk", text = "Add milk to the list.")
         step(CallEvent.EndRequested(++now))
         assertEquals(1, sends.size)
         assertTrue(actions.none { it is CallAction.SendVoiceTurn })

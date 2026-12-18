@@ -1291,12 +1291,47 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun droppingTheAddressAfterFallbackDoesNotRetryAnUncertainWrite() {
+        val original = "Otto, send my draft to Sam"
+        val other = "Send my draft to Otto"
+        for (line in listOf(original, "Hey Otto send my draft to Sam.", "Send my draft to Sam, Otto")) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Checking.")
+            call.backend.fails("otto")
+            call.liveVoice.answers("Please check before repeating it.")
+            call.pressAndSay(line, 500)
+            call.at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.pressAndSay("Send my draft to Sam.", 10_000)
+            call.pressAndSay(other, 16_000)
+            call.run(25_000)
+            assertEquals(line, listOf(line), call.handOffs().map { it.value.text })
+            assertEquals(line, listOf(line, other), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test fun aConfirmedModalRequestStillGoesOnce() {
+        val job = "Otto, could you cancel tomorrow's run"
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Checking.")
+        call.pressAndSay(job, 500)
+        call.pressAndSay("Yes.", 6_000)
+        call.run(14_000)
+        assertEquals("Want me to pass that to Otto?", call.questionFor(job))
+        assertEquals(listOf(job), call.backend.received.map { it.text })
+        assertTrue(call.handOffs().single().at > 6_000)
+    }
+
     @Test fun feasibilityIsNotPermissionToCancelEvenOnFallback() = bookingQuestion(ask = false)
 
     @Test fun aClearAddressedCancellationStillStartsOnce() = bookingQuestion(ask = true)
 
     private fun bookingQuestion(ask: Boolean) {
-        val texts = if (ask) listOf("Otto, cancel my hotel reservation") else listOf(
+        val texts = if (ask) listOf("Otto, cancel my hotel reservation", "Otto, can you please cancel my reservation") else listOf(
+            "Otto, can you cancel a hotel reservation after check-in?",
+            "Otto can you cancel a hotel reservation after check-in",
+            "Otto, could you cancel tomorrow's run", "Would you cancel my reservation, Otto?",
+            "Otto, will you cancel a booking after the deadline",
             "Otto, is it possible to cancel my hotel reservation without a fee?",
             "Otto would it be possible to cancel my hotel reservation",
             "Otto, maybe cancel my hotel reservation", "Otto, can we cancel my hotel reservation?",

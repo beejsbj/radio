@@ -133,14 +133,22 @@ class AskOrChangeRulesTest {
     private val asksAndChanges = listOf(
         "add buy cat food to my list",
         "please remind me to call mum at six",
-        "can you move the dentist to thursday",
-        "could you cancel tomorrow's run",
+        "can you please move the dentist to thursday",
+        "could you please cancel tomorrow's run",
         "set a timer for ten minutes",
         "send Sam the address",
         "go ahead and book a table",
         "mark the oil change as done",
         "it's late. add milk to the list",
     )
+
+    @Test fun aModalQuestionNeedsConfirmationEvenWhenAddressed() {
+        for (line in listOf("Otto, can you move the dentist to thursday", "Otto, could you cancel tomorrow's run",
+            "Otto, would you delete a draft?", "Otto, will you cancel my reservation", "can you ask Otto whether the parcel came",
+            "can you move the dentist to thursday", "could you cancel tomorrow's run")) {
+            assertEquals(line, AskVerdict.Unsure, decide(line))
+        }
+    }
 
     @Test fun aLaterAddresseeClearsTheEarlierBotName() {
         val words = listOf("Otto, wait — Sam, send the draft", "Otto, Sam, add milk",
@@ -187,7 +195,7 @@ class AskOrChangeRulesTest {
             "Otto is coming over. Put the kettle on", "Hey Otto, how are you? Honey, turn off the stove",
         )) assertEquals(line, AskVerdict.Unsure, decide(line))
         for (line in listOf("add cat food, Otto", "add cat food to my list, Otto, please", "Ask Otto if the invoice came in",
-            "can you ask Otto whether the parcel came")) {
+            "can you please ask Otto whether the parcel came")) {
             assertEquals(line, AskVerdict.Ask, decide(line))
         }
         assertEquals(AskVerdict.Mixed, decide("add cat food, get me a ticket, Otto, please"))
