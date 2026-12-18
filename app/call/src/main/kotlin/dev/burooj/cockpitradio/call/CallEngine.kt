@@ -2182,8 +2182,9 @@ class CallEngine(private val callId: String) {
         if (event.utteranceId == playing) {
             if (event.state == PlaybackState.Started) {
                 question?.asked = false
-                // A Live result may also arrive in a bot's voice after fallback.
-                if (liveCount > 0) cards.interveningReply(event.utteranceId)
+                // A yes can now be for this reply. Only the card's own reading
+                // can arm it, regardless of which mode the call started in.
+                cards.interveningReply(event.utteranceId)
             } else playing = null
         }
         cards.playback(event.at, event.utteranceId, event.state)
