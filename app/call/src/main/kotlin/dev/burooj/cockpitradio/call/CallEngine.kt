@@ -486,7 +486,11 @@ class CallEngine(private val callId: String) {
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
             is CallEvent.LiveVoice -> liveVoice(event)
         }
-        return actions + whenQuiet(event.at)
+        // A phone resume, a verdict or the end of speech can release a hand-off between ticks.
+        // Drain after processing the event so a deletion or new run evidence takes effect first.
+        val waiting = handOffCount > 0 && (readyReplies.isNotEmpty() || lostResults.isNotEmpty())
+        val released = if (!ended && waiting && !holdHandOff()) nextReply(event.at) else emptyList()
+        return actions + released + whenQuiet(event.at)
     }
 
     /**
@@ -666,9 +670,7 @@ class CallEngine(private val callId: String) {
                 // The transcript may arrive during playback. Only the audible end arms consent.
                 question?.takeIf { it.asked && it.finishedAt == null }?.finishedAt = at
                 if (liveLost) return switchToDirectIfLost(at)
-                // Release results held behind this reply before a later completion can pass them.
-                val cut = if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
-                cut + nextReply(at)
+                if (liveTurns.firstOrNull()?.heard == true) releaseInterruptedTurn() else emptyList()
             }
             LiveVoiceEvent.InterruptedBeforeStart -> {
                 if (mode != CallMode.Live) return emptyList()
@@ -1930,29 +1932,31 @@ class CallEngine(private val callId: String) {
         return speakReply(at, client)
     }
 
+    /** A new hand-off outcome always joins the queue, even if it can play in this same event. */
+    private fun queueReply(at: Long, client: String): List<CallAction> {
+        if (client !in readyReplies) readyReplies.addLast(client)
+        return if (heldBack(at, client)) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
+    }
+
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
         // A deletion between completion and the next pause leaves no answer to read.
         val message = replies[client] ?: return noAnswer(at, client,
             if (sentTurns[client]?.handOff == true) MissingResult.Unconfirmed else MissingResult.Failed)
         val reply = message.text
-        val held = heldBack(at, client)
-        if (playing != null || talking() || held || (sentTurns[client]?.handOff == true && holdHandOff())) {
-            sentTurns[client]?.parked = true
-            if (client !in readyReplies) readyReplies.addLast(client)
-            return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
+        val turn = sentTurns[client] ?: return emptyList()
+        if (playing != null || talking() || heldBack(at, client) || (turn.handOff && !turn.parked)) {
+            turn.parked = true
+            return queueReply(at, client)
         }
-        val worked = sentTurns[client]?.working == true
-        val timing = sentTurns[client]?.timing
-        val handOff = sentTurns[client]?.handOff == true
         val to = forget(client) ?: return emptyList()
         // A hand-off's result, only now that its run has finished: the live voice says it (T-226).
-        if (handOff && mode == CallMode.Live) {
+        if (turn.handOff && mode == CallMode.Live) {
             unanswered = null
             lastActiveAt = at
             return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + relay(at, to, message) + nextHandOff(at, to)
         }
-        return speakReply(at, to, reply, timing, worked) + nextHandOff(at, to)
+        return speakReply(at, to, reply, turn.timing, turn.working) + nextHandOff(at, to)
     }
 
     /** Say [reply] in [to]'s voice, and put it in the transcript under its name unless it is there ([inTranscript]). */
@@ -2066,15 +2070,8 @@ class CallEngine(private val callId: String) {
     private fun unansweredRun(at: Long, client: String, turn: SentTurn): List<CallAction> {
         if (!turn.handOff) return noAnswer(at, client)
         if (turn.warned) return emptyList()
-        val stopped = heldBack(at, client)
-        if (holdHandOff() || stopped) {
-            // Leave the run open to evidence while its warning waits behind the card or Talk.
-            if (client !in readyReplies) readyReplies.addLast(client)
-            return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
-        }
-        turn.warned = true
-        lastActiveAt = at
-        return warn(at, turn.bot)
+        // Leave the run open to evidence while its warning waits behind the card or Talk.
+        return queueReply(at, client)
     }
 
     private fun checkFirst(to: CallBot) =
@@ -2096,13 +2093,11 @@ class CallEngine(private val callId: String) {
         val handOff = sentTurns[client]?.handOff == true
         // Keep the failure behind direct playback, Talk and a spoken stop. After fallback, the
         // No signal cue needs the same hold as the live voice. Choose the output only on release.
-        val stopped = handOff && heldBack(at, client)
-        val held = sentTurns[client]?.takeIf { handOff && (holdHandOff() || stopped) }
+        val held = sentTurns[client]?.takeIf { handOff && !it.parked }
         if (held != null) {
             held.missingResult = result
             held.parked = true
-            if (client !in readyReplies) readyReplies.addLast(client)
-            return if (stopped) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
+            return queueReply(at, client)
         }
         val warned = sentTurns[client]?.warned == true
         if (result == MissingResult.Unconfirmed) {
@@ -2186,7 +2181,11 @@ class CallEngine(private val callId: String) {
             // An unfinished run has only a warning here. Its message alone cannot establish success.
             val missing = turn.missingResult
             actions += when {
-                !turn.parked -> unansweredRun(at, client, turn)
+                !turn.parked -> {
+                    turn.warned = true
+                    lastActiveAt = at
+                    warn(at, turn.bot)
+                }
                 missing != null -> noAnswer(at, client, missing)
                 else -> speakReply(at, client)
             }
