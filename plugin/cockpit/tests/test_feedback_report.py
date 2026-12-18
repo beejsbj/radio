@@ -223,5 +223,5 @@ def test_a_mark_that_asked_for_its_words_shows_only_that_it_has_them_until_the_a
     shown = _report(store.root, "--show-transcripts")
 
     assert SECRET_WORDS not in plain.stdout + as_json.stdout, "the report printed the words without being asked"
-    assert f"words attached, {len(WORDS_LINES)} lines" in plain.stdout
+    assert f"words kept, {len(WORDS_LINES)} lines" in plain.stdout
     assert SECRET_WORDS in shown.stdout

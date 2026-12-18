@@ -481,6 +481,35 @@ def test_the_store_prunes_when_it_opens(tmp_path):
     assert _files(tmp_path / "feedback") == []
 
 
+def test_reopen_discards_only_abandoned_words_files_and_never_a_writers_file(tmp_path, monkeypatch):
+    store = feedback.FeedbackStore(tmp_path / "feedback", clock=Clock())
+    marker, _ = store.save(feedback.validate(MARKER), "radio-test")
+    day = marker.parent
+    tmp = day / ".fb_mark_0001.words.123.tmp"
+    tmp.write_text(SECRET_WORDS)
+    other = tmp_path / "other"
+    other.mkdir()
+    (store.root / "2026-12-19").symlink_to(other, target_is_directory=True)
+    (store.root / "2026-12-99").mkdir()
+    untouched = [other / tmp.name, store.root / "2026-12-99" / tmp.name, day / ".fb_mark_0001.123.tmp",
+                 day / ".fb_mark_0001.words.any.tmp", day / ".short.words.123.tmp"]
+    for path in untouched:
+        path.write_text("unrelated")
+    link = day / ".fb_mark_0001.words.456.tmp"
+    link.symlink_to(untouched[0])
+
+    # Make contention deterministic without a timeout. Startup must skip cleanup if it cannot lock.
+    with store._locked(), monkeypatch.context() as patch:
+        flock = feedback.fcntl.flock
+        patch.setattr(feedback.fcntl, "flock", lambda fd, op: flock(fd, op | feedback.fcntl.LOCK_NB))
+        feedback.FeedbackStore(store.root, clock=Clock())
+        assert tmp.is_file()
+
+    feedback.FeedbackStore(store.root, clock=Clock())
+    assert not tmp.exists() and marker.is_file()
+    assert link.is_symlink() and all(p.read_text() == "unrelated" for p in untouched)
+
+
 @pytest.mark.parametrize("raw, days, problems", [
     (None, 30, 0), (7, 7, 0), (0, 30, 1), (400, 30, 1), ("30", 30, 1), (True, 30, 1)])
 def test_the_retention_setting(raw, days, problems):
@@ -713,6 +742,24 @@ def _record(store, record_id="fb_mark_0001"):
 
 def _digest(root: Path) -> dict[str, str]:
     return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _files(root)}
+
+
+def test_both_routes_wait_for_storage_off_the_gateway_thread(tmp_path, monkeypatch):
+    app, key, store = _setup(tmp_path)
+    gateway = threading.get_ident()
+    writes = []
+    write = store._write
+
+    def observe(path, record):
+        assert threading.get_ident() != gateway
+        write(path, record)
+        writes.append("words" if "transcript" in record else "marker")
+
+    monkeypatch.setattr(store, "_write", observe)
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 201
+    assert writes == ["marker"]
+    assert _words(app, key)[0] == 201
+    assert writes == ["marker", "words"]
 
 
 # By default: every word is checked, then none is kept.
@@ -1118,12 +1165,15 @@ def test_a_report_of_a_store_holding_a_legacy_marker_still_prints_no_words_by_de
     day = store.root / "2026-12-20"
     day.mkdir(parents=True)
     legacy = {"contract": "v0", **MARKER_T214, "device": "radio-test", "received_at": "2026-12-20T00:00:00.000Z"}
+    legacy["settings"] = {**SETTINGS, "summary": SECRET_WORDS, "mode": SECRET_WORDS}
     (day / "fb_mark_0001.json").write_text(json.dumps(legacy))
 
     plain = _report(store.root)
     as_json = _report(store.root, "--json")
 
     assert SECRET_WORDS not in plain.stdout + as_json.stdout
+    assert "words kept, 3 lines" in plain.stdout and "words attached" not in plain.stdout
+    assert "summary=" not in plain.stdout + as_json.stdout
     assert SECRET_WORDS in _report(store.root, "--show-transcripts").stdout, "the words are there for the agent who asks"
 
 
@@ -1269,9 +1319,31 @@ def test_a_live_mark_only_takes_its_live_reply(tmp_path):
     assert _record(store)["transcript"] == lines
 
 
-@pytest.mark.parametrize("extra", [{"transcript": "word"}, {"voice_engine": "word"}, {"hands_free": "word"},
-                                   {"pause_ms": "word"}, {"summary": "some words"}])
-def test_no_free_text_in_settings(tmp_path, extra):
+@pytest.mark.parametrize("extra", [{"voice_engine": "word"}, {"hands_free": "word"}, {"pause_ms": "word"},
+                                   {"extension": "a" * 65}, {"extension": []}, {"extension": {}},
+                                   {"bad key": True}, {"x" * 49: False}])
+def test_invalid_settings_are_refused(tmp_path, extra):
     app, key, store = _setup(tmp_path)
     assert run(_post(app, key, body={**MARKER_METADATA, "settings": {**SETTINGS, **extra}}))[0] == 400
     assert _files(store.root) == []
+
+
+@pytest.mark.parametrize("settings", [{}, {"extension": True}, {f"x{i}": i for i in range(32)} | {"hands_free": True}])
+def test_at_least_one_known_setting_and_at_most_32_total_are_required(tmp_path, settings):
+    app, key, store = _setup(tmp_path)
+    assert run(_post(app, key, body={**TAP, "settings": settings}))[0] == 400
+    assert _files(store.root) == []
+
+
+def test_v0_scalar_extensions_are_discarded_before_storage_and_duplicate_checks(tmp_path):
+    app, key, store = _setup(tmp_path)
+    settings = {**SETTINGS, "summary": SECRET_WORDS, "transcript": "example", "x": 0.5, "y": False, "z": None}
+    assert run(_post(app, key, body={**MARKER_METADATA, "settings": settings}))[0] == 201
+    assert _record(store)["settings"] == SETTINGS
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 200
+    # Pre-T-394 intake persisted the extensions. A retry still matches, without rewriting that record.
+    path = store.find(MARKER_METADATA["record_id"])
+    path.write_text(json.dumps({**_record(store), "settings": settings}), encoding="utf-8")
+    before = _digest(store.root)
+    assert run(_post(app, key, body=MARKER_METADATA))[0] == 200
+    assert _digest(store.root) == before

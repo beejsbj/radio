@@ -38,6 +38,7 @@ Nothing here imports Hermes Agent.
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import json
 import logging
@@ -47,7 +48,7 @@ import re
 import shutil
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
@@ -94,6 +95,8 @@ MAX_SETTINGS = 32
 MAX_WORD_CHARS = 200
 
 _RECORD_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_WORDS_TMP = re.compile(r"\.[A-Za-z0-9_-]{8,64}\.words\.[1-9][0-9]*\.tmp")
+_SETTING_KEY = re.compile(r"[a-z][a-z0-9_]{0,47}")
 _SHORT_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 # A cue's or a route's name: open, so a cue or an output a later ticket adds needs no change here.
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -206,16 +209,30 @@ _CHOICES = {
 def _settings(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or not value or len(value) > MAX_SETTINGS:
         raise _bad(f"settings must be an object of 1-{MAX_SETTINGS} Feel settings.")
+    kept = {}
     for key, setting in value.items():
         if key == "hands_free":
             valid = isinstance(setting, bool)
         elif key in ("pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms"):
             valid = type(setting) is int and setting >= 0
+        elif key in _CHOICES:
+            valid = setting in _CHOICES[key]
         else:
-            valid = setting in _CHOICES.get(key, ())
+            # v0 permits additional scalar switches. Neither the name nor the value
+            # belongs in the record or the duplicate check until we know that switch.
+            if not isinstance(key, str) or not _SETTING_KEY.fullmatch(key) or not (
+                setting is None or isinstance(setting, (bool, int))
+                or isinstance(setting, float) and math.isfinite(setting)
+                or isinstance(setting, str) and len(setting) <= 64
+            ):
+                raise _bad("Invalid extension setting.")
+            continue
         if not valid:
-            raise _bad("Unknown Feel setting or value.")
-    return dict(value)
+            raise _bad("Invalid Feel setting value.")
+        kept[key] = setting
+    if not kept:
+        raise _bad("At least one recognized Feel setting is required.")
+    return kept
 
 
 def _transcript(value: Any) -> list[dict[str, Any]]:
@@ -414,7 +431,9 @@ def validate(body: Any) -> dict[str, Any]:
 
 def without_words(record: dict[str, Any]) -> dict[str, Any]:
     """``record`` as it may be stored by default: every field that holds what Burooj said removed."""
-    return {key: value for key, value in record.items() if key not in WORD_FIELDS}
+    kept = {key: value for key, value in record.items() if key not in WORD_FIELDS}
+    kept["settings"] = _settings(record.get("settings"))
+    return kept
 
 
 def validate_words(body: Any) -> dict[str, Any]:
@@ -462,10 +481,35 @@ class FeedbackStore:
         self.own_root = own_root  # False for a configured folder: its own mode is left as it is
         self.retention_days = retention_days
         self._clock = clock
+        if self.root.is_symlink() or not self.root.is_dir():
+            return
         try:
-            self.prune()
+            with self._locked():
+                self.prune()
+                self._discard_interrupted_attachments()
         except OSError as exc:
-            logger.warning("cockpit: could not prune the feedback store: %s", exc.strerror)
+            logger.warning("cockpit: could not clean the feedback store: %s", exc.strerror)
+        except Refused:
+            logger.warning("cockpit: could not lock the feedback store for cleanup")
+
+    def _discard_interrupted_attachments(self) -> None:
+        """Only at startup under the writer lock. A live attachment cannot be between flush and replace."""
+        for day in self.root.iterdir():
+            try:
+                if date.fromisoformat(day.name).isoformat() != day.name:
+                    continue
+            except ValueError:
+                continue
+            if day.is_symlink() or not day.is_dir():
+                continue
+            fd = os.open(day, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                with os.scandir(fd) as files:
+                    for entry in files:
+                        if _WORDS_TMP.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
+                            os.unlink(entry.name, dir_fd=fd)
+            finally:
+                os.close(fd)
 
     def _now(self) -> datetime:
         return datetime.fromtimestamp(self._clock(), timezone.utc)
@@ -489,7 +533,7 @@ class FeedbackStore:
     @contextmanager
     def _locked(self) -> Iterator[None]:
         """Serialize check and replace across gateway processes. Never write without the lock."""
-        fd = os.open(self.root, os.O_RDONLY)
+        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
@@ -538,7 +582,7 @@ class FeedbackStore:
         opt-in's are its own). The message names no value."""
         stored = self._read(path)
         kept = {key: value for key, value in stored.items() if key not in _SERVER_FIELDS}
-        if stored.get("device") != device_id or _canonical(kept) != _canonical(without_words(record)):
+        if stored.get("device") != device_id or _canonical(without_words(kept)) != _canonical(record):
             raise Refused("idempotency_key_conflict",
                           "This record_id is already used for a different record, so nothing was stored.", 409)
 
@@ -699,7 +743,7 @@ def add_routes(app: web.Application, store: Optional[FeedbackStore], device_key:
         try:
             # Whatever words the body carried were checked by ``validate``; ``save`` drops them (T-394).
             record = validate(parse(raw))
-            _path, duplicate = store.save(record, device.device_id)
+            _path, duplicate = await asyncio.to_thread(store.save, record, device.device_id)
         except Refused as refused:
             return _json(contract.error_body(refused.code, str(refused)), refused.status)
         # The kind only: never a value from the record, which may hold Burooj's words.
@@ -715,7 +759,7 @@ def add_routes(app: web.Application, store: Optional[FeedbackStore], device_key:
         device = request[device_key]
         try:
             words = validate_words(parse(raw))
-            _path, duplicate = store.attach_words(words, device.device_id)
+            _path, duplicate = await asyncio.to_thread(store.attach_words, words, device.device_id)
         except Refused as refused:
             return _json(contract.error_body(refused.code, str(refused)), refused.status)
         logger.info("cockpit: %s words for a marker feedback record", "already had" if duplicate else "attached")

@@ -12,7 +12,7 @@ Use this existing manual review when authorized to investigate how a call felt. 
 
 For synthetic verification use the [disposable example](proof/T-394/README.md). The live commands below require separate authorization for the private store on bjslab.
 
-1. **Find where the last pass stopped.** Look for the newest ticket titled `Feel: …` in the cockpit-radio project; its body ends with the window it covered (`Window: <since> to <until>`). Start from the day after `<until>`; if there is none, from the oldest record.
+1. **Find where the last pass stopped.** Look for the newest ticket titled `Feel: …` in the cockpit-radio project; its body ends with the window it covered (`Window: <since> to <until>`). Start one day before `<until>` to catch timings that arrived after a mark during up to 24 hours offline. Revisit any earlier unjoined marks still within retention. Count each record id only once across overlapping windows and check for an existing ticket before proposing a follow-up. If this is the first pass, start from the oldest record.
 
    ```sh
    cockpit tracker list --project cockpit-radio --all | grep 'Feel:'
