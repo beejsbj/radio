@@ -28,6 +28,18 @@ class AmbiguousCorrectionTest {
     @Test fun aRecipientQuestionCannotStopTheJob() = ask("$replaceSam?", first = invoice)
 
     private val sam = "Otto, email Sam the report"
+    private val cancelSam = "Otto, cancel that email to Sam instead"
+    @Test fun insteadCannotDropACancellationRecipient() = ask(cancelSam, first = taylor)
+    @Test fun onlyTheNamedEmailStops() = ask(cancelSam, taylor, first = sam, stopFirst = true)
+    @Test fun identicalRecipientsStillNeedClarification() = ask(cancelSam, invoice, first = sam)
+    @Test fun anExtraQualifierCannotBeIgnored() =
+        ask("Otto, cancel that email to Sam about travel instead", first = sam)
+    @Test fun aPauseCannotEraseTheRecipient() = ask("Otto, wait, cancel that email to Sam instead", first = taylor)
+    @Test fun aCancellationQuestionIsNotAnInstruction() = ask("$cancelSam?", first = sam)
+    @Test fun stoppingASendKeepsTheRecipient() = ask("Otto, stop sending the email to Sam", first = taylor)
+    @Test fun stoppingASendSelectsOnlyTheNamedJob() =
+        ask("Otto, stop sending the email to Sam", taylor, first = sam, stopFirst = true)
+
     private val wrongEmail = "Otto, don't email Alex the invoice, email Lee the invoice instead"
     @Test fun conflictingEmailAndDocumentAreNotAStop() = ask(wrongEmail, first = sam)
     @Test fun aDifferentDocumentIsNotTheReport() =
@@ -125,7 +137,7 @@ class AmbiguousCorrectionTest {
         assertEquals(jobs, call.backend.received.map { it.text })
         assertEquals(jobs.filterNot { stopFirst && it == first }.associateWith { 1 }, call.backend.effects)
         assertTrue(call.backend.cardAnswers.isEmpty())
-        if (stopFirst && ("cancel" in words || "stop the" in words)) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
+        if (stopFirst && ("cancel" in words || "stop " in words)) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
         // Neither job speaks before its effect. A silent drop or a HeardYou cue cannot pass.
         if (!stopFirst) assertTrue("No audible clarification for $words", call.events.any {
             it.at in 7_900L until 24_000L && (

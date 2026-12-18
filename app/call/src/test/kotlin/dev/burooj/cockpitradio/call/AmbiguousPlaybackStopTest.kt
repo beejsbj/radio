@@ -40,10 +40,23 @@ class AmbiguousPlaybackStopTest {
     @Test fun aSharedRecipientIsNotTheAction() = interrupt("Otto, no wait, stop the email to Sam", change = true, second = timerForSam)
     @Test fun twoIdenticalEmailsNeedClarification() = interrupt("Otto, stop the email", second = email)
 
+    private val stopSam = "Otto, stop sending the email to Sam"
+    private val taylor = "Otto, email Taylor the report"
+    @Test fun aStopCannotBecomeASend() = interrupt(stopSam, second = null, original = taylor, clarify = true)
+    @Test fun anExplicitRecipientCanIdentifyTheSend() = interrupt(stopSam, second = taylor, change = true)
+    @Test fun aDelayedStopCannotBecomeASend() = interrupt(stopSam, delay = 3_700, original = taylor, clarify = true)
+    @Test fun insteadDoesNotEraseTheRecipient() =
+        interrupt("Otto, cancel that email to Sam instead", original = taylor, clarify = true)
+    @Test fun anUnclearStopDoesNotLoseItsVerb() = interrupt("Otto, stop emailing Taylor", clarify = true)
+    @Test fun anUnclearSubjectNeedsClarification() = interrupt("Otto, stop sending the invoice", clarify = true)
+    @Test fun anAddressInsideAStopCannotPickAnotherRecipient() =
+        interrupt("Otto, stop sending the email to Sam Jones", clarify = true)
+
     private fun interrupt(first: String, next: String? = null, delay: Long = 100, change: Boolean = false,
-                          second: String = "Otto, set a timer", complete: Boolean = false) {
+                          second: String? = "Otto, set a timer", complete: Boolean = false,
+                          original: String = email, clarify: Boolean = false) {
         val otto = CallBot("otto", "Otto")
-        val otherEffect = if (second == email) "second email" else "timer"
+        val otherEffect = "other job"
         val question = "Otto, explain the route"
         val route = "Follow the river past the station, cross the bridge and take the path to the park. " +
             "The second entrance leads to the lake and the gardens beyond it."
@@ -57,10 +70,10 @@ class AmbiguousPlaybackStopTest {
                 listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
             ticks(untilMs = 40_000)
             backend.works("otto", "email", effectAfterMs = 22_000)
-            backend.works("otto", otherEffect, effectAfterMs = 22_000)
+            if (second != null) backend.works("otto", otherEffect, effectAfterMs = 22_000)
             backend.answers("otto", route)
-            burooj.says(email, 1_000, 1_800)
-            burooj.says(second, 3_500, 4_300)
+            burooj.says(original, 1_000, 1_800)
+            if (second != null) burooj.says(second, 3_500, 4_300)
             burooj.says(question, 6_000, 6_800)
             burooj.says(first, 10_500, 11_200, if (next == null || complete) TurnModelSays.Complete else TurnModelSays.Incomplete)
             if (next != null) burooj.says(next, 12_100, 12_900)
@@ -71,15 +84,19 @@ class AmbiguousPlaybackStopTest {
         assertEquals(listOf(PlaybackState.Started, PlaybackState.Stopped), playback.map { it.state })
         assertTrue(playback.first().at < 10_500 && playback.last().at >= 11_200)
         assertEquals(if (change) listOf("pause-turn-1") else emptyList(), call.backend.stopped.map { it.second })
-        val expected = listOf(email, second, question)
+        val expected = listOfNotNull(original, second, question)
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(expected, call.backend.received.map { it.text })
         assertTrue(call.backend.cardAnswers.isEmpty())
-        assertEquals(if (change) mapOf(otherEffect to 1) else mapOf("email" to 1, otherEffect to 1), call.backend.effects)
+        val effects = buildMap {
+            if (!change) put("email", 1)
+            if (second != null) put(otherEffect, 1)
+        }
+        assertEquals(effects, call.backend.effects)
         if (next == aside) assertTrue(call.transcript.none { aside in it.text })
-        if ("stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
+        if (first == stopSam || "stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
         // Only a local clarification can play between the interruption and the first job finishing.
-        if (second == email || first.endsWith("?") || next?.endsWith("?") == true) assertTrue(call.events.any {
+        if (clarify || second == email || first.endsWith("?") || next?.endsWith("?") == true) assertTrue(call.events.any {
             it is CallEvent.Playback && it.state == PlaybackState.Started && it.at in 11_200L until 24_000L
         })
     }

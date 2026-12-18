@@ -51,6 +51,14 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `b26e962c`, “cancel that email to Sam instead” stopped Taylor’s email.
+  During playback, “stop sending the email to Sam” reached the bot without
+  “stop”. In `AmbiguousCorrectionTest` and `AmbiguousPlaybackStopTest`,
+  check the request sent to Taylor alone and with a second job. Require
+  local clarification, no new turn, no card answer and one original effect
+  per job. With one email to Sam and one to Taylor, require only Sam’s stop
+  ID and Taylor’s effect. Keep the separate “cancel that, email Alex instead”
+  replacement control. Repeat the interruption with a 3.7 s verdict delay.
 - On `32d52ce0`, “Otto, no wait, email Alex instead of Sam” stopped an
   email to Taylor. In `AmbiguousCorrectionTest`, run Taylor’s job alone
   and alongside Sam’s. Require Taylor’s effect in both cases and a stop

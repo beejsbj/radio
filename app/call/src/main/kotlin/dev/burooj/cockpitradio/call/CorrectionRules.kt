@@ -122,18 +122,37 @@ object CorrectionRules {
         return rest.firstOrNull() == "stop" && InterruptionRules.withoutStop(rest.joinToString(" ")).isEmpty()
     }
 
-    // "Stop the email to Sam" identifies work. Require the action as well as the
-    // recipient, so a newer timer for Sam cannot win on the recipient alone.
+    // null leaves a speech stop or a replacement to its own grammar. An empty
+    // reference keeps an unclear cancellation local while work is outstanding.
     private fun stopSubject(words: List<String>, names: List<String>): List<String>? {
-        val pause = marked(words)?.takeIf { it.first in PAUSES || it.first in listOf("no", "wait", "actually") }
-        val request = withoutPoliteness(pause?.second ?: words, names)
+        val lead = marked(words)?.takeUnless { it.first in REFUSALS }
+        val direct = words.firstOrNull() in listOf("stop", "cancel")
+        val request = withoutPoliteness(if (direct) words else lead?.second ?: words, names)
         if (request.size < 2 || request.first() !in listOf("stop", "cancel")) return null
-        // “Cancel that, email Lee instead” proposes a change. A named
-        // cancellation must not reach a busy bot as an ordinary interruption.
-        if (request.startsWith(listOf("cancel", "that")) &&
-            (request.size == 2 || request[2] in SMALL || "instead" in request)) return null
-        if (request.size >= 3 && request[1] in ARTICLES) return request.drop(2)
-        return if (request.first() == "cancel" && request[1] !in SMALL) request.drop(1) else null
+
+        // “Cancel that, email Lee instead” gives a new instruction. In “cancel
+        // that email to Sam instead”, Sam constrains the job to be stopped.
+        val instead = request.last() == "instead"
+        if (request.startsWith(listOf("cancel", "that"))) {
+            if (request.size == 2 || request[2] in SMALL) return null
+            if (instead && request.size == 5 && request[3] !in SMALL) return null
+        }
+        val rest = if (instead) request.dropLast(1) else request
+        val objectWords = rest.drop(1).dropWhile { it in ARTICLES }
+        if (request[1] in ARTICLES) return objectWords
+        // Keep the verb through playback stripping. Unknown activity or extra
+        // qualifiers cannot be sent to the bot as a new interruption.
+        val afterVerb = rest.drop(2)
+        return when (request[1]) {
+            "sending" -> afterVerb.dropWhile { it in ARTICLES }.takeIf { it.firstOrNull() in SEND_OBJECTS }.orEmpty()
+            "emailing" -> listOf("email", "to") + afterVerb
+            in SEND_OBJECTS, "timer", "alarm", "reminder" -> objectWords
+            else -> when {
+                request[1].endsWith("ing") && request[1] != "talking" -> emptyList()
+                request.first() == "cancel" && request[1] !in SMALL -> objectWords
+                else -> null
+            }
+        }
     }
 
     /** A cancellation can overlap the stop grammar. Parse the original before losing "that"
@@ -181,7 +200,7 @@ object CorrectionRules {
         val subject = when (verb) {
             "email" -> "email"
             "set" -> objectWords.firstOrNull()?.takeIf { it in setOf("timer", "alarm", "reminder") }
-            "send" -> objectWords.firstOrNull()?.takeIf { it in setOf("email", "message", "report") }
+            "send" -> objectWords.firstOrNull()?.takeIf { it in SEND_OBJECTS }
             else -> null
         }
         // A first name alone does not establish a multi-word recipient.
@@ -204,6 +223,7 @@ object CorrectionRules {
             (word == "report" && verb == "email" && words.size in 3..4 && words.takeLast(2) == listOf("the", word)))
     }
 
+    private val SEND_OBJECTS = setOf("email", "message", "report")
     private val ARTICLES = setOf("a", "an", "the", "my", "our", "this", "that")
 
     /** No change means ordinary speech. A change without a unique target needs clarification. */
