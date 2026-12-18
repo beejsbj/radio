@@ -1596,8 +1596,9 @@ class CallEngine(private val callId: String) {
         if (excludedAtFallback(turn)) return emptyList()
         if (beganInLive(turn)) {
             val names = (roster + to).map { it.name }
-            if (AskOrChangeRules.containsOptionalLookup(turn.text) ||
-                AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools) == AskVerdict.Mixed
+            val verdict = AskOrChangeRules.decide(turn.text, names, to.name, liveReadTools)
+            if (verdict == AskVerdict.Unsure || verdict == AskVerdict.Mixed ||
+                AskOrChangeRules.containsOptionalLookup(turn.text)
             ) return cue(Cue.RepeatRequest)
         }
         interruptedQuestion?.let { (lostAt, name) ->
