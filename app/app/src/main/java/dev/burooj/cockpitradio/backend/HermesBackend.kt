@@ -235,9 +235,37 @@ class HermesBackend(
             exchange(call, currentBotId) { ContractCodec.decodeJudgeAddressed(it) }
         }
 
-    override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
+    // Never follow a redirect with feedback, or let the HTTP client replay a words request.
+    private val feedbackHttp by lazy {
+        http.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(10, TimeUnit.SECONDS).build()
+    }
+
+    private fun postMetadata(record: FeedbackRecord): Boolean {
+        require(record !is FeedbackRecord.Marker || record.transcript.isEmpty())
         val body = FeedbackCodec.encode(record).toRequestBody(JSON)
-        checked(http.newCall(request("feedback").post(body).build()), null).close()
+        return exchange(feedbackHttp.newCall(request("feedback").post(body).build()), null) {
+            FeedbackCodec.receipt(it, record)
+        }
+    }
+
+    override suspend fun sendFeedback(record: FeedbackRecord) = withContext(Dispatchers.IO) {
+        postMetadata(record)
+        Unit
+    }
+
+    override suspend fun attachFeedbackWords(marker: FeedbackRecord.Marker) = withContext(Dispatchers.IO) {
+        val supported = try {
+            postMetadata(marker.copy(transcript = emptyList()))
+        } catch (_: BackendException) {
+            // Nothing with words has left the phone. Only a lost answer on the next POST is uncertain.
+            throw BackendException.NotPermitted("Could not confirm this mark.")
+        }
+        if (!supported) throw BackendException.Http(404, "This plugin cannot attach words.")
+        val body = FeedbackCodec.encodeWords(marker).toRequestBody(JSON)
+        val call = feedbackHttp.newCall(request("feedback", "words").post(body).build())
+        exchange(call, null) { FeedbackCodec.receipt(it, marker, words = true) }
+        Unit
     }
 
     override suspend fun liveCredential(botId: String): LiveCredential = withContext(Dispatchers.IO) {

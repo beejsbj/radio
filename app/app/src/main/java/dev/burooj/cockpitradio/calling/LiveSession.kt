@@ -55,6 +55,7 @@ class LiveSession(
     interface Listener {
         fun onSpeaking(started: Boolean)
         fun onSaid(text: String)
+        fun onSaidAt(text: String, readyAt: Long, turnId: String?) = onSaid(text)
         fun onRefused(reason: LiveRefusal)
     }
 
@@ -63,7 +64,9 @@ class LiveSession(
     private var open = false
     private var replying = false
     private var finished = false
-    private val waiting = ArrayDeque<String>()
+    private data class Turn(val text: String, val id: String?)
+    private val waiting = ArrayDeque<Turn>()
+    private var replyingTo: String? = null
 
     // The player's own thread: audio is written in the order it came, and a drain waits behind it.
     private val audio = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,7 +75,12 @@ class LiveSession(
     private var speaking = false // the player's thread only
 
     // The words of the reply under way, until its audio has played. The player's thread only.
-    private var said: String? = null
+    // The player already holds these words until drain. An explicit request may consult them
+    // during playback, never the queue of future replies.
+    internal data class Said(val text: String, val readyAt: Long, val generation: Int, val turnId: String?)
+    @Volatile private var said: Said? = null
+    internal fun currentWords(): Said? = said?.takeIf { it.generation == generation.get() }
+    internal var clock: () -> Long = { System.nanoTime() / 1_000_000 }
 
     // The session's one refusal, once it has stopped taking frames; and whether the engine has heard it (the player's
     // thread only). A refusal is reported once, and before the voice's stop, however the faults fall (T-343).
@@ -82,7 +90,7 @@ class LiveSession(
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray) : Op
-        class Said(override val generation: Int, val text: String) : Op
+        class Said(override val generation: Int, val text: String, val turnId: String?) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
         class End(override val generation: Int, val words: Boolean = true) : Op
         class Stopped(override val generation: Int) : Op
@@ -121,10 +129,10 @@ class LiveSession(
     }
 
     /** Give the live voice one of Burooj's turns. */
-    fun say(text: String) {
+    fun say(text: String, turnId: String? = null) {
         synchronized(lock) {
             if (finished) return
-            waiting.addLast(text)
+            waiting.addLast(Turn(text, turnId))
         }
         next()
     }
@@ -155,7 +163,7 @@ class LiveSession(
         val (ws, text) = synchronized(lock) {
             if (finished || !open || replying || waiting.isEmpty()) return
             replying = true
-            socket to waiting.removeFirst()
+            socket to waiting.removeFirst().also { replyingTo = it.id }.text
         }
         ws ?: return
         log("live: turn sent chars=${text.length}")
@@ -222,10 +230,10 @@ class LiveSession(
                     listener.onSpeaking(true)
                 }
             }
-            is Op.Said -> said = op.text
+            is Op.Said -> said = Said(op.text, clock(), op.generation, op.turnId)
             is Op.End -> {
                 if (speaking) player.drain()
-                if (op.words) said?.let { listener.onSaid(it) }
+                if (op.words) currentWords()?.let { listener.onSaidAt(it.text, it.readyAt, it.turnId) }
                 said = null
                 if (speaking) {
                     speaking = false
@@ -257,7 +265,7 @@ class LiveSession(
                 is LiveServerEvent.Audio -> queue.trySend(Op.Play(generation.get(), event.pcm16))
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
-                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text))
+                is LiveServerEvent.Said -> if (event.text.isNotBlank()) queue.trySend(Op.Said(generation.get(), event.text, synchronized(lock) { replyingTo }))
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
                         // The refusal, then the reply's end (see [refuse]). A reply the provider cut short answered nothing.
@@ -265,7 +273,7 @@ class LiveSession(
                         refuse(event.refused, words = event.cut == null)
                     } else {
                         queue.trySend(Op.End(generation.get()))
-                        synchronized(lock) { replying = false }
+                        synchronized(lock) { replying = false; replyingTo = null }
                         next()
                     }
                 }

@@ -59,7 +59,7 @@ package dev.burooj.cockpitradio.call
  * Feel feedback (T-214):
  *  - "Radio, that felt off", with or without lead-in words ("Okay, Radio, …"), in either kind of
  *    call and even while a reply plays, emits [CallAction.MarkFeltOff]: the moment, the bot, the
- *    settings, and the transcript of the [FeltOff.WINDOW_MS] before it. The phrase comes off the
+ *    settings and timing only. The phrase comes off the
  *    turn, even split across a pause ([FeltOff.SPLIT_GAP_MS]) while the turn is unsent, so it
  *    never reaches the bot; the rest of the turn still goes. Not at a clause start ("on the radio,
  *    that felt off") it is Burooj's words. The keyword spotter's hit counts for the stretch it was
@@ -190,11 +190,8 @@ class CallEngine(private val callId: String) {
     /** Push-to-talk: when the last speech [heard] holds ended (T-214's timings). */
     private var heardEndedAt: Long? = null
 
-    /** Every line the call's transcript holds, for a mark's window (T-214). */
-    private val lines = mutableListOf<TranscriptLine>()
-
     /** When the last "Radio, that felt off" was marked (T-214). */
-    private var lastMarkAt: Long? = null
+    private var markedStretch: Long? = null
 
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
@@ -207,13 +204,13 @@ class CallEngine(private val callId: String) {
      *  for a spotter hit that comes after it (T-261). */
     private var lastHeard: Heard? = null
 
-    private class Heard(val startedAt: Long, val endedAt: Long, val saidAsWords: Boolean)
+    private class Heard(val startedAt: Long, val endedAt: Long, val saidAsWords: Boolean, val verified: Boolean)
 
     /** When the latest stretch of speech began: one that began after [lastHeard] ended has no
      *  transcript yet, and a spotter hit then belongs to it (PR #35 round 2). */
     private var speechStartedAt: Long? = null
 
-    /** The line of the reply playing now, for a mark made while it plays (T-214). */
+    /** The reply playing now, for the barge-in echo check. */
     private var playingLine: TranscriptLine? = null
 
     private var turnCount = 0
@@ -320,6 +317,11 @@ class CallEngine(private val callId: String) {
     private val placementPending: Boolean get() = verdicts.holding || asides.holding
     private var cardBlockedThrough = Long.MIN_VALUE
 
+    // T-362: hold only the placed metadata while the spotter can still time this stretch.
+    // A new stretch or End commits it first, even if the scheduled tick has not arrived.
+    private var pendingMark: CallAction.MarkFeltOff? = null
+    private var markDeadline = 0L
+
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
         if (!active && event !is CallEvent.CallStarted) return emptyList()
@@ -327,7 +329,26 @@ class CallEngine(private val callId: String) {
         // Remember the overlap before a verdict or card close. Recognition can finish after either.
         if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
             cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
-        return waits.saw(event, rules(event))
+        val prior = pendingMark
+        val flush = prior != null && (event.at > markDeadline || event is CallEvent.SpeechStarted ||
+            event is CallEvent.SpeechSegment || event is CallEvent.EndRequested)
+        if (flush) pendingMark = null
+        val actions = waits.saw(event, rules(event))
+        if (flush) return listOfNotNull(prior) + deferMark(event, actions)
+        if (ended && pendingMark != null) {
+            pendingMark = null
+            return listOfNotNull(prior) + actions
+        }
+        return deferMark(event, actions)
+    }
+
+    private fun deferMark(event: CallEvent, actions: List<CallAction>): List<CallAction> {
+        if (ended || event !is CallEvent.SpeechSegment || event.at >= event.endedAt + FeltOff.SPOT_LAG_MS) return actions
+        val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().singleOrNull() ?: return actions
+        if (mark.mark.spotted || mark.mark.interruption) return actions
+        pendingMark = mark
+        markDeadline = event.endedAt + FeltOff.SPOT_LAG_MS
+        return actions - mark + CallAction.ScheduleTick(markDeadline + 1)
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
@@ -566,9 +587,10 @@ class CallEngine(private val callId: String) {
             is LiveVoiceEvent.Said -> {
                 if (mode != CallMode.Live || live.text.isBlank()) return emptyList()
                 lastActiveAt = at
-                val said = TranscriptLine(at, Speaker.Hermes, live.text.trim())
-                val shown = append(said)
                 val turn = liveTurns.removeFirstOrNull()
+                val id = turn?.id?.takeIf { live.readyAt == null || live.turnId == it }
+                val said = TranscriptLine(at, Speaker.Hermes, live.text.trim(), id, live.readyAt)
+                val shown = append(said)
                 val lines = listOfNotNull(turn?.let { TranscriptLine(it.timing.turnEndedAt, Speaker.Burooj, it.text) }, said)
                 listOf(shown, CallAction.KeepLiveExchange(turn?.id ?: "$callId-live-said-${++liveCount}", lines))
             }
@@ -599,7 +621,6 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>(CallAction.SwitchMode(CallMode.Direct))
         actions += cue(Cue.SwitchedToDirect)
         if (skipped.isNotEmpty()) {
-            lines.removeAll { line -> skipped.any { it.line === line } }
             actions += cue(Cue.RepeatRequest)
         }
         for (turn in unanswered) {
@@ -623,7 +644,6 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val timing = TurnTiming(id, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at, firstAudioAt = null,
             outcome = TimingOutcome.Spoken)
-        val line = TranscriptLine(at, Speaker.Burooj, turn.text)
         // Record authority against the original roster. A later bot switch cannot supply it.
         val verdict = turn.answer
         val placed = when {
@@ -632,6 +652,10 @@ class CallEngine(private val callId: String) {
             verdict != null && verdict.fallback == null -> verdict.toABot && (verdict.botId == null || verdict.botId == to.id)
             else -> AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId == to.id
         }
+        // A Live fallback guess or a later claim can permit delivery without permitting feedback.
+        val line = TranscriptLine(at, Speaker.Burooj, turn.text, id.takeIf {
+            claimed == null && placed && eligibleForWords(turn, to)
+        })
         liveTurns.addLast(LiveTurn(id, to, line, timing, placed, listed = protectDirect && roster.any { it.id == to.id }))
         return listOf(append(line), CallAction.SendToLiveVoice(turn.text, id))
     }
@@ -683,6 +707,14 @@ class CallEngine(private val callId: String) {
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
         // The stretch that ducked a reply is the barge-in's, not a turn's (T-217).
         val barged = listening && bargeIn.owns(event)
+        if (heldSince != null) {
+            // A late callback from a suspended microphone cannot authorize feedback or supply a turn.
+            spottedMarkAt = null
+            lastStretch = null
+            lastHeard = null
+            return (if (barged) restore() else emptyList()) +
+                if (listening) apply(event.at, handsFree.otherVoice(event.at, event.endedAt)) else emptyList()
+        }
         gate?.let { g ->
             if (!g.admitted(event.ownVoice)) {
                 // Another voice over the reply: the volume comes back, and nothing is asked.
@@ -690,6 +722,8 @@ class CallEngine(private val callId: String) {
                 // Not Burooj's voice (T-216): it never leaves the phone, and it isn't kept. A marker
                 // the spotter heard in it is someone else's too, and so is one that comes later.
                 spottedMarkAt = null
+                lastStretch = null
+                lastHeard = null
                 g.dropped(event.startedAt, event.endedAt)
                 return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
             }
@@ -701,10 +735,41 @@ class CallEngine(private val callId: String) {
                 if (playing == null) unanswered = null
             }
         }
+        val previous = lastStretch?.takeIf { event.startedAt - it.endedAt in 0..FeltOff.SPLIT_GAP_MS }?.transcript
+        val quoting = previous != null && FeltOff.quoting(previous)
+        val verified = gate != null && event.ownVoice == OwnVoice.Burooj
+        val standalone = !quoting && handsFree.pending().isBlank()
+        val include = FeltOff.includeWords(event.transcript)
+        val overOtto = gate?.open == true && !placementPending &&
+            (liveSpeaking || playing != null && playingLine?.let {
+                it.turnId != null && it.speaker == Speaker.Bot("otto") && it.at <= event.startedAt
+            } == true)
+        val complaint = verified && standalone && bot?.id == "otto" &&
+            FeltOff.complaint(event.transcript, overOtto)
+        if (include && !listening) {
+            spottedMarkAt = null
+            lastHeard = null
+            return listOf(CallAction.IncludeFeedbackWords(false, null))
+        }
+        if (listening && (include || complaint)) {
+            lastStretch = null
+            lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = true, verified = verified)
+            spottedMarkAt = null
+            // Consume the control locally without releasing a held turn or sending it to a judge.
+            val prior = handsFree.segment(event.copy(transcript = ""), echo = true)
+            if (include) {
+                val allowed = verified && standalone && gate?.open == true && !asides.holding && verdicts.all.isEmpty()
+                return (if (barged) restore() else emptyList()) +
+                    CallAction.IncludeFeedbackWords(allowed, liveTurns.firstOrNull()?.takeIf { it.heard }?.id) +
+                    apply(event.at, prior)
+            }
+            return giveRoom(event) + apply(event.at, prior)
+        }
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
         // a start of it the last stretch ended with comes off the turn's words too.
-        var (text, marked) = FeltOff.strip(event.transcript)
-        val before = lastStretch?.takeIf { event.startedAt - it.endedAt <= FeltOff.SPLIT_GAP_MS }?.transcript
+        val suppressed = quoting || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
+        var (text, marked) = if (suppressed) event.transcript to false else FeltOff.strip(event.transcript)
+        val before = previous.takeUnless { suppressed }
         var split = 0
         if (!marked && before != null) {
             split = FeltOff.splitAt(before, text)
@@ -713,10 +778,10 @@ class CallEngine(private val callId: String) {
                 marked = true
             }
         }
-        val midSentence = !marked && (FeltOff.saidMidSentence(event.transcript) ||
+        val midSentence = suppressed || !marked && (FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         lastStretch = if (marked) null else event.copy(transcript = text)
-        lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence)
+        lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence, verified = verified && marked)
         // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
         // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.
         val held = spottedMarkAt
@@ -736,7 +801,6 @@ class CallEngine(private val callId: String) {
             // one that was only the marker: that was said).
             val echo = words.isBlank() && (stretch.transcript.isNotBlank() || (event.transcript.isBlank() && duringCue))
             if (words.isNotBlank() && turnFrom == null) turnFrom = event.startedAt
-            // Marked after the turn rules, so the mark holds what they just sent or kept.
             val actions = apply(event.at, handsFree.segment(stretch.copy(transcript = words), echo = echo, duringCue = duringCue)) +
                 if (barged) bargedIn(event.at, stretch.copy(transcript = words), cueWordsOnly = duringCue && cueWordsOnly(words, event.startedAt)) else emptyList()
             return if (markAt != null) actions + markFeltOff(markAt, spotted = spotted != null) else actions
@@ -754,6 +818,25 @@ class CallEngine(private val callId: String) {
             heardEndedAt = event.endedAt
         }
         return if (markAt != null) markFeltOff(markAt, spotted = spotted != null) else emptyList()
+    }
+
+    /** Yield playback on this event, including offline. The task and later calls are untouched. */
+    private fun giveRoom(event: CallEvent.SpeechSegment): List<CallAction> {
+        val actions = mutableListOf<CallAction>()
+        val utterance = playing
+        bargeIn.clear()
+        if (speaking) {
+            playing = null
+            actions += CallAction.StopPlayback
+            if (utterance != null) actions += cards.stopped(event.at, utterance, event.startedAt)
+        }
+        replyHold.stopped(event.at)
+        actions += CallAction.ScheduleTick(replyHold.until)
+        actions += markFeltOff(event.at, spotted = false, interruption = true)
+        // A later bare name must never claim an earlier aside after a complaint.
+        asides.stopped(event.startedAt, direct = mode == CallMode.Direct)
+        if (mode == CallMode.Direct && guarded && verdicts.retireThrough(event.startedAt)) actions += drain(event.at)
+        return actions
     }
 
     private fun endOfTurn(at: Long): List<CallAction> {
@@ -778,28 +861,27 @@ class CallEngine(private val callId: String) {
             spottedMarkAt = at
             return emptyList()
         }
-        return if (heard.saidAsWords) emptyList() else markFeltOff(at, spotted = true)
+        if (heard.saidAsWords) return emptyList()
+        pendingMark?.let {
+            pendingMark = null
+            // WaitClock places the replacement at the hit, including across a playback boundary.
+            return listOf(CallAction.MarkFeltOff(it.mark.copy(at = at, spotted = true)))
+        }
+        return markFeltOff(at, spotted = true)
     }
 
-    /**
-     * "Radio, that felt off" at [at]: the moment, with the call's bot and settings and the
-     * transcript of the [FeltOff.WINDOW_MS] before it (T-214). The same words heard twice (the
-     * spotter's hit, then the transcript) make one mark.
-     */
-    private fun markFeltOff(at: Long, spotted: Boolean): List<CallAction> {
+    /** A private moment. The spotter and the transcript may describe the same one. */
+    private fun markFeltOff(at: Long, spotted: Boolean, interruption: Boolean = false): List<CallAction> {
         val current = bot ?: return emptyList()
-        lastMarkAt?.let { if (at - it < FeltOff.SAME_MARK_MS) return emptyList() }
-        lastMarkAt = at
-        val window = lines.filter { it.at >= at - FeltOff.WINDOW_MS }.toMutableList()
-        // The reply being heard is what the mark is most likely about, however long ago it began.
-        playingLine?.takeIf { playing != null && it !in window }?.let { window.add(0, it) }
-        // A line not yet known to be for a bot may be an aside: a guarded call keeps it out of the mark (T-312).
-        if (!guarded) {
-            val unsent = if (settings.handsFree) handsFree.pending() else heard.joinToString(" ")
-            verdicts.all.filter { it.sent == null }.forEach { window += TranscriptLine(it.endedAt, Speaker.Burooj, it.text) }
-            if (unsent.isNotBlank()) window += TranscriptLine(at, Speaker.Burooj, unsent.trim())
-        }
-        return listOf(CallAction.MarkFeltOff(FeltOffMark(at, current.id, settings, window, spotted = spotted)))
+        // Two distinct stretches can be two marks even if only seconds apart. Treating them
+        // as one would silently resolve an ambiguous request for words.
+        val start = lastHeard?.startedAt ?: return emptyList()
+        if (start == markedStretch) return emptyList()
+        markedStretch = start
+        return listOf(CallAction.MarkFeltOff(FeltOffMark(
+            at, current.id, settings, spotted = spotted, interruption = interruption,
+            saidAt = start, verified = lastHeard?.verified == true && gate?.open == true && !asides.holding && verdicts.all.isEmpty(),
+        )))
     }
 
     /**
@@ -1025,7 +1107,7 @@ class CallEngine(private val callId: String) {
             speechEndedAt = held.last().speechEndedAt, quiet = held.all { it.quiet },
         )
         actions += if (mode == CallMode.Live) liveDispatch(at, named, turn, claimed = single)
-        else dispatch(at, named, turn)
+        else dispatch(at, named, turn, claimed = true)
         return actions
     }
 
@@ -1183,7 +1265,6 @@ class CallEngine(private val callId: String) {
         untrackedStarts.remove(sent.clientTurnId)
         heldTimings.remove(sent.clientTurnId)
         forget(sent.clientTurnId)
-        lines.remove(sent.line)
         // Its own "no answer" goes with it: the line it was about is off the screen (N5).
         if (unansweredTurn == sent.clientTurnId) unanswered = null
         return listOf(CallAction.TakeBackTurn(sent.bot, sent.clientTurnId, sent.line)) + stop
@@ -1268,7 +1349,7 @@ class CallEngine(private val callId: String) {
      *  asked about it as it goes (T-298); never in live mode, where nothing goes to the bot to take back. [inTranscript]:
      *  its line is already in the call's transcript (a live turn that fell back to direct mode). */
     private fun dispatch(
-        at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, inTranscript: Boolean = false,
+        at: Long, to: CallBot, turn: JudgeQueue.Line, watch: Boolean = false, inTranscript: Boolean = false, claimed: Boolean = false,
     ): List<CallAction> {
         if (mode == CallMode.Live) return liveDispatch(at, to, turn)
         // A watched line must not count its own run as earlier work on a no_judge verdict.
@@ -1278,7 +1359,7 @@ class CallEngine(private val callId: String) {
         val timing = TurnTiming(clientTurnId, to.id, turn.speechEndedAt, turn.endedAt, sentAt = at,
             firstAudioAt = null, outcome = TimingOutcome.Spoken)
         sentTurns[clientTurnId] = SentTurn(to, started = false, lastHeardAt = at, timing = timing, quiet = turn.quiet)
-        val line = TranscriptLine(at, Speaker.Burooj, turn.text)
+        val line = TranscriptLine(at, Speaker.Burooj, turn.text, clientTurnId.takeIf { !claimed && eligibleForWords(turn, to) })
         // [quiet]: made only of speech heard while a cue sounded, so likely the cue itself: no "heard you" for it.
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
         val actions = (if (turn.quiet || watch) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
@@ -1290,13 +1371,17 @@ class CallEngine(private val callId: String) {
         return actions + ask(at, turn, turn.text, to)
     }
 
-    /** Add [line] to the call's transcript, and keep it for marks (T-214). */
-    private fun append(line: TranscriptLine): CallAction {
-        lines += line
-        // Only the window is ever asked for: drop what has long left it.
-        while (lines.size > MAX_LINES_KEPT) lines.removeAt(0)
-        return CallAction.AppendTranscript(line)
+    // Only a named turn or a positive, non-fallback verdict can supply words. A failed or
+    // disabled judge can let an unnamed line through in Live without ever establishing its target.
+    private fun eligibleForWords(turn: JudgeQueue.Line, to: CallBot): Boolean {
+        if (gate == null || turn.quiet) return false
+        val verdict = turn.answer
+        if (verdict != null && verdict.fallback == null)
+            return verdict.toABot && (verdict.botId == null || verdict.botId == to.id)
+        return AddressingRules.addressed(turn.text, to.id, botsFor(to)).botId == to.id
     }
+
+    private fun append(line: TranscriptLine): CallAction = CallAction.AppendTranscript(line)
 
     private fun run(event: CallEvent.Run): List<CallAction> =
         when (val run = event.event) {
@@ -1401,7 +1486,7 @@ class CallEngine(private val callId: String) {
         playing = utteranceId
         unanswered = null
         lastActiveAt = at
-        val line = TranscriptLine(at, Speaker.Bot(to.id), reply)
+        val line = TranscriptLine(at, Speaker.Bot(to.id), reply, client)
         playingLine = line
         timing?.let { awaitingAudio[utteranceId] = it }
         // "Done" closes a "working": a quick answer has neither.
@@ -1653,9 +1738,5 @@ class CallEngine(private val callId: String) {
 
         /** Push-to-talk's Talk left on this long after its press ends the call, as a forgotten call (T-293; provisional). */
         const val TALK_ON_CEILING_MS = 30 * 60 * 1_000L
-
-        /** How many transcript lines the engine keeps for a mark's window (T-214). A window holds
-         *  a few; this only bounds a very long call. */
-        private const val MAX_LINES_KEPT = 200
     }
 }

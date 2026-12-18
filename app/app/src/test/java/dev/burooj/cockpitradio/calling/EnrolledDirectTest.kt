@@ -30,7 +30,10 @@ class EnrolledDirectTest {
     }
 
     private fun sent() = actions.filterIsInstance<CallAction.SendVoiceTurn>().map { it.text }
-    private fun marked() = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark.transcript.map { it.text }
+    private fun marked(at: Long): FeltOffMark {
+        event(CallEvent.Tick(at))
+        return actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
+    }
 
     @Test fun mixedHoldsRequireANamedRestatementEvenAfterASettingsRefresh() {
         start()
@@ -42,10 +45,11 @@ class EnrolledDirectTest {
         say(3500, "Otto")
         say(5000, "Radio, that felt off")
         assertTrue(actions.any { it is CallAction.PlayCue && it.cue == Cue.RepeatRequest })
-        assertTrue(marked().isEmpty())
+        val mark = marked(7_501)
+        assertTrue(!mark.verified && "customer" !in mark.toString())
         assertTrue(actions.none { it is CallAction.AppendTranscript })
-        say(7000, "Otto, make it fifteen")
-        answer(7700, "otto")
+        say(8000, "Otto, make it fifteen")
+        answer(8700, "otto")
         assertEquals(listOf("Otto, make it fifteen"), sent())
     }
 
@@ -56,7 +60,7 @@ class EnrolledDirectTest {
         assertTrue(sent().isEmpty())
     }
 
-    @Test fun onlyAuthorizedUnansweredLiveLinesTransferOnceAndRemainInDirectMarks() {
+    @Test fun onlyAuthorizedUnansweredLiveLinesTransferOnceAndDirectMarksHaveNoWords() {
         start(CallMode.Live)
         say(1000, "Otto, list the jobs")
         answer(1700, "otto")
@@ -72,7 +76,10 @@ class EnrolledDirectTest {
         say(8000, "Radio, that felt off")
         val placed = listOf("Otto, list the jobs", "read the first one")
         assertEquals(placed, sent())
-        assertEquals(placed, marked())
+        val mark = marked(10_501)
+        assertTrue((placed + listOf("a customer is here", "private detail")).none { it in mark.toString() })
+        val screen = actions.filterIsInstance<CallAction.AppendTranscript>().map { it.line }
+        assertEquals(placed, screen.filter { it.turnId != null }.map { it.text })
         assertEquals(3, actions.filterIsInstance<CallAction.AppendTranscript>().size)
     }
 

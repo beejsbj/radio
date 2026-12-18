@@ -458,8 +458,8 @@ class AsideTimelineTest {
 
         call.run(untilMs = 30_000)
 
-        val excerpt = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single().transcript.map { it.text }
-        assertTrue("no aside in the excerpt: $excerpt", excerpt.none { aside in it })
+        val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
+        assertTrue(aside !in mark.toString() && !mark.verified)
     }
 
     @Test
@@ -505,9 +505,9 @@ class AsideTimelineTest {
 
             call.run(untilMs = 30_000)
 
-            val excerpt = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single().transcript.map { it.text }
-            if (guard) assertTrue("no aside in the feedback excerpt: $excerpt", excerpt.none { aside in it })
-            else assertTrue("the failure: the aside is in the excerpt", excerpt.any { aside in it })
+            val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
+            assertTrue(aside !in mark.toString())
+            assertEquals("only the unguarded control sent it", !guard, call.sent().any { it.second == aside })
         }
     }
 

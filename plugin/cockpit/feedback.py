@@ -3,12 +3,19 @@
 Three kinds of record arrive from the phone, all as JSON:
 
 - ``tap``: Burooj's "felt good" or "felt off" after a call, with that call's Feel settings.
-- ``marker``: "Radio, that felt off", said during a call: the moment, the call's settings, and the
-  transcript of the 30 seconds before it.
+- ``marker``: "Radio, that felt off", said during a call: the moment and the call's settings. Since
+  T-394 a marker is **timing and settings only**: a transcript, which an app from before T-394 still
+  sends, is checked and then dropped before anything is stored.
 - ``timings``: each turn of a call's end-of-turn latency and time to first audio. Since T-310 a turn
   may also say what Burooj heard while he waited (the bot's start and end, the cues and progress, the
   reply's stalls and how it stopped) and why any of it is missing; a marker may say which turn it is
   about. Those fields are optional, so a record from an older app is still taken as it is.
+
+**Words are opt-in, one mark at a time (T-394).** ``POST /feedback`` never keeps any: a marker's
+``transcript`` and a tap's ``note`` are validated like every field, then discarded, so the stored
+record cannot hold Burooj's words whatever an older app sends. Only ``POST /feedback/words`` keeps
+them, for one marker already stored for the same device, and only the lines of the 30 seconds before
+that marker. See docs/feedback-intake.md.
 
 **No audio, ever.** The intake takes JSON only: a body of any type that can carry audio is refused
 with 415 ``audio_refused``, and so is JSON with a field that would hold it, or a string that is not
@@ -16,16 +23,22 @@ words (a long run with no spaces, a ``data:`` URI). Every field is on an allowli
 can ride along. At most ``MAX_RECORDS_PER_DAY`` records are kept a day; past that the intake answers
 429 ``too_many_records`` so a runaway sender can't fill bjslab's disk.
 
-**Burooj's words.** A marker's transcript is what he said. It is never logged (nothing here logs a
-body or a value from one) and is kept only in the store: one file per record, mode 600, in folders
-of mode 700 under the plugin's data folder, deleted ``retention_days`` after it arrived (30 by
-default; provisional, see docs/contract/v0.md).
+**A record id is stored once.** Sending it again with the same metadata from the same device is a
+duplicate and changes nothing (the phone sends a record again when it didn't hear the answer). The
+same id with different metadata, or from another device, is a 409: never an acknowledgement for a
+record the intake does not hold.
+
+**Burooj's words.** When words are kept, they are never logged (nothing here logs a body or a value
+from one) and are kept only in the store: the marker's own file, mode 600, in folders of mode 700
+under the plugin's data folder, deleted ``retention_days`` after the marker arrived (30 by default;
+provisional, see docs/contract/v0.md). Attaching words does not move the file or restart its clock.
 
 Nothing here imports Hermes Agent.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import math
@@ -33,9 +46,10 @@ import os
 import re
 import shutil
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from aiohttp import web
 
@@ -57,6 +71,14 @@ MODES = ("direct", "live")
 MAX_CUES = 32
 MAX_STALLS = 10_000
 
+# T-394: the words a marker may be given, when Burooj says "include what we just said" for that mark: the
+# lines of this long before it, the marker's own moment included. Provisional; the spec's 30 seconds.
+WORDS_WINDOW_MS = 30_000
+# What a record holds that Burooj said. Validated on arrival like any field, then never stored by ``save``.
+WORD_FIELDS = ("transcript", "note")
+# What the plugin adds to a stored record; the rest is what the phone sent.
+_SERVER_FIELDS = frozenset({"contract", "device", "received_at", "words_received_at"}) | frozenset(WORD_FIELDS)
+
 DEFAULT_RETENTION_DAYS = 30
 MAX_RETENTION_DAYS = 365
 MAX_BODY_BYTES = 64 * 1024
@@ -68,13 +90,11 @@ MAX_LINES = 60
 MAX_TURNS = 500
 MAX_NOTE_CHARS = 500
 MAX_SETTINGS = 32
-MAX_SETTING_CHARS = 64
 # A run this long with no whitespace is not something Burooj said: it may be encoded audio.
 MAX_WORD_CHARS = 200
 
 _RECORD_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _SHORT_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-_SETTING_KEY = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 # A cue's or a route's name: open, so a cue or an output a later ticket adds needs no change here.
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _NO_SPACE_RUN = re.compile(r"\S{%d,}" % MAX_WORD_CHARS)
@@ -170,19 +190,31 @@ def _when(value: Any, field: str) -> str:
     return value
 
 
+# Keep in sync with feelSettingsForFeedback and FeedbackQueueCodec. An arbitrary scalar
+# is not safe metadata. In particular a word or sentence could be hidden in a "setting".
+_CHOICES = {
+    "voice_engine": ("kokoro", "supertonic"),
+    "end_of_turn": ("turn_model", "pause"),
+    "barge_in": ("duck_then_judge", "stop_at_once", "off"),
+    "admission": ("isolated", "fast"),
+    "without_judge": ("open", "name_only", "name_while_busy"),
+    "mode": ("auto", "direct", "live"),
+    "gate": ("conversation",),
+}
+
+
 def _settings(value: Any) -> dict[str, Any]:
-    """The call's Feel settings. The keys are open, so a switch a later ticket adds needs no
-    change here, but each value is a plain scalar."""
     if not isinstance(value, dict) or not value or len(value) > MAX_SETTINGS:
         raise _bad(f"settings must be an object of 1-{MAX_SETTINGS} Feel settings.")
     for key, setting in value.items():
-        if not _SETTING_KEY.fullmatch(key):
-            raise _bad("settings keys must be snake_case names.")
-        if isinstance(setting, str):
-            if len(setting) > MAX_SETTING_CHARS:
-                raise _bad(f"settings.{key} is over {MAX_SETTING_CHARS} characters.")
-        elif setting is not None and not isinstance(setting, (bool, int, float)):
-            raise _bad(f"settings.{key} must be a string, number, true, false or null.")
+        if key == "hands_free":
+            valid = isinstance(setting, bool)
+        elif key in ("pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms"):
+            valid = type(setting) is int and setting >= 0
+        else:
+            valid = setting in _CHOICES.get(key, ())
+        if not valid:
+            raise _bad("Unknown Feel setting or value.")
     return dict(value)
 
 
@@ -369,12 +401,51 @@ def validate(body: Any) -> dict[str, Any]:
     elif kind == "marker":
         _only(body, common | {"at_ms", "transcript"} | set(_MOMENT_FIELDS), "a marker")
         record["at_ms"] = _int(body.get("at_ms"), "at_ms")
-        record["transcript"] = _transcript(body.get("transcript"))
+        # An app before T-394 sends the transcript (a list, empty or not); a T-394 app may leave it out. Either
+        # way it is checked here and dropped before it is stored (``without_words``).
+        if "transcript" in body:
+            record["transcript"] = _transcript(body["transcript"])
         record.update({key: check(body[key]) for key, check in _MOMENT_FIELDS.items() if key in body})
     else:
         _only(body, common | {"turns"}, "a timings record")
         record["turns"] = _turns(body.get("turns"))
     return record
+
+
+def without_words(record: dict[str, Any]) -> dict[str, Any]:
+    """``record`` as it may be stored by default: every field that holds what Burooj said removed."""
+    return {key: value for key, value in record.items() if key not in WORD_FIELDS}
+
+
+def validate_words(body: Any) -> dict[str, Any]:
+    """A ``POST /feedback/words`` body, checked: the marker it is for (``record_id``, ``call_id``, ``at_ms``)
+    and the lines Burooj allowed for it. Raises Refused.
+
+    Every line must be real words (non-empty, the same checks as any transcript line, no audio) and fall in
+    the ``WORDS_WINDOW_MS`` before the marker, up to the marker itself. A line outside that is a 400 for the
+    whole request, not a line quietly dropped: a sender that offers more than was allowed is a bug to hear
+    about, and nothing it sent is kept."""
+    if not isinstance(body, dict):
+        raise _bad("Body must be a JSON object.")
+    _audio_anywhere(body)
+    _only(body, {"record_id", "call_id", "at_ms", "transcript"}, "a words request")
+    record_id = body.get("record_id")
+    if not isinstance(record_id, str) or not _RECORD_ID.fullmatch(record_id):
+        raise _bad("record_id must be 8-64 letters, digits, _ or -.")
+    at_ms = _int(body.get("at_ms"), "at_ms")
+    lines = _transcript(body.get("transcript"))
+    if not lines:
+        raise _bad("transcript must hold at least one line; send nothing when there are no words to attach.")
+    for line in lines:
+        if not at_ms - WORDS_WINDOW_MS <= line["at_ms"] <= at_ms:
+            raise _bad(f"every transcript line must fall in the {WORDS_WINDOW_MS // 1000} seconds before the marker.")
+    return {"record_id": record_id, "call_id": _id(body.get("call_id"), "call_id"), "at_ms": at_ms,
+            "transcript": lines}
+
+
+def _canonical(value: Any) -> str:
+    """One text for a value, so ``true`` and ``1`` (equal in Python) are told apart."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
 # The store ------------------------------------------------------------------------------------
@@ -411,30 +482,28 @@ class FeedbackStore:
             if day.is_symlink():
                 continue
             candidate = day / f"{record_id}.json"
-            if candidate.is_file():
+            if candidate.is_file() and not candidate.is_symlink():
                 return candidate
         return None
 
-    def save(self, record: dict[str, Any], device_id: str) -> tuple[Path, bool]:
-        """Store ``record``; returns its file and whether it was there already. Raises Refused
-        (429) past ``MAX_RECORDS_PER_DAY`` records today."""
-        self._ensure_root()
-        self.prune()
-        earlier = self.find(record["record_id"])
-        if earlier is not None:
-            return earlier, True
-        now = self._now()
-        day = self.root / now.strftime("%Y-%m-%d")
-        private.make_dir(day)
-        private.tighten_dir(day)
-        if sum(1 for p in day.iterdir() if p.suffix == ".json") >= MAX_RECORDS_PER_DAY:
-            raise Refused("too_many_records", f"The feedback intake keeps at most {MAX_RECORDS_PER_DAY} records a day.", 429)
-        stored = {"contract": contract.CONTRACT_VERSION, **record, "device": device_id,
-                  "received_at": now.isoformat(timespec="milliseconds").replace("+00:00", "Z")}
-        final = day / f"{record['record_id']}.json"
-        tmp = day / f".{record['record_id']}.{os.getpid()}.tmp"
-        # Created 600 (a umask can only narrow it); the fd is closed on every path.
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Serialize check and replace across gateway processes. Never write without the lock."""
+        fd = os.open(self.root, os.O_RDONLY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except OSError:
+                raise Refused("unavailable", "The feedback store is busy.", 503) from None
+            yield
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _write(path: Path, stored: dict[str, Any]) -> None:
+        """Write ``stored`` to a new file at ``path``, mode 600, and flush it to disk. Created 600 (a umask can
+        only narrow it); the fd is closed on every path and a failed write leaves no file."""
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             try:
                 out = os.fdopen(fd, "w", encoding="utf-8")
@@ -448,16 +517,129 @@ class FeedbackStore:
                 out.flush()
                 os.fsync(out.fileno())
         except BaseException:
-            tmp.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
             raise
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, Any]:
+        """A stored record. One that can't be read is a 500: a retry must never be acknowledged against a
+        record nobody could verify."""
         try:
-            # link, not rename: a second copy of the same record arriving at once loses cleanly.
-            os.link(tmp, final)
-        except FileExistsError:
-            return final, True
-        finally:
-            tmp.unlink(missing_ok=True)
-        return final, False
+            stored = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            stored = None
+        if not isinstance(stored, dict):
+            raise Refused("internal_error", "The stored record could not be read to check this request.", 500)
+        return stored
+
+    def _same_record(self, path: Path, record: dict[str, Any], device_id: str) -> None:
+        """Raise a 409 unless the record already stored at ``path`` is the one being sent again: the same
+        metadata, from the same device. Words are not compared (they are never stored by default, and an
+        opt-in's are its own). The message names no value."""
+        stored = self._read(path)
+        kept = {key: value for key, value in stored.items() if key not in _SERVER_FIELDS}
+        if stored.get("device") != device_id or _canonical(kept) != _canonical(without_words(record)):
+            raise Refused("idempotency_key_conflict",
+                          "This record_id is already used for a different record, so nothing was stored.", 409)
+
+    def save(self, record: dict[str, Any], device_id: str) -> tuple[Path, bool]:
+        """Store ``record`` without Burooj's words; returns its file and whether it was there already.
+        Raises Refused: 429 past ``MAX_RECORDS_PER_DAY`` records today; 409 when the id is already stored
+        for a different record or another device (a retry of the same record is a duplicate, not a conflict).
+
+        The words are dropped here, not in the caller, so no caller can store them by mistake. They are kept
+        only by ``attach_words``."""
+        record = without_words(record)
+        self._ensure_root()
+        with self._locked():
+            self.prune()
+            earlier = self.find(record["record_id"])
+            if earlier is not None:
+                self._same_record(earlier, record, device_id)
+                return earlier, True
+            now = self._now()
+            day = self.root / now.strftime("%Y-%m-%d")
+            private.make_dir(day)
+            private.tighten_dir(day)
+            if sum(1 for p in day.iterdir() if p.suffix == ".json") >= MAX_RECORDS_PER_DAY:
+                raise Refused("too_many_records", f"The feedback intake keeps at most {MAX_RECORDS_PER_DAY} records a day.", 429)
+            stored = {"contract": contract.CONTRACT_VERSION, **record, "device": device_id,
+                      "received_at": now.isoformat(timespec="milliseconds").replace("+00:00", "Z")}
+            final = day / f"{record['record_id']}.json"
+            tmp = day / f".{record['record_id']}.{os.getpid()}.tmp"
+            tmp.unlink(missing_ok=True)  # one left by a crash; we hold the lock, so nobody else is writing it
+            self._write(tmp, stored)
+            try:
+                # link, not rename: a copy of the same record that got in some other way loses cleanly.
+                os.link(tmp, final)
+            except FileExistsError:
+                self._same_record(final, record, device_id)
+                return final, True
+            finally:
+                tmp.unlink(missing_ok=True)
+            return final, False
+
+    def attach_words(self, words: dict[str, Any], device_id: str) -> tuple[Path, bool]:
+        """Give an already stored marker the words Burooj allowed for it (``validate_words``); returns its
+        file and whether they were attached already. The marker's file is replaced whole in one step, in the
+        folder of the day it arrived: nothing else in it changes, and its retention clock doesn't restart.
+
+        Raises Refused: 404 ``unknown_record`` when there is no such marker for this device (another
+        device's marker is answered the same, so its existence isn't told); 409 when the record is not a
+        marker, or its call or moment differ, or other words are already attached. The same words again are
+        a duplicate."""
+        self._ensure_root()
+        gone = Refused("unknown_record", "No marker with that record_id is stored for this device.", 404)
+        with self._locked():
+            self.prune()
+            path = self.find(words["record_id"])
+            if path is None:
+                raise gone
+            stored = self._read(path)
+            if stored.get("device") != device_id:
+                raise gone
+            if (stored.get("record_id") != words["record_id"] or stored.get("kind") != "marker"
+                    or stored.get("call_id") != words["call_id"]
+                    or stored.get("at_ms") != words["at_ms"]):
+                raise Refused("idempotency_key_conflict",
+                              "That record_id is not the marker these words are for, so nothing was attached.", 409)
+            earlier = stored.get("transcript")
+            if earlier:
+                if _canonical(earlier) == _canonical(words["transcript"]):
+                    return path, True
+                raise Refused("idempotency_key_conflict",
+                              "This marker already has other words attached; they are never replaced.", 409)
+            lines = words["transcript"]
+            if len(lines) not in (1, 2) or lines[0]["speaker"] != "burooj":
+                raise _bad("Only one exchange can be attached.")
+            if len(lines) == 2:
+                reply = lines[1]
+                live = stored.get("mode") == "live"
+                if (reply["at_ms"] < lines[0]["at_ms"] or reply["speaker"] != ("hermes" if live else "bot")
+                        or (not live and reply["bot"] != stored["bot"])):
+                    raise _bad("The reply must match the marked conversation.")
+            stored["transcript"] = lines
+            stored["words_received_at"] = self._now().isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            tmp = path.parent / f".{words['record_id']}.words.{os.getpid()}.tmp"
+            try:
+                tmp.unlink(missing_ok=True)
+                self._write(tmp, stored)
+                os.replace(tmp, path)  # whole old file or whole new one, never half of either
+            except FileNotFoundError:  # its day was pruned just now
+                tmp.unlink(missing_ok=True)
+                raise gone from None
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            try:
+                dir_fd = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass  # best effort: the file itself is already flushed
+            return path, False
 
     def prune(self) -> int:
         """Delete the days past the retention limit; returns how many. Only real folders named
@@ -486,34 +668,60 @@ def retention_from_config(raw: Any) -> tuple[int, list[str]]:
 
 
 def add_routes(app: web.Application, store: Optional[FeedbackStore], device_key: Any) -> None:
-    """``POST /cockpit/v0/feedback``, behind the device key like every route (the app's auth
-    middleware). ``device_key`` is where that middleware leaves the verified device."""
+    """``POST /cockpit/v0/feedback`` and ``POST /cockpit/v0/feedback/words``, behind the device key like
+    every route (the app's auth middleware). ``device_key`` is where that middleware leaves the verified
+    device."""
 
     def _json(body: dict[str, Any], status: int) -> web.Response:
         return web.json_response(body, status=status)
 
-    async def post_feedback(request: web.Request) -> web.Response:
+    async def _body(request: web.Request) -> tuple[Optional[bytes], Optional[web.Response]]:
+        """The request's raw JSON body, or the refusal to answer with."""
         if store is None:
-            return _json(contract.error_body("not_found", "This backend keeps no feedback."), 404)
+            return None, _json(contract.error_body("not_found", "This backend keeps no feedback."), 404)
         content_type = (request.content_type or "").lower()
         if content_type.startswith(_AUDIO_TYPES):
-            return _json(contract.error_body("audio_refused", "The feedback intake never takes audio."), 415)
+            return None, _json(contract.error_body("audio_refused", "The feedback intake never takes audio."), 415)
         if content_type != "application/json":
-            return _json(contract.error_body("bad_request", "Feedback is sent as application/json."), 400)
+            return None, _json(contract.error_body("bad_request", "Feedback is sent as application/json."), 400)
         if request.content_length is not None and request.content_length > MAX_BODY_BYTES:
-            return _json(contract.error_body("too_long", f"Feedback is at most {MAX_BODY_BYTES} bytes."), 413)
+            return None, _json(contract.error_body("too_long", f"Feedback is at most {MAX_BODY_BYTES} bytes."), 413)
         raw = await request.read()
         if len(raw) > MAX_BODY_BYTES:
-            return _json(contract.error_body("too_long", f"Feedback is at most {MAX_BODY_BYTES} bytes."), 413)
+            return None, _json(contract.error_body("too_long", f"Feedback is at most {MAX_BODY_BYTES} bytes."), 413)
+        return raw, None
+
+    async def post_feedback(request: web.Request) -> web.Response:
+        raw, refusal = await _body(request)
+        if refusal is not None:
+            return refusal
         device = request[device_key]
         try:
+            # Whatever words the body carried were checked by ``validate``; ``save`` drops them (T-394).
             record = validate(parse(raw))
             _path, duplicate = store.save(record, device.device_id)
         except Refused as refused:
             return _json(contract.error_body(refused.code, str(refused)), refused.status)
         # The kind only: never a value from the record, which may hold Burooj's words.
         logger.info("cockpit: %s a %s feedback record", "already had" if duplicate else "stored", record["kind"])
-        return _json({"contract": contract.CONTRACT_VERSION, "stored": True, "kind": record["kind"],
+        capability = {"accepts_words": True} if record["kind"] == "marker" else {}
+        return _json({"contract": contract.CONTRACT_VERSION, "stored": True, **capability, "kind": record["kind"],
                       "record_id": record["record_id"], "duplicate": duplicate}, 200 if duplicate else 201)
 
+    async def post_words(request: web.Request) -> web.Response:
+        raw, refusal = await _body(request)
+        if refusal is not None:
+            return refusal
+        device = request[device_key]
+        try:
+            words = validate_words(parse(raw))
+            _path, duplicate = store.attach_words(words, device.device_id)
+        except Refused as refused:
+            return _json(contract.error_body(refused.code, str(refused)), refused.status)
+        logger.info("cockpit: %s words for a marker feedback record", "already had" if duplicate else "attached")
+        return _json({"contract": contract.CONTRACT_VERSION, "stored": True, "kind": "marker",
+                      "record_id": words["record_id"], "duplicate": duplicate, "words_attached": True},
+                     200 if duplicate else 201)
+
     app.router.add_post(f"{contract.BASE_PATH}/feedback", post_feedback)
+    app.router.add_post(f"{contract.BASE_PATH}/feedback/words", post_words)

@@ -289,7 +289,7 @@ class AsidesTimelineTest {
         assertEquals("no 'heard you' for it", 1, call.actions.count { (it.value as? CallAction.PlayCue)?.cue == Cue.HeardYou })
         assertEquals(listOf("Three old files."), call.speaker.spoken.map { it.text })
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertTrue("no feedback excerpt holds it: ${mark.transcript.map { it.text }}", mark.transcript.none { it.text == aside })
+        assertTrue(aside !in mark.toString() && !mark.verified)
     }
 
     @Test

@@ -1,0 +1,85 @@
+package dev.burooj.cockpitradio.calling
+
+import dev.burooj.cockpitradio.backend.FeedbackCodec
+import dev.burooj.cockpitradio.backend.FeedbackQueueCodec
+import dev.burooj.cockpitradio.call.*
+import dev.burooj.cockpitradio.voice.VoiceEngine
+import org.junit.Assert.*
+import org.junit.Test
+
+class FeedbackWordsTest {
+    private val feel = CallFeedback("c_synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
+    private val request = CallAction.IncludeFeedbackWords(true, null)
+    private val question = TranscriptLine(4_000, Speaker.Burooj, "synthetic question", "turn-1")
+    private val answer = TranscriptLine(5_000, Speaker.Bot("otto"), "synthetic answer", "turn-1")
+    private val lines = listOf(question, answer)
+
+    private fun mark(at: Long = 10_000, mode: CallMode = CallMode.Direct, during: MarkMoment = MarkMoment.Playing) =
+        feel.marker(FeltOffMark(at, "otto", CallSettings(), "turn-1", during, mode))
+
+    @Test fun bothModesUseTheSamePrivateIdForOneExchangeOnly() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val target = FeedbackWords(feel)
+            val base = mark(mode = mode)
+            target.marked(base, 9_000, verified = true)
+            val synthetic = listOf(
+                question.copy(turnId = "turn-0", text = "earlier"),
+                question.copy(turnId = null, text = "aside"),
+                question,
+                if (mode == CallMode.Live) answer.copy(speaker = Speaker.Hermes) else answer,
+                question.copy(at = 9_500, text = "after marker began"),
+            )
+            assertFalse(FeedbackCodec.encode(base).contains("synthetic question"))
+            val withWords = requireNotNull(target.request(request, 12_000, "otto", synthetic))
+            assertEquals(base.recordId, withWords.recordId)
+            assertEquals(lines.map { it.text }, withWords.transcript.map { it.text })
+            assertNull(FeedbackQueueCodec.accept(withWords))
+            assertTrue(target.requested) // Do not replace the first delivery result on a repeat.
+            assertNull(target.request(request, 12_001, "otto", synthetic))
+            val next = mark(14_000, mode)
+            target.marked(next, 13_000, true)
+            assertFalse(target.requested)
+            assertTrue(next.transcript.isEmpty())
+            assertTrue(base.transcript.isEmpty())
+            assertNull(target.request(request, 15_000, "otto", synthetic)) // ambiguous
+        }
+    }
+
+    @Test fun noGuessingAboutTheTargetSpeakerWindowOrEligibility() {
+        fun target(verified: Boolean = true) = FeedbackWords(feel).apply { marked(mark(), 9_000, verified) }
+        assertNull(FeedbackWords(feel).request(request, 12_000, "otto", lines))
+        assertNull(target(false).request(request, 12_000, "otto", lines))
+        assertNull(target().request(request.copy(allowed = false), 12_000, "otto", lines))
+        assertNull(target().request(request, 12_000, "rose", lines))
+        assertNull(target().request(request, 12_000, "otto", lines + question.copy(at = 11_000, turnId = "turn-2")))
+        assertNull(target().request(request, 40_001, "otto", lines))
+        assertNull(target().request(request, 12_000, "otto", listOf(question)))
+        assertNull(target().request(request, 12_000, "otto", listOf(question, answer.copy(speaker = Speaker.Bot("rose")))))
+        assertNull(target().request(request, 12_000, "otto", listOf(question.copy(turnId = null), answer)))
+        assertNull(target().apply { invalidate() }.request(request, 12_000, "otto", lines))
+        val old = FeedbackWords(feel).apply { marked(mark(35_000), 34_000, true) }
+        assertNull(old.request(request, 36_000, "otto", lines))
+    }
+
+    @Test fun liveReplyBeforeAndAfterDrainRequiresTheExactTurnAndPreexistingWords() {
+        fun target() = FeedbackWords(feel).apply { marked(mark(mode = CallMode.Live), 9_000, true) }
+        val ask = request.copy(liveTurnId = "turn-1")
+        val live = answer.copy(speaker = Speaker.Hermes)
+        fun active(line: TranscriptLine?) = target().request(ask, 12_000, "otto", listOf(question)) { line }
+        assertEquals(2, active(live)?.transcript?.size)
+        assertNull(active(null))
+        assertNull(active(live.copy(turnId = "turn-2")))
+        assertNull(active(live.copy(at = 9_001)))
+        val drained = live.copy(at = 11_000, readyAt = 5_000)
+        assertEquals(5_000L, target().request(request, 12_000, "otto", listOf(question, drained))?.transcript?.last()?.atMs)
+        assertNull(target().request(request, 12_000, "otto", listOf(question, drained.copy(readyAt = 9_001))))
+    }
+
+    @Test fun statusNeverClaimsReceiptForAnOlderPendingOrFailedMark() {
+        val mark = FeedbackStatus("id", FeedbackKind.Marker, FeedbackState.Pending)
+        assertEquals("Mark pending.", feedbackSummary(listOf(mark)))
+        assertEquals("Mark failed to confirm.", feedbackSummary(listOf(mark.copy(state = FeedbackState.Failed))))
+        assertEquals("Rating received. 1 earlier pending.", feedbackSummary(listOf(mark,
+            FeedbackStatus("id2", FeedbackKind.Tap, FeedbackState.Received))))
+    }
+}

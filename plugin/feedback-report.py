@@ -14,8 +14,9 @@ tell when Burooj stopped speaking is an estimate, and is reported apart. A recor
 doesn't say where its wait started, and its turns are reported apart too. A missing value is counted
 as missing, never as 0.
 
-Burooj's words stay where they are: transcripts are printed only with --show-transcripts, for the
-agent reading on bjslab, and never belong in a ticket.
+Burooj's words stay where they are: a mark keeps none unless he asked for that mark (T-394), and even
+then they are printed only with --show-transcripts, for the agent reading on bjslab, and never belong in
+a ticket.
 
     python3 plugin/feedback-report.py                       # ~/.hermes/plugin-data/cockpit/feedback
     python3 plugin/feedback-report.py --since 2026-12-14 --store DIR
@@ -315,7 +316,9 @@ def main(argv: list[str]) -> int:
                 said = f"{moment['during']} {on}: {turn}"
             else:
                 said = turn
-            print(f"- felt off at {moment['at']} with {moment['bot']}: {moment['record_id']} ({moment['lines']} lines); {said}")
+            # Since T-394 a mark keeps its words only when Burooj asked for that mark; say which, never the words.
+            words = f"words attached, {moment['lines']} lines" if moment["lines"] else "no words kept"
+            print(f"- felt off at {moment['at']} with {moment['bot']}: {moment['record_id']} ({words}); {said}")
             for line in moment.get("transcript", []):
                 print(f"    {line}")
         print()

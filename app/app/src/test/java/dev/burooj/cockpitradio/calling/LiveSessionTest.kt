@@ -312,6 +312,29 @@ class LiveSessionTest {
     }
 
     /** The provider's side of the socket: records what the phone sent and sends what a test scripts. */
+    @Test fun duringPlaybackAnExplicitRequestCanReadOnlyTheActiveReply() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        player.drainGate = gate
+        session.clock = { 4_000L }
+        session.open()
+        session.say("synthetic", "turn-1")
+        provider.received.poll(5, TimeUnit.SECONDS)
+        reply("synthetic answer", byteArrayOf(1, 2))
+        try {
+            assertEquals("speaking", next())
+            assertTrue(player.draining.await(5, TimeUnit.SECONDS))
+            val current = requireNotNull(session.currentWords())
+            assertEquals("turn-1", current.turnId)
+            assertEquals(4_000L, current.readyAt)
+            assertEquals("synthetic answer", current.text)
+            assertTrue(heard.isEmpty())
+            assertFalse(logs.any { "synthetic" in it })
+        } finally { gate.countDown() }
+        assertEquals("said: synthetic answer", next())
+        assertEquals("quiet", next())
+        assertEquals(null, session.currentWords())
+    }
+
     private class ScriptedProvider : WebSocketListener() {
         val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()
@@ -357,7 +380,12 @@ class LiveSessionTest {
             if (failing) throw IllegalStateException("no audio track")
             played.addAll(pcm16.toList())
         }
-        override fun drain() = Unit
+        val draining = java.util.concurrent.CountDownLatch(1)
+        @Volatile var drainGate: java.util.concurrent.CountDownLatch? = null
+        override fun drain() {
+            draining.countDown()
+            drainGate?.await(5, TimeUnit.SECONDS)
+        }
         override fun stop() { stopped = true; stoppedLatch.get().countDown() }
         override fun close() = Unit
     }

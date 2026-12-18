@@ -196,8 +196,7 @@ class FlowingTurnsOrderTimelineTest {
         call.run(untilMs = 20_000)
 
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertTrue("the mark's window holds no line meant for the room: ${mark.transcript.map { it.text }}",
-            mark.transcript.none { it.text == door })
+        assertTrue("the mark holds no line meant for the room", door !in mark.toString())
     }
 
     @Test

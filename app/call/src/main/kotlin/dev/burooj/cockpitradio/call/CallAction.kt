@@ -98,6 +98,9 @@ sealed interface CallAction {
      *  itself is never sent to the bot. */
     data class MarkFeltOff(val mark: FeltOffMark) : CallAction
 
+    /** A separate per-mark request. Only the runtime has the existing screen transcript. */
+    data class IncludeFeedbackWords(val allowed: Boolean, val liveTurnId: String?) : CallAction
+
     /** A turn's timings are complete (T-214): its reply began to play, or never will. */
     data class RecordTiming(val timing: TurnTiming) : CallAction
 
@@ -108,7 +111,15 @@ sealed interface CallAction {
     data class ScheduleTick(val at: Long) : CallAction
 }
 
-data class TranscriptLine(val at: Long, val speaker: Speaker, val text: String)
+data class TranscriptLine(
+    val at: Long,
+    val speaker: Speaker,
+    val text: String,
+    /** Joins only admitted conversation lines to their turn. Cards, cues and asides have no id. */
+    val turnId: String? = null,
+    /** The Live player can have the words before it finishes playing the audio. */
+    val readyAt: Long? = null,
+)
 
 sealed interface Speaker {
     data object Burooj : Speaker

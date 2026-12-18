@@ -1,0 +1,247 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PrivateFeelTest {
+    private val otto = CallBot("otto", "Otto", "af_heart")
+    private fun call(mode: CallMode) = CallTimeline(CallEngine("call-1")).apply {
+        judge = FallbackJudge(Judge { JudgeAnswer.Addressed(toABot = true, botId = "otto") })
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true), ownVoice = true, protectDirect = true) }
+        ticks(untilMs = 25_000)
+    }
+
+    private val CallTimeline.marks get() = actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }
+
+    private fun checkDefault(mode: CallMode) {
+        val call = call(mode)
+        if (mode == CallMode.Live) call.liveVoice.answers("Synthetic reply.")
+        else call.backend.answers("otto", "Synthetic reply.")
+        call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Radio, that felt off", fromMs = 9_000, toMs = 10_000)
+        call.run(untilMs = 20_000)
+        assertTrue(call.transcript.any { "synthetic" in it.text })
+        val mark = call.marks.single()
+        assertEquals(mode, mark.mode)
+        assertTrue(mark.turnId != null)
+        assertFalse("the action must hold no words", mark.toString().contains("synthetic", ignoreCase = true))
+        assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+    }
+
+    @Test fun directPrivateByDefault() = checkDefault(CallMode.Direct)
+    @Test fun livePrivateByDefault() = checkDefault(CallMode.Live)
+    @Test fun liveMarkBeforePlaybackDrainsOnlyRequestsThePlayingTurnOnOptIn() {
+        for (include in listOf(false, true)) {
+            val call = call(CallMode.Live)
+            call.liveVoice.ignores()
+            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            call.at(3_700) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+            call.burooj.says("Radio, that felt off", 5_000, 6_000)
+            if (include) call.burooj.says("Include what we just said", 9_000, 10_000)
+            call.run(untilMs = 12_000)
+            val mark = call.marks.single()
+            assertEquals(MarkMoment.Playing, mark.during)
+            assertEquals("call-1-live-1", mark.turnId)
+            val requests = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }
+            if (include) assertEquals(CallAction.IncludeFeedbackWords(true, mark.turnId), requests.single())
+            else assertTrue(requests.isEmpty())
+        }
+    }
+
+    @Test fun transcriptBeforeSpotterUsesHitOnce() {
+        val call = call(CallMode.Direct)
+        call.burooj.says("Radio, that felt off", fromMs = 1_000, toMs = 2_000)
+        call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.run(untilMs = 5_000)
+        assertEquals(2_650L, call.marks.single().at)
+        assertTrue(call.marks.single().spotted)
+    }
+
+    @Test fun endFlushesOneMarkBeforeItsDeadline() {
+        val call = call(CallMode.Direct)
+        call.burooj.says("Radio, that felt off", fromMs = 1_000, toMs = 2_000)
+        call.at(2_600) { CallEvent.EndRequested(it) }
+        call.run(untilMs = 5_000)
+        assertEquals(2_550L, call.marks.single().at)
+        assertTrue(call.actions.indexOfFirst { it.value is CallAction.MarkFeltOff } <
+            call.actions.indexOfFirst { it.value is CallAction.EndCall })
+    }
+
+    @Test fun offlineComplaintYieldsWithoutSendingOrEndingTheTask() {
+        val call = call(CallMode.Direct)
+        call.backend.answers("otto", "Long reply. ".repeat(60))
+        call.burooj.says("Otto, how does it work", fromMs = 1_000, toMs = 2_000)
+        call.at(5_000) { CallEvent.Connectivity(it, online = false) }
+        call.burooj.says("Otto, you keep cutting me off!", fromMs = 6_000, toMs = 7_000)
+        call.run(untilMs = 14_000)
+        assertEquals(listOf(7_550L), call.speaker.stoppedAt)
+        assertEquals(1, call.backend.received.size)
+        assertEquals(1, call.marks.size)
+        assertEquals(MarkMoment.Playing, call.marks.single().during)
+        assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
+        assertFalse(call.actions.any { it.value.toString().contains("cutting") })
+    }
+
+    @Test fun ordinaryMarkerPreservesPlayback() {
+        val call = call(CallMode.Direct)
+        call.backend.answers("otto", "Long reply. ".repeat(60))
+        call.burooj.says("Otto, how does it work", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Radio, that felt off", fromMs = 6_000, toMs = 7_000)
+        call.run(untilMs = 14_000)
+        assertTrue(call.speaker.stoppedAt.isEmpty())
+        assertEquals(1, call.marks.size)
+        assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
+    }
+
+    @Test fun quotedAndOtherVoiceDoNotMarkEvenWithSpotter() {
+        val call = call(CallMode.Direct)
+        call.backend.answers("otto", "Fine.")
+        call.burooj.says("She said, “Radio, that felt off”", fromMs = 1_000, toMs = 2_000)
+        call.at(2_200) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.burooj.someoneElseSays("Radio, that felt off", fromMs = 7_000, toMs = 8_000)
+        call.burooj.someoneElseSays("Otto, you keep cutting me off", fromMs = 10_000, toMs = 11_000)
+        call.run(untilMs = 15_000)
+        assertTrue(call.marks.isEmpty())
+    }
+
+    @Test fun explicitWordsAreASeparateLocalControlInBothModes() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode)
+            if (mode == CallMode.Live) call.liveVoice.answers("Synthetic reply.")
+            else call.backend.answers("otto", "Synthetic reply.")
+            call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+            call.burooj.says("Radio, that felt off", fromMs = 8_000, toMs = 9_000)
+            call.burooj.says("Include what we just said.", fromMs = 11_000, toMs = 12_000)
+            call.run(untilMs = 15_000)
+            val request = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single()
+            assertTrue(request.allowed)
+            val mark = call.marks.single()
+            assertTrue(mark.verified)
+            assertEquals(listOf("Otto, synthetic question", "Synthetic reply."),
+                call.transcript.filter { it.turnId == mark.turnId }.map { it.text })
+            assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+        }
+    }
+
+    @Test fun separateNearbyMarksAreNotOneTargetAndDuplicateHitsAreNotNewTargets() {
+        val call = call(CallMode.Live)
+        call.burooj.says("Radio, that felt off", fromMs = 1_000, toMs = 2_000)
+        call.at(2_650) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.at(2_660) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.burooj.says("Radio, that felt off", fromMs = 3_000, toMs = 4_000)
+        call.run(untilMs = 7_000)
+        assertEquals(listOf(2_650L, 4_550L), call.marks.map { it.at })
+    }
+
+    @Test fun examplesAndBystandersCannotAuthorizeAnything() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode)
+            call.burooj.says("For example, Otto, you keep cutting me off", fromMs = 1_000, toMs = 2_000)
+            call.burooj.says("She said, include what we just said.", fromMs = 5_000, toMs = 6_000)
+            call.burooj.someoneElseSays("Include what we just said.", fromMs = 9_000, toMs = 10_000)
+            call.burooj.someoneElseSays("Radio, that felt off", fromMs = 13_000, toMs = 14_000)
+            call.run(untilMs = 18_000)
+            assertTrue(call.marks.isEmpty())
+            assertTrue(call.actions.none { (it.value as? CallAction.IncludeFeedbackWords)?.allowed == true })
+        }
+        for (phrase in listOf("Include what we just said?", "‘Include what we just said’", "Always include what we just said",
+            "don't include what we just said", "include what we said")) assertFalse(FeltOff.includeWords(phrase))
+    }
+
+    @Test fun noVoiceCheckNoWords() {
+        val engine = CallEngine("c_test")
+        engine.handle(CallEvent.CallStarted(0, otto, CallMode.Direct, CallSettings(handsFree = true)))
+        val actions = engine.handle(CallEvent.SpeechSegment(2_500, 1_000, 2_000, "Include what we just said"))
+        assertFalse(actions.filterIsInstance<CallAction.IncludeFeedbackWords>().single().allowed)
+        assertTrue(actions.none { it is CallAction.SendVoiceTurn || it is CallAction.AskJudge })
+    }
+
+    @Test fun aHeldCallNeverProvidesAMarkOrWords() {
+        val call = call(CallMode.Direct)
+        call.at(900) { CallEvent.PhoneHold(it, true) }
+        call.burooj.says("Radio, that felt off", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Include what we just said", fromMs = 5_000, toMs = 6_000)
+        call.run(untilMs = 8_000)
+        assertTrue(call.backend.received.isEmpty())
+        assertTrue(call.transcript.isEmpty())
+        assertTrue(call.marks.isEmpty())
+        assertTrue(call.actions.none { (it.value as? CallAction.IncludeFeedbackWords)?.allowed == true })
+    }
+
+    @Test fun aCustomerAsideDuringPlaybackNeverCreatesATarget() {
+        val call = call(CallMode.Direct)
+        call.judge = FallbackJudge(Judge { question ->
+            when (question) {
+                is JudgeQuestion.Interruption -> JudgeAnswer.Interruption.PlaysOn
+                is JudgeQuestion.Addressed -> if ("interrupting" in question.transcript)
+                    JudgeAnswer.Addressed(null, false) else JudgeAnswer.Addressed("otto")
+                else -> error("unexpected question")
+            }
+        })
+        call.backend.answers("otto", "Long reply. ".repeat(60))
+        call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("You keep interrupting me", fromMs = 6_000, toMs = 7_000)
+        call.run(untilMs = 14_000)
+        assertTrue(call.marks.isEmpty())
+        assertTrue(call.speaker.stoppedAt.isEmpty())
+    }
+
+    @Test fun liveComplaintYieldsLocallyAndKeepsTheTask() {
+        val call = call(CallMode.Live)
+        call.liveVoice.answers("Long reply. ".repeat(60))
+        call.burooj.says("Otto, synthetic question", fromMs = 1_000, toMs = 2_000)
+        call.burooj.says("Otto, you keep cutting me off", fromMs = 6_000, toMs = 7_000)
+        call.run(untilMs = 14_000)
+        assertEquals(listOf(7_550L), call.actions.filter { it.value is CallAction.StopPlayback }.map { it.at })
+        assertTrue(call.marks.single().interruption)
+        assertEquals(1, call.liveVoice.received.size)
+        assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
+    }
+
+    @Test fun naturalComplaintDuringOttosAnswerYieldsImmediatelyEvenOffline() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode)
+            val reply = "Synthetic reply. ".repeat(60)
+            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
+            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            if (mode == CallMode.Direct) call.at(5_000) { CallEvent.Connectivity(it, online = false) }
+            call.burooj.says("You keep cutting me off.", 6_000, 7_000)
+            call.run(untilMs = 14_000)
+            assertEquals(listOf(7_550L), call.actions.filter { it.value is CallAction.StopPlayback }.map { it.at })
+            val mark = call.marks.single()
+            assertTrue(mark.interruption && mark.verified)
+            assertEquals(MarkMoment.Playing, mark.during)
+            assertTrue(call.actions.none { it.value is CallAction.StopBotTurn || "cutting" in it.value.toString() })
+            assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+        }
+    }
+
+    @Test fun bystanderDuringOttosReplyCannotYieldOrMark() {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode)
+            val reply = "Synthetic reply. ".repeat(60)
+            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
+            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            call.burooj.someoneElseSays("You keep cutting me off", 6_000, 7_000)
+            call.run(untilMs = 14_000)
+            assertTrue(call.marks.isEmpty())
+            assertTrue(call.actions.none { it.value is CallAction.StopPlayback })
+        }
+    }
+
+    @Test fun noUnaddressedComplaintInQuietOrDuringAHold() {
+        val call = call(CallMode.Direct)
+        call.judge = FallbackJudge(null)
+        call.burooj.says("You keep cutting me off", 1_000, 2_000)
+        call.burooj.says("Radio, that felt off", 4_000, 5_000)
+        call.burooj.says("Include what we just said", 7_000, 8_000)
+        call.run(untilMs = 14_000)
+        assertFalse(call.marks.single().verified)
+        assertTrue(call.actions.none { (it.value as? CallAction.IncludeFeedbackWords)?.allowed == true })
+        assertTrue(call.backend.received.isEmpty())
+    }
+}

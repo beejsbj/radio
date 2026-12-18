@@ -39,11 +39,17 @@ class DeviceKeyVault(private val context: Context) {
 
     fun hasKey(): Boolean = key() != null
 
+    /** A local, non-secret namespace for a pairing. Existing installs predate that preference. */
+    internal fun pairingId(): String? = if (prefs.contains(PREF_CIPHERTEXT)) prefs.getString("pairing", "initial") else null
+
     fun store(key: String) {
+        // Reinstalling the same key must not discard pending feedback.
+        if (key == this.key()) return
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val ciphertext = cipher.doFinal(key.toByteArray(Charsets.UTF_8))
         prefs.edit()
+            .putString("pairing", java.util.UUID.randomUUID().toString())
             .putString(PREF_CIPHERTEXT, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
             .putString(PREF_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .commit()
