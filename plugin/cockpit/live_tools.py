@@ -193,7 +193,7 @@ def _day(arguments: Mapping[str, Any], today: date) -> date:
     if raw is None:
         return today
     try:
-        return date.fromisoformat(str(raw))
+        return date.fromisoformat(raw)
     except ValueError:
         raise ToolBadArguments("date must be YYYY-MM-DD") from None
 
@@ -255,8 +255,12 @@ class Tools:
             raise ToolBadArguments("arguments must be an object")
         # Only the arguments the tool declares, as the contract says (PR #45 round 2). The message never repeats them.
         declared = next(d for d in self.definitions() if d["name"] == name)["parameters"]["properties"]
-        if any(key not in declared for key in arguments):
-            raise ToolBadArguments("an argument the tool doesn't take")
+        for key, value in arguments.items():
+            if key not in declared:
+                raise ToolBadArguments("an argument the tool doesn't take")
+            # Only omission selects home or today. Reject explicit null before looking up either default.
+            if declared[key]["type"] == "string" and not isinstance(value, str):
+                raise ToolBadArguments(f"{key} must be a string")
         try:
             return await asyncio.wait_for(getattr(self, f"_{name}")(arguments), TOOL_TIMEOUT)
         except asyncio.TimeoutError:
@@ -290,12 +294,12 @@ class Tools:
         except (KeyError, TypeError):
             raise ToolUnavailable("unexpected forecast") from None
 
-    async def _place(self, named: Any) -> Place:
+    async def _place(self, named: Optional[str]) -> Place:
         if named is None:
             if self.settings.home is None:
                 raise ToolBadArguments("place is needed: no home is set")
             return self.settings.home
-        if not isinstance(named, str) or not named.strip() or len(named) > 100:
+        if not named.strip() or len(named) > 100:
             raise ToolBadArguments("place must be a place name")
         found = await self.fetch(GEOCODING_URL, {"name": named.strip(), "count": 1, "language": "en"}, {})
         found = {} if found is None else found

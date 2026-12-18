@@ -9,6 +9,7 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from cockpit import contract, live, live_tools
@@ -357,6 +358,23 @@ def test_a_tool_call_over_http_returns_its_result(tmp_path):
     assert body["contract"] == contract.CONTRACT_VERSION and body["tool"] == "todays_plan"
     assert body["result"]["items"][0]["task"] == "Buy cat food"
     check_fixture("live-tool.json", body)
+
+
+@pytest.mark.parametrize("name,field", [("weather", "place"), ("calendar", "date"), ("todays_plan", "date")])
+@pytest.mark.parametrize("value", [None, 20261216, False, [], {}])
+def test_non_string_place_or_date_is_rejected_before_reading(tmp_path, name, field, value):
+    sources = Sources()
+
+    async def go(client, key):
+        data = {"arguments": {field: value}}
+        resp = await client.post(f"/cockpit/v0/live/tools/{name}", json=data, headers=auth(key))
+        return resp.status, await resp.json()
+
+    (status, body), _app, _hub, _bridge = _over_http(tmp_path, go, sources)
+    assert status == 400 and body["error"]["code"] == "bad_request"
+    assert field in body["error"]["message"] and json.dumps(value) not in body["error"]["message"]
+    assert "result" not in body
+    assert sources.fetched == sources.ran == sources.tokens == []
 
 
 def test_a_tool_call_starts_no_run_and_writes_nothing(tmp_path, caplog):
