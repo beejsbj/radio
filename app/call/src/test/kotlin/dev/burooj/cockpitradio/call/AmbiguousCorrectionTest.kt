@@ -10,6 +10,25 @@ class AmbiguousCorrectionTest {
     private val timer = "Otto, set a timer"
     private val invoice = "Otto, email Sam the invoice"
 
+    @Test fun doNotStopLeavesTheEmailAlone() = ask("Otto, don't stop the email")
+    @Test fun doNotCancelLeavesTheTimerAlone() = ask("Otto, do not cancel the timer", timer)
+    @Test fun negatingACancelAfterAPauseKeepsBothJobs() = ask("Otto, no wait, don’t cancel the timer", timer)
+    @Test fun negatedStopDoesNotNeedASharedWord() = ask("Otto, dont stop it")
+    @Test fun changingAnEmailCannotStopTheOnlyTimer() = ask("Otto, change that email to Alex", first = timer)
+    @Test fun cancellingAnEmailCannotStopTheOnlyTimer() = ask("Otto, cancel that email", first = timer)
+    @Test fun cancellingATimerCannotStopTheOnlyEmail() = ask("Otto, cancel that timer")
+    @Test fun dontStopTheTimer() = ask("Otto, don’t stop the timer", first = timer)
+    @Test fun changingTheEmailSelectsTheEmail() = ask("Otto, change that email to Lee", timer, stopFirst = true)
+    @Test fun cancellingTheEmailSelectsTheEmail() = ask("Otto, cancel that email", timer, stopFirst = true)
+    @Test fun aSharedNewRecipientCannotSelectTheTimer() =
+        ask("Otto, change that email to Alex", first = "Otto, set a timer for Alex")
+    @Test fun aSendCannotSelectATimer() = ask("Otto, actually, send it to Lee instead", first = timer)
+    @Test fun aRecipientsAddressCannotSelectTheirTimer() =
+        ask("Otto, never mind that, don’t use Sam’s address", first = "Otto, set a timer for Sam")
+    @Test fun aNumberCanAdjustASingleTimer() =
+        ask("Otto, make it fifteen", first = "Otto, set a timer for ten minutes", stopFirst = true)
+    @Test fun aNumberCannotSelectAnEmail() = ask("Otto, make it fifteen")
+    @Test fun aDifferentRequestCannotSelectATimer() = ask("Otto, make it an email", first = timer)
     @Test fun aQuestionAfterIMean() = ask("Otto, I mean what time is it?")
     @Test fun aSharedActionWithoutAChange() = ask("Otto, I mean email Alex about lunch")
     @Test fun aSpokenQuestionWithoutPunctuation() = ask("Otto, no, when is the report due")
@@ -18,13 +37,13 @@ class AmbiguousCorrectionTest {
     @Test fun aBareCancellationNamesNeitherJob() = ask("Otto, scratch that", timer)
     @Test fun insteadAloneDoesNotSelectTheNewestJob() = ask("Otto, actually, send it to Lee instead", timer)
     @Test fun eitherEmailCouldBeTheTarget() = ask("Otto, actually, email Lee instead", invoice)
-    @Test fun onlyTheEmailMatches() = ask("Otto, actually, email Lee the report instead", timer, stopEmail = true)
+    @Test fun onlyTheEmailMatches() = ask("Otto, actually, email Lee the report instead", timer, stopFirst = true)
 
     @Test fun recipientAloneCannotSelectAnEmail() = ask("Otto, actually, set the timer for Alex instead")
     @Test fun aSharedVerbCannotSelectATimer() = ask("Otto, actually, set a reminder for Alex", first = timer)
     @Test fun aSharedVerbCannotSelectATimerInstead() = ask("Otto, actually, set a reminder instead", first = timer)
 
-    private fun ask(words: String, second: String? = null, stopEmail: Boolean = false, first: String = email) {
+    private fun ask(words: String, second: String? = null, stopFirst: Boolean = false, first: String = email) {
         val otto = CallBot("otto", "Otto")
         val jobs = listOfNotNull(first, second)
         val call = CallTimeline(CallEngine("unclear")).apply {
@@ -41,13 +60,14 @@ class AmbiguousCorrectionTest {
             burooj.says(words, 7_000, 7_900)
         }.run(untilMs = 40_000)
 
-        assertEquals(if (stopEmail) listOf("unclear-turn-1") else emptyList(), call.backend.stopped.map { it.second })
+        assertEquals(if (stopFirst) listOf("unclear-turn-1") else emptyList(), call.backend.stopped.map { it.second })
         assertEquals(jobs, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(jobs, call.backend.received.map { it.text })
-        assertEquals(jobs.filterNot { stopEmail && it == email }.associateWith { 1 }, call.backend.effects)
+        assertEquals(jobs.filterNot { stopFirst && it == first }.associateWith { 1 }, call.backend.effects)
         assertTrue(call.backend.cardAnswers.isEmpty())
+        if (stopFirst && "cancel" in words) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
         // Neither job speaks before its effect. A silent drop or a HeardYou cue cannot pass.
-        if (!stopEmail) assertTrue("No audible clarification for $words", call.events.any {
+        if (!stopFirst) assertTrue("No audible clarification for $words", call.events.any {
             it.at in 7_900L until 24_000L && (
                 (it is CallEvent.Playback && it.state == PlaybackState.Started) ||
                 (it is CallEvent.CueSounding && it.sounding && it.phrase in listOf(Cue.WhoFor.phrase(), Cue.RepeatRequest.phrase()))

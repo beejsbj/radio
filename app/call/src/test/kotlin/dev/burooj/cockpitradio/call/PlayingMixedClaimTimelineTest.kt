@@ -70,13 +70,13 @@ class PlayingMixedClaimTimelineTest {
     }
 
     private val otto = CallBot("otto", "Otto")
-    private fun enrolled(delay: Long, locked: Boolean = true) = CallTimeline(CallEngine("negation")).apply {
+    private fun enrolled(delay: Long, locked: Boolean = true, style: BargeInStyle = BargeInStyle.DuckThenJudge) = CallTimeline(CallEngine("negation")).apply {
         judge = FallbackJudge(chain = null)
         judgeLatencyMs = 100
         judgeLatencyFor = { if (it is JudgeQuestion.Interruption) delay else null }
         burooj.handsFree = true
         burooj.checksVoice = true
-        val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly)
+        val settings = CallSettings(handsFree = true, withoutJudge = WithoutJudge.NameOnly, bargeIn = style)
         at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, settings, listOf(otto), ownVoice = true, startedLocked = locked) }
         ticks(untilMs = 35_000)
     }
@@ -205,6 +205,9 @@ class PlayingMixedClaimTimelineTest {
         assertTrue(call.backend.cardAnswers.isEmpty())
     }
 
+    @Test fun stopAtOnceKeepsTheVerifiedContinuation() = split(100, pause = 450, style = BargeInStyle.StopAtOnce)
+    @Test fun aDuckedReplyKeepsTheSameContinuation() = split(100, pause = 450)
+    @Test fun stopAtOnceRejectsAnotherVoice() = split(100, pause = 450, style = BargeInStyle.StopAtOnce, other = true)
     @Test fun noWaitBeforeTheSecondStretchStarts() = split(100)
     @Test fun noWaitDuringTheSecondStretch() = split(800)
     @Test fun noWaitAfterTheSecondTranscript() = split(3_700)
@@ -215,20 +218,29 @@ class PlayingMixedClaimTimelineTest {
 
     private fun split(
         delay: Long, pause: Long = 750, words: String = "Otto, email Alex instead", change: Boolean = true,
-        marker: String = "no wait",
+        marker: String = "no wait", style: BargeInStyle = BargeInStyle.DuckThenJudge, other: Boolean = false,
     ) {
-        val call = enrolled(delay).apply {
+        val call = enrolled(delay, style = style).apply {
             backend.works("otto", "original", effectAfterMs = 13_000)
             backend.answers("otto", "The early train follows the river. The second train goes by the old station and the park.")
             backend.works("otto", "next", effectAfterMs = 1_000)
             burooj.says("Otto, email Sam the report", 1_000, 1_800)
             burooj.says("Otto, explain the options", 3_500, 4_300)
             burooj.says(marker, 7_000, 7_500)
-            burooj.says(words, 7_500 + pause, 8_300 + pause)
+            if (other) burooj.someoneElseSays(words, 7_500 + pause, 8_300 + pause)
+            else burooj.says(words, 7_500 + pause, 8_300 + pause)
             if (change) burooj.says(fresh, 26_000, 26_800)
         }.run(untilMs = 25_000)
         val initial = listOf("Otto, email Sam the report", "Otto, explain the options")
         assertEquals(1, call.speaker.stoppedAt.size)
+        if (pause == 450L) assertEquals(listOf(if (style == BargeInStyle.StopAtOnce) 8_050L else 8_150L), call.speaker.stoppedAt)
+        if (other) {
+            call.checkDispatch(initial)
+            assertTrue(call.transcript.none { it.text == words })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("original" to 1), call.backend.effects)
+            return
+        }
         assertEquals(words, call.transcript.last { it.speaker == Speaker.Burooj }.text)
         call.checkDispatch(if (change) initial else initial + words)
         assertEquals(if (change) emptyMap() else mapOf("original" to 1, "next" to 1), call.backend.effects)

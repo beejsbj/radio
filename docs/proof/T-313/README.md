@@ -51,6 +51,24 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `91ea7d36`, “Otto, don’t stop the email” stopped the email. “Do not
+  cancel the timer” stopped a second job. Check both original effects and
+  zero stop IDs, new sends or answers in the three `Ambiguous` suites.
+  Contrast “Otto, stop the email”. Split the refusal after “don’t” over
+  playback with a fast and a delayed interruption verdict. Include a turn
+  model that calls that first stretch complete. Replace the second half with
+  an aside and check the transcript and backend. A pending approval still
+  needs its own fresh reading and answer.
+- With a timer running, try “change that email to Alex” and “cancel that
+  email”. On `91ea7d36` both stopped the timer. Include a timer for Alex and
+  a matching email as controls. A named cancellation has no reuse offer.
+  In `PlayingMixedClaimTimelineTest`, start a verified change 450 ms after
+  “no wait” ends. Stop at once used to lose the change before the first
+  transcript arrived. Check the same stop ID and zero email effects with
+  both interruption settings. Another voice must leave the email alone.
+  Check the “make it fifteen” control in `AsideBoundaryTest`. Keep a single
+  timer eligible and a single email unchanged. Ordinary “cancel the parcel”
+  still needs normal admission and the original name-claim deadline.
 - `RunEventsTest` decodes a recorded synthetic stream and a completion before
   start. Check the client ID, reject a different bot and read the original result.
   Only the unrelated timer card can take a fresh answer. A late start cannot

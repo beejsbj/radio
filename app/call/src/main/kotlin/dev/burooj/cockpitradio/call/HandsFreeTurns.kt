@@ -44,8 +44,9 @@ package dev.burooj.cockpitradio.call
  */
 internal class HandsFreeTurns(
     var settings: CallSettings,
-    private val separateCompletedTurn: (String) -> Boolean = { false },
+    private val separateCompletedTurn: () -> Boolean = { false },
     private val continuation: (StopPrefix, String, Boolean) -> StopPrefix? = { _, _, _ -> null },
+    private val unfinishedNegation: (String) -> Boolean = { false },
 ) {
     /** What a rule decided: a tick to ask for, and the finished turn's text if the turn ended,
      *  with when the last of its speech ended ([speechEndedAt], for the turn's timings, T-214).
@@ -58,11 +59,12 @@ internal class HandsFreeTurns(
         /** The judge also hears the bot name when it was part of a stripped stop phrase (T-299). */
         val addressingText: String? = null,
         val correctionMarker: String? = null,
+        val joinedNegation: Boolean = false,
     )
 
     /** Parts of an interruption used for addressing and job selection, never local commands. */
     data class StopPrefix(val botName: String?, val correctionMarker: String?)
-    private data class Words(val text: String, val prefix: StopPrefix?)
+    private data class Words(val text: String, val prefix: StopPrefix?, val end: Long)
 
     // A bare “no wait” has no words to send. Only the very next verified stretch can complete it.
     private var split: Pair<Long, StopPrefix>? = null
@@ -261,7 +263,7 @@ internal class HandsFreeTurns(
     private fun finishBefore(nextStart: Long?): Step? {
         val pause = pausedAt ?: return null
         if (!sendNow && (nextStart == null || heard.isEmpty() || nextStart - pause < pauseLimit(pause) ||
-                !separateCompletedTurn(pending()))) return null
+                !separateCompletedTurn())) return null
         val future = completePauses.filter { it > pause }
         val step = finish()
         completePauses += future
@@ -293,13 +295,13 @@ internal class HandsFreeTurns(
             // The spotter heard this stretch's phrase before its transcript came in.
             trailing != null && trailing == spottedHere -> {
                 strip(text, trailing).takeIf { it.isNotEmpty() }?.let {
-                    heard += Words(it, prefix)
+                    heard += Words(it, prefix, event.endedAt)
                     heardEndedAt = event.endedAt
                 }
                 act(trailing)
             }
             trailing != null -> {
-                heard += Words(text, prefix)
+                heard += Words(text, prefix, event.endedAt)
                 heardEndedAt = event.endedAt
                 unconfirmed = trailing
                 unconfirmedIndex = heard.lastIndex
@@ -307,7 +309,7 @@ internal class HandsFreeTurns(
                 unconfirmedStretchStartedAt = event.startedAt
             }
             text.isNotEmpty() -> {
-                heard += Words(text, prefix)
+                heard += Words(text, prefix, event.endedAt)
                 heardEndedAt = event.endedAt
             }
         }
@@ -507,6 +509,10 @@ internal class HandsFreeTurns(
     private fun pauseLimit(pause: Long): Long = when {
         holding -> settings.holdOnMaxMs
         settings.endOfTurn == EndOfTurnMethod.Pause -> settings.pauseMs
+        // Use the same short window while replaying a delayed interruption and when
+        // its verdict beats the next stretch. "Don't" alone can invert what follows.
+        pause in completePauses && separateCompletedTurn() && unfinishedNegation(pending()) ->
+            minOf(settings.pauseMs, settings.turnModelMaxPauseMs)
         pause in completePauses -> 0L
         else -> settings.turnModelMaxPauseMs
     }
@@ -520,6 +526,8 @@ internal class HandsFreeTurns(
     private fun finish(): Step {
         val text = pending()
         val marker = heard.firstOrNull()?.prefix?.correctionMarker
+        val joinedNegation = heard.size > 1 && heard.first().end in completePauses &&
+            separateCompletedTurn() && unfinishedNegation(heard.first().text)
         val addressingText = if (heard.any { it.prefix?.botName != null }) {
             heard.joinToString(" ") { words -> words.prefix?.botName?.let { "$it, ${words.text}" } ?: words.text }
         } else null
@@ -529,7 +537,7 @@ internal class HandsFreeTurns(
         // (T-355: a stop's words sent as a turn mustn't make the next reply's backchannel a turn).
         clearTurn()
         return Step(turn = text.ifEmpty { null }, speechEndedAt = endedAt, quiet = quiet,
-            addressingText = addressingText, correctionMarker = marker)
+            addressingText = addressingText, correctionMarker = marker, joinedNegation = joinedNegation)
     }
 
     companion object {

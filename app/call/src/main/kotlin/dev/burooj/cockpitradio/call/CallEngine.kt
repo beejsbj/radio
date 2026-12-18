@@ -130,7 +130,9 @@ class CallEngine(private val callId: String) {
         override fun cue(cue: Cue) = this@CallEngine.cue(cue)
     })
 
-    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection)
+    private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection) {
+        CorrectionRules.unfinishedNegation(it, botNames())
+    }
 
     // A separate stretch must identify the request, not merely follow a playback stop. A completed
     // pause never lends its bot name to new words. A different bot gets no correction from this stop.
@@ -149,9 +151,8 @@ class CallEngine(private val callId: String) {
     }
 
     // A known judge can require a name even with Open selected for a missing chain.
-    private fun separateCompletedTurn(words: String): Boolean =
-        mode == CallMode.Direct && guarded && (judgeHeard || settings.withoutJudge != WithoutJudge.Open) &&
-            !CorrectionRules.unfinishedNegation(words, botNames())
+    private fun separateCompletedTurn(): Boolean =
+        mode == CallMode.Direct && guarded && (judgeHeard || settings.withoutJudge != WithoutJudge.Open)
 
     /** Requests being corrected while their runs still go (T-313). */
     private val corrections = Corrections()
@@ -570,7 +571,7 @@ class CallEngine(private val callId: String) {
         val actions = mutableListOf<CallAction>()
         step.tickAt?.let { actions += CallAction.ScheduleTick(it) }
         step.turn?.let { actions += sendTurn(at, it, step.speechEndedAt, quiet = step.quiet, spokenFrom = turnFrom ?: interrupted?.startedAt,
-            addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker,
+            addressingText = step.addressingText ?: CorrectionRules.afterMarker(step.correctionMarker, it), correctionMarker = step.correctionMarker, joinedNegation = step.joinedNegation,
             saidAt = interrupted?.takeIf { segment -> segment.endedAt == step.speechEndedAt && segment.transcript == it }?.at ?: at) }
         return actions
     }
@@ -880,6 +881,7 @@ class CallEngine(private val callId: String) {
     private fun sendTurn(
         at: Long, text: String, speechEndedAt: Long? = null, quiet: Boolean = false, spokenFrom: Long? = null,
         addressingText: String = text, saidAt: Long = at, correctionMarker: String? = null,
+        joinedNegation: Boolean = false,
     ): List<CallAction> {
         turnFrom = null
         val to = bot ?: return emptyList()
@@ -932,6 +934,9 @@ class CallEngine(private val callId: String) {
             return cue(Cue.RepeatRequest)
         }
         val change = if (mode == CallMode.Direct && !reserved) correctionChange(request, owner) else null
+        // A completed "Otto, don't" cannot lend its address to a second thought.
+        // Keep an identified correction, never use the join to start work or answer a card.
+        if (joinedNegation && change?.target == null) return emptyList()
         if (mode == CallMode.Direct && change == null && CorrectionRules.cancelOnly(request, botNames())) return emptyList()
         if (change != null) {
             cards.hold(owner.id)
@@ -1198,6 +1203,8 @@ class CallEngine(private val callId: String) {
         val own = if (mode == CallMode.Live) gate != null else verified(stretch)
         if (stretch.transcript.isBlank() || cueWordsOnly ||
             InterruptionRules.echoOf(stretch.transcript, bargeIn.replyText, names, own)) return restore()
+        // Even an immediate cut can have a second stretch awaiting its own voice check.
+        if (mode == CallMode.Direct) handsFree.awaitingInterruption(bargeIn.utterance)
         if (settings.bargeIn == BargeInStyle.StopAtOnce) {
             val decided = BargeIn.Decided(stretch, bargeIn.utterance, bargeIn.ducked)
             bargeIn.clear()
@@ -1205,7 +1212,6 @@ class CallEngine(private val callId: String) {
         }
         val questionId = "$callId-judge-${++questionCount}"
         bargeIn.asked(questionId, at, stretch)
-        if (mode == CallMode.Direct) handsFree.awaitingInterruption(bargeIn.utterance)
         return listOf(
             CallAction.AskJudge(questionId, JudgeQuestion.Interruption(stretch.transcript, names, verified(stretch))),
             CallAction.ScheduleTick(at + JUDGE_TIMEOUT_MS),

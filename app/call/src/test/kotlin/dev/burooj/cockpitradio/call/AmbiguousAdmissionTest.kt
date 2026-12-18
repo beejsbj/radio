@@ -21,6 +21,7 @@ class AmbiguousAdmissionTest {
         burooj.says(email, 1_000, 1_800)
     }
 
+    @Test fun aNegatedStopCannotAnswerAnApproval() = card("Otto, don't stop the email", approval = true)
     @Test fun aQuestionCannotBecomeDictation() = card("Otto, I mean what time is it?", approval = false)
     @Test fun mentioningTheReportCannotAnswerItsApproval() = card("Otto, actually when is the report due?", approval = true)
 
