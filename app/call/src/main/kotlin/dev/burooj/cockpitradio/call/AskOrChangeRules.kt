@@ -86,6 +86,7 @@ object AskOrChangeRules {
 
     private val TAKE_BACKS = listOf(
         "take that back", "take it back",
+        "changed my mind", "change of plans", "ignore that", "ignore it", "disregard that", "disregard it",
         "no wait", "wait no", "actually no", "actually don't", "actually do not", "no don't",
         "never mind", "nevermind", "scratch that", "on second thought", "on second thoughts",
     ).map { it.split(' ') }
