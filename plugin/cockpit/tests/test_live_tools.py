@@ -509,6 +509,17 @@ def test_the_token_file_must_be_owner_only(tmp_path):
         raise AssertionError("a world-readable token was read")
 
 
+@pytest.mark.parametrize("bad", [True, False, "43.25", float("nan"), float("inf"), 181])
+def test_invalid_home_coordinates_disable_unnamed_forecasts(bad):
+    for field in ("latitude", "longitude"):
+        settings, problems = live_tools.settings_from_config({"home": {"name": "Home", "latitude": 43, "longitude": -79, field: bad}})
+        assert settings.home is None and len(problems) == 1
+        sources = Sources()
+        with pytest.raises(live_tools.ToolBadArguments, match="place is needed"):
+            _call(sources.tools(settings), "weather")
+        assert not sources.fetched
+
+
 def test_config_turns_tools_on_and_names_its_problems():
     settings, problems = live_tools.settings_from_config({
         "timezone": "America/Toronto", "home": {"name": "Toronto", "latitude": 43.65, "longitude": -79.38},

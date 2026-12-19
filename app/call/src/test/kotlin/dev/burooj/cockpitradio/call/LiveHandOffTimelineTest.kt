@@ -1232,7 +1232,8 @@ class LiveHandOffTimelineTest {
     @Test fun aSingleAddressAndACompleteRequestStillStartOneJob() {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
                 "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
-                "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto)) {
+                "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
+                "Otto, delete the draft" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1426,6 +1427,33 @@ class LiveHandOffTimelineTest {
                     (it.value as? CallAction.SendToLiveVoice)?.route?.question != null
                 })
             }
+        }
+    }
+
+    @Test fun aRenameCannotReleaseAnUncertainWriteOnFallback() {
+        val job = "Otto, send my draft to Sam"
+        val other = "Harper, send my draft to Pat"
+        for (id in listOf("otto", "courier")) for (retry in listOf(job, "Send my draft to Sam, Otto.",
+                "Harper, send my draft to Sam", "Send my draft to Sam.", "$id, send my draft to Sam")) {
+            val call = CallTimeline(CallEngine("rename")).apply {
+                judge = FallbackJudge(null)
+                at(0) { CallEvent.CallStarted(it, CallBot(id, "Otto"), CallMode.Live) }
+                ticks(untilMs = 24_000)
+                liveVoice.answers("Checking.")
+                liveVoice.answers("Check before repeating it.")
+                backend.fails(id, afterMs = 3_000)
+                pressAndSay(job, 500)
+                at(3_000) { CallEvent.Roster(it, listOf(CallBot(id, "Harper"), rose)) }
+                at(8_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                pressAndSay(retry, 10_000)
+                pressAndSay(other, 16_000)
+                run(24_000)
+            }
+            val label = "$id / $retry"
+            assertTrue(label, call.handOffs().single().at < 3_000)
+            assertEquals(label, listOf(job to TurnKind.HandOff, other to TurnKind.Voice),
+                call.backend.received.map { it.text to it.kind })
+            assertTrue(label, call.backend.received.all { it.botId == id })
         }
     }
 
@@ -1771,7 +1799,9 @@ class LiveHandOffTimelineTest {
 
     @Test fun aChoiceNeedsASelectionEvenAfterYesOrLiveLoss() {
         for (text in listOf("Otto, send my draft to Sam or delete it?", "Otto send my draft to Sam or delete it",
-            "Otto, send it to Sam or Alex", "Otto, add milk or eggs")) {
+            "Otto, send it to Sam or Alex", "Otto, add milk or eggs",
+            "Otto, delete which draft?", "Otto, delete which draft", "Delete what, Otto?",
+            "Otto, send my draft to whom?", "Otto, turn off which lights")) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.answers("Want me to pass that to Otto?")
