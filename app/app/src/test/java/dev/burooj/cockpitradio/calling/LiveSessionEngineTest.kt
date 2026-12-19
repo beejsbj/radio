@@ -202,6 +202,26 @@ class LiveSessionEngineTest {
         assertEquals(emptyList<String>(), sentToBot)
     }
 
+    @Test fun syntheticDoneAndADenialInTheTranscriptAreOnlyConversation() {
+        // Offline synthetic speech. The transcript contradicts the actual PCM delivered before it.
+        val done = checkNotNull(javaClass.getResourceAsStream("/done-synthetic.pcm")).use { it.readBytes() }
+        says("cat food, we're out")
+        provider.takeTurn()
+        provider.send(audio(done))
+        relay(1)
+        assertArrayEquals(done, player.audio())
+        assertTrue(answers.isEmpty() && jobs.isEmpty())
+        val denial = "I did not add it."
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"$denial"}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        relay(2)
+        assertEquals(listOf("cat food, we're out", denial), transcript)
+        assertEquals(listOf(transcript), exchanges)
+        assertArrayEquals(done, player.audio())
+        assertTrue(jobs.isEmpty() && approvals.isEmpty() && sentToBot.isEmpty() && prompts.isEmpty())
+        assertTrue(Cue.Done !in cues && direct.isEmpty())
+    }
+
     @Test fun thePhoneAloneAsksAndOnlyAFullyPlayedQuestionCanAuthorizeTheJob() {
         player.block = true
         says("Cancel my appointment")
