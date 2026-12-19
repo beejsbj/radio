@@ -343,7 +343,17 @@ object AskOrChangeRules {
         return pause.takeIf { end.drop(it + 1).joinToString(" ") in names }
     }
 
-    private fun List<String>.withoutCourtesy() = dropLastWhile { it == "," || it == "please" || it == "thanks" }
+    private fun List<String>.withoutCourtesy(): List<String> {
+        var end = size
+        while (end > 0) {
+            when {
+                this[end - 1] in setOf(",", "please", "thanks", "cheers") -> end--
+                end >= 2 && this[end - 2] == "thank" && this[end - 1] == "you" -> end -= 2
+                else -> break
+            }
+        }
+        return take(end)
+    }
 
     /** The line asked about, said again after a yes ("send it", "put it on the list"), up to a comma or the end. */
     private fun pointBack(words: List<String>, bot: String): Array<String>? {
@@ -401,7 +411,10 @@ object AskOrChangeRules {
         pauses(transcript.lowercase()).split(END).map { WORD.findAll(it).map { m -> m.value }.toList() }
 
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
-        val start = open(said, names)
+        // Decide who was addressed from the full sentence, but never let
+        // “Otto” or “please” supply the missing object of “delete”.
+        val end = said.closingPause(names, allowCompound = true) ?: said.size
+        val start = open(said.take(end).withoutCourtesy(), names)
         val request = request(start.words, names, namedTools)
         // A question about feasibility can name the bot and a real action.
         // Ask before passing it on, even if recognition dropped the question mark.
