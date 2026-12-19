@@ -418,8 +418,12 @@ object AskOrChangeRules {
         val request = request(start.words, names, namedTools)
         // A question about feasibility can name the bot and a real action.
         // Ask before passing it on, even if recognition dropped the question mark.
-        return if (start.tentative && request == AskVerdict.Ask) AskVerdict.Unsure else request
+        // A named instruction can still end mid-phrase when recognition cuts out.
+        val incomplete = start.words.lastOrNull() in UNFINISHED
+        return if (request == AskVerdict.Ask && (start.tentative || incomplete)) AskVerdict.Unsure else request
     }
+
+    private val UNFINISHED = setOf("a", "an", "the", "my", "our", "your", "to", "for", "and", "with", "if", "whether", "about")
 
     private fun request(words: List<String>, names: Set<String>, namedTools: Set<String>?): AskVerdict {
         val verb = words.firstOrNull() ?: return AskVerdict.Talk
@@ -427,22 +431,34 @@ object AskOrChangeRules {
         if (IDIOMS.any { words.startsWith(*it) }) return AskVerdict.Talk
         if (words.startsWith("note", "to", "self") || words.startsWith("send", "my", "love")) return AskVerdict.Unsure
         // A question about the talk itself ("remind me why we're doing this"), never a job.
-        if (verb == "remind" && next == "me" && words.getOrNull(2) in QUESTIONS) return AskVerdict.Unsure
+        if (verb == "remind" && next == "me" && (words.size == 2 || words[2] in QUESTIONS)) return AskVerdict.Unsure
         if (words.startsWith("make", "a", "note") || words.startsWith("remember", "to") || words.startsWith("don't", "forget") ||
             words.startsWith("don't", "let", "me", "forget") || words.startsWith("make", "a", "reservation") ||
             words.startsWith("make", "a", "booking") || words.startsWith("make", "an", "appointment")
         ) {
-            return AskVerdict.Ask
+            return if (words == listOf("don't", "forget") || words == listOf("don't", "let", "me", "forget") ||
+                words == listOf("make", "a", "note")) AskVerdict.Unsure else AskVerdict.Ask
         }
         // "let Sam know I'm late": a message. "let me know" is talk.
-        if (verb == "let" && words.getOrNull(2) == "know") return if (next == "me") AskVerdict.Talk else AskVerdict.Ask
-        if (verb == "turn" && (next == "off" || next == "on")) return if (words.getOrNull(2) in POINTERS) AskVerdict.Unsure else AskVerdict.Ask
+        if (verb == "let" && words.getOrNull(2) == "know") return when {
+            next == "me" -> AskVerdict.Talk
+            words.size == 3 -> AskVerdict.Unsure
+            else -> AskVerdict.Ask
+        }
+        if (verb == "turn" && (next == "off" || next == "on")) {
+            return if (words.size == 2 || words[2] in POINTERS) AskVerdict.Unsure else AskVerdict.Ask
+        }
         WANTS.firstOrNull { words.startsWith(*it) }?.let { want ->
             val wanted = words.getOrNull(want.size)
             return if (wanted in DOERS || wanted in NOUN_VERBS) AskVerdict.Unsure else AskVerdict.Talk
         }
         if (verb == "tell") return if (next == "me" || next == null) AskVerdict.Talk else AskVerdict.Unsure
-        if (words == listOf("ask")) return AskVerdict.Ask
+        if (verb == "ask") return when {
+            next == null -> AskVerdict.Unsure
+            next !in names || words.getOrNull(2) !in ASK_ABOUT -> AskVerdict.Talk
+            words.size == 3 -> AskVerdict.Unsure
+            else -> AskVerdict.Ask
+        }
         // Only a lookup of what the tools read: "check today's email" is the bot's (Codex, round 5).
         if (verb in LOOKS && words.any { it in TOOL_TOPICS } && words.none { it in BOT_TOPICS }) {
             // An optional read being off is never permission to disclose it to a bot.
@@ -509,7 +525,7 @@ object AskOrChangeRules {
                 first == "have" && words.getOrNull(1) in names -> words.drop(2).also { named = words[1] }
                 // "ask Otto if the invoice came in": a question for the bot to look into (round 5).
                 first == "ask" && words.getOrNull(1) in names && words.getOrNull(2) in ASK_ABOUT ->
-                    return Opened(listOf("ask"), words[1], tentative, payloadAt = otherRecipientAt ?: (said.size - words.size))
+                    return Opened(words.filter { it != "," }, words[1], tentative, payloadAt = otherRecipientAt ?: (said.size - words.size))
                 // Never skip an unknown prefix to find an actionable verb.
                 // A later clause can still make the line unsure, never a named ask.
                 words.size > 2 && words[1] == "," && first !in ACTION_WORDS ->
