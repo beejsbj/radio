@@ -14,6 +14,8 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
     }
 
     private val answers = ArrayDeque<Answer>()
+    /** Play the requested local words instead of supplying a separate scripted answer. */
+    var readResultsVerbatim = false
 
     /** Every turn the live voice was given, with the time. */
     val received = mutableListOf<Pair<Long, String>>()
@@ -46,6 +48,7 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
     /** Context from the call (T-226). Kept silent, it changes nothing now; to be spoken, it takes the next answer. */
     internal fun context(now: Long, text: String, spoken: Boolean): List<Pair<Long, (Long) -> CallEvent>> {
         contexts += Triple(now, text, spoken)
+        if (spoken && readResultsVerbatim) answers.addFirst(Answer.Reply(text))
         return if (spoken) reply(now) else emptyList()
     }
 

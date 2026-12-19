@@ -72,7 +72,7 @@ class LiveHandOffTimelineTest {
         val call = call()
         call.liveVoice.answers("Otto's on it.")
         call.backend.answers("otto", "Moved the dentist to Thursday at 3.", afterMs = 4_000, tools = listOf("calendar_update"))
-        call.liveVoice.answers("All set: the dentist is Thursday at 3.")
+        call.liveVoice.readResultsVerbatim = true
         call.burooj.says("Otto, move the dentist to thursday", fromMs = 1_000, toMs = 2_500)
 
         call.run(untilMs = 30_000)
@@ -80,10 +80,10 @@ class LiveHandOffTimelineTest {
         val finished = call.completedAt()
         val (spokenAt, said, _) = call.liveVoice.contexts.single { it.third }
         assertTrue("the phone got the reading at the run's end ($spokenAt ms), not before ($finished ms)", spokenAt >= finished)
-        assertTrue("with the bot's own result: $said", "Moved the dentist to Thursday at 3." in said)
-        assertTrue("the live voice spoke only after that",
-            call.events.filterIsInstance<CallEvent.LiveVoice>().filter { (it.event as? LiveVoiceEvent.Said)?.text?.startsWith("All set") == true }
-                .all { it.at > finished })
+        assertEquals("Otto says: Moved the dentist to Thursday at 3.", said)
+        val reading = call.events.filterIsInstance<CallEvent.LiveVoice>()
+            .single { (it.event as? LiveVoiceEvent.Said)?.text == said }
+        assertTrue("the phone spoke after completion", reading.at > finished)
         assertTrue("no \"done\" cue before the run finished", call.cues().none { it.value == Cue.Done && it.at < finished })
         assertEquals("the bot's result is in the transcript under its name",
             listOf("Moved the dentist to Thursday at 3."), call.transcript.filter { it.speaker == Speaker.Bot("otto") }.map { it.text })
@@ -1189,6 +1189,36 @@ class LiveHandOffTimelineTest {
                 assertTrue(label, call.handOffs().isEmpty())
                 assertTrue(label, call.liveVoice.received.none { it.second == words })
                 assertTrue(label, call.transcript.none { it.text == words })
+            }
+        }
+    }
+
+    @Test fun aTrailingInviteeCannotTakeAJobAddressedToAnotherBot() {
+        for (loss in listOf(null, 2_100L, 2_800L)) {
+            for (words in listOf("Otto, invite Sam, Rose.", "Rose, invite Sam, Otto.", "Ask Otto to invite Sam, Rose.")) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(words, 500)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(12_000)
+                val label = "$words / loss=$loss"
+                assertEquals(label, emptyList<ReceivedTurn>(), call.backend.received)
+                assertTrue(label, call.actions.none { it.value is CallAction.SwitchBot })
+                assertTrue(label, call.liveVoice.received.isEmpty() && call.transcript.isEmpty())
+            }
+        }
+    }
+
+    @Test fun aSingleOpeningOrClosingAddressStillStartsOneInvitation() {
+        for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose)) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(line, 500)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(12_000)
+                assertEquals("$line / loss=$loss", listOf(recipient.id to line),
+                    call.backend.received.map { it.botId to it.text })
             }
         }
     }
