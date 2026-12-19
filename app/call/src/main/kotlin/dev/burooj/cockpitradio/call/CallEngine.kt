@@ -277,6 +277,7 @@ class CallEngine(private val callId: String) {
         var parked: Boolean = false,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
         var missingResult: MissingResult? = null,
+        var replayGap: Boolean = false,
     ) {
         val handOff get() = job != null
 
@@ -1961,6 +1962,15 @@ class CallEngine(private val callId: String) {
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
             is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
             is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
+            is RunEvent.ReplayGap -> {
+                // A lost message, replacement or deletion could reverse the apparent outcome.
+                // Keep the bot busy until its run ends. New jobs get a clean evidence window.
+                missingWords.keys.removeAll { it.first == run.botId }
+                sentTurns.values.forEach { turn ->
+                    if (turn.handOff && !turn.parked && turn.bot.id == run.botId) turn.replayGap = true
+                }
+                emptyList()
+            }
             is RunEvent.BackendRestarted -> {
                 missingWords.keys.removeAll { it.first == run.botId }
                 earlyMessages.keys.removeAll { it.first == run.botId }
@@ -2056,6 +2066,7 @@ class CallEngine(private val callId: String) {
         }
         // A successful run can outlive both the send response and its message. Release the bot,
         // but don't invent the result or invite a repeat.
+        if (turn.replayGap) return noAnswer(at, client, MissingResult.Unconfirmed)
         if (reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.multiple)) {
             if (reply == null && turn.handOff && run.turnId != null) missingWords[run.botId to run.turnId] = client to turn
             return noAnswer(at, client, if (turn.handOff) MissingResult.Unconfirmed else MissingResult.Failed)

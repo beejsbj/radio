@@ -21,7 +21,11 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
         RunEvent.TurnCompleted(botId, it, clientMessageId, outcome)
     }
     // A restarted backend lost the turn it was running; a fresh stream is no news.
-    is ConversationEvent.StreamOpened -> if (restarted) RunEvent.BackendRestarted(botId) else null
+    is ConversationEvent.StreamOpened -> when {
+        restarted -> RunEvent.BackendRestarted(botId)
+        replayGap -> RunEvent.ReplayGap(botId)
+        else -> null
+    }
     // A call reads approvals and questions out, and answers them by voice (T-218). Hermes Agent's own prompt text
     // is never spoken: an approval is read from its command, as the bot that asked.
     is ConversationEvent.ApprovalRequested ->

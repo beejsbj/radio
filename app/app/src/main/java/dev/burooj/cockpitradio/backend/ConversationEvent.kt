@@ -151,6 +151,8 @@ sealed interface ConversationEvent {
         val restarted: Boolean,
         override val at: String = "",
         val resumable: Boolean = true,
+        /** Events between the saved cursor and the retained suffix may be missing. */
+        val replayGap: Boolean = false,
     ) : ConversationEvent
 
     /** A type this version of the app doesn't know. Ignored, as the contract asks. */

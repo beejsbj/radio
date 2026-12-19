@@ -570,6 +570,8 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
         })
         if bot_chat_of is None and subscription.live_after is not None:
             response.headers["X-Cockpit-After"] = str(subscription.live_after)
+        elif bot_chat_of is None:
+            response.headers["X-Cockpit-Replay"] = "gap" if subscription.replay_gap else "complete"
         presented = _bearer(request)
         await response.prepare(request)
         await response.write(b": cockpit contract v0\n\n")

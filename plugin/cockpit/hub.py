@@ -109,8 +109,10 @@ class Subscription:
         self.dropped = False
         self._last = 0
         self.live_after: Optional[int] = None
-        # ``after=0`` (open from the start) asks for whatever the buffer holds, never for what it let go of.
-        if bounded and after and after < hub._evicted.get(bot_id, 0):
+        # Capture this with registration. Radio can be resuming a saved zero, even though
+        # Bot Chat uses zero to request just the retained history.
+        self.replay_gap = after is not None and after < hub._evicted.get(bot_id, 0)
+        if bounded and after and self.replay_gap:
             self.dropped = True  # the buffer has let go of events it would have to replay: resync
             return
         hub._subscribers[bot_id].add(self)

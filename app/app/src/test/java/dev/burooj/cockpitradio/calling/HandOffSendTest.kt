@@ -813,7 +813,7 @@ class HandOffSendTest {
         finish()
         assertTrue(spoken.single().contains("can't confirm"))
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
-        // Resuming the same epoch is deliberately invisible to the engine. Only a restart clears pending words.
+        // A complete resume is invisible to the engine. A gap or restart retires pending words.
         assertNull(ConversationEvent.StreamOpened(3, "otto", "epoch", restarted = false).toRunEvent())
         message("Wrong bot.", bot = "rose")
         message("Recovered.")
@@ -822,6 +822,34 @@ class HandOffSendTest {
         assertEquals(2, spoken.size)
         assertEquals("Otto says: Recovered.", spoken.last())
         assertEquals(1, sends.size)
+    }
+
+    @Test fun aReplayGapCannotRestoreMissingWordsFromAnUncertainRun() {
+        report(send())
+        start()
+        finish()
+        stream(ConversationEvent.StreamOpened(3, "otto", "epoch", restarted = false, replayGap = true))
+        message("Stale.")
+        assertTrue(marked.isEmpty())
+        assertTrue(spoken.single().contains("can't confirm"))
+    }
+
+    @Test fun onlyTheInFlightJobIsAffectedByAReplayGap() {
+        report(loseResponse())
+        start()
+        ask("eggs")
+        stream(ConversationEvent.StreamOpened(1, "otto", "epoch", restarted = false, replayGap = true))
+        assertEquals(1, sends.size)
+        message("Added milk.")
+        finish()
+        assertTrue(marked.isEmpty())
+        assertEquals(2, sends.size)
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Check first.")))
+        start("b", client = sends.last().clientTurnId)
+        message("Added eggs.", id = "b")
+        finish(id = "b")
+        assertEquals(1, marked.size)
+        assertEquals("Otto says: Added eggs.", spoken.last())
     }
 
     @Test fun missingWordsCannotBeSuppliedByAnotherEpoch() {
