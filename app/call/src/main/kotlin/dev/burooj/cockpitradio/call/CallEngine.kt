@@ -196,6 +196,9 @@ class CallEngine(private val callId: String) {
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
 
+    /** Speech over playback can be absent from the pending turn. Keep its boundary for consent. */
+    private var consentAfter = Long.MIN_VALUE
+
     /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). A
      *  stretch that began after it shows it had none, and drops it (T-261). */
     private var spottedMarkAt: Long? = null
@@ -757,11 +760,13 @@ class CallEngine(private val callId: String) {
             // Consume the control locally without releasing a held turn or sending it to a judge.
             val prior = handsFree.segment(event.copy(transcript = ""), echo = true)
             if (include) {
-                val allowed = verified && standalone && gate?.open == true && !asides.holding && verdicts.all.isEmpty()
+                val allowed = verified && standalone && event.startedAt > consentAfter &&
+                    gate?.open == true && !asides.holding && verdicts.all.isEmpty()
                 return (if (barged) restore() else emptyList()) +
                     CallAction.IncludeFeedbackWords(allowed, liveTurns.firstOrNull()?.takeIf { it.heard }?.id) +
                     apply(event.at, prior)
             }
+            consentAfter = event.endedAt
             // Recognition may finish after another reply has started. Mark the interruption
             // where it happened without stopping a different answer or a card.
             if (interrupted != null && speaking && interrupted != waits.replyAt(event.at, "otto")) {
@@ -785,6 +790,10 @@ class CallEngine(private val callId: String) {
         val midSentence = suppressed || !marked && (FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         lastStretch = if (marked) null else event.copy(transcript = text)
+        // A marker alone can be followed immediately by consent. Other words could be
+        // the first half of "please do not ... include what we just said".
+        if (text.isNotBlank()) consentAfter = event.endedAt + FeltOff.SPLIT_GAP_MS
+        else if (marked) consentAfter = event.endedAt
         lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence, verified = verified && marked)
         // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
         // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.
@@ -841,9 +850,9 @@ class CallEngine(private val callId: String) {
         replyHold.stopped(event.at)
         actions += CallAction.ScheduleTick(replyHold.until)
         actions += markFeltOff(event.at, spotted = false, interruption = true)
-        // A later bare name must never claim an earlier aside after a complaint.
+        // A later bare name cannot claim an earlier aside. Give the judge time to
+        // place a separate request, though: yielding the floor doesn't cancel it.
         asides.stopped(event.startedAt, direct = mode == CallMode.Direct)
-        if (mode == CallMode.Direct && guarded && verdicts.retireThrough(event.startedAt)) actions += drain(event.at)
         return actions
     }
 

@@ -7,11 +7,11 @@ import org.junit.Test
 
 class PrivateFeelTest {
     private val otto = CallBot("otto", "Otto", "af_heart")
-    private fun call(mode: CallMode) = CallTimeline(CallEngine("call-1")).apply {
+    private fun call(mode: CallMode, bargeIn: BargeInStyle = BargeInStyle.DuckThenJudge) = CallTimeline(CallEngine("call-1")).apply {
         judge = FallbackJudge(Judge { JudgeAnswer.Addressed(toABot = true, botId = "otto") })
         burooj.handsFree = true
         burooj.checksVoice = true
-        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true), ownVoice = true, protectDirect = true) }
+        at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true, bargeIn = bargeIn), ownVoice = true, protectDirect = true) }
         ticks(untilMs = 25_000)
     }
 
@@ -86,6 +86,26 @@ class PrivateFeelTest {
         assertFalse(call.actions.any { it.value.toString().contains("cutting") })
     }
 
+    @Test fun complaintPreservesAnEarlierRequestStillWithTheJudge() = awaitingAddress(true)
+    @Test fun complaintCannotTurnAnEarlierAsideIntoARequest() = awaitingAddress(false)
+
+    private fun awaitingAddress(addressed: Boolean) {
+        val call = call(CallMode.Direct)
+        val earlier = "Read the next item"
+        call.judgeLatencyMs = 2_500
+        call.judge = FallbackJudge(Judge { JudgeAnswer.Addressed(if (addressed) "otto" else null, addressed) })
+        call.backend.answers("otto", "Synthetic reply.")
+        call.burooj.says(earlier, 1_000, 2_000)
+        call.burooj.says("Otto, you keep cutting me off", 3_000, 3_700)
+        if (!addressed) call.burooj.says("Otto", 6_000, 6_500)
+        call.run(untilMs = 12_000)
+        val mark = call.marks.single()
+        assertTrue(mark.interruption && !mark.verified)
+        assertTrue(call.events.filterIsInstance<CallEvent.JudgeAnswered>().first().at > mark.at)
+        assertEquals(if (addressed) 1 else 0, call.backend.received.count { it.text == earlier })
+        assertTrue(call.actions.none { it.value is CallAction.StopBotTurn })
+    }
+
     @Test fun ordinaryMarkerPreservesPlayback() {
         val call = call(CallMode.Direct)
         call.backend.answers("otto", "Long reply. ".repeat(60))
@@ -135,6 +155,31 @@ class PrivateFeelTest {
         call.burooj.says("Radio, that felt off", fromMs = 3_000, toMs = 4_000)
         call.run(untilMs = 7_000)
         assertEquals(listOf(2_650L, 4_550L), call.marks.map { it.at })
+    }
+
+    @Test fun aSplitRefusalOverPlaybackCannotAuthorizeWords() = duringReply("Please do not")
+    @Test fun aSplitConditionOverPlaybackCannotAuthorizeWords() = duringReply("Only if I confirm later")
+    @Test fun aRefusalAtTheEndOfTheMarkStillCounts() = duringReply("Please do not", withMark = true)
+    @Test fun anImmediateSeparateRequestAfterTheMarkCanAuthorizeWords() = duringReply(null)
+
+    private fun duringReply(prefix: String?, withMark: Boolean = false) {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode, BargeInStyle.Off)
+            val reply = "Synthetic reply. ".repeat(60)
+            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
+            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            val marker = if (withMark) "Radio, that felt off. $prefix" else "Radio, that felt off"
+            call.burooj.says(marker, 6_000, 7_000)
+            if (prefix != null && !withMark) call.burooj.says(prefix, 8_000, 9_000)
+            val start = if (prefix == null || withMark) 7_700L else 9_700L
+            call.burooj.says("Include what we just said", start, start + 1_000)
+            call.run(untilMs = 13_000)
+            val mark = call.marks.single()
+            assertTrue(mark.verified && mark.turnId != null && mark.during == MarkMoment.Playing)
+            val request = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single()
+            assertEquals(mode.name, prefix == null, request.allowed)
+            assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+        }
     }
 
     @Test fun examplesAndBystandersCannotAuthorizeAnything() {
