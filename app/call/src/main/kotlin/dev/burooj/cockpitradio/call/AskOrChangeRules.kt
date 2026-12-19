@@ -106,15 +106,10 @@ object AskOrChangeRules {
         if (sentences.any { "or" in it } && sentences.any { words -> words.any { it in ACTION_WORDS } }) {
             return AskVerdict.Choice
         }
+        if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
-            // A yes cannot supply a missing object, target or recipient. Keep
-            // actual questions for a bot ("ask Otto if…", "check when…") intact.
-            if (named && said.any { it in QUESTIONS || it == "whom" || it == "whose" }) {
-                val verb = open(said, called).words.firstOrNull()
-                if (verb in DOERS || verb in NOUN_VERBS || verb == "turn") return AskVerdict.Choice
-            }
             val own = sentence(said, called, if (named) readTools else null)
                 .let { if (it == AskVerdict.Ask && (!named || ownWords != transcript)) AskVerdict.Unsure else it }
             // Only count another instruction after a complete ask. The comma in
@@ -151,6 +146,32 @@ object AskOrChangeRules {
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
         }
+    }
+
+    // A name chooses the bot, not the object. Check before admitting a job
+    // OR offering it for a yes. A later instruction cannot finish “send to…”.
+    private fun needsSelection(sentences: List<List<String>>, names: Set<String>): Boolean {
+        var unfinished = false
+        for (said in sentences) {
+            var start = 0
+            for (end in 0..said.size) {
+                if (end < said.size && said[end] !in QUALIFIERS && said[end] != "actually") continue
+                val clause = open(said.subList(start, end), names).words
+                start = end + 1
+                val want = WANTS.firstOrNull { clause.startsWith(*it) }
+                val words = clause.drop(want?.size ?: 0)
+                val verb = words.firstOrNull() ?: continue
+                if (unfinished && verb in ACTION_WORDS) return true
+                if (verb !in DOERS && verb !in NOUN_VERBS && verb != "turn") continue
+                // “Remind me why…” asks about the conversation. The ordinary
+                // rules below still require an offer for it.
+                if (words.startsWith("remind", "me") && words.getOrNull(2) in QUESTIONS) continue
+                if (words.any { it in QUESTIONS || it == "whom" || it == "whose" }) return true
+                unfinished = words.size == 1 || words.last() in UNFINISHED ||
+                    (verb == "turn" && words.size == 2 && words.last() in setOf("on", "off"))
+            }
+        }
+        return false
     }
 
     private val PREFACES = setOf("ok", "okay", "hey", "hi", "um", "uh", "oh", "well", "it's early", "it's late")

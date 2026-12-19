@@ -976,8 +976,8 @@ class CallEngine(private val callId: String) {
                 jobNotice(to, queued, which, also) +
                     "Say so in a few words. ${notDoneYet(to)}"
             }
-            AskVerdict.Choice -> "The app passed neither alternative to ${to.name}. Ask which one he wants and " +
-                "have him name the bot with one specific request. Do not ask for a yes."
+            AskVerdict.Choice -> "The app passed nothing to ${to.name}. Ask for one complete request " +
+                "naming the bot and the intended target. Do not ask for a yes."
             AskVerdict.Unsure, AskVerdict.Mixed -> offer(at, live, text, also)
             AskVerdict.Talk -> if (also) "the app has passed nothing of it to ${to.name}." else notPassed(to)
         }
