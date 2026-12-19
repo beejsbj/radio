@@ -328,6 +328,15 @@ def test_calendar_and_the_plan_are_off_until_configured():
         raise AssertionError(f"{name} ran")
 
 
+@pytest.mark.parametrize("name", ["calendar", "todays_plan"])
+@pytest.mark.parametrize("value", ["2026-W51-1", "20261215"])
+def test_noncanonical_dates_cannot_read_a_private_source(name, value):
+    sources = Sources()
+    with pytest.raises(live_tools.ToolBadArguments, match="YYYY-MM-DD"):
+        _call(sources.tools(), name, {"date": value})
+    assert not sources.ran and not sources.fetched and not sources.tokens
+
+
 def test_bad_arguments_are_refused_by_name_only():
     tools = Sources().tools()
     for name, arguments in (("weather", {"days": 0}), ("weather", {"place": "Nowhereville"}),

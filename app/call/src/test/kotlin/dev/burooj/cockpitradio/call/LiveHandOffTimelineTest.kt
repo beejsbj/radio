@@ -1193,6 +1193,23 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aClosingNameOrCourtesyCannotCompleteADeletion() {
+        for (line in listOf("Otto, delete", "Delete, Otto.", "Otto, delete please", "Delete please, Otto",
+                "Delete, Otto, thanks.", "Otto, delete thank you", "Delete, Otto, cheers")) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.ignores()
+                call.pressAndSay(line, 500)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(12_000)
+                val label = "$line / loss=$loss"
+                assertEquals(label, emptyList<ReceivedTurn>(), call.backend.received)
+                if (loss == null) assertEquals(label, "Want me to pass that to Otto?",
+                    call.actions.mapNotNull { (it.value as? CallAction.SendToLiveVoice)?.route?.question }.singleOrNull())
+            }
+        }
+    }
+
     @Test fun aTrailingInviteeCannotTakeAJobAddressedToAnotherBot() {
         for (loss in listOf(null, 2_100L, 2_800L)) {
             for (words in listOf("Otto, invite Sam, Rose.", "Rose, invite Sam, Otto.", "Ask Otto to invite Sam, Rose.")) {
@@ -1209,8 +1226,9 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun aSingleOpeningOrClosingAddressStillStartsOneInvitation() {
-        for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose)) {
+    @Test fun aSingleAddressAndACompleteRequestStillStartOneJob() {
+        for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
+                "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
