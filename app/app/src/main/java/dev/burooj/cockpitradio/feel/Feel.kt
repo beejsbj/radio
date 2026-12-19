@@ -233,6 +233,8 @@ object FeelPage {
                     key = "mode",
                     title = "Mode",
                     help = "Live uses prepaid credit. The Live voice never hands off work. The app does. " +
+                        "Live can sound certain and be wrong. Listen for two rising notes before Radio reads " +
+                        "a verified bot report, even when the bot reports a failure. " +
                         "Direct uses the bot’s voice on your phone for free. Auto uses Live while credit lasts. " +
                         "The automatic switch to Direct can be silent. Then unanswered requests can go " +
                         "to the bot and start work. With a voice print, repeat unplaced requests with the bot’s name. " +

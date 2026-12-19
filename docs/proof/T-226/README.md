@@ -11,6 +11,12 @@ On December 18 Burooj chose natural streaming, including the risk of a false spo
 - Replace “Added milk” with a report that it failed under the same message ID. Read only the correction. Try a blank replacement, competing IDs, a failed or provisional run, missing words, a refusal and a timeout. None earns the sound. In a failed run a change may already have happened, so check before repeating.
 - `ResultChimeTest` checks both notes, pauses and unchanged speech at 24 and 44.1 kHz. `LiveSessionEngineTest` checks the actual bytes over Talk, holds and recovery. `VoiceFrontGapTest` checks the first nonempty Direct write and timing. Device audibility and listener recognition remain untested.
 
+## Incomplete playback and incomplete replay
+
+- Let a card play one chunk, then write only two bytes of the next. Repeat with the playback head one frame short until the deadline. Both end as stopped. Say “yes” after the cut. Expect no bot send or approval and a new card reading. A complete card plays without the result sound.
+- In a two-event buffer, lose a conflicting message before the older draft and the success boundary. Resume from zero, then from just after the start. The server reports a gap. In Live and after fallback, expect a warning with no marked report. A complete replay with one answer still earns one report. Check a second job after the gap independently.
+- Deliver replies A and B, delete B, then deliver C. A and C disagree. Neither should earn the sound. When only A existed and was deleted, a single replacement C can still earn it.
+
 ## First connection and local speech
 
 - Open Otto’s stream with no earlier events, then with an earlier message and approval. Cut it after the POST but before the first event reaches the phone. Finish the job in the gap. Expect one POST, one recovered report and no old approval. With neither a starting position nor a first event in five seconds, expect zero POSTs.
