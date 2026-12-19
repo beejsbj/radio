@@ -1233,7 +1233,9 @@ class LiveHandOffTimelineTest {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
                 "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
-                "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto)) {
+                "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto,
+                "Otto, delete the draft, please" to otto, "Otto, add milk and eggs" to otto,
+                "Otto, add milk, eggs" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1591,6 +1593,27 @@ class LiveHandOffTimelineTest {
             assertEquals("$text / $loss", expected, call.handOffs().map { it.value.text })
             if (!ask && loss == null) assertEquals(text, "Want me to pass that to Otto?", call.questionFor(text))
             if (loss != null) assertTrue(call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+        }
+    }
+
+    @Test fun aQuestionAfterAnInstructionNeedsConsentEvenAcrossLoss() {
+        for (text in listOf("Otto, delete the draft, right?", "Otto, delete the draft?",
+            "Otto, delete the draft, right", "Otto delete the draft right", "Delete the draft, Otto？",
+            "Otto, add milk, okay?", "Otto, add milk right", "Otto, send the draft, correct",
+            "Otto, delete the draft, tomorrow", "Otto, delete the draft, yes")) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.pressAndSay(text, 500)
+                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.run(7_000)
+                assertEquals("$text / $loss", emptyList<ReceivedTurn>(), call.backend.received)
+                if (loss == null) {
+                    assertEquals(text, "Want me to pass that to Otto?", call.questionFor(text))
+                    call.pressAndSay("yes", 8_000)
+                    call.run(12_000)
+                    assertEquals(text, listOf(text), call.backend.received.map { it.text })
+                }
+            }
         }
     }
 

@@ -113,6 +113,19 @@ def test_forecast_requires_distinct_consecutive_dates(monkeypatch, second):
         _call(Sources().tools(), "weather", {"days": 2})
 
 
+def test_forecast_probability_includes_both_endpoints(monkeypatch):
+    monkeypatch.setitem(FORECAST["daily"], "precipitation_probability_max", [0, 100])
+    days = _call(Sources().tools(), "weather", {"days": 2})["days"]
+    assert [day["chance_of_precipitation_percent"] for day in days] == [0, 100]
+
+
+@pytest.mark.parametrize("chances", [[0, 125], [-0.1, 100], [100.1, 50]])
+def test_forecast_probability_cannot_leave_the_percentage_range(monkeypatch, chances):
+    monkeypatch.setitem(FORECAST["daily"], "precipitation_probability_max", chances)
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather", {"days": 2})
+
+
 @pytest.mark.parametrize("missing", [None, "2", False, float("nan"), float("inf")])
 def test_forecast_requires_finite_measurements_in_every_row(monkeypatch, missing):
     for key, values in FORECAST["daily"].items():
