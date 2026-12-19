@@ -300,8 +300,19 @@ class CallEngine(private val callId: String) {
 
     // The adapter can flush an older open message after finalizing a newer one.
     // Only replacements of the same ID have a defined order (contract v0).
-    private class CompleteReply(val latest: RunEvent.BotMessage, previous: CompleteReply? = null) {
-        val multiple: Boolean = previous != null && (previous.multiple || previous.latest.messageId != latest.messageId)
+    private class CompleteReply(message: RunEvent.BotMessage, previous: CompleteReply? = null) {
+        var latest: RunEvent.BotMessage? = message
+            private set
+        val multiple: Boolean = previous != null && (previous.multiple || previous.latest?.messageId != message.messageId)
+
+        // Discard withdrawn words, but don't forget that a different answer also existed.
+        // We cannot recover the order of competing drafts from their finalization order.
+        fun removeIfWithdrawn(deletion: RunEvent.MessageDeleted): Boolean {
+            val reply = latest ?: return false
+            if (reply.botId != deletion.botId || reply.messageId != deletion.messageId) return false
+            latest = null
+            return !multiple
+        }
     }
 
     private val replies = mutableMapOf<String, CompleteReply>()
@@ -1898,8 +1909,8 @@ class CallEngine(private val callId: String) {
             is RunEvent.MessageDeleted -> {
                 withdrawn += run.botId to run.messageId
                 fun matches(m: RunEvent.BotMessage) = m.botId == run.botId && m.messageId == run.messageId
-                earlyMessages.values.removeAll { matches(it.latest) }
-                replies.values.removeAll { matches(it.latest) }
+                earlyMessages.values.removeAll { it.removeIfWithdrawn(run) }
+                replies.values.removeAll { it.removeIfWithdrawn(run) }
                 // Drop the expected answer only if the session hasn't taken it. Otherwise
                 // that response still owns its place ahead of the next turn.
                 liveTurns.removeAll { turn ->
@@ -2045,7 +2056,7 @@ class CallEngine(private val callId: String) {
         }
         // A successful run can outlive both the send response and its message. Release the bot,
         // but don't invent the result or invite a repeat.
-        if (reply == null || reply.latest.text.isBlank() || (turn.handOff && reply.multiple)) {
+        if (reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.multiple)) {
             if (reply == null && turn.handOff && run.turnId != null) missingWords[run.botId to run.turnId] = client to turn
             return noAnswer(at, client, if (turn.handOff) MissingResult.Unconfirmed else MissingResult.Failed)
         }
