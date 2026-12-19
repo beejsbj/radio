@@ -1283,7 +1283,7 @@ class LiveHandOffTimelineTest {
     private fun changedMind(loss: Long?) {
         val draft = "Otto send my draft to Sam"
         for (ending in listOf(" I changed my mind", ". I’ve changed my mind.", " changed my mind send it to Pat",
-            " disregard that", " ignore that", "")) {
+            " change of plans", " disregard that", " ignore that", " ignore it", " disregard it", "")) {
             val call = pushToTalkCall()
             call.liveVoice.answers("Okay.")
             call.pressAndSay(draft + ending, 500)
