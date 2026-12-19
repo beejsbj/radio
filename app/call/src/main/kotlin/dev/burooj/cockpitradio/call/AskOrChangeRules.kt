@@ -453,8 +453,11 @@ object AskOrChangeRules {
         return IN_VALUE.replace(words) { it.value.dropLast(1) + " " }
     }
 
-    // Compare pauses consistently without collapsing prices, times, signs or email addresses.
-    private val JOB_PAUSE = Regex("""(?<!\d),|,(?!\d)|[!?;…—–]+|[.:]+(?=\s|$)|(?<!\S)-+(?!\S)""")
+    // Match values first. Otherwise every sentence stop is a pause, with or
+    // without a following space. Keep punctuation in numbers and email addresses.
+    private val JOB_PART = Regex(
+        """(\b[\p{L}\p{N}_.+'%-]+@[\p{L}\p{N}.-]*[\p{L}\p{N}]|(?<=\d)[.,:](?=\d))|[,$STOPS—–]|(?<!\S)-+(?!\S)"""
+    )
 
     internal fun jobKey(recipient: String, text: String, id: String = recipient, original: String = recipient): String {
         val names = setOf(recipient.trim().lowercase(), original.trim().lowercase(),
@@ -475,7 +478,8 @@ object AskOrChangeRules {
         } else 0
         val cut = words.withoutClosingAddressAndCourtesy(names).size
         val end = tokens.getOrNull(cut)?.range?.first?.takeIf { it > start } ?: line.length
-        return line.substring(start, end).replace(JOB_PAUSE, " ").trim().replace(Regex("""\s+"""), " ")
+        val payload = line.substring(start, end).replace(JOB_PART) { it.groups[1]?.value ?: " " }
+        return payload.trim().replace(Regex("""\s+"""), " ")
     }
 
     /** Each sentence's words and commas, lower case. */
