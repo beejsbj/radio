@@ -297,6 +297,8 @@ class Tools:
             if any(type(value) not in (int, float) or not math.isfinite(value)
                    for row in (now, *columns[1:]) for value in row):
                 raise ToolUnavailable("incomplete forecast")
+            if any(not 0 <= chance <= 100 for chance in daily["precipitation_probability_max"]):
+                raise ToolUnavailable("invalid precipitation probability")
             dates = [date.fromisoformat(day) for day in columns[0]]
             zone = data["timezone"]
             local = self.now().astimezone(ZoneInfo(zone)).replace(tzinfo=None)
