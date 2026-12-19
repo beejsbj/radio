@@ -303,28 +303,48 @@ class HandOffSendTest {
     @Test fun completeReplayFromZeroCanStillReportOnce() = replay("complete", 0)
     @Test fun completeReplayCanStillRecoverInDirect() = replay("complete", 1, direct = true)
 
-    private fun replay(header: String?, after: Long, direct: Boolean = false) {
-        report(send())
-        if (after > 0) start()
+    @Test fun restartCannotCertifyASuffix() = replay("gap", 7, restart = true)
+    @Test fun restartCannotCertifyASuffixInDirect() = replay("gap", 7, direct = true, restart = true)
+    @Test fun restartWithoutProofCannotCertifyAnUnboundRun() = replay(null, 7, restart = true)
+    @Test fun restartCannotJoinAnOldSendToAnAnswerWithoutAFreshStart() = replay("complete", 7, restart = true)
+    @Test fun unreadableReplacementCannotCertifyTheDraft() = replay("complete", 1, damage = "message.completed")
+    @Test fun unreadableCompetingAnswerCannotCertifyTheDraftInDirect() =
+        replay("complete", 0, direct = true, damage = "message.completed")
+    @Test fun unreadableWithdrawalCannotCertifyTheDraft() = replay("complete", 1, damage = "message.deleted")
+
+    private fun replay(
+        header: String?, after: Long, direct: Boolean = false, restart: Boolean = false, damage: String? = null,
+    ) {
+        report(if (restart) loseResponse() else send())
+        if (after > 0 && !restart) start()
         if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
         // A two-event replay can lose the conflicting final answer before this older draft flushes.
         MockWebServer().use { server ->
             server.start()
+            if (restart) server.enqueue(MockResponse.Builder().addHeader("X-Cockpit-Epoch", "e")
+                .addHeader("X-Cockpit-Replay", "complete").build())
             val response = MockResponse.Builder().addHeader("X-Cockpit-Epoch", "e")
             if (header != null) response.addHeader("X-Cockpit-Replay", header)
             fun frame(seq: Int, type: String, fields: String) =
                 "id: $seq\nevent: $type\ndata: " +
                     """{"type":"$type","bot":"otto","seq":$seq,"data":{"turn_id":"a",$fields}}""" + "\n\n"
             val words = frame(3, "message.completed", """"message_id":"draft","text":"Added milk.","role":"assistant"""")
-            val end = frame(4, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true""")
-            server.enqueue(response.body(words + end).build())
+            val correction = when (damage) {
+                "message.completed" -> frame(4, damage, """"message_id":"${if (direct) "other" else "draft"}","text":false""")
+                "message.deleted" -> frame(4, damage, """"message_id":null""")
+                else -> ""
+            }
+            val end = frame(5, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true""")
+            server.enqueue(response.body(words + correction + end).build())
             val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
             runBlocking {
-                client.events("otto", StreamCursor("e", after)).collect { report(it.toRunEvent()) }
+                client.events("otto", StreamCursor(if (restart) "old" else "e", after)).collect { report(it.toRunEvent()) }
             }
+            assertEquals(if (restart) 2 else 1, server.requestCount)
             assertTrue(server.takeRequest().target.endsWith("?after=$after"))
+            if (restart) assertTrue(server.takeRequest().target.endsWith("?after=0"))
         }
-        val complete = header == "complete"
+        val complete = header == "complete" && !restart && damage == null
         assertEquals(if (complete) 1 else 0, marked.size)
         val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
         assertTrue(line, if (complete) "Added milk." in line else "check before repeating" in line)
@@ -599,17 +619,18 @@ class HandOffSendTest {
         """{"type":"$type","bot":"otto","seq":2,"data":{"turn_id":"a","message_id":"message","text":$raw}}""",
     )
 
-    @Test fun aBooleanCannotReplaceTheVerifiedReply() {
+    @Test fun aBooleanReplacementLeavesTheOutcomeUnconfirmed() {
         report(loseResponse())
         start()
         message("Added milk.")
         report(botWords("false").toRunEvent())
         finish()
-        assertEquals(listOf("Otto says: Added milk."), spoken)
+        assertTrue(marked.isEmpty())
+        assertTrue(spoken.single().contains("check before repeating"))
         assertEquals(1, sends.size)
     }
 
-    @Test fun aNumberLeavesTheWordsMissingUntilAStringArrives() {
+    @Test fun lateStringsCannotRepairAnUnreadableAnswer() {
         report(loseResponse())
         start()
         report(botWords("42").toRunEvent())
@@ -619,8 +640,8 @@ class HandOffSendTest {
         report(botWords("false").toRunEvent())
         assertEquals(1, spoken.size)
         report(botWords(""""42"""").toRunEvent())
-        assertEquals(2, spoken.size)
-        assertEquals("Otto says: 42", spoken.last())
+        assertTrue(marked.isEmpty())
+        assertEquals(1, spoken.size)
         assertEquals(1, sends.size)
     }
 
@@ -807,20 +828,21 @@ class HandOffSendTest {
         assertTrue(spoken.single().contains("can't confirm"))
     }
 
-    @Test fun successfulCompletionCanRecoverItsWordsAfterReconnectOnlyOnce() {
+    @Test fun aReplyAfterTheFinalBoundaryCannotCertifyMissingWords() {
         report(send())
         start()
         finish()
         assertTrue(spoken.single().contains("can't confirm"))
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Please check first.")))
-        // A complete resume is invisible to the engine. A gap or restart retires pending words.
+        // v0 closes the evidence window at completion, even on a complete replay.
         assertNull(ConversationEvent.StreamOpened(3, "otto", "epoch", restarted = false).toRunEvent())
         message("Wrong bot.", bot = "rose")
         message("Recovered.")
         message("Replayed.")
         finish()
-        assertEquals(2, spoken.size)
-        assertEquals("Otto says: Recovered.", spoken.last())
+        assertTrue(marked.isEmpty())
+        assertEquals(1, spoken.size)
+        assertTrue(spoken.single().contains("check before repeating"))
         assertEquals(1, sends.size)
     }
 
