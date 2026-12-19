@@ -160,7 +160,8 @@ object AskOrChangeRules {
         var unfinished = false
         var sawInstruction = false
         for (said in sentences) {
-            val namedQuestion = said.any(::questionWord) && addressed(said, names, names)
+            val named = addressed(said, names, names)
+            val namedQuestion = named && said.any(::questionWord)
             var start = 0
             for (end in 0..said.size) {
                 val boundary = said.getOrNull(end)
@@ -173,7 +174,9 @@ object AskOrChangeRules {
                 // Even a complete first instruction must not be sent with its replacement.
                 // Keep this state across pauses, sentences and empty clauses.
                 val verb = words.firstOrNull()
-                if (verb in ACTION_WORDS) sawInstruction = true
+                // “Edit: I meant Friday” and “delete that” have neither an
+                // addressee nor a specific object. Keep their ordinary offer.
+                if (verb in ACTION_WORDS && (named || words.drop(1).any { it !in POINTERS })) sawInstruction = true
                 if (sawInstruction && boundary in CORRECTIONS) return true
                 if (verb == null) continue
                 if (unfinished && verb in ACTION_WORDS) return true

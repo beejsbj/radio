@@ -1878,6 +1878,10 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aChangedRequestCanNameJustTheBotOrJustTheDestination() = needsSelection(
+        "Otto, delete that, actually send it to Pat", "Send my draft to Sam, I meant Pat",
+    )
+
     @Test fun aCorrectionBeforeTheOnlyInstructionStillHasOneTarget() {
         val text = "Otto, actually send my draft to Pat"
         val call = pushToTalkCall()
