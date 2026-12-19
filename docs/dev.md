@@ -148,6 +148,11 @@ What it is and how it travels: `docs/contract/v0.md`, "Attachments". The pieces:
 - **Share target:** a share of text, a link, images or a PDF to Radio opens a bot picker (`SharePickerScreen`); `file://` addresses and addresses of Radio's own providers in a share are dropped (`ShareIntents`), because another app could use them to make Radio read its own files; the chosen bot's composer gets the text and files, and nothing is sent until Burooj taps send.
 - **Camera:** the "Camera" item uses `ACTION_IMAGE_CAPTURE` through a `FileProvider` into `cache/camera/`, so Radio asks for no camera permission.
 
+The attachment sweep uses complete attachment IDs and regular files to identify expired notes, their companions,
+and orphans. It leaves foreign files, symlinks and directories in place. Top-level regular files still consume
+the uploads cap, including files with foreign names. The exception is a note named with a valid attachment ID.
+If foreign files fill the store, investigate their origin and ownership manually before removing anything.
+
 To try it by hand on the phone (only with Burooj's yes to drive it):
 
 1. Attach: in a conversation tap the paperclip, pick **Photo**, choose a picture; its preview shows above the composer with an × to remove it. Send. The photo shows in the conversation, and the bot's reply describes it.
@@ -185,6 +190,12 @@ python3 -m cockpit.keys --store ~/.hermes/plugin-data/cockpit/devices.json revok
 ```
 
 Revocation takes effect on the next request, with no restart.
+
+An older device store can contain an ID with trailing whitespace, such as a newline. Read the exact
+`device_id` from the store's JSON with escapes visible. Pass that value as one argument to `revoke`
+and confirm it revoked the expected key before issuing under a clean ID. In Bash or Zsh, a synthetic
+ID with a trailing newline is written as `$'synthetic-device\n'`. Issuing under the clean ID leaves
+keys under the legacy ID active until the exact ID is revoked.
 
 ## Installing the app on the phone
 
