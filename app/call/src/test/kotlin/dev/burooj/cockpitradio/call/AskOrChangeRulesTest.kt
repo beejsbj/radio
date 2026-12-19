@@ -211,6 +211,17 @@ class AskOrChangeRulesTest {
         assertTrue(key(first) != key(first.replace("5:30", "5 30")))
     }
 
+    @Test fun writtenConjunctionsMatchSpokenOnesWithoutChangingAddressesOrAmounts() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        assertEquals(key("add milk and send my draft"), key("Otto, add milk&send my draft"))
+        assertEquals(key("add milk plus send my draft"), key("Otto, add milk + send my draft"))
+        assertTrue(key("log +3.50") != key("log plus 3.50"))
+        for (address in listOf("a+b@example.org", "a&b@example.org")) {
+            assertEquals("email $address", key("Otto, email $address"))
+        }
+        assertTrue(key("send to Sam and Lee") != key("send to Sam Lee"))
+    }
+
     @Test fun pausesAroundThePayloadDoNotChangeItsIdentity() {
         fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
         val job = "send Sam-Jo -3.50 at 5:30"

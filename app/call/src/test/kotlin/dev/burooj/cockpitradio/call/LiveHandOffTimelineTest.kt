@@ -1531,8 +1531,18 @@ class LiveHandOffTimelineTest {
     @Test fun anUnspacedPeriodCannotRepeatAnUncertainJob() = repeatAfterPause(".", "…")
     @Test fun anUnspacedEllipsisCannotRepeatAnUncertainJob() = repeatAfterPause("…", ".")
 
-    private fun repeatAfterPause(retryBreak: String, originalBreak: String) {
-        fun job(pause: String) = "Otto, add milk${pause}Cancel my appointment."
+    @Test fun aWrittenConjunctionCannotRepeatAnUncertainJob() {
+        repeatAfterPause(" & ", " and ", "send my draft")
+        repeatAfterPause(" + ", " plus ", "send my draft")
+    }
+
+    @Test fun aSpokenConjunctionCannotRepeatAnUncertainJob() {
+        repeatAfterPause(" and ", " & ", "send my draft")
+        repeatAfterPause(" plus ", " + ", "send my draft")
+    }
+
+    private fun repeatAfterPause(retryBreak: String, originalBreak: String, tail: String = "Cancel my appointment.") {
+        fun job(pause: String) = "Otto, add milk$pause$tail"
         val original = job(originalBreak)
         val other = "Otto, add rice"
         val call = pushToTalkCall()
