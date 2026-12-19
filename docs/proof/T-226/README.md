@@ -6,6 +6,9 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- In Talk, give two different bots the spoken name Otto. Try both roster orders, then lose Live while the phone is recognizing “Otto, send my draft to Sam”. Expect no switch and no request to either bot or the provider. With only one Otto, expect one hand-off. Introduce a second Otto between an offer and “yes”, remove it and verify the original offer stays retired.
+- Cut an approval reading at 6.3 seconds. At 7 seconds try ‘yes’, ‘no’ and ‘don’t’ with the quotation marks present. Neither send path should receive the answer. No card decision is made. The phone reads the question again. A dinner question still goes through.
+
 - In the optional calendar fixture, check a bare list and a reply with per-calendar page tokens, including zero and 14 events. An omitted source and a genuinely empty day can look the same. Every calendar result must warn of possible omissions. Return at most 15 events. A 21-item plan returns only 20 items. Each partial result must set `possibly_incomplete` without including a cursor or a hidden item. The fake credential checks the instruction to avoid inferring availability. It cannot prove what the voice will say.
 
 - In Talk, lose Live at 2.1 seconds or 2.8 seconds, on either side of recognition at 2.25 seconds. “I’d like milk added to my list” and “Get me a ticket for Friday” must reach neither send path. Drop the connection during “How are you?” with “What time is it?” waiting. Each unanswered question transfers once if no tool has started.
