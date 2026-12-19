@@ -820,7 +820,9 @@ class CallRuntime(
             Log.w(TAG, "no bot list for switching bots: ${e.message}")
             null
         } ?: return
-        val roster = bots.map { if (it.id == bot.id) bot else CallBot(it.id, it.name, voiceEngine.voiceFor(it)) }
+        // Keep the voice chosen for this call, but never replace a fresh name with a
+        // cached one. That could make two bots with the same name look distinct.
+        val roster = bots.map { CallBot(it.id, it.name, if (it.id == bot.id) bot.voice else voiceEngine.voiceFor(it)) }
         post {
             // Publish the list only after a reconnect can no longer admit these jobs.
             val unsent = synchronized(waitingForStream) {
@@ -828,7 +830,8 @@ class CallRuntime(
                 waitingForStream.keys.removeAll(missing)
                 missing
             }
-            _state.update { state -> state.copy(botNames = roster.associate { it.id to it.name }) }
+            val names = roster.associate { it.id to it.name }
+            _state.update { state -> state.copy(botName = names[state.botId] ?: state.botName, botNames = names) }
             CallEvent.Roster(now(), roster, unsent)
         }
     }

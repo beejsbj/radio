@@ -501,6 +501,9 @@ class CallEngine(private val callId: String) {
             is CallEvent.CueSounding -> cueSounding(event)
             is CallEvent.Roster -> {
                 knownRoster = event.bots
+                // Refresh the active name for future addresses only. Earlier offers
+                // and queued work retain their original recipient for the checks below.
+                event.bots.singleOrNull { it.id == bot?.id }?.let { bot = it }
                 question?.let { if (!availableForLive(it.line.bot)) it.retire() }
                 // An accepted job can still be waiting on the phone. Rejoining
                 // must not revive it. Keep tracking the job that actually went out.
