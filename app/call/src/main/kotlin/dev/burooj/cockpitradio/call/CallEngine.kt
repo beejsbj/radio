@@ -368,10 +368,10 @@ class CallEngine(private val callId: String) {
     private val queuedHandOffs = ArrayDeque<CallAction.StartHandOff>()
     private var handOffCount = 0
     // A restart or a success without words releases the queue, but repeating the same job is still unsafe.
-    private val unconfirmedJobs = mutableSetOf<Pair<String, String>>()
+    private val unconfirmedJobs = mutableSetOf<JobKey>()
     // A completed job frees its bot, but not its own retry key. Keep it through
     // fallback. A cut, failed or withdrawn reading may leave the caller unaware.
-    private val unreadJobs = mutableMapOf<String, Pair<String, String>>()
+    private val unreadJobs = mutableMapOf<String, JobKey>()
 
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
@@ -1002,15 +1002,20 @@ class CallEngine(private val callId: String) {
             why + "Tell Burooj that ending the call discards waiting jobs. "
     }
 
-    private fun jobKey(to: CallBot, text: String) = AskOrChangeRules.jobKey(to.name, text)
-
-    private fun alreadySent(to: CallBot, text: String): Boolean {
-        if (unconfirmedJobs.isEmpty() && unreadJobs.isEmpty() && queuedHandOffs.isEmpty() && sentTurns.values.none { it.handOff }) return false
-        val key = jobKey(to, text)
-        return (to.id to key) in unconfirmedJobs || (to.id to key) in unreadJobs.values ||
-            sentTurns.values.any { it.bot.id == to.id && it.job != null && jobKey(it.bot, it.job) == key } ||
-            queuedHandOffs.any { it.bot.id == to.id && jobKey(it.bot, it.text) == key }
+    // The first roster may rename the bot after the POST. Either name can be
+    // repeated, but neither grants authority to send to a different bot.
+    private data class JobKey(val id: String, val name: String, val payload: String) {
+        fun matches(to: CallBot, text: String) = id == to.id &&
+            payload == AskOrChangeRules.jobKey(to.name, text, id, name)
     }
+
+    private fun jobKey(to: CallBot, text: String) =
+        JobKey(to.id, to.name, AskOrChangeRules.jobKey(to.name, text, to.id))
+
+    private fun alreadySent(to: CallBot, text: String) =
+        unconfirmedJobs.any { it.matches(to, text) } || unreadJobs.values.any { it.matches(to, text) } ||
+            sentTurns.values.any { it.job != null && jobKey(it.bot, it.job).matches(to, text) } ||
+            queuedHandOffs.any { jobKey(it.bot, it.text).matches(to, text) }
 
     private fun duplicate(to: CallBot) =
         "The app already tried to pass this job to ${to.name}. It hasn't sent it again. Ask him to check before repeating it."
@@ -1774,7 +1779,7 @@ class CallEngine(private val callId: String) {
             if (answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
         }
         if (alreadySent(to, turn.text)) {
-            val notice = if ((to.id to jobKey(to, turn.text)) in unreadJobs.values)
+            val notice = if (unreadJobs.values.any { it.matches(to, turn.text) })
                 "I didn't send that again. Please check the earlier result." else checkFirst(to)
             lostResults.addLast(LostResult(to, notice, at))
             return nextReply(at)
@@ -1876,7 +1881,7 @@ class CallEngine(private val callId: String) {
                         val reply = run.text.trim()
                         // Replace a pending warning. A warning already spoken isn't itself the answer.
                         readyReplies.remove(id)
-                        turn.job?.let { unconfirmedJobs.remove(turn.bot.id to jobKey(turn.bot, it)) }
+                        turn.job?.let { unconfirmedJobs.remove(jobKey(turn.bot, it)) }
                         turn.missingResult = null
                         turn.parked = false
                         sentTurns[id] = turn
@@ -2032,11 +2037,11 @@ class CallEngine(private val callId: String) {
             unanswered = null
             lastActiveAt = at
             val reading = relay(at, to, message)
-            turn.job?.let { unreadJobs[liveTurns.last().id] = to.id to jobKey(to, it) }
+            turn.job?.let { unreadJobs[liveTurns.last().id] = jobKey(turn.bot, it) }
             return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + reading + nextHandOff(at, to)
         }
         val reading = speakReply(at, to, reply, turn.timing, turn.working)
-        turn.job?.let { unreadJobs[checkNotNull(playing)] = to.id to jobKey(to, it) }
+        turn.job?.let { unreadJobs[checkNotNull(playing)] = jobKey(turn.bot, it) }
         return reading + nextHandOff(at, to)
     }
 
@@ -2182,7 +2187,7 @@ class CallEngine(private val callId: String) {
         val warned = sentTurns[client]?.warned == true
         if (result == MissingResult.Unconfirmed) {
             val turn = sentTurns.getValue(client)
-            turn.job?.let { unconfirmedJobs += turn.bot.id to jobKey(turn.bot, it) }
+            turn.job?.let { unconfirmedJobs += jobKey(turn.bot, it) }
         }
         val to = forget(client) ?: return emptyList()
         if (result == MissingResult.Unconfirmed) {

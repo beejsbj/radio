@@ -385,8 +385,9 @@ object AskOrChangeRules {
     // Compare pauses consistently without collapsing prices, times, signs or email addresses.
     private val JOB_PAUSE = Regex("""(?<!\d),|,(?!\d)|[!?;—–]+|[.:]+(?=\s|$)|(?<!\S)-+(?!\S)""")
 
-    internal fun jobKey(recipient: String, text: String): String {
-        val names = setOf(recipient.trim().lowercase())
+    internal fun jobKey(recipient: String, text: String, id: String = recipient, original: String = recipient): String {
+        val names = setOf(recipient.trim().lowercase(), original.trim().lowercase(),
+            id.replace('-', ' ').replace('_', ' ').trim().lowercase())
         val line = text.trim().lowercase().replace('’', '\'')
         // Only for comparison, a sentence break and a comma mark the same pause.
         // Scan the whole utterance so “Otto. Please.” can't leave a name or
