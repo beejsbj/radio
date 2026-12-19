@@ -149,10 +149,11 @@ object AskOrChangeRules {
     }
 
     // A name chooses the bot, not the object. Check before admitting a job
-    // OR offering it for a yes. A later instruction cannot finish “send to…”.
+    // or offering it for a yes. A later instruction cannot finish “send to…”.
     private fun needsSelection(sentences: List<List<String>>, names: Set<String>): Boolean {
         var unfinished = false
         for (said in sentences) {
+            var write = false
             var start = 0
             for (end in 0..said.size) {
                 if (end < said.size && said[end] !in QUALIFIERS && said[end] != "actually") continue
@@ -162,11 +163,15 @@ object AskOrChangeRules {
                 val words = clause.drop(want?.size ?: 0)
                 val verb = words.firstOrNull() ?: continue
                 if (unfinished && verb in ACTION_WORDS) return true
-                if (verb !in DOERS && verb !in NOUN_VERBS && verb != "turn") continue
+                val action = verb in DOERS || verb in NOUN_VERBS || verb == "turn"
+                if (!action && !write && !unfinished) continue
                 // “Remind me why…” asks about the conversation. The ordinary
                 // rules below still require an offer for it.
-                if (words.startsWith("remind", "me") && words.getOrNull(2) in QUESTIONS) continue
+                if (!write && !unfinished && words.startsWith("remind", "me") && words.getOrNull(2) in QUESTIONS &&
+                    !addressed(said, names, names)) continue
                 if (words.any { it in QUESTIONS || it == "whom" || it == "whose" }) return true
+                if (!action) continue
+                write = true
                 unfinished = words.size == 1 || words.last() in UNFINISHED ||
                     (verb == "turn" && words.size == 2 && words.last() in setOf("on", "off"))
             }

@@ -1811,6 +1811,7 @@ class LiveHandOffTimelineTest {
     @Test fun aMissingTargetCannotBeSuppliedByYes() = needsSelection(
         "Delete which draft?", "Delete which draft", "Please send the draft to whom",
         "I need to delete which draft", "Okay, delete which draft?", "Send which draft, please",
+        "Otto, delete, which draft?", "Send my draft to, whom?",
     )
 
     @Test fun aSecondInstructionCannotCompleteTheFirst() = needsSelection(
