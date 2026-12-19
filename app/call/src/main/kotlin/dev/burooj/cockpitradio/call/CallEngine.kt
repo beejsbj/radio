@@ -2070,7 +2070,11 @@ class CallEngine(private val callId: String) {
         // A successful run can outlive both the send response and its message. Release the bot,
         // but don't invent the result or invite a repeat.
         // v0 delivers the reply before completion. Later words cannot repair missing evidence.
-        if (turn.evidence != Evidence.Intact || reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.ambiguous)) {
+        // Processing success says nothing about the destination. Its independent
+        // evidence must identify this exact revision, even after fallback.
+        val verified = reply != null && !reply.ambiguous && run.verifiedResultSeq != null &&
+            run.verifiedResultSeq > 0 && run.verifiedResultSeq == reply.latest?.seq
+        if (turn.evidence != Evidence.Intact || reply?.latest?.text.isNullOrBlank() || (turn.handOff && !verified)) {
             return noAnswer(at, client, if (turn.handOff) MissingResult.Unconfirmed else MissingResult.Failed)
         }
         // The judge hasn't yet said the turn was for a bot: its reply waits (T-298).

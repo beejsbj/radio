@@ -182,7 +182,8 @@ object ContractCodec {
     /** One server-sent event's `data:` envelope as a [ConversationEvent]. */
     fun decodeEvent(data: String): ConversationEvent {
         val envelope = json.parseToJsonElement(data).jsonObject
-        val seq = envelope["seq"]?.let { (it as? JsonPrimitive)?.longOrNull } ?: 0L
+        fun number(value: JsonElement?) = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val seq = number(envelope["seq"]) ?: 0L
         val bot = envelope.string("bot") ?: ""
         val type = envelope.string("type") ?: ""
         val d = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
@@ -224,7 +225,8 @@ object ContractCodec {
                     // Older v0 plugins also use success to close a reply before the run's hook.
                     "success" -> if (d["outcome_confirmed"] == JsonPrimitive(true)) outcome else "provisional"
                     else -> outcome
-                }, at, d.string("client_message_id"),
+                }, at, id("client_message_id"),
+                verifiedResultSeq = number(d["verified_result_seq"])?.takeIf { it > 0 && it < seq },
             )
             "tool.started" -> ConversationEvent.ToolStarted(
                 seq, bot, d.string("tool_id") ?: "", turnId, d.string("label") ?: "", at,

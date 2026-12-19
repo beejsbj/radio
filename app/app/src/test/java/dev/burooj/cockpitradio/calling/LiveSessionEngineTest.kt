@@ -271,14 +271,14 @@ class LiveSessionEngineTest {
         val id = jobs.single().clientTurnId
         handle(CallEvent.Run(++now, RunEvent.HandOffAccepted("otto", id)))
         handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
-        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "other", "wrong", falseClaim, true)))
-        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "other", id, "success")))
-        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", "foreign", "success")))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "other", "wrong", falseClaim, true, seq = 2)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "other", id, "success", verifiedResultSeq = 2)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", "foreign", "success", verifiedResultSeq = 2)))
         assertArrayEquals(attempts, player.audio())
-        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added one item.", true)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added one item.", true, seq = 2)))
         assertEquals(2, prompts.size)
         assertArrayEquals(attempts, player.audio())
-        val done = RunEvent.TurnCompleted("otto", "run", id, "success")
+        val done = RunEvent.TurnCompleted("otto", "run", id, "success", verifiedResultSeq = 2)
         handle(CallEvent.Run(++now, done))
         relay(3)
         handle(CallEvent.Run(++now, done))
@@ -304,8 +304,8 @@ class LiveSessionEngineTest {
                 beforeAudio = gate
                 val id = jobs.single().clientTurnId
                 handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
-                handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
-                handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", id, "success")))
+                handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true, seq = 2)))
+                handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", id, "success", verifiedResultSeq = 2)))
             } else {
                 beforeAudio = gate
                 says("Cancel my appointment")
@@ -482,8 +482,8 @@ class LiveSessionEngineTest {
         for ((index, item) in listOf("milk", "eggs").withIndex()) {
             val client = jobs[index].clientTurnId
             handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", item, client)))
-            handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", item, item, "Added $item.", true)))
-            handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", item, client, "success")))
+            handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", item, item, "Added $item.", true, seq = 2)))
+            handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", item, client, "success", verifiedResultSeq = 2)))
         }
         try {
             relay(1)
@@ -519,7 +519,7 @@ class LiveSessionEngineTest {
         relay(3)
         val client = jobs.single().clientTurnId
         handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", client)))
-        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true, seq = 2)))
         handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", client, "failure")))
         relay(3)
         assertTrue("check before repeating" in prompts.single())
@@ -560,8 +560,8 @@ class LiveSessionEngineTest {
         beforeAudio = CountDownLatch(1)
         val client = jobs.single().clientTurnId
         handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", client)))
-        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
-        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", client, "success")))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true, seq = 2)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", client, "success", verifiedResultSeq = 2)))
         assertEquals("Otto says: Added milk.", prompts.poll(5, TimeUnit.SECONDS))
         val before = player.writes
         val onset = ++now
@@ -592,8 +592,8 @@ class LiveSessionEngineTest {
         provider.onReplyRequested = { reply("Let me check.") }
         val client = jobs.single().clientTurnId
         handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
-        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
-        val done = RunEvent.TurnCompleted("otto", "run", client, "success")
+        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true, seq = 2)))
+        val done = RunEvent.TurnCompleted("otto", "run", client, "success", verifiedResultSeq = 2)
         handle(CallEvent.Run(1_600, done))
         now = 1_600
         relay(3)
@@ -646,8 +646,8 @@ class LiveSessionEngineTest {
         if (outcome == "synthesis") locallyRendered = null
         val client = jobs.single().clientTurnId
         handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
-        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true)))
-        val done = RunEvent.TurnCompleted("otto", "run", client, "success")
+        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true, seq = 2)))
+        val done = RunEvent.TurnCompleted("otto", "run", client, "success", verifiedResultSeq = 2)
         handle(CallEvent.Run(1_600, done))
         now = 1_600
         if (outcome == "completed") {
@@ -826,8 +826,8 @@ class LiveSessionEngineTest {
         provider.takeTurn()
         val client = jobs.single().clientTurnId
         handle(CallEvent.Run(1_400, RunEvent.TurnStarted("otto", "run", client)))
-        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true)))
-        handle(CallEvent.Run(1_600, RunEvent.TurnCompleted("otto", "run", client, "success")))
+        handle(CallEvent.Run(1_500, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", complete = true, seq = 2)))
+        handle(CallEvent.Run(1_600, RunEvent.TurnCompleted("otto", "run", client, "success", verifiedResultSeq = 2)))
         reply("Passing it on.")
         now = 1_600
         relay(1)

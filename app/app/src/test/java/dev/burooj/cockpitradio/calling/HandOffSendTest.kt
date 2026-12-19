@@ -83,7 +83,7 @@ class HandOffSendTest {
     private fun message(text: String, bot: String = "otto", id: String = "a") =
         stream(ConversationEvent.BotText(2, bot, "message", id, text, complete = true))
     private fun finish(outcome: String = "success", bot: String = "otto", id: String = "a", client: String? = null) =
-        stream(ConversationEvent.TurnCompleted(3, bot, id, outcome, clientMessageId = client))
+        stream(ConversationEvent.TurnCompleted(3, bot, id, outcome, clientMessageId = client, verifiedResultSeq = 2))
 
     private fun loseResponse(): RunEvent? {
         backend.dropNextResponse = true
@@ -136,7 +136,7 @@ class HandOffSendTest {
         testScheduler.runCurrent()
         backend.turnStarted("otto", clientMessageId = first)
         backend.botSays("otto", "m", "Added milk.")
-        backend.turnCompleted("otto")
+        backend.turnCompleted("otto", verifyLast = true)
         testScheduler.advanceTimeBy(1_001)
         assertEquals(listOf("Otto says: Added milk."), spoken)
         assertEquals(listOf(first), backend.voiceTurns.map { it.third })
@@ -185,7 +185,7 @@ class HandOffSendTest {
                 if (subscribed) {
                     replies.send(ConversationEvent.TurnStarted(1, botId, "a", clientMessageId))
                     replies.send(ConversationEvent.BotText(2, botId, "m", "a", "Added eggs.", true))
-                    replies.send(ConversationEvent.TurnCompleted(3, botId, "a", "success", clientMessageId = clientMessageId))
+                    replies.send(ConversationEvent.TurnCompleted(3, botId, "a", "success", clientMessageId = clientMessageId, verifiedResultSeq = 2))
                 }
                 return SendReceipt(botId, clientMessageId, clientMessageId)
             }
@@ -232,7 +232,7 @@ class HandOffSendTest {
     @Test fun aCancelledRunCannotInviteASecondWrite() = checkUnknownEffect("cancelled")
 
     private fun wireCompletion(fields: String, client: String = first) = stream(ContractCodec.decodeEvent(
-        """{"type":"turn.completed","bot":"otto","seq":3,"data":{"turn_id":"a","client_message_id":"$client",$fields}}""",
+        """{"type":"turn.completed","bot":"otto","seq":9,"data":{"turn_id":"a","client_message_id":"$client",$fields}}""",
     ))
 
     private fun delete(id: String = "message", bot: String = "otto") {
@@ -262,7 +262,7 @@ class HandOffSendTest {
         if (replace) stream(ConversationEvent.BotText(4, "otto", "new", "a", "Replacement.", complete = true))
         message("Withdrawn.") // a replay cannot revive a deletion or displace the replacement
         if (early) start()
-        if (!held) wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        if (!held) wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":4""")
         else {
             assertTrue(spoken.isEmpty())
             step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Speaking(false)))
@@ -349,7 +349,7 @@ class HandOffSendTest {
                 "message.deleted" -> frame(4, damage, """"message_id":null""")
                 else -> ""
             }
-            val end = frame(5, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true""")
+            val end = frame(5, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true,"verified_result_seq":3""")
             server.enqueue(response.body(started + words + correction + end).build())
             val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
             runBlocking {
@@ -387,7 +387,7 @@ class HandOffSendTest {
         delete("removed")
         stream(ConversationEvent.BotText(5, "otto", "third", "a", "Added milk.", complete = true))
         if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
-        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":5""")
         assertTrue(marked.isEmpty())
         val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
         assertTrue(line, "check before repeating" in line)
@@ -404,7 +404,7 @@ class HandOffSendTest {
         message("I couldn't add milk.")
         stream(ConversationEvent.BotText(3, "otto", "older", "a", "Added milk.", complete = true))
         if (fallback) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
-        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":3""")
         assertTrue(marked.isEmpty())
         val warning = if (fallback) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
         assertTrue("check before repeating" in warning)
@@ -420,7 +420,7 @@ class HandOffSendTest {
         message("Added milk.")
         message("   ")
         if (fallback) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
-        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":2""")
         message("Added milk.") // stale replay after the corrected message was cleared
         assertTrue(marked.isEmpty())
         assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Added milk." })
@@ -441,7 +441,7 @@ class HandOffSendTest {
             """{"type":"message.completed","seq":3,"bot":"otto","data":{${binding}"message_id":"message","text":"Could not add milk."}}""",
         ).toRunEvent())
         if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
-        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":3""")
         val bound = owner == "\"a\""
         assertEquals(if (bound) 1 else 0, marked.size)
         val result = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
@@ -477,14 +477,14 @@ class HandOffSendTest {
         message("I couldn't add milk.")
         report(ConversationEvent.BotText(3, "otto", "notice", null, "News", true).toRunEvent())
         start()
-        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":2""")
         assertEquals(listOf("Otto says: I couldn't add milk."), spoken)
         assertEquals(1, marked.size)
     }
 
     @Test fun deliveryAndACompletedRunCannotVerifyAClaim() = unwitnessed("", false)
     @Test fun anEarlierDraftCannotVerifyAReplacementInDirect() = unwitnessed(""","verified_result_seq":1""", true)
-    @Test fun quotedEvidenceCannotVerifyAClaim() = unwitnessed(""","verified_result_seq":"2""" + '"', false)
+    @Test fun quotedEvidenceCannotVerifyAClaim() = unwitnessed(",\"verified_result_seq\":\"2\"", false)
 
     private fun unwitnessed(extra: String, direct: Boolean) {
         report(send())
@@ -503,7 +503,7 @@ class HandOffSendTest {
         start()
         message("Added milk.")
         assertTrue(marked.isEmpty())
-        repeat(2) { wireCompletion(""""outcome":"success","outcome_confirmed":true""") }
+        repeat(2) { wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":2""") }
         assertEquals(1, marked.size)
         assertEquals(listOf("Otto says: Added milk."), spoken)
     }
@@ -1047,7 +1047,7 @@ class HandOffSendTest {
         fun receive(at: Long, event: ConversationEvent) = act(CallEvent.Run(at, requireNotNull(event.toRunEvent())))
         receive(30_000, ConversationEvent.TurnStarted(1, "otto", "a", job.clientTurnId))
         receive(30_001, ConversationEvent.BotText(2, "otto", "m", "a", "Added milk.", complete = true))
-        val done = ConversationEvent.TurnCompleted(3, "otto", "a", "success", clientMessageId = job.clientTurnId)
+        val done = ConversationEvent.TurnCompleted(3, "otto", "a", "success", clientMessageId = job.clientTurnId, verifiedResultSeq = 2)
         receive(30_002, done)
         receive(30_003, done)
         act(CallEvent.EndRequested(31_000))

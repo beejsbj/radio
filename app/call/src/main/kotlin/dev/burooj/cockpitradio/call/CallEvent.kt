@@ -177,6 +177,7 @@ sealed interface RunEvent {
         val messageId: String,
         val text: String,
         val complete: Boolean,
+        val seq: Long? = null,
     ) : RunEvent
 
     /** The bot withdrew a message, including any copy still waiting for playback. */
@@ -229,6 +230,8 @@ sealed interface RunEvent {
         val turnId: String?,
         val clientTurnId: String?,
         val outcome: String,
+        /** Sequence of the exact final reply corroborated by the destination, if any. */
+        val verifiedResultSeq: Long? = null,
     ) : RunEvent
 }
 

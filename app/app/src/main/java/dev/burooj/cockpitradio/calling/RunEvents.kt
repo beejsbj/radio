@@ -17,12 +17,12 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
         turnId == null || kind == LiveSpeaker.LiveVoice.wire ->
             if (complete) RunEvent.BotMessage(botId, null, messageId, "", true) else null
         turnId.isBlank() -> null
-        else -> RunEvent.BotMessage(botId, turnId, messageId, Transcript.cleanStreamingText(text), complete)
+        else -> RunEvent.BotMessage(botId, turnId, messageId, Transcript.cleanStreamingText(text), complete, seq)
     }
     // A completion naming both ids can recover a missed start. Without a backend id it cannot
     // identify a run (a local refusal is the only completion the runtime sends with no turn id).
     is ConversationEvent.TurnCompleted -> turnId?.takeIf { it.isNotBlank() }?.let {
-        RunEvent.TurnCompleted(botId, it, clientMessageId, outcome)
+        RunEvent.TurnCompleted(botId, it, clientMessageId, outcome, verifiedResultSeq)
     }
     // A restarted backend lost the turn it was running; a fresh stream is no news.
     is ConversationEvent.StreamOpened -> when {

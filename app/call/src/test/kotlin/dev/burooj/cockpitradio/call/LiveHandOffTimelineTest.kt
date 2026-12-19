@@ -180,8 +180,8 @@ class LiveHandOffTimelineTest {
         call.at(4_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", run)) }
         call.at(4_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "a_1", "add 'buy cat food' to tududi")) }
         call.burooj.says("yes", fromMs = 12_000, toMs = 12_400)
-        call.at(16_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added buy cat food.", complete = true)) }
-        call.at(16_020) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success")) }
+        call.at(16_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added buy cat food.", complete = true, seq = 2)) }
+        call.at(16_020) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", null, "success", verifiedResultSeq = 2)) }
 
         call.run(untilMs = 30_000)
 
@@ -1985,8 +1985,8 @@ class LiveHandOffTimelineTest {
             call.pressAndSay("Otto, add milk", 500)
             call.at(22_000) { CallEvent.TalkPressed(it) }
             call.at(24_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "call-1-handoff-1")) }
-            call.at(24_500) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", true)) }
-            if (completed) call.at(24_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success")) }
+            call.at(24_500) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", true, seq = 2)) }
+            if (completed) call.at(24_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success", verifiedResultSeq = 2)) }
             call.at(25_000) { CallEvent.EndRequested(it) }
             call.run(30_000)
             assertEquals(if (completed) listOf("Added milk.") else emptyList(),
@@ -2350,8 +2350,8 @@ class LiveHandOffTimelineTest {
         at(6_300) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
         // Milk finishes just before Talk, during Talk, or during recognition after release.
         pressAndSay(request, 6_500)
-        at(finish - 10) { CallEvent.Run(it, RunEvent.BotMessage("otto", "milk", "m", "Added milk.", true)) }
-        at(finish) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "milk", null, "success")) }
+        at(finish - 10) { CallEvent.Run(it, RunEvent.BotMessage("otto", "milk", "m", "Added milk.", true, seq = 2)) }
+        at(finish) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "milk", null, "success", verifiedResultSeq = 2)) }
         run(22_000)
         assertTrue(actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
         assertTrue(noteFor("Otto, add eggs")!!.contains("once the job before it is done"))
@@ -2365,8 +2365,8 @@ class LiveHandOffTimelineTest {
         call.pressAndSay("Otto, add milk", 500)
         call.pressAndSay("What time is it?", 6_000)
         call.at(19_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "run", "call-1-handoff-1")) }
-        call.at(19_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", true)) }
-        call.at(19_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success")) }
+        call.at(19_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", true, seq = 2)) }
+        call.at(19_200) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success", verifiedResultSeq = 2)) }
         call.pressAndSay("What time is it?", 26_000)
         call.run(31_000)
         assertEquals(listOf("Otto, add milk", "What time is it?"), call.backend.received.map { it.text })
@@ -2409,8 +2409,8 @@ class LiveHandOffTimelineTest {
         call.pressAndSay(second, 6_000)
         call.at(183_000) { CallEvent.Tick(it) }
         call.at(184_000) { CallEvent.Tick(it) }
-        call.at(190_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", complete = true)) }
-        call.at(190_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success")) }
+        call.at(190_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "run", "m", "Added milk.", complete = true, seq = 2)) }
+        call.at(190_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "run", null, "success", verifiedResultSeq = 2)) }
         call.run(untilMs = 200_000)
         assertEquals(listOf(first, second), call.backend.received.map { it.text })
         assertEquals(190_100L, call.handOffs().last().at)
@@ -2510,7 +2510,7 @@ class LiveHandOffTimelineTest {
         pressAndSay("Otto, add eggs to my list", pressAt = 500)
         at(8_000) { CallEvent.Run(it, card) }
         // Even a complete message is not proof of success when the run then fails.
-        at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true)) }
+        at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true, seq = 2)) }
     }
 
     private fun CallTimeline.checkCardRelease() {
@@ -2683,7 +2683,7 @@ class LiveHandOffTimelineTest {
         backend.fails("otto", afterMs = 7_000)
         pressAndSay("Otto, add eggs to my list", pressAt = 500)
         at(8_000) { CallEvent.TalkPressed(it) }
-        at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true)) }
+        at(9_000) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "m_1", "Added eggs.", complete = true, seq = 2)) }
     }
 
     @Test

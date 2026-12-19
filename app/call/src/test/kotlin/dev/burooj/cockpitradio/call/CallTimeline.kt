@@ -373,7 +373,8 @@ class ScriptedBackend {
         return receipt + when (answer) {
             is Answer.Reply -> {
                 val half = RunEvent.BotMessage(botId, turnId, messageId, answer.text.take(answer.text.length / 2), complete = false)
-                val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true)
+                // A scripted reply models a destination-backed result. Bare hooks are tested separately.
+                val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true, seq = turns.toLong())
                 val ordered = if (answer.messageFirst) {
                     // The stream delivered the message ahead of TurnStarted.
                     listOf(now + 40 to half, now + 60 to whole, now + answer.afterMs to started.second)
@@ -385,7 +386,7 @@ class ScriptedBackend {
                     val t = now + 100 + i * 200L
                     listOf(t to RunEvent.Tool(botId, turnId, name, finished = false), t + 100 to RunEvent.Tool(botId, turnId, name, finished = true))
                 }
-                (ordered + tools).sortedBy { it.first } + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success"))
+                (ordered + tools).sortedBy { it.first } + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success", verifiedResultSeq = whole.seq))
             }
             is Answer.Fails -> listOf(started, now + answer.afterMs to RunEvent.TurnCompleted(botId, turnId, null, answer.outcome))
             Answer.Silent, Answer.Refuses -> emptyList()

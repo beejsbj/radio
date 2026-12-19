@@ -333,8 +333,8 @@ class FakeBackend(
     )
 
     /** The bot finished (or failed, or was cancelled in) turn [turnId]. */
-    fun turnCompleted(botId: String, turnId: String = "t1", outcome: String = "success") = publish(
-        ConversationEvent.TurnCompleted(++seq, botId, turnId, outcome, nextAt()),
+    fun turnCompleted(botId: String, turnId: String = "t1", outcome: String = "success", verifyLast: Boolean = false) = publish(
+        ConversationEvent.TurnCompleted(++seq, botId, turnId, outcome, nextAt(), verifiedResultSeq = if (verifyLast) seq - 1 else null),
     )
 
     /** The backend process restarts: a new epoch, its numbering and replay buffer start again (the
