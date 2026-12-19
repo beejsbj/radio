@@ -33,7 +33,8 @@ object CueLibrary {
     /** Names the speech engine and model profile the clips come from; a different engine renders anew. */
     const val ENGINE = "kokoro-short-turn"
 
-    private val one = Mutex()
+    private val batches = Mutex()
+    private val speech = Mutex()
 
     fun cache(context: Context) = CueCache(File(context.applicationContext.filesDir, "cues"))
 
@@ -44,7 +45,7 @@ object CueLibrary {
      */
     suspend fun ensureRendered(context: Context, voice: String, bots: List<CueCatalog.Named>): List<String> =
         withContext(Dispatchers.IO) {
-            one.withLock {
+            batches.withLock {
                 val cache = cache(context)
                 val specs = CueCatalog.specs(bots)
                 if (cache.isComplete(specs, ENGINE, voice)) return@withLock emptyList()
@@ -57,7 +58,7 @@ object CueLibrary {
                 // A standalone synthesizer on the same model files the call uses: no second download.
                 val synth = SpeechSynthesizer(SpeechSynthesizerConfig(modelDir = modelDir))
                 val resolved = try {
-                    cache.ensureWithFallback(specs, ENGINE, voice, RadioSettings.DEFAULT_CUE_VOICE) { text, v ->
+                    renderMissing(cache, specs, voice) { text, v ->
                         val r = synth.synthesize(text, "en", v)
                         Wav.fromPcm16(r.sampleRate, r.pcm16)
                     }
@@ -79,31 +80,35 @@ object CueLibrary {
             }
         }
 
+    internal suspend fun renderMissing(
+        cache: CueCache, specs: List<CueCatalog.Spec>, voice: String, render: CueCache.Renderer,
+    ): CueCache.Resolved = speech.withLock {
+        cache.ensureWithFallback(specs, ENGINE, voice, RadioSettings.DEFAULT_CUE_VOICE, render)
+    }
+
     /** Read each offer or hand-off outcome with the models the call prepared, even with cues off.
      * Never start a download, cache the words or reuse a clip for another recipient. */
     suspend fun renderLocalSpeech(context: Context, engine: VoiceEngine, voice: String, text: String, rate: Int): ByteArray? =
         withContext(Dispatchers.IO) {
-            one.withLock {
-                renderReadySpeech(engine, voice, text, rate, readyModelDir = { selected ->
-                    if (SpeechModels.ready(context, selected)) ModelManager.modelDir(context, ttsModel = selected.model) else null
-                }) { config, words, preset ->
-                    SpeechSynthesizer(config).use { it.synthesize(words, "en", preset) }
-                }
+            renderReadySpeech(engine, voice, text, rate, readyModelDir = { selected ->
+                if (SpeechModels.ready(context, selected)) ModelManager.modelDir(context, ttsModel = selected.model) else null
+            }) { config, words, preset ->
+                SpeechSynthesizer(config).use { it.synthesize(words, "en", preset) }
             }
         }
 
-    internal fun renderReadySpeech(
+    internal suspend fun renderReadySpeech(
         engine: VoiceEngine,
         voice: String,
         text: String,
         rate: Int,
         readyModelDir: (VoiceEngine) -> String?,
         synthesize: (SpeechSynthesizerConfig, String, String) -> SpeechSynthesisResult,
-    ): ByteArray? {
-        val modelDir = readyModelDir(engine) ?: return null
+    ): ByteArray? = speech.withLock {
+        val modelDir = readyModelDir(engine) ?: return@withLock null
         val preset = VoiceChoice(VoiceAssets.availableVoices(engine, File(modelDir))).resolve(voice)
         val result = synthesize(SpeechSynthesizerConfig(modelDir = modelDir, ttsModel = engine.model), text, preset)
-        if (result.pcm16.size % 2 != 0) return null
+        if (result.pcm16.size % 2 != 0) return@withLock null
         // Supertonic speaks at 44.1 kHz. Live plays raw mono PCM16 at 24 kHz.
         val pcm = when {
             result.sampleRate == rate -> result.pcm16
@@ -111,9 +116,9 @@ object CueLibrary {
                 val samples = Wav.fromPcm16(result.sampleRate, result.pcm16).resampled(rate).samples
                 ByteArray(samples.size * 2).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples) }
             }
-            else -> return null
+            else -> return@withLock null
         }
-        return pcm.takeIf { it.any { sample -> sample.toInt() != 0 } }
+        pcm.takeIf { it.any { sample -> sample.toInt() != 0 } }
     }
 
     /** The cues that are rendered now for [voice] and [bots], by key. */

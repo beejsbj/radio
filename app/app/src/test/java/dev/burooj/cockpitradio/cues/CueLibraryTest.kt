@@ -12,6 +12,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
@@ -19,7 +23,33 @@ class CueLibraryTest {
     @get:Rule val temp = TemporaryFolder()
     private val rate = LiveProtocol.SAMPLE_RATE
 
-    @Test fun `Live questions and reports need only the prepared Supertonic models`() {
+    @Test fun aRequiredReadingWaitsForOneCueInsteadOfTheBatch() = runBlocking {
+        val cache = CueCache(temp.newFolder("cues"))
+        val specs = CueCatalog.specs(emptyList()).take(7)
+        var elapsed = 0
+        var reading: Job? = null
+        val starts = mutableListOf<Int>()
+        val rendered = CueLibrary.renderMissing(cache, specs, "") { text, _ ->
+            if (text == specs.first().text) {
+                // Request the reading inside the first cue. No sleeps or real synthesis.
+                reading = launch(start = CoroutineStart.UNDISPATCHED) {
+                    CueLibrary.renderReadySpeech(VoiceEngine.Kokoro, "", "Pass that to Otto?", rate,
+                        { temp.root.absolutePath }) { _, _, _ ->
+                        starts.add(elapsed)
+                        SpeechSynthesisResult(rate, byteArrayOf(1, 2))
+                    }
+                }
+            }
+            elapsed += 7_500
+            Clip(rate, ShortArray(2_400) { 4_000 })
+        }
+        checkNotNull(reading).join()
+        assertEquals(7, rendered.outcome.rendered.size)
+        assertEquals(52_500, elapsed)
+        assertEquals(listOf(7_500), starts)
+    }
+
+    @Test fun `Live questions and reports need only the prepared Supertonic models`() = runBlocking {
         File(temp.newFolder("voice_styles"), "M3.json").writeText("{}")
         val ramp = ByteBuffer.allocate(441 * 2).order(ByteOrder.LITTLE_ENDIAN)
         repeat(441) { ramp.putShort((it - 220).toShort()) }
@@ -47,7 +77,7 @@ class CueLibraryTest {
         }
     }
 
-    @Test fun `Kokoro keeps its cue voice and the original Live rate samples`() {
+    @Test fun `Kokoro keeps its cue voice and the original Live rate samples`() = runBlocking {
         File(temp.newFolder("voices"), "af_heart.bin").writeBytes(ByteArray(1024))
         val original = byteArrayOf(1, 2, 3, 4)
         val pcm = CueLibrary.renderReadySpeech(
@@ -60,7 +90,7 @@ class CueLibraryTest {
         assertArrayEquals(original, pcm)
     }
 
-    @Test fun `a missing model or silent speech cannot count as a spoken question`() {
+    @Test fun `a missing model or silent speech cannot count as a spoken question`() = runBlocking {
         assertNull(CueLibrary.renderReadySpeech(VoiceEngine.Supertonic, "", "Pass it on?", rate, { null }) { _, _, _ ->
             error("no synthesis before preparation")
         })
