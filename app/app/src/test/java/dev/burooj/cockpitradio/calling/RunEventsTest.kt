@@ -25,6 +25,12 @@ class RunEventsTest {
         assertEquals(RunEvent.MessageDeleted("otto", "withdrawn"), deleted.toRunEvent())
     }
 
+    @Test fun aLiveConversationCopyCannotBecomeABotResultEvenWithARunId() {
+        val copy = ConversationEvent.BotText(2, "otto", "msg", "a", "Done!", true, kind = "live_voice")
+        assertEquals(null, copy.toRunEvent())
+        assertEquals(null, copy.copy(kind = "text", messageId = " ").toRunEvent())
+    }
+
     @Test fun blankRunIdsAreNotEvidenceForTheCall() {
         for (id in listOf("", " \t")) {
             assertEquals(null, ConversationEvent.TurnStarted(1, "otto", id, "job").toRunEvent())

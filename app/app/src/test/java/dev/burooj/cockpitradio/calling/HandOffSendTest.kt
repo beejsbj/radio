@@ -47,6 +47,10 @@ class HandOffSendTest {
         reading
     }
     private val first get() = sends.first().clientTurnId
+    private val marked get() = actions.filter {
+        (it is CallAction.Speak && it.verifiedResult) ||
+            (it is CallAction.PassContextToLiveVoice && it.pendingResult?.verifiedResult == true)
+    }
 
     init {
         step(CallEvent.CallStarted(now, CallBot("otto", "Otto"), CallMode.Live))
@@ -293,11 +297,55 @@ class HandOffSendTest {
     @Test fun malformedOutcomeMarkerCannotCertifyAHandOff() =
         checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":"true"""") }
 
+    @Test fun competingMessagesHaveNoReliableLastAnswer() = competingReplies(false)
+    @Test fun competingMessagesAtAMissedStartStayUnconfirmedInDirect() = competingReplies(true)
+
+    private fun competingReplies(fallback: Boolean) {
+        report(send())
+        if (!fallback) start()
+        // B finalized first. A remained open until the run ended, so it completes last.
+        message("I couldn't add milk.")
+        stream(ConversationEvent.BotText(3, "otto", "older", "a", "Added milk.", complete = true))
+        if (fallback) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        assertTrue(marked.isEmpty())
+        val warning = if (fallback) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue("check before repeating" in warning)
+        assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Added milk." })
+    }
+
+    @Test fun blankCorrectionClearsTheEarlierReport() = clearedReport(false)
+    @Test fun aClearedEarlyReportCannotEarnTheSoundOnFallback() = clearedReport(true)
+
+    private fun clearedReport(fallback: Boolean) {
+        report(send())
+        if (!fallback) start()
+        message("Added milk.")
+        message("   ")
+        if (fallback) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        message("Added milk.") // stale replay after the corrected message was cleared
+        assertTrue(marked.isEmpty())
+        assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Added milk." })
+    }
+
+    @Test fun aCorrectedBotReportMaySayTheActionFailed() {
+        report(send())
+        message("Added milk.")
+        message("I couldn't add milk.")
+        start()
+        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        assertEquals(listOf("Otto says: I couldn't add milk."), spoken)
+        assertEquals(1, marked.size)
+    }
+
     @Test fun confirmedOutcomeReportsTheRealResultOnce() {
         report(send())
         start()
         message("Added milk.")
+        assertTrue(marked.isEmpty())
         repeat(2) { wireCompletion(""""outcome":"success","outcome_confirmed":true""") }
+        assertEquals(1, marked.size)
         assertEquals(listOf("Otto says: Added milk."), spoken)
     }
 
@@ -335,6 +383,7 @@ class HandOffSendTest {
         start()
         message("Added milk.")
         complete()
+        assertTrue(marked.isEmpty())
         assertTrue(spoken.single().contains("check before repeating"))
         assertTrue(spoken.none { "Added milk" in it || "didn't accept" in it })
         step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Said("Check first.")))
