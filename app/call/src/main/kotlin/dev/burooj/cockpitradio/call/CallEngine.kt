@@ -709,6 +709,10 @@ class CallEngine(private val callId: String) {
     }
 
     private fun segment(event: CallEvent.SpeechSegment): List<CallAction> {
+        // Even a stretch too short to verify or transcribe could be "don't". Count
+        // every pause before discarding speech. A marker alone ends that ambiguity.
+        val separateRequest = event.startedAt > consentAfter
+        consentAfter = maxOf(event.startedAt, event.endedAt) + FeltOff.SPLIT_GAP_MS
         // The stretch that ducked a reply is the barge-in's, not a turn's (T-217).
         val barged = listening && bargeIn.owns(event)
         if (heldSince != null) {
@@ -760,7 +764,7 @@ class CallEngine(private val callId: String) {
             // Consume the control locally without releasing a held turn or sending it to a judge.
             val prior = handsFree.segment(event.copy(transcript = ""), echo = true)
             if (include) {
-                val allowed = verified && standalone && event.startedAt > consentAfter &&
+                val allowed = verified && standalone && separateRequest &&
                     gate?.open == true && !asides.holding && verdicts.all.isEmpty()
                 return (if (barged) restore() else emptyList()) +
                     CallAction.IncludeFeedbackWords(allowed, liveTurns.firstOrNull()?.takeIf { it.heard }?.id) +
@@ -790,10 +794,7 @@ class CallEngine(private val callId: String) {
         val midSentence = suppressed || !marked && (FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         lastStretch = if (marked) null else event.copy(transcript = text)
-        // A marker alone can be followed immediately by consent. Other words could be
-        // the first half of "please do not ... include what we just said".
-        if (text.isNotBlank()) consentAfter = event.endedAt + FeltOff.SPLIT_GAP_MS
-        else if (marked) consentAfter = event.endedAt
+        if (marked && text.isBlank()) consentAfter = event.endedAt
         lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = midSentence, verified = verified && marked)
         // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
         // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.

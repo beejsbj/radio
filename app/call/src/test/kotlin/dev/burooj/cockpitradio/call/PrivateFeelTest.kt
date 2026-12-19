@@ -160,9 +160,12 @@ class PrivateFeelTest {
     @Test fun aSplitRefusalOverPlaybackCannotAuthorizeWords() = duringReply("Please do not")
     @Test fun aSplitConditionOverPlaybackCannotAuthorizeWords() = duringReply("Only if I confirm later")
     @Test fun aRefusalAtTheEndOfTheMarkStillCounts() = duringReply("Please do not", withMark = true)
+    @Test fun aShortUnjudgedRefusalCannotAuthorizeWords() = duringReply("Don't", voice = OwnVoice.Unjudged)
+    @Test fun missingWordsBeforeTheRequestCannotAuthorizeWords() = duringReply("", voice = OwnVoice.Unjudged)
+    @Test fun aRejectedVoiceCannotMakeTheNextStretchStandalone() = duringReply("Don't", voice = OwnVoice.SomeoneElse)
     @Test fun anImmediateSeparateRequestAfterTheMarkCanAuthorizeWords() = duringReply(null)
 
-    private fun duringReply(prefix: String?, withMark: Boolean = false) {
+    private fun duringReply(prefix: String?, withMark: Boolean = false, voice: OwnVoice = OwnVoice.Burooj) {
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
             val call = call(mode, BargeInStyle.Off)
             val reply = "Synthetic reply. ".repeat(60)
@@ -170,8 +173,11 @@ class PrivateFeelTest {
             call.burooj.says("Otto, synthetic question", 1_000, 2_000)
             val marker = if (withMark) "Radio, that felt off. $prefix" else "Radio, that felt off"
             call.burooj.says(marker, 6_000, 7_000)
-            if (prefix != null && !withMark) call.burooj.says(prefix, 8_000, 9_000)
-            val start = if (prefix == null || withMark) 7_700L else 9_700L
+            val end = if (voice == OwnVoice.Burooj) 9_000L else 8_400L
+            if (prefix != null && !withMark) {
+                call.burooj.stretch(prefix, 8_000, end, voice = voice).forEach { (t, make) -> call.at(t, make) }
+            }
+            val start = if (prefix == null || withMark) 7_700L else end + 700
             call.burooj.says("Include what we just said", start, start + 1_000)
             call.run(untilMs = 13_000)
             val mark = call.marks.single()
