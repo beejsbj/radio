@@ -886,11 +886,11 @@ class VoiceFront(
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
                                 // Tables before T-237 stamped it when the chunk arrived from the engine.
-                                if (written >= 0 && first) firstAudioAt = handedToTrackAt
-                                if (written < 0) {
+                                if (first && (written > 0 || !verifiedResult && written == 0)) firstAudioAt = handedToTrackAt
+                                if (written < 0 || (verifiedResult && written != pcm16.size)) {
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.
-                                    failed = "Audio output failed (error $written)"
+                                    failed = if (written < 0) "Audio output failed (error $written)" else "Incomplete result audio"
                                     runCatching { p.cancelSynthesis() }
                                 } else {
                                     frames += written / 2
@@ -913,6 +913,9 @@ class VoiceFront(
                     tr.playState == AudioTrack.PLAYSTATE_PLAYING && tr.playbackHeadPosition < frames && clock() < deadline
                 ) {
                     delay(40)
+                }
+                if (verifiedResult && failed == null && playingId.get() == utteranceId && tr.playbackHeadPosition < frames) {
+                    failed = "Result playback stopped early"
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -116,6 +116,22 @@ class VoiceFrontGapTest {
         assertEquals(0, timing.gaps)
     }
 
+    @Test fun shortRecoveredWriteCannotConfirmPlaybackOfOnlyTheChime() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.writeResult = 2
+        assertNotNull(speak(verifiedResult = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun aRecoveredReportMustReachTheEndOfTheTrack() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.stoppedEarly = true
+        assertNotNull(speak(verifiedResult = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
     @Test fun `the same words in an ordinary Direct reply play without a chime`() {
         val writes = mutableListOf<ByteArray>()
         track.capture = { writes += it }
@@ -289,7 +305,8 @@ class VoiceFrontGapTest {
             inWrite?.invoke()
             return writeResult ?: sizeInBytes
         }
-        override fun getPlayState(): Int = PLAYSTATE_PLAYING
+        var stoppedEarly = false
+        override fun getPlayState(): Int = if (stoppedEarly) PLAYSTATE_STOPPED else PLAYSTATE_PLAYING
 
         // Asked for by the drain loop, which only runs once everything has been written: the
         // moment the queue played out. After it, the platform counts one more underrun.
@@ -299,7 +316,7 @@ class VoiceFrontGapTest {
         override fun getPlaybackHeadPosition(): Int {
             inDrain?.let { inDrain = null; it() }
             tailRan = true
-            return Int.MAX_VALUE
+            return if (stoppedEarly) 1 else Int.MAX_VALUE
         }
 
         override fun getUnderrunCount(): Int = if (endOfStreamIsAnUnderrun && tailRan) 1 else 0
