@@ -5,6 +5,7 @@ import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveTurnRoute
 import dev.burooj.cockpitradio.call.PendingLiveResult
+import dev.burooj.cockpitradio.voice.ResultChime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +71,7 @@ class LiveSession(
         fun onSpeaking(stop: (() -> Unit)?)
         fun onInterruptedBeforeStart()
         fun onSaid(text: String)
+        fun onResultPlayed(result: PendingLiveResult) = onSaid(result.reading)
         suspend fun renderLocalSpeech(text: String): ByteArray? = null
         fun onQuestionPlayed(route: LiveTurnRoute) {}
         fun onRefused(reason: LiveRefusal)
@@ -148,7 +150,10 @@ class LiveSession(
     private sealed interface Op {
         val generation: Int
         class Play(override val generation: Int, val pcm16: ByteArray, val playback: Long) : Op
-        class Reading(override val generation: Int, val text: String, val question: LiveTurnRoute?, val playback: Long) : Op
+        class Reading(
+            override val generation: Int, val text: String, val question: LiveTurnRoute?,
+            val playback: Long, val result: PendingLiveResult?,
+        ) : Op
         class Said(override val generation: Int, val text: String) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
         class End(override val generation: Int, val words: Boolean = true, val local: Reading? = null) : Op
@@ -353,7 +358,7 @@ class LiveSession(
                 pending.route?.beginRendering()
                 reply = Reply.Draining
                 val question = pending.route?.takeIf { it.question != null }
-                queue.trySend(Op.Reading(generation.get(), local, question, playback))
+                queue.trySend(Op.Reading(generation.get(), local, question, playback, pending.result))
                 return
             }
             reply = Reply.Receiving
@@ -422,8 +427,11 @@ class LiveSession(
         if (op.generation != generation.get()) return
         when (op) {
             is Op.Reading -> {
-                val audio = checkNotNull(listener.renderLocalSpeech(op.text))
-                check(audio.isNotEmpty() && audio.size % 2 == 0)
+                val speech = checkNotNull(listener.renderLocalSpeech(op.text))
+                check(speech.isNotEmpty() && speech.size % 2 == 0)
+                val audio = if (op.result?.verifiedResult == true) {
+                    ResultChime.prepend(speech, LiveProtocol.SAMPLE_RATE)
+                } else speech
                 // Reuse Talk interruption, phone hold and the same checked drain.
                 val chunk = LiveProtocol.SAMPLE_RATE / 5 // 100 ms of PCM16
                 for (i in audio.indices step chunk) {
@@ -472,6 +480,7 @@ class LiveSession(
                 }
                 val local = op.local
                 if (local?.question != null) listener.onQuestionPlayed(local.question)
+                else if (local?.result?.verifiedResult == true) listener.onResultPlayed(local.result)
                 else if (local != null) listener.onSaid(local.text)
                 else if (op.words) said?.let { listener.onSaid(it) }
                 said = null

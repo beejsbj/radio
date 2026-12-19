@@ -28,7 +28,7 @@ class LiveTurnRoute internal constructor() {
 
 /** Shared by one relay and its queued local reading. Withdrawal and
  *  playback can race on different threads. Only one may take the pending result. */
-class PendingLiveResult internal constructor(val reading: String) {
+class PendingLiveResult internal constructor(val reading: String, val verifiedResult: Boolean) {
     private val pending = AtomicBoolean(true)
     internal fun withdraw() = pending.getAndSet(false)
     fun beginReading() = pending.getAndSet(false)
@@ -99,7 +99,11 @@ sealed interface CallAction {
      * must be heard whole: if another app asks to play over it (a navigation prompt), it is stopped and reported
      * stopped, not played on quietly underneath (T-345). Every other line ducks as before.
      */
-    data class Speak(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false) : CallAction
+    data class Speak(
+        val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean = false,
+        /** Only a verified Live hand-off carried over to Direct gets the same two notes. */
+        val verifiedResult: Boolean = false,
+    ) : CallAction
 
     /**
      * The bot did not answer [clientTurnId]: its turn failed or was cancelled, ended with nothing

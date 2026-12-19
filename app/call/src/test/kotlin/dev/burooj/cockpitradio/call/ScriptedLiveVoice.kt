@@ -46,20 +46,22 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
     }
 
     /** Context from the call (T-226). Kept silent, it changes nothing now; to be spoken, it takes the next answer. */
-    internal fun context(now: Long, text: String, spoken: Boolean): List<Pair<Long, (Long) -> CallEvent>> {
+    internal fun context(now: Long, text: String, spoken: Boolean, result: PendingLiveResult?): List<Pair<Long, (Long) -> CallEvent>> {
         contexts += Triple(now, text, spoken)
         if (spoken && readResultsVerbatim) answers.addFirst(Answer.Reply(text))
-        return if (spoken) reply(now) else emptyList()
+        return if (spoken) reply(now, result = result?.takeIf { it.verifiedResult }) else emptyList()
     }
 
-    private fun reply(now: Long, question: LiveTurnRoute? = null, notice: String? = null): List<Pair<Long, (Long) -> CallEvent>> {
+    private fun reply(
+        now: Long, question: LiveTurnRoute? = null, notice: String? = null, result: PendingLiveResult? = null,
+    ): List<Pair<Long, (Long) -> CallEvent>> {
         return when (val answer = answers.removeFirstOrNull() ?: Answer.Silent) {
             is Answer.Reply -> {
                 val start = now + firstAudioMs
                 val words = notice ?: answer.text
                 listOf(
                     start to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = true)) },
-                    start + 1 to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Said(words, question)) },
+                    start + 1 to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Said(words, question, result)) },
                     start + words.length * msPerChar to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = false)) },
                 )
             }

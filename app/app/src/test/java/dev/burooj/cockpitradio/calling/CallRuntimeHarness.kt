@@ -145,7 +145,9 @@ class FakeCallVoice(
     val heard: VoiceFront.Listener,
     audio: AudioManager,
 ) : CallVoice {
-    data class Said(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean)
+    data class Said(
+        val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean, val verifiedResult: Boolean,
+    )
 
     val said = CopyOnWriteArrayList<Said>()
     @Volatile var holdPlayback = false
@@ -163,8 +165,10 @@ class FakeCallVoice(
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 
-    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
-        said += Said(utteranceId, text, voice, cutIfDucked)
+    override fun speak(
+        utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+    ) {
+        said += Said(utteranceId, text, voice, cutIfDucked, verifiedResult)
         player.execute {
             playing = utteranceId
             heard.onPlayback(utteranceId, started = true, finished = false)

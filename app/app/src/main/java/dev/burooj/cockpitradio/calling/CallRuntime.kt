@@ -26,6 +26,7 @@ import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.LiveTurnRoute
+import dev.burooj.cockpitradio.call.PendingLiveResult
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.Stalls
@@ -343,6 +344,8 @@ class CallRuntime(
         override fun onSaid(text: String) = liveEvent(LiveVoiceEvent.Said(text))
         override suspend fun renderLocalSpeech(text: String) =
             CueLibrary.renderLocalSpeech(context, voiceEngine, radio.cueVoice.value, text, LiveProtocol.SAMPLE_RATE)
+        override fun onResultPlayed(result: PendingLiveResult) =
+            liveEvent(LiveVoiceEvent.Said(result.reading, localResult = result))
         override fun onQuestionPlayed(route: LiveTurnRoute) =
             liveEvent(LiveVoiceEvent.Said(checkNotNull(route.question), route))
         override fun onRefused(reason: LiveRefusal) = liveEvent(LiveVoiceEvent.Refused(reason))
@@ -625,7 +628,10 @@ class CallRuntime(
                 if (wait > 0) delay(wait)
                 post { CallEvent.Tick(now()) }
             }
-            is CallAction.Speak -> voice.speak(action.utteranceId, action.text, action.voice, cutIfDucked = action.cutIfDucked)
+            is CallAction.Speak -> voice.speak(
+                action.utteranceId, action.text, action.voice,
+                cutIfDucked = action.cutIfDucked, verifiedResult = action.verifiedResult,
+            )
             is CallAction.AskJudge -> scope.launch {
                 val answer = try {
                     judge.answer(action.question)

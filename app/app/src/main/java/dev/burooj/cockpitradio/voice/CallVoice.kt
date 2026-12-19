@@ -18,8 +18,14 @@ interface CallVoice {
     suspend fun prepare()
     fun openGate(): Boolean
     fun closeGate(dropTurn: Boolean = false)
-    /** Speak [text]; with [cutIfDucked], another app ducking it stops it (reported stopped, so it can be read again). */
-    fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean = false)
+    /**
+     * Speak [text]. With [cutIfDucked], another app ducking it stops it so it can be read again.
+     * Only a Live hand-off marked [verifiedResult] by the call engine gets Radio's result chime in Direct.
+     */
+    fun speak(
+        utteranceId: String, text: String, voice: String,
+        cutIfDucked: Boolean = false, verifiedResult: Boolean = false,
+    )
     fun stopPlayback()
 
     /** Barge-in (T-217): turn the reply down while the call decides what Burooj said over it, or back up. */

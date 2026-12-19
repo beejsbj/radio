@@ -78,6 +78,8 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 30_000)
 
         val finished = call.completedAt()
+        val report = call.actions.single { (it.value as? CallAction.PassContextToLiveVoice)?.spoken == true }
+        assertTrue((report.value as CallAction.PassContextToLiveVoice).pendingResult?.verifiedResult == true)
         val (spokenAt, said, _) = call.liveVoice.contexts.single { it.third }
         assertTrue("the phone got the reading at the run's end ($spokenAt ms), not before ($finished ms)", spokenAt >= finished)
         assertEquals("Otto says: Moved the dentist to Thursday at 3.", said)
@@ -161,6 +163,7 @@ class LiveHandOffTimelineTest {
 
         assertEquals(listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
         assertEquals(listOf("Added milk."), call.speaker.spoken.map { it.text })
+        assertTrue(call.actions.map { it.value }.filterIsInstance<CallAction.Speak>().single().verifiedResult)
         assertEquals("am_michael", call.speaker.spoken.single().voice)
         assertTrue(call.liveVoice.contexts.none { it.third })
     }
@@ -1692,6 +1695,24 @@ class LiveHandOffTimelineTest {
         assertEquals(listOf(job), call.backend.received.map { it.text })
     }
 
+    @Test fun identicalProviderWordsCannotReleaseAnUnreadJob() {
+        val job = "Otto, send my draft to Sam"
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Okay.")
+        call.liveVoice.ignores()
+        call.backend.answers("otto", "Sent.", afterMs = 800)
+        call.pressAndSay(job, 500)
+        call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
+        call.at(5_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Otto says: Sent.")) }
+        call.at(5_001) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
+        call.pressAndSay(job, 8_000)
+        call.run(11_000)
+        assertEquals(listOf(job), call.backend.received.map { it.text })
+        assertEquals(1, call.actions.count {
+            (it.value as? CallAction.PassContextToLiveVoice)?.pendingResult?.verifiedResult == true
+        })
+    }
+
     @Test fun aFreshRequestCanRepeatAfterTheResultFinishes() {
         for (loss in listOf(false, true)) {
             val job = "Otto, send my draft to Sam"
@@ -1705,7 +1726,10 @@ class LiveHandOffTimelineTest {
                 call.liveVoice.ignores()
                 // The actual local player reports the words after drain, just before quiet.
                 call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
-                call.at(5_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Said("Otto says: Sent.")) }
+                call.at(5_000) { at ->
+                    val report = call.actions.mapNotNull { (it.value as? CallAction.PassContextToLiveVoice)?.pendingResult }.single()
+                    CallEvent.LiveVoice(at, LiveVoiceEvent.Said(report.reading, localResult = report))
+                }
                 call.at(5_001) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(false)) }
             }
             call.backend.answers("otto", "Sent.", afterMs = 800)

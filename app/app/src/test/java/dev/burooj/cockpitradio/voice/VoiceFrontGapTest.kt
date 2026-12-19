@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -88,11 +89,46 @@ class VoiceFrontGapTest {
         scope.cancel()
     }
 
-    private fun speak(id: String = "u1"): SpokenTiming = runBlocking {
+    private fun speak(id: String = "u1", verifiedResult: Boolean = false): SpokenTiming = runBlocking {
         assertTrue(voice.adopt(pipeline))
         withTimeout(10_000) {
-            voice.spoken.onSubscription { voice.speak(id, "A reply.", "") }.first { it.utteranceId == id }
+            voice.spoken.onSubscription { voice.speak(id, "A reply.", "", verifiedResult = verifiedResult) }
+                .first { it.utteranceId == id }
         }
+    }
+
+    @Test fun `a verified Live result in Direct plays the chime once with the first speech and counts its duration`() {
+        val writes = mutableListOf<ByteArray>()
+        track.capture = { writes += it }
+        val first = ResultChime.prepend(ByteArray(24_000), 24_000)
+        assertTrue(first.size > 24_000)
+        val firstMs = first.size / 48L // 24 kHz, 16-bit mono
+        // An empty callback must not play a chime alone. The next chunk arrives as the first finishes.
+        pipeline.chunks = listOf(0L to 0, 30L to 24_000, (30L + firstMs) to 12_000)
+
+        val timing = speak(verifiedResult = true)
+
+        assertEquals(2, writes.size)
+        assertArrayEquals(first, writes[0])
+        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertEquals(30L, timing.firstAudioMs)
+        assertEquals(firstMs + 250L, timing.audioMs)
+        assertEquals(0, timing.gaps)
+    }
+
+    @Test fun `the same words in an ordinary Direct reply play without a chime`() {
+        val writes = mutableListOf<ByteArray>()
+        track.capture = { writes += it }
+        pipeline.chunks = listOf(30L to 24_000, 530L to 12_000)
+
+        val timing = speak()
+
+        assertEquals(2, writes.size)
+        assertArrayEquals(ByteArray(24_000), writes[0])
+        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertEquals(30L, timing.firstAudioMs)
+        assertEquals(750L, timing.audioMs)
+        assertEquals(0, timing.gaps)
     }
 
     @Test fun `a reply that renders slower than it plays reports its gaps and how long they lasted`() {
@@ -246,8 +282,10 @@ class VoiceFrontGapTest {
 
         /** Runs inside a write, as the time it blocks (the buffer is smaller than a chunk, so a write waits for it to play). */
         @Volatile var inWrite: (() -> Unit)? = null
+        @Volatile var capture: ((ByteArray) -> Unit)? = null
 
         override fun write(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
+            capture?.invoke(audioData.copyOfRange(offsetInBytes, offsetInBytes + sizeInBytes))
             inWrite?.invoke()
             return writeResult ?: sizeInBytes
         }

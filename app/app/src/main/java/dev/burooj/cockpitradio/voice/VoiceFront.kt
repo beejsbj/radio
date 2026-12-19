@@ -782,7 +782,9 @@ class VoiceFront(
      * reading, which must be heard whole; if another app asks to play over it (a navigation prompt), it is
      * stopped and reported stopped rather than ducked under it (T-345). Everything else ducks.
      */
-    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
+    override fun speak(
+        utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+    ) {
         val handedAt = clock()
         stopPlayback()
         if (closing) return
@@ -824,6 +826,8 @@ class VoiceFront(
                             if (playingId.get() != utteranceId || failed != null) break
                             p.synthesizeStreaming(piece, "en", speakIn) { chunk, _ ->
                                 if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
+                                // Never play the result chime on its own if synthesis gives us no speech.
+                                if (verifiedResult && chunk.pcm16.isEmpty()) return@synthesizeStreaming
                                 boost.chunk()
                                 val arrivedAt = clock()
                                 chunks++
@@ -832,7 +836,12 @@ class VoiceFront(
                                     cues.awaitIdle(CUE_WAIT_MS)
                                     if (playingId.get() != utteranceId) return@synthesizeStreaming
                                 }
-                                if (firstAudioAt == null) stopPrimer(utteranceId)
+                                val first = firstAudioAt == null
+                                // One track and one write for the chime and first speech, even across sentence splits.
+                                val pcm16 = if (first && verifiedResult) {
+                                    ResultChime.prepend(chunk.pcm16, chunk.sampleRate)
+                                } else chunk.pcm16
+                                if (first) stopPrimer(utteranceId)
                                 val tr = t ?: (trackFactory ?: ::newTrack)(chunk.sampleRate).let { made ->
                                     // Starting and stopping are reported one after the other, and the front's
                                     // track is only ever the current reply's. A reply replaced or stopped while
@@ -865,8 +874,7 @@ class VoiceFront(
                                 // Playback starts when the track has its first chunk, not when the renderer made
                                 // it: making the track is not a gap in the reply (PR #36). A write that fails ends
                                 // the reply, so what it counted is never reported as heard.
-                                val playsForMs = chunk.pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
-                                val first = firstAudioAt == null
+                                val playsForMs = pcm16.size / 2 * 1_000L / maxOf(chunk.sampleRate, 1)
                                 // Counted under the lock a stop reads the counter under, and only while this reply
                                 // still plays: a stop's stalls are the count as it stood when it stopped (T-351).
                                 // The write stays outside, so a stop can still report while it blocks.
@@ -874,7 +882,7 @@ class VoiceFront(
                                     (playingId.get() == utteranceId).also { if (it) gapCounter.chunk(if (first) handedToTrackAt else arrivedAt, playsForMs) }
                                 }
                                 if (!counted) return@synthesizeStreaming
-                                val written = tr.write(chunk.pcm16, 0, chunk.pcm16.size)
+                                val written = tr.write(pcm16, 0, pcm16.size)
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
                                 // Tables before T-237 stamped it when the chunk arrived from the engine.

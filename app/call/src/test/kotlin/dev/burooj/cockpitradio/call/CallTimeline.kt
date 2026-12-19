@@ -106,7 +106,7 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
-            is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken).forEach { (time, make) -> at(time, make) }
+            is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken, action.pendingResult).forEach { (time, make) -> at(time, make) }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text, action.note, action.route).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }

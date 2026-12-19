@@ -727,9 +727,11 @@ class CallEngine(private val callId: String) {
                 lastActiveAt = at
                 val said = TranscriptLine(at, Speaker.Hermes, live.text.trim())
                 val shown = append(said)
-                val turn = liveTurns.removeFirstOrNull()
-                // LiveSession reports local words only after the player drains.
-                if (turn?.relay?.reply != null && turn.heard && turn.text == live.text) finishedReading(turn.id, at)
+                // Even a verbatim provider transcript cannot discharge an unread result.
+                val next = liveTurns.firstOrNull()
+                val result = next?.relay?.takeIf { it.reply != null }?.pending
+                val turn = if (result === live.localResult) liveTurns.removeFirstOrNull() else null
+                if (result != null && turn != null && turn.heard) finishedReading(turn.id, at)
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.let { q ->
@@ -1060,7 +1062,8 @@ class CallEngine(private val callId: String) {
         LostResult(to, refused(to), at, refusal = id)
 
     private fun readResult(at: Long, result: LostResult): List<CallAction> {
-        val reading = speakReply(at, result.bot, result.text, timing = null, worked = false, inTranscript = false)
+        val reading = speakReply(at, result.bot, result.text, timing = null, worked = false,
+            inTranscript = false, verifiedResult = result.readingId != null)
         result.readingId?.let { unreadJobs.remove(it) }?.let { unreadJobs[checkNotNull(playing)] = it }
         val id = result.refusal ?: return reading
         unanswered = result.bot
@@ -1114,7 +1117,7 @@ class CallEngine(private val callId: String) {
             reply != null -> "${to.name} says: ${reply.text}"
             else -> refused(to)
         }
-        val relay = Relay(reply, uncertain, PendingLiveResult(reading))
+        val relay = Relay(reply, uncertain, PendingLiveResult(reading, verifiedResult = reply != null && !uncertain))
         liveTurns.addLast(LiveTurn("$callId-live-${++liveCount}", to, reading, sentAt = at, timing = null, relay = relay))
         return listOf(CallAction.PassContextToLiveVoice(reading, spoken = true, pendingResult = relay.pending))
     }
@@ -2070,7 +2073,7 @@ class CallEngine(private val callId: String) {
             turn.job?.let { unreadJobs[liveTurns.last().id] = jobKey(turn.bot, it) }
             return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + reading + nextHandOff(at, to)
         }
-        val reading = speakReply(at, to, reply, turn.timing, turn.working)
+        val reading = speakReply(at, to, reply, turn.timing, turn.working, verifiedResult = turn.handOff)
         turn.job?.let { unreadJobs[checkNotNull(playing)] = jobKey(turn.bot, it) }
         return reading + nextHandOff(at, to)
     }
@@ -2078,6 +2081,7 @@ class CallEngine(private val callId: String) {
     /** Say [reply] in [to]'s voice, and put it in the transcript under its name unless it is there ([inTranscript]). */
     private fun speakReply(
         at: Long, to: CallBot, reply: String, timing: TurnTiming?, worked: Boolean, inTranscript: Boolean = true,
+        verifiedResult: Boolean = false,
     ): List<CallAction> {
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
@@ -2089,7 +2093,7 @@ class CallEngine(private val callId: String) {
         // "Done" closes a "working": a quick answer has neither.
         return (if (worked) cue(Cue.Done) else emptyList()) + listOfNotNull(
             if (inTranscript) append(line) else null,
-            CallAction.Speak(utteranceId, reply, to.voice),
+            CallAction.Speak(utteranceId, reply, to.voice, verifiedResult = verifiedResult),
         )
     }
 
