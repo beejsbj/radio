@@ -158,16 +158,24 @@ object AskOrChangeRules {
     // or offering it for a yes. A later instruction cannot finish “send to…”.
     private fun needsSelection(sentences: List<List<String>>, names: Set<String>): Boolean {
         var unfinished = false
+        var sawInstruction = false
         for (said in sentences) {
             val namedQuestion = said.any(::questionWord) && addressed(said, names, names)
             var start = 0
             for (end in 0..said.size) {
-                if (end < said.size && said[end] !in QUALIFIERS && said[end] != "actually") continue
+                val boundary = said.getOrNull(end)
+                if (boundary != null && boundary !in QUALIFIERS) continue
                 val clause = open(said.subList(start, end).withoutCourtesyOrFillers(), names).words
                 start = end + 1
                 val want = WANTS.firstOrNull { clause.startsWith(*it) }
                 val words = clause.drop(want?.size ?: 0)
-                val verb = words.firstOrNull() ?: continue
+                // A correction can replace only the destination ("actually Pat").
+                // Even a complete first instruction must not be sent with its replacement.
+                // Keep this state across pauses, sentences and empty clauses.
+                val verb = words.firstOrNull()
+                if (verb in ACTION_WORDS) sawInstruction = true
+                if (sawInstruction && boundary in CORRECTIONS) return true
+                if (verb == null) continue
                 if (unfinished && verb in ACTION_WORDS) return true
                 val action = verb in DOERS || verb in NOUN_VERBS || verb == "turn"
                 if (!action && !unfinished) continue
@@ -348,7 +356,8 @@ object AskOrChangeRules {
     }
 
     // Apply the same boundary to an immediate hand-off and to a new instruction after yes.
-    private val QUALIFIERS = setOf(",", "but", "except", "instead", "or", "and", "also", "plus", "then",
+    private val CORRECTIONS = setOf("actually", "instead", "rather", "correction", "sorry", "mean", "meant")
+    private val QUALIFIERS = CORRECTIONS + setOf(",", "but", "except", "or", "and", "also", "plus", "then",
         "unless", "if", "dont", "otherwise", "however", "afterwards", "next", "finally")
 
     /**
