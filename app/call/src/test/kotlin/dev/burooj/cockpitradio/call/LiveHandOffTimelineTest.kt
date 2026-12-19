@@ -333,7 +333,8 @@ class LiveHandOffTimelineTest {
 
     @Test fun aNamedAskCannotCarryAnUnconfirmedSecondRequest() {
         for (words in listOf(
-            "Otto, add milk. Cancel my appointment.",
+            "Otto, add milk. Cancel my appointment.", "Otto, add milk… Cancel my appointment.",
+            "Otto, add milk…Cancel my appointment.",
             "Get me a ticket for Friday. Otto, add milk.", "Otto, add milk. Get me a ticket for Friday.",
             "Otto, add milk, get me a ticket for Friday", "Otto, add milk and get me a ticket for Friday",
             "Otto, add milk then get me a ticket for Friday",
@@ -362,19 +363,21 @@ class LiveHandOffTimelineTest {
             call.run(12_000)
             assertEquals(words, listOf(words), call.handOffs().map { it.value.text })
             assertEquals(words, listOf(words), call.backend.received.map { it.text })
-            val lost = pushToTalkCall()
-            lost.liveVoice.refuses()
-            lost.pressAndSay(words, 500)
-            lost.run(7_000)
-            assertTrue(words, lost.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
-            assertTrue(words, lost.backend.received.isEmpty())
+            for (loss in listOf(2_100L, 2_800L)) {
+                val lost = pushToTalkCall()
+                lost.pressAndSay(words, 500)
+                lost.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                lost.run(7_000)
+                assertTrue(words, lost.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+                assertTrue("$words / $loss", lost.backend.received.isEmpty() && lost.handOffs().isEmpty())
+            }
         }
     }
 
     @Test fun losingLiveNeverGivesABotPermissionForAnUnconfirmedRequest() {
         for (words in listOf("check my calendar", "Otto, check my calendar", "check my plan",
             "Otto, check my plan", "Show me my calendar", "Pull up my plan",
-            "Cancel my appointment", "Otto, cancel that")) {
+            "Cancel my appointment", "Otto, cancel that", "Otto, add milk… Cancel my appointment.")) {
             for (failure in listOf("refused", "timeout", "recognizing")) {
                 val call = pushToTalkCall()
                 when (failure) {
@@ -1502,6 +1505,7 @@ class LiveHandOffTimelineTest {
         val ordinary = listOf("Otto, $job", "Hey Otto $job.", "$job, Otto", "Otto — $job", "Otto–$job",
             "Otto - $job", "Otto,$job", "$job — Otto").map { it to "Send my draft to Sam." }
         for ((line, retry) in ordinary + listOf(
+            "Otto, $job…" to "Send my draft to Sam.", "Otto, $job." to "Send my draft to Sam…",
             "Please, Otto, $job" to "Please $job.", "Okay, please Otto $job" to "Please $job.",
             "Otto, please $job" to "Please $job.", "Okay. Otto, $job" to "Okay, Otto, $job",
             "Okay, Otto, $job" to "Okay. Otto, $job", "Send my draft to Sam, Otto, please." to "$job, please.",
