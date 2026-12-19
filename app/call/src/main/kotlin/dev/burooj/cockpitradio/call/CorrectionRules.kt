@@ -37,23 +37,27 @@ object CorrectionRules {
     // Keep the original words for delivery. Strip the address only here.
     internal fun answerAfterCorrection(text: String, bot: CallBot): Boolean {
         val words = tokens(text)
-        val unaddressed = listOf(bot.name, bot.id).map(::tokens).filter { it.isNotEmpty() }
-            .sortedByDescending { it.size }.firstNotNullOfOrNull { name ->
-                val i = words.windowed(name.size).indexOf(name)
-                if (i < 0) null else words.take(i) + words.drop(i + name.size)
-            } ?: words
+        // A caller can repeat the name or put it on both sides of the answer.
+        val names = listOf(bot.name, bot.id).map(::tokens).filter { it.isNotEmpty() }.sortedByDescending { it.size }
+        val unaddressed = buildList {
+            var i = 0
+            while (i < words.size) {
+                val name = names.firstOrNull { words.subList(i, words.size).startsWith(it) }
+                if (name == null) add(words[i++]) else i += name.size
+            }
+        }
         if (YesOrNoRules.judge(unaddressed.joinToString(" ")) != JudgeAnswer.YesOrNo.Unclear) return true
         val reply = unaddressed.dropWhile { it in BEFORE_REPLY || it in YesOrNoRules.FILLERS }
         val first = reply.firstOrNull() ?: return false
-        // An answer can have a long qualification. “Yes absolutely” stays
-        // local, but “yes, what time is it?” is a separate question even
-        // when speech recognition loses the punctuation.
-        if (reply.size >= 3 && reply[1] in QUESTION_WORDS) return false
+        // “When you're ready” and “why not?” can both qualify a yes. Only
+        // pass a yes-prefixed clock or calendar question that stands alone.
+        // A caller can always ask another question without the leading yes.
+        if (first == "yes" && CLOCK_OR_DATE.matches(reply.drop(1).joinToString(" "))) return false
         return first in EMPHATIC || YesOrNoRules.beginsAnswer(reply)
     }
 
     private val BEFORE_REPLY = LEAD_INS - setOf("ok", "okay")
-    private val QUESTION_WORDS = setOf("what", "what's", "where", "when", "who", "which", "why", "how")
+    private val CLOCK_OR_DATE = Regex("what (time|day|date) is it|what('s|s| is) the (time|day|date)")
     private val EMPHATIC = setOf("absolutely", "definitely", "certainly", "indeed")
 
     private fun List<String>.startsWith(phrase: List<String>) = size >= phrase.size && subList(0, phrase.size) == phrase
@@ -426,15 +430,14 @@ object CorrectionRules {
             "more" -> if (marker == "wait no") request.drop(1) else emptyList()
             else -> emptyList()
         }
-        // In the short “make the report for Alex”, Alex can be the new
-        // recipient. Never strip a trailing “for June” from a longer title.
-        val forRecipient = action == "make" && reference.size == 3 && reference.take(2) == listOf("report", "for")
+        // “For Alex” can be part of a title just like “for 2027”.
+        // Keep the entire object even if the last word looks like a name.
         val candidates = jobs.filterValues { job ->
             when (action) {
                 "send" -> job.isSend && knownSendTail(reference.drop(1)) && job.matchesObject(reference.take(1))
                 "set" -> job.matchesSchedule(reference)
                 "make", "use", "change", "stop", "cancel", "more" ->
-                    job.matchesObject(reference) || (forRecipient && job.matchesObject(listOf("report")))
+                    job.matchesObject(reference)
                 "email" -> job.matchesEmail(request)
                 else -> action in content && job.matchesRequest(request)
             }

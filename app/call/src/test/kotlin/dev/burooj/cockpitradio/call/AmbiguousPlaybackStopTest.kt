@@ -63,6 +63,12 @@ class AmbiguousPlaybackStopTest {
         interrupt("Otto, no wait", next = "use Alex for the report on taxes instead", delay = 3_700,
             original = "Otto, email Sam the report on taxes", second = email, change = true)
 
+    @Test fun aReportYearSurvivesPlayback() =
+        interrupt("Otto, no wait, make the report for 2027 instead", second = null, clarify = true)
+    @Test fun aSplitYearSelectsOnlyTheAnnualReport() =
+        interrupt("Otto, no wait", next = "make the report for 2027 instead", delay = 3_700,
+            original = "Otto, email Sam the report for 2027", second = email, change = true)
+
     private val dentistVisit = "Otto, check the dentist appointment on Thursday"
     private val rentPayment = "Otto, check the rent payment on Friday"
     private val newDay = "check the dentist appointment on Friday instead"

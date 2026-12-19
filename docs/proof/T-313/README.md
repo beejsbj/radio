@@ -51,6 +51,17 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `72af4865`, “make the report for 2027 instead” stopped a plain
+  report, even with an unrelated timer running. Run `AmbiguousCorrectionTest`
+  and `AmbiguousPlaybackStopTest`. Require zero stops for the plain report
+  and exactly one effect for each original. With the annual report and
+  plain report running together, require only the annual report’s stop ID
+  and only the plain report’s effect. Repeat across the delayed interruption.
+- Also on `72af4865`, “yes when you’re ready” and “yes, why not?” started
+  new work after cancellation. In `OtherBotApprovalTest`, require zero new
+  sends, card answers or effects. Try a condition after a restart and on a
+  locked start. A fresh request asking the time still goes through. Adding
+  “go ahead” after the time question must keep the whole line local.
 - On `6aae0c0a`, “use Alex for the report on taxes instead” stopped a job
   for “the report”. With both running it stopped the wrong one. In
   `AmbiguousCorrectionTest` and `AmbiguousPlaybackStopTest`, require no

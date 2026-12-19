@@ -33,7 +33,8 @@ class CorrectionRulesTest {
 
     @Test
     fun `a correction that names the request changes that one, not the latest`() {
-        assertEquals(0, target("actually, make the report for Alex", two))
+        assertEquals(null, target("actually, make the report for Alex", two))
+        assertEquals(0, target("actually, use Alex for the report", two))
         assertEquals(1, target("no, make the timer twenty minutes", two))
     }
 

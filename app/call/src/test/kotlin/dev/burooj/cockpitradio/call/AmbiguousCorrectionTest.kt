@@ -15,6 +15,21 @@ class AmbiguousCorrectionTest {
     @Test fun aFullWidthQuestionCannotSelectAnEmail() = ask("Otto, email Alex instead？")
     @Test fun anArabicQuestionMarkCannotSelectAnEmail() = ask("Otto, email Alex instead؟")
 
+    private val year = "Otto, actually make the report for 2027 instead"
+    private val annual = "Otto, email Alex the report for 2027"
+    @Test fun aYearCannotIdentifyAPlainReport() = ask(year)
+    @Test fun aYearLeavesThePlainReportAndTimerAlone() = ask(year, timer)
+    @Test fun aYearSelectsOnlyTheQualifiedReport() = ask(year, email, first = annual, stopFirst = true)
+    @Test fun aYearDistinguishesTwoReports() =
+        ask(year, "Otto, email Alex the report for 2026", first = annual, stopFirst = true)
+    @Test fun aDuplicateAnnualReportNeedsClarification() =
+        ask(year, "Otto, email Lee the report for 2027", first = annual)
+    @Test fun wordsAfterForCannotBeGuessedToBeRecipients() =
+        ask("Otto, actually make the report for payroll instead")
+    @Test fun aNameCanBePartOfTheTitleToo() = ask("Otto, actually make the report for Alex instead", first = sam)
+    @Test fun anExplicitRecipientChangeCanStillIdentifyThePlainReport() =
+        ask("Otto, actually use Alex for the report instead", annual, first = sam, stopFirst = true)
+
     private val taxes = "Otto, email Sam the report on taxes"
     private val useAlex = "Otto, no wait, use Alex for the report on taxes instead"
     @Test fun aQualifiedReportCannotStopAnUnqualifiedOne() = ask(useAlex, first = sam)

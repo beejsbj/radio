@@ -46,6 +46,22 @@ class OtherBotApprovalTest {
         }
     }
 
+    @Test fun aConditionOnYesCannotStartWork() = cancelled("Otto, yes when you're ready")
+    @Test fun whyNotIsNotAFreshQuestion() = cancelled("Otto, yes, why not?")
+    @Test fun whenConvenientIsNotAFreshQuestion() = cancelled("Yes, when convenient, Otto", restart = true)
+    @Test fun anOpenEndedAssentIsNotAJob() = cancelled("Otto, yes whatever works for you")
+    @Test fun yesWhereWeAgreedCannotStartWork() = cancelled("Otto, yes, where we agreed")
+    @Test fun aConditionalApprovalCannotBecomeWorkOnALockedStart() = cancelled("Otto, yes when you’re ready", locked = true)
+    @Test fun evenAFamiliarQuestionWithAnAddedActionStaysLocal() =
+        cancelled("Otto, yes, what time is it, go ahead")
+    @Test fun aRhetoricalQuestionCannotTurnYesIntoANewJob() = cancelled("Otto, yes, what are you waiting for?")
+    @Test fun aTimeQuestionWithoutAnAnswerCanUseDifferentWords() =
+        cancelled("Otto, when does the train leave?", fresh = true)
+    @Test fun aSelfContainedQuestionAfterYesCanAskForTheDate() = cancelled("Otto, yes, what's the date?", fresh = true)
+
+    @Test fun aRepeatedNameCannotConcealAnAnswer() = cancelled("Otto, Otto, yes when you're ready")
+    @Test fun aRepeatedNameKeepsTheActualQuestionIntact() = cancelled("Otto, yes what time is it, Otto?", fresh = true)
+
     private fun cancelled(words: String, restart: Boolean = false, locked: Boolean = false, fresh: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val original = "Otto, email Sam the report"
