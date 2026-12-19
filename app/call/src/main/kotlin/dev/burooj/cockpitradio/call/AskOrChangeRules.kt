@@ -109,6 +109,12 @@ object AskOrChangeRules {
         val verdicts = sentences.map { said ->
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
+            // A yes cannot supply a missing object, target or recipient. Keep
+            // actual questions for a bot ("ask Otto if…", "check when…") intact.
+            if (named && said.any { it in QUESTIONS || it == "whom" || it == "whose" }) {
+                val verb = open(said, called).words.firstOrNull()
+                if (verb in DOERS || verb in NOUN_VERBS || verb == "turn") return AskVerdict.Choice
+            }
             val own = sentence(said, called, if (named) readTools else null)
                 .let { if (it == AskVerdict.Ask && (!named || ownWords != transcript)) AskVerdict.Unsure else it }
             // Only count another instruction after a complete ask. The comma in
