@@ -482,15 +482,14 @@ object AskOrChangeRules {
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
         // Decide who was addressed from the full sentence, but never let
         // “Otto” or “please” supply the missing object of “delete”.
-        val start = open(said.withoutClosingAddressAndCourtesy(names), names)
+        val instruction = said.withoutClosingAddressAndCourtesy(names)
+        val start = open(instruction, names)
         val request = request(start.words, names, namedTools)
         // A question about feasibility can name the bot and a real action.
         // Ask before passing it on, even if recognition dropped the question mark.
         // A named instruction can still end mid-phrase when recognition cuts out.
-        // Even when an object is present, a trailing hesitation can signal a change of mind.
-        val incomplete = start.words.lastOrNull() in UNFINISHED || said.takeLastWhile {
-            it == "," || it in THANKS || it.isFiller()
-        }.any { it.isFiller() }
+        // Check the whole removed tail. “Um, Otto” and “Otto, um” both leave the caller unsure.
+        val incomplete = start.words.lastOrNull() in UNFINISHED || said.drop(instruction.size).any { it.isFiller() }
         // A spoken tag can survive even when both the comma and question mark disappear.
         val tagged = start.words.lastOrNull() in QUESTION_TAGS
         return if (request == AskVerdict.Ask && (start.tentative || incomplete || tagged)) AskVerdict.Unsure else request
