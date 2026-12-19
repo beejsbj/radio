@@ -190,7 +190,11 @@ object ContractCodec {
         // A JSON number or Boolean cannot identify a run, even when its printed
         // form matches a real string ID. Unbound messages may omit it or use null.
         // Keep independent events such as withdrawal keyed by their own message ID.
-        val turnId = (d["turn_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+        fun id(key: String) = (d[key] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+        val turnId = id("turn_id")
+        if (type == "message.completed" && turnId == null && d["turn_id"]?.let { it !is JsonNull } == true) {
+            return ConversationEvent.Unknown(seq, bot, type, at)
+        }
         return when (type) {
             "message.user" -> ConversationEvent.UserMessage(
                 seq, bot, d.string("message_id") ?: "", d.string("client_message_id"), d.string("text") ?: "", at,
@@ -205,11 +209,14 @@ object ContractCodec {
                 val text = (d["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                     ?: return ConversationEvent.Unknown(seq, bot, type, at)
                 ConversationEvent.BotText(
-                    seq, bot, d.string("message_id") ?: "", turnId, text, complete = type == "message.completed", at = at,
+                    seq, bot, id("message_id") ?: return ConversationEvent.Unknown(seq, bot, type, at),
+                    turnId, text, complete = type == "message.completed", at = at,
                     kind = d.string("kind") ?: TEXT,
                 )
             }
-            "message.deleted" -> ConversationEvent.MessageDeleted(seq, bot, d.string("message_id") ?: "", at)
+            "message.deleted" -> ConversationEvent.MessageDeleted(
+                seq, bot, id("message_id") ?: return ConversationEvent.Unknown(seq, bot, type, at), at,
+            )
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
                 seq, bot, turnId, when (val outcome = d.string("outcome")) {

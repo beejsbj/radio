@@ -431,9 +431,13 @@ class HermesBackend(
         val baseline = from ?: response.header("X-Cockpit-After")?.toLongOrNull()?.takeIf { it >= 0 }
         // A retained suffix can omit a competing answer. A saved zero is a cursor too.
         // Older servers make no promise, so do not certify a hand-off across that gap.
-        val gap = after != null && !restarted && (epoch.isNullOrBlank() || epoch != after.epoch ||
+        // After a restart only the second GET supplies events. It must still be in the
+        // epoch that triggered the rewind and prove its own replay from zero.
+        val replayEpoch = response.headers.values(EPOCH_HEADER).singleOrNull()
+        val expectedEpoch = if (restarted) epoch else after?.epoch
+        val gap = after != null && (replayEpoch.isNullOrBlank() || replayEpoch != expectedEpoch ||
             response.headers.values("X-Cockpit-Replay") != listOf("complete"))
-        emit(opened(baseline, epoch, restarted, gap))
+        emit(opened(baseline, replayEpoch, restarted, gap))
         response.use {
             val source = it.body.source()
             val parser = SseParser()
@@ -456,7 +460,8 @@ class HermesBackend(
      */
     private fun decode(botId: String, frame: SseParser.Frame): ConversationEvent? =
         try {
-            ContractCodec.decodeEvent(frame.data)
+            val event = ContractCodec.decodeEvent(frame.data)
+            if (event.botId == botId) event else ConversationEvent.Unknown(event.seq, botId, "unreadable")
         } catch (e: IllegalArgumentException) {
             skipped(botId, frame, e)
         } catch (e: IllegalStateException) {
@@ -464,7 +469,7 @@ class HermesBackend(
         }
 
     private fun skipped(botId: String, frame: SseParser.Frame, e: Exception): ConversationEvent? {
-        log("skipped an unreadable ${frame.event ?: "event"} frame (id ${frame.id}) on $botId's stream: ${e.message}")
+        log("skipped an unreadable frame (id ${frame.id}) on $botId's stream: ${e.javaClass.simpleName}")
         return frame.id?.toLongOrNull()?.let { ConversationEvent.Unknown(it, botId, frame.event ?: "unreadable") }
     }
 

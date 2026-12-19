@@ -307,13 +307,22 @@ class HandOffSendTest {
     @Test fun restartCannotCertifyASuffixInDirect() = replay("gap", 7, direct = true, restart = true)
     @Test fun restartWithoutProofCannotCertifyAnUnboundRun() = replay(null, 7, restart = true)
     @Test fun restartCannotJoinAnOldSendToAnAnswerWithoutAFreshStart() = replay("complete", 7, restart = true)
+    @Test fun restartWithACompleteNewRunCanReportAfterAWarning() =
+        replay("complete", 7, restart = true, freshStart = true)
+    @Test fun restartWithAStartButMissingEvidenceStillCannotReport() =
+        replay("gap", 7, restart = true, freshStart = true)
+    @Test fun anotherRestartWhileOpeningTheReplayCannotCertifyARun() =
+        replay("complete", 7, restart = true, freshStart = true, epoch = "next")
     @Test fun unreadableReplacementCannotCertifyTheDraft() = replay("complete", 1, damage = "message.completed")
     @Test fun unreadableCompetingAnswerCannotCertifyTheDraftInDirect() =
         replay("complete", 0, direct = true, damage = "message.completed")
+    @Test fun unreadableMessageIdCannotCertifyTheDraft() = replay("complete", 1, damage = "id")
+    @Test fun anUnreadableFrameCannotCertifyTheDraft() = replay("complete", 1, damage = "frame")
     @Test fun unreadableWithdrawalCannotCertifyTheDraft() = replay("complete", 1, damage = "message.deleted")
 
     private fun replay(
-        header: String?, after: Long, direct: Boolean = false, restart: Boolean = false, damage: String? = null,
+        header: String?, after: Long, direct: Boolean = false, restart: Boolean = false,
+        freshStart: Boolean = false, epoch: String = "e", damage: String? = null,
     ) {
         report(if (restart) loseResponse() else send())
         if (after > 0 && !restart) start()
@@ -323,19 +332,22 @@ class HandOffSendTest {
             server.start()
             if (restart) server.enqueue(MockResponse.Builder().addHeader("X-Cockpit-Epoch", "e")
                 .addHeader("X-Cockpit-Replay", "complete").build())
-            val response = MockResponse.Builder().addHeader("X-Cockpit-Epoch", "e")
+            val response = MockResponse.Builder().addHeader("X-Cockpit-Epoch", epoch)
             if (header != null) response.addHeader("X-Cockpit-Replay", header)
             fun frame(seq: Int, type: String, fields: String) =
                 "id: $seq\nevent: $type\ndata: " +
                     """{"type":"$type","bot":"otto","seq":$seq,"data":{"turn_id":"a",$fields}}""" + "\n\n"
+            val started = if (freshStart) frame(2, "turn.started", """"client_message_id":"$first"""") else ""
             val words = frame(3, "message.completed", """"message_id":"draft","text":"Added milk.","role":"assistant"""")
             val correction = when (damage) {
                 "message.completed" -> frame(4, damage, """"message_id":"${if (direct) "other" else "draft"}","text":false""")
+                "id" -> frame(4, "message.completed", """"message_id":17,"text":"Correction."""")
+                "frame" -> "id: 4\nevent: message.deleted\ndata: {broken\n\n"
                 "message.deleted" -> frame(4, damage, """"message_id":null""")
                 else -> ""
             }
             val end = frame(5, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true""")
-            server.enqueue(response.body(words + correction + end).build())
+            server.enqueue(response.body(started + words + correction + end).build())
             val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
             runBlocking {
                 client.events("otto", StreamCursor(if (restart) "old" else "e", after)).collect { report(it.toRunEvent()) }
@@ -344,10 +356,12 @@ class HandOffSendTest {
             assertTrue(server.takeRequest().target.endsWith("?after=$after"))
             if (restart) assertTrue(server.takeRequest().target.endsWith("?after=0"))
         }
-        val complete = header == "complete" && !restart && damage == null
+        val complete = header == "complete" && epoch == "e" && (!restart || freshStart) && damage == null
         assertEquals(if (complete) 1 else 0, marked.size)
-        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
-        assertTrue(line, if (complete) "Added milk." in line else "check before repeating" in line)
+        val lines = if (direct) actions.filterIsInstance<CallAction.Speak>().map { it.text } else spoken
+        assertEquals(if (restart && complete) 2 else 1, lines.size)
+        if (restart || !complete) assertTrue(lines.first(), "check before repeating" in lines.first())
+        if (complete) assertTrue(lines.last(), "Added milk." in lines.last())
         assertEquals(1, sends.size)
     }
 
@@ -666,14 +680,27 @@ class HandOffSendTest {
         event("turn.completed", raw, success)
         assertEquals("malformed identity $raw", emptyList<String>(), spoken)
         assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Other answer" })
-        // The same characters in a JSON string are valid opaque IDs. A late
-        // malformed start must not bind the pending client to a different run.
+        // The damaged message leaves this job unconfirmed, even if later frames are intact.
         event("turn.started", "true", """"client_message_id":"$first"""")
         val valid = "\"$raw\""
         event("message.completed", valid, """"message_id":"milk","text":"Added milk."""")
         event("turn.completed", valid, success)
-        assertEquals(listOf("Otto says: Added milk."), spoken)
+        assertTrue(marked.isEmpty())
+        assertTrue(spoken.single().contains("check before repeating"))
         assertEquals(1, sends.size)
+    }
+
+    @Test fun aStringThatLooksLikeANumberIsStillAnOpaqueId() {
+        report(loseResponse())
+        report(ContractCodec.decodeEvent(
+            """{"seq":1,"type":"turn.started","bot":"otto","data":{"turn_id":true,"client_message_id":"$first"}}""",
+        ).toRunEvent())
+        report(ContractCodec.decodeEvent(
+            """{"seq":2,"type":"message.completed","bot":"otto","data":{"turn_id":"17","message_id":"m","text":"42"}}""",
+        ).toRunEvent())
+        finish(id = "17", client = first)
+        assertEquals("Otto says: 42", spoken.single())
+        assertEquals(1, marked.size)
     }
 
     @Test fun blankRunCannotJoinAnUnrelatedMessageAfterAMissedStart() = blankRun("", started = false)

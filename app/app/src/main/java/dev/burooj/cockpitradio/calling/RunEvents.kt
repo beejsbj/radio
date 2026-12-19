@@ -22,7 +22,7 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     }
     // A restarted backend lost the turn it was running; a fresh stream is no news.
     is ConversationEvent.StreamOpened -> when {
-        restarted -> RunEvent.BackendRestarted(botId)
+        restarted -> RunEvent.BackendRestarted(botId, replayGap)
         replayGap -> RunEvent.ReplayGap(botId)
         else -> null
     }
@@ -36,8 +36,13 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     // Only the conversation screen needs a label. A label can contain a command or a private filename.
     is ConversationEvent.ToolStarted -> turnId?.takeIf { it.isNotBlank() }?.let { RunEvent.Tool(botId, it, "", false) }
     is ConversationEvent.ToolCompleted -> turnId?.takeIf { it.isNotBlank() }?.let { RunEvent.Tool(botId, it, "", true) }
+    // Keep following the stream, but don't certify a draft across a correction or withdrawal
+    // we couldn't read. A partial delta cannot replace completed words.
+    is ConversationEvent.Unknown -> when (type) {
+        "message.completed", "message.deleted", "turn.completed", "unreadable", "" -> RunEvent.ReplayGap(botId)
+        else -> null
+    }
     is ConversationEvent.UserMessage,
     is ConversationEvent.Working,
-    is ConversationEvent.Unknown,
     -> null
 }

@@ -217,11 +217,11 @@ sealed interface RunEvent {
      *  runtime sent nothing, because the phone was locked or its screen dark at the moment of the answer. */
     data class AnswerNotTaken(override val botId: String, val requestId: String, val locked: Boolean = false) : RunEvent
 
-    /** The bot's retained events may omit part of a hand-off. The run itself can still be active. */
+    /** The stream lost or could not decode evidence for a hand-off. The run itself can still be active. */
     data class ReplayGap(override val botId: String) : RunEvent
 
     /** The backend restarted, so any turn it was running is lost. */
-    data class BackendRestarted(override val botId: String) : RunEvent
+    data class BackendRestarted(override val botId: String, val replayGap: Boolean = false) : RunEvent
 
     /** The turn ended. Only `success` confirms a result. A `provisional` reply may play in ordinary Direct. */
     data class TurnCompleted(

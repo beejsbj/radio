@@ -135,7 +135,7 @@ class HermesBackendTest {
             listOf("/cockpit/v0/bots/rose/events?after=0", "/cockpit/v0/bots/otto/events?after=7", "/cockpit/v0/bots/otto/events?after=0"),
             List(3) { server.takeRequest(2, TimeUnit.SECONDS)?.target },
         )
-        assertEquals(ConversationEvent.StreamOpened(0, "otto", "e2", restarted = true), otto.first())
+        assertEquals(ConversationEvent.StreamOpened(0, "otto", "e2", restarted = true, replayGap = true), otto.first())
         assertEquals(listOf(1L, 2L), otto.drop(1).map { it.seq })
     }
 

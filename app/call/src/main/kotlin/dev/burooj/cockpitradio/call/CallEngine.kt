@@ -253,6 +253,7 @@ class CallEngine(private val callId: String) {
     private var utteranceCount = 0
 
     private enum class MissingResult { Failed, Unconfirmed }
+    private enum class Evidence { Intact, NeedsFreshStart, Incomplete }
 
     /** A turn sent and not yet answered: who it went to, whether the backend started it, and when
      *  the call last heard anything about it. [timing] is its timings so far (T-214). [quiet]: made only
@@ -277,7 +278,7 @@ class CallEngine(private val callId: String) {
         var parked: Boolean = false,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
         var missingResult: MissingResult? = null,
-        var replayGap: Boolean = false,
+        var evidence: Evidence = Evidence.Intact,
     ) {
         val handOff get() = job != null
 
@@ -323,10 +324,6 @@ class CallEngine(private val callId: String) {
     /** Complete messages for backend turns not (yet) known to be this call's: the stream may carry
      *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
     private val earlyMessages = mutableMapOf<Pair<String, String>, CompleteReply>()
-
-    // The inverse ordering on reconnect: the run succeeded but its complete message is missing.
-    // Keep the binding for this backend epoch without holding up the next job.
-    private val missingWords = mutableMapOf<Pair<String, String>, Pair<String, SentTurn>>()
 
     private var playing: String? = null
 
@@ -1890,7 +1887,6 @@ class CallEngine(private val callId: String) {
                 if (run.turnId.isBlank()) return emptyList()
                 val client = run.clientTurnId
                 val key = run.botId to run.turnId
-                if (client != null && missingWords[key]?.first != client) missingWords.remove(key)
                 // A turn taken back before it started: stop it now that it has an id (T-301).
                 client?.let { takenBack[it] }?.takeIf { it.id == run.botId }?.let { bot ->
                     takenBack.remove(client)
@@ -1902,6 +1898,7 @@ class CallEngine(private val callId: String) {
                     if (turn.bot.id != run.botId || turn.parked || turn.backendId != null ||
                         clientFor(run.botId, run.turnId) != null) return emptyList()
                     turn.backendId = run.turnId
+                    if (turn.evidence == Evidence.NeedsFreshStart) turn.evidence = Evidence.Intact
                     progress(client, turn, event.at)
                     earlyMessages.remove(key)?.let { replies[client] = it }
                 } else if (client != null && verdicts.watching(client)) {
@@ -1926,21 +1923,6 @@ class CallEngine(private val callId: String) {
                 if (run.botId to run.messageId in withdrawn) return emptyList()
                 val turnId = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
                 val client = clientFor(run.botId, turnId)
-                if (run.complete && run.text.isNotBlank()) {
-                    val missed = missingWords.remove(run.botId to turnId)
-                    if (missed != null && (client == null || client == missed.first)) {
-                        val (id, turn) = missed
-                        val reply = run.text.trim()
-                        // Replace a pending warning. A warning already spoken isn't itself the answer.
-                        readyReplies.remove(id)
-                        turn.job?.let { unconfirmedJobs.remove(jobKey(turn.bot, it)) }
-                        turn.missingResult = null
-                        turn.parked = false
-                        sentTurns[id] = turn
-                        replies[id] = CompleteReply(run.copy(text = reply))
-                        return speakReply(event.at, id)
-                    }
-                }
                 if (client != null) {
                     val turn = sentTurns.getValue(client)
                     if (turn.parked) return emptyList()
@@ -1967,21 +1949,22 @@ class CallEngine(private val callId: String) {
             is RunEvent.ReplayGap -> {
                 // A lost message, replacement or deletion could reverse the apparent outcome.
                 // Keep the bot busy until its run ends. New jobs get a clean evidence window.
-                missingWords.keys.removeAll { it.first == run.botId }
                 sentTurns.values.forEach { turn ->
-                    if (turn.handOff && !turn.parked && turn.bot.id == run.botId) turn.replayGap = true
+                    if (turn.handOff && !turn.parked && turn.bot.id == run.botId) turn.evidence = Evidence.Incomplete
                 }
                 emptyList()
             }
             is RunEvent.BackendRestarted -> {
-                missingWords.keys.removeAll { it.first == run.botId }
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 // A reply already in (parked: waiting for the judge or for the reply playing) is still spoken (T-342, N5).
                 cards.restarted(event.at, run.botId) + sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
                     .flatMap { (client, turn) ->
                         // A known run ended with that backend. A request still in flight might reach the new one.
-                        if (turn.handOff && turn.backendId != null) noAnswer(event.at, client, MissingResult.Unconfirmed)
-                        else unansweredRun(event.at, client, turn)
+                        if (turn.handOff && turn.backendId != null) return@flatMap noAnswer(event.at, client, MissingResult.Unconfirmed)
+                        if (turn.handOff && turn.evidence != Evidence.Incomplete) {
+                            turn.evidence = if (run.replayGap) Evidence.Incomplete else Evidence.NeedsFreshStart
+                        }
+                        unansweredRun(event.at, client, turn)
                     }
             }
         }
@@ -2068,9 +2051,8 @@ class CallEngine(private val callId: String) {
         }
         // A successful run can outlive both the send response and its message. Release the bot,
         // but don't invent the result or invite a repeat.
-        if (turn.replayGap) return noAnswer(at, client, MissingResult.Unconfirmed)
-        if (reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.multiple)) {
-            if (reply == null && turn.handOff && run.turnId != null) missingWords[run.botId to run.turnId] = client to turn
+        // v0 delivers the reply before completion. Later words cannot repair missing evidence.
+        if (turn.evidence != Evidence.Intact || reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.multiple)) {
             return noAnswer(at, client, if (turn.handOff) MissingResult.Unconfirmed else MissingResult.Failed)
         }
         // The judge hasn't yet said the turn was for a bot: its reply waits (T-298).
