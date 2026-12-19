@@ -1249,6 +1249,7 @@ class LiveHandOffTimelineTest {
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
                 "Otto, don't forget the bins" to otto, "Otto, don’t let me forget the bins" to otto,
                 "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto,
+                "Send my draft to Sam, Otto" to otto, "Send my draft to Sam please, Otto" to otto,
                 "Otto, delete the draft, please" to otto, "Otto, add milk and eggs" to otto,
                 "Otto, add milk, eggs" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
@@ -1691,24 +1692,35 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aClosingAddressCannotHideAHesitation() = checkConsent(null, hesitations)
+    @Test fun aClosingAddressCannotHideAHesitationDuringRecognition() = checkConsent(2_100, hesitations)
+    @Test fun aClosingAddressCannotHideAHesitationAfterRecognition() = checkConsent(2_800, hesitations)
+
+    private val hesitations = listOf("Send my draft to Sam um, Otto", "Send my draft to Sam uh, Otto, please",
+        "Send my draft to Sam, Otto, uh", "Otto, send my draft to Sam, um")
+
     @Test fun aQuestionAfterAnInstructionNeedsConsentEvenAcrossLoss() {
-        for (text in listOf("Otto, delete the draft, right?", "Otto, delete the draft?",
-            "Otto, delete the draft, right", "Otto delete the draft right", "Delete the draft, Otto？",
-            "Otto, add milk, okay?", "Otto, add milk right", "Otto, send the draft, correct",
-            "Otto, delete the draft, tomorrow", "Otto, delete the draft, yes", "Otto, send my draft to Sam, um")) {
-            for (loss in listOf(null, 2_100L, 2_800L)) {
-                val call = pushToTalkCall()
-                call.liveVoice.answers("Want me to pass that to Otto?")
-                call.pressAndSay(text, 500)
-                if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-                call.run(7_000)
-                assertEquals("$text / $loss", emptyList<ReceivedTurn>(), call.backend.received)
-                if (loss == null) {
-                    assertEquals(text, "Want me to pass that to Otto?", call.questionFor(text))
-                    call.pressAndSay("yes", 8_000)
-                    call.run(12_000)
-                    assertEquals(text, listOf(text), call.backend.received.map { it.text })
-                }
+        for (loss in listOf(null, 2_100L, 2_800L)) checkConsent(loss, listOf(
+            "Otto, delete the draft, right?", "Otto, delete the draft, right", "Otto delete the draft right",
+            "Otto, delete the draft?", "Delete the draft, Otto？", "Otto, add milk, okay?", "Otto, add milk right",
+            "Otto, send the draft, correct", "Otto, delete the draft, tomorrow", "Otto, delete the draft, yes"))
+    }
+
+    private fun checkConsent(loss: Long?, lines: List<String>) {
+        for (text in lines) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.pressAndSay(text, 500)
+            if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(7_000)
+            assertEquals("$text / $loss", emptyList<ReceivedTurn>(), call.backend.received)
+            assertTrue("$text / $loss", call.handOffs().isEmpty())
+            if (loss == null) {
+                assertEquals(text, "Want me to pass that to Otto?", call.questionFor(text))
+                call.pressAndSay("yes", 8_000)
+                call.run(12_000)
+                assertEquals(text, listOf(text), call.backend.received.map { it.text })
+                assertEquals(text, listOf(text), call.handOffs().map { it.value.text })
             }
         }
     }
