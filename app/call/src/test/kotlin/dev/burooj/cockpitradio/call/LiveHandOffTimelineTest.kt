@@ -1523,6 +1523,60 @@ class LiveHandOffTimelineTest {
         assertEquals(listOf(job, other), call.backend.received.map { it.text })
     }
 
+    @Test fun aLateStopCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(5_400, "Sam")
+
+    @Test fun aLateTranscriptCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(6_800, "Sam")
+
+    @Test fun aLateStopStillAdmitsADifferentDestination() = interruptRecovery(5_400, "Pat")
+
+    private fun interruptRecovery(end: Long, recipient: String) {
+        val job = "Otto, send my draft to Sam"
+        val repeat = "Otto, send my draft to $recipient"
+        val call = call(cues = false)
+        call.liveVoice.ignores()
+        call.liveVoice.ignores()
+        call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
+        call.backend.answers("otto", "Sent.")
+        call.judgeLatencyFor = { if (it is JudgeQuestion.Interruption) 2_000L else null }
+        call.burooj.says(job, 1_000, 2_000)
+        call.at(4_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.burooj.says("Stop, $repeat", 5_000, end)
+        call.burooj.says(job, 15_000, 16_000)
+        call.run(22_000)
+
+        val reading = call.actions.mapNotNull { it.value as? CallAction.Speak }.first()
+        assertEquals("Sent the draft to Sam.", reading.text)
+        val finish = call.events.filterIsInstance<CallEvent.Playback>().single {
+            it.utteranceId == reading.utteranceId && it.state == PlaybackState.Finished
+        }.at
+        val verdict = call.events.filterIsInstance<CallEvent.JudgeAnswered>().single {
+            it.answer == JudgeAnswer.Interruption.Stop
+        }.at
+        assertTrue(call.actions.any { it.at == 5_000L && it.value == CallAction.DuckPlayback })
+        assertTrue(5_000 < finish && finish < verdict)
+        assertEquals(end > finish, verdict - 2_000 > finish)
+        val beforeFresh = call.backend.received.filter { it.at < 15_000 }
+        assertEquals(if (job == repeat) listOf(job) else listOf(job, repeat), beforeFresh.map { it.text })
+        assertEquals(TurnKind.HandOff, beforeFresh.first().kind)
+        val fresh = call.backend.received.single { it.at >= 15_000 }
+        assertEquals(TurnKind.Voice to job, fresh.kind to fresh.text)
+    }
+
+    @Test fun aRecoveryWithoutFirstAudioCannotReleaseTheJob() {
+        val job = "Otto, send my draft to Sam"
+        val call = pushToTalkCall()
+        call.liveVoice.ignores()
+        call.liveVoice.ignores()
+        call.backend.answers("otto", "Sent.", afterMs = 800)
+        call.speaker.fails(ScriptedSpeaker.Failure.FinishedUnheard) { it == "Sent." }
+        call.pressAndSay(job, 500)
+        call.at(4_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.pressAndSay(job, 8_000)
+        call.run(12_000)
+        assertTrue(call.speaker.spoken.none { it.text == "Sent." })
+        assertEquals(listOf(job), call.backend.received.map { it.text })
+    }
+
     @Test fun aFreshRequestCanRepeatAfterTheResultFinishes() {
         for (loss in listOf(false, true)) {
             val job = "Otto, send my draft to Sam"
