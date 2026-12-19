@@ -345,7 +345,9 @@ class HermesBackend(
 
     override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> =
         stream(botId, arrayOf("bots", botId, "events"), after,
-            opened = { seq, epoch, restarted -> ConversationEvent.StreamOpened(seq, botId, epoch, restarted) },
+            opened = { seq, epoch, restarted ->
+                ConversationEvent.StreamOpened(seq ?: 0, botId, epoch, restarted, resumable = seq != null)
+            },
             decode = { frame -> decode(botId, frame) })
 
     // Bot Chat (T-268) ---------------------------------------------------------------------------
@@ -361,7 +363,7 @@ class HermesBackend(
 
     override fun botChatEvents(botId: String, after: StreamCursor?): Flow<BotChatEvent> =
         stream(botId, arrayOf("bots", botId, "bot-chat", "events"), after,
-            opened = { seq, epoch, restarted -> BotChatEvent.Opened(seq, epoch, restarted) },
+            opened = { seq, epoch, restarted -> BotChatEvent.Opened(seq ?: 0, epoch, restarted) },
             decode = { frame ->
                 try {
                     BotChatCodec.decodeEvent(frame.data)
@@ -383,7 +385,7 @@ class HermesBackend(
         botId: String,
         segments: Array<String>,
         after: StreamCursor?,
-        opened: (Long, String?, Boolean) -> E,
+        opened: (Long?, String?, Boolean) -> E,
         decode: (SseParser.Frame) -> E?,
     ): Flow<E> = channelFlow {
         // The call in flight, so cancelling the collector can cancel it: a read blocked waiting for
@@ -408,7 +410,7 @@ class HermesBackend(
         segments: Array<String>,
         after: StreamCursor?,
         inFlight: AtomicReference<Call?>,
-        opened: (Long, String?, Boolean) -> E,
+        opened: (Long?, String?, Boolean) -> E,
         decode: (SseParser.Frame) -> E?,
         emit: suspend (E) -> Unit,
     ) {
@@ -424,7 +426,10 @@ class HermesBackend(
             from = 0
             response = openStream(botId, segments, 0, inFlight)
         }
-        emit(opened(from ?: 0, epoch, restarted))
+        // A live-only subscription needs the backend's position at registration. Guessing
+        // zero here would replay earlier messages and approvals into a new call.
+        val baseline = from ?: response.header("X-Cockpit-After")?.toLongOrNull()?.takeIf { it >= 0 }
+        emit(opened(baseline, epoch, restarted))
         response.use {
             val source = it.body.source()
             val parser = SseParser()

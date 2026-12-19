@@ -35,7 +35,7 @@ internal class BotStreamFollower(
     private val onUnauthorized: (String?) -> Unit,
     private val log: (String) -> Unit,
 ) {
-    /** A live-only connection has no replay point until its first event. */
+    /** The live subscription's starting point, then the last event processed. */
     var cursor: StreamCursor? = null
         private set
 
@@ -54,6 +54,7 @@ internal class BotStreamFollower(
 
     suspend fun run() {
         var epoch: String? = null
+        var sawEvent = false
         var backoffMs = FIRST_BACKOFF_MS
         while (!isDone()) {
             try {
@@ -61,13 +62,15 @@ internal class BotStreamFollower(
                     backoffMs = FIRST_BACKOFF_MS
                     if (event is ConversationEvent.StreamOpened) {
                         epoch = event.epoch
-                        // The numbering began again: resume from the start of the new epoch, not
-                        // from the old epoch's seq.
-                        if (event.restarted) cursor = StreamCursor(event.epoch, event.seq)
-                        subscribed.value = true
+                        // Save the live baseline before admitting a POST. It can finish during
+                        // a disconnect before even its echo arrives. On restart this is seq 0.
+                        cursor = if (event.resumable) StreamCursor(epoch, event.seq) else null
+                        subscribed.value = cursor != null
                         onOpened()
                     } else {
                         cursor = StreamCursor(epoch, event.seq)
+                        sawEvent = true
+                        subscribed.value = true // An older backend supplied no opening cursor.
                     }
                     onEvent(event)
                 }
@@ -79,9 +82,9 @@ internal class BotStreamFollower(
             } catch (e: Exception) {
                 log("bot stream dropped: ${e.message}")
             } finally {
-                // With a cursor the next connection replays. Without one, wait for a fresh
-                // subscription. Ending the call still lets its already queued sends finish.
-                if (cursor == null && !isDone()) subscribed.value = false
+                // Preserve the initial wait for a fresh connection if we know it dropped
+                // before any event. Keep the cursor for a POST already admitted.
+                if (!sawEvent && !isDone()) subscribed.value = false
             }
             delay(backoffMs)
             backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)

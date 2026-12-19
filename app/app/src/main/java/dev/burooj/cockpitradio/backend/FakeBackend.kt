@@ -193,12 +193,12 @@ class FakeBackend(
         online()
         streamRequests += after
         val restarted = after != null && after.seq > 0 && after.epoch != epoch
-        val from = if (restarted) 0 else after?.seq
-        emit(ConversationEvent.StreamOpened(from ?: 0, botId, epoch, restarted))
         // The recorded stream (seq 1..9) plus anything published since, as the plugin's replay buffer would hold.
         val recorded = recordedStream?.let { SseParser.parseAll(it).map { frame -> ContractCodec.decodeEvent(frame.data) } }.orEmpty()
         val held = recorded + replay
-        held.filter { it.botId == botId && (from == null || it.seq > from) }.forEach { emit(it) }
+        val from = if (restarted) 0L else after?.seq ?: held.lastOrNull { it.botId == botId }?.seq ?: 0L
+        emit(ConversationEvent.StreamOpened(from, botId, epoch, restarted))
+        held.filter { it.botId == botId && it.seq > from }.forEach { emit(it) }
         if (stayOpen) {
             // The drop marker names no bot, so it is recognised before the bot filter (the other way
             // round it never reached the stream, and no test ever reconnected).

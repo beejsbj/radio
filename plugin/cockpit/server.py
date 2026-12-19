@@ -568,6 +568,8 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
             "X-Accel-Buffering": "no",
             "X-Cockpit-Epoch": hub.epoch,
         })
+        if bot_chat_of is None and subscription.live_after is not None:
+            response.headers["X-Cockpit-After"] = str(subscription.live_after)
         presented = _bearer(request)
         await response.prepare(request)
         await response.write(b": cockpit contract v0\n\n")
