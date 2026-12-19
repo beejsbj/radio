@@ -1247,6 +1247,7 @@ class LiveHandOffTimelineTest {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
                 "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
+                "Otto, don't forget the bins" to otto, "Otto, don’t let me forget the bins" to otto,
                 "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto,
                 "Otto, delete the draft, please" to otto, "Otto, add milk and eggs" to otto,
                 "Otto, add milk, eggs" to otto)) {
@@ -1857,6 +1858,18 @@ class LiveHandOffTimelineTest {
         "Otto, send my draft to actually delete the draft", "Otto, send my draft to. Delete the draft.",
         "Send my draft to — delete the draft", "Otto, forward the report to, then archive the report",
         "Otto, turn off, actually delete the draft", "Otto, delete, send my draft to Pat",
+    )
+
+    @Test fun aReminderCannotHideAnIncompleteSend() = needsSelection(
+        "Otto, don't forget to send my draft to, actually delete the draft",
+        "Otto, don’t let me forget to send my draft to, delete the draft",
+        "Otto, remember to send my draft to. Delete the draft.",
+    )
+
+    @Test fun aReminderCannotPassTwoDestinationsOnYes() = needsSelection(
+        "Otto, don't forget to send my draft to Sam, actually send my draft to Pat",
+        "Otto, don’t let me forget to send my draft to Sam actually Pat",
+        "Otto, remember to send my draft to Sam. Actually send my draft to Pat.",
     )
 
     @Test fun aCorrectedDestinationCannotAuthorizeBothSends() {
