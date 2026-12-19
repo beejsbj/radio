@@ -57,6 +57,12 @@ class AmbiguousPlaybackStopTest {
     @Test fun aQuestionAfterThePlaybackStopKeepsItsPunctuation() =
         interrupt("Otto, wait, email Alex instead？", second = null, clarify = true)
 
+    @Test fun aReportQualifierSurvivesPlayback() =
+        interrupt("Otto, no wait, use Alex for the report on taxes instead", second = null, clarify = true)
+    @Test fun aSplitCorrectionCanIdentifyTheFullReport() =
+        interrupt("Otto, no wait", next = "use Alex for the report on taxes instead", delay = 3_700,
+            original = "Otto, email Sam the report on taxes", second = email, change = true)
+
     private val dentistVisit = "Otto, check the dentist appointment on Thursday"
     private val rentPayment = "Otto, check the rent payment on Friday"
     private val newDay = "check the dentist appointment on Friday instead"

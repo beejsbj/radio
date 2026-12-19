@@ -80,7 +80,7 @@ class SpokenApprovals internal constructor(
     /** A line waiting for quiet. [reading] is the card it reads out, if it is a reading; [cardId] ties it to a card. */
     private class Line(
         val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
-        val cardId: String? = null, val report: Report? = null,
+        val cardId: String? = null, val report: Report? = null, val stopNotice: Boolean = false,
     )
 
     /** An answer sent, waiting for the stream to say its card closed. */
@@ -348,11 +348,13 @@ class SpokenApprovals internal constructor(
         }
         // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
         val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.text, reading = reading != null)
-        line.report?.utterance = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
-        if (line.cardId != null) cardLine = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+        val id = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+        if (line.stopNotice) stopNoticeId = id
+        line.report?.utterance = id
+        if (line.cardId != null) cardLine = id
         reading?.let { a ->
             a.readAt = at
-            a.readId = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+            a.readId = id
             a.readLocked = noOnly != null
         }
         return again + actions
@@ -416,6 +418,21 @@ class SpokenApprovals internal constructor(
 
     /** The hold's end the call has been asked to wake for. */
     private var holdTickFor: Long? = null
+
+    // These fixed stop notices invite no yes/no. A result quoted by a correction report
+    // can contain a question, so it must still invalidate an older card.
+    private var stopNoticeId: String? = null
+
+    /** The next answer could be for another speaker. Require a fresh reading before
+     *  accepting it. Keep the card open so the first attempted answer requests that reading. */
+    internal fun interveningReply(utteranceId: String? = null) {
+        val a = asking ?: return
+        if (utteranceId != null && (a.readId == utteranceId || stopNoticeId == utteranceId)) return
+        a.heardAt = null
+        // An overlapped reading may still report Started or Finished later.
+        // Neither can count toward a new reading.
+        a.readId = null
+    }
 
     /** The last card line said, read out or only told: a stop over it holds the cards behind it (T-355). */
     private var cardLine: String? = null
@@ -528,7 +545,7 @@ class SpokenApprovals internal constructor(
 
     /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
     internal fun tell(bot: CallBot, text: String) {
-        lines.addLast(Line(bot, text))
+        lines.addLast(Line(bot, text, stopNotice = text == Corrections.SIGNALLED || text == Corrections.STOPPED))
     }
 
     private class Report(val target: String?, val recovery: Boolean) {
@@ -549,7 +566,7 @@ class SpokenApprovals internal constructor(
         val text = "$outcome $guidance"
         val report = Report(target, recovery)
         reports[bot.id] = report
-        lines.addLast(Line(bot, text, report = report))
+        lines.addLast(Line(bot, text, report = report, stopNotice = outcome == Corrections.STOPPED))
     }
 
     internal fun heardReport(botId: String, target: String): Long? =
@@ -781,6 +798,14 @@ object YesOrNoRules {
     private val NO_PHRASES = listOf(listOf("don't", "do", "that"), listOf("don't", "do", "it"), listOf("do", "not"), listOf("not", "now"))
     private const val MAX_WORDS = 6
     private val WORD = Regex("[\\p{L}\\p{N}']+")
+
+    // A reason to withhold a late turn only. Never use a prefix to answer
+    // a card. “Stop the timer” and “cancel the timer” can be new commands.
+    internal fun beginsAnswer(words: List<String>): Boolean {
+        val first = words.firstOrNull() ?: return false
+        return first in YES || (first in NO && first != "stop" && first != "cancel") ||
+            YES_PHRASES.any { words.take(it.size) == it } || NO_PHRASES.any { words.take(it.size) == it }
+    }
 
     fun judge(transcript: String): JudgeAnswer.YesOrNo {
         val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()

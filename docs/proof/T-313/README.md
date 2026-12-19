@@ -51,6 +51,26 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `6aae0c0a`, “use Alex for the report on taxes instead” stopped a job
+  for “the report”. With both running it stopped the wrong one. In
+  `AmbiguousCorrectionTest` and `AmbiguousPlaybackStopTest`, require no
+  stop and one effect for the plain report alone. With both, require a stop
+  for the tax report only. Check the run ID, effects and absence of a new
+  send in quiet and over playback, including a split at “no wait” with
+  a 3.7 s verdict delay. Two identical titles require clarification.
+  Repeat with different recipients, message subjects and a longer title.
+- Also on `6aae0c0a`, a change naming Sam stopped Taylor’s email while a
+  timer ran. Require both effects and no stop. On that same revision,
+  “Otto, yes absolutely” after cancellation started a new job. In
+  `OtherBotApprovalTest`, require zero extra sends, card answers and
+  effects. Include a locked start, a restart and both name positions.
+  “Otto, yes, what time is it?” and “Hey Otto yes what time is it” should
+  each send one fresh question. Without a pause or greeting before
+  “yes”, the local addressing rules can still withhold the line.
+- In `InterveningReplyTest`, read Rose’s approval and let Otto ask about
+  invoices. Both yes and no previously answered Rose. Require a new
+  reading before a fresh answer can apply. A quoted outcome must disarm
+  the earlier reading too. The fixed stop notices alone leave it intact.
 - On `43324351`, changing a Thursday dentist appointment lookup to Friday
   stopped the rent lookup that ended in “Friday”. In `AmbiguousCorrectionTest`
   and `AmbiguousPlaybackStopTest`, require the appointment’s stop ID and only

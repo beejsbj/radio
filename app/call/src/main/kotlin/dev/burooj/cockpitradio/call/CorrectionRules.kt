@@ -33,18 +33,28 @@ object CorrectionRules {
 
     private fun questionMark(text: String) = text.any { it in "?？؟" }
 
-    // For rejecting stale answers only. Never pass these stripped words to
-    // an approval or a bot. “Otto, yes, what time is it?” is a new request.
+    // Rejecting a stale answer needs less certainty than approving a card.
+    // Keep the original words for delivery. Strip the address only here.
     internal fun answerAfterCorrection(text: String, bot: CallBot): Boolean {
-        val words = tokens(text).dropWhile { it == "hey" }
-        fun answer(rest: List<String>) = YesOrNoRules.judge(rest.joinToString(" ")) != JudgeAnswer.YesOrNo.Unclear
-        if (answer(words)) return true
-        return listOf(bot.name, bot.id).any { name ->
-            val address = tokens(name)
-            val i = if (address.isEmpty()) -1 else words.windowed(address.size).indexOf(address)
-            i >= 0 && answer(words.take(i) + words.drop(i + address.size))
-        }
+        val words = tokens(text)
+        val unaddressed = listOf(bot.name, bot.id).map(::tokens).filter { it.isNotEmpty() }
+            .sortedByDescending { it.size }.firstNotNullOfOrNull { name ->
+                val i = words.windowed(name.size).indexOf(name)
+                if (i < 0) null else words.take(i) + words.drop(i + name.size)
+            } ?: words
+        if (YesOrNoRules.judge(unaddressed.joinToString(" ")) != JudgeAnswer.YesOrNo.Unclear) return true
+        val reply = unaddressed.dropWhile { it in BEFORE_REPLY || it in YesOrNoRules.FILLERS }
+        val first = reply.firstOrNull() ?: return false
+        // An answer can have a long qualification. “Yes absolutely” stays
+        // local, but “yes, what time is it?” is a separate question even
+        // when speech recognition loses the punctuation.
+        if (reply.size >= 3 && reply[1] in QUESTION_WORDS) return false
+        return first in EMPHATIC || YesOrNoRules.beginsAnswer(reply)
     }
+
+    private val BEFORE_REPLY = LEAD_INS - setOf("ok", "okay")
+    private val QUESTION_WORDS = setOf("what", "what's", "where", "when", "who", "which", "why", "how")
+    private val EMPHATIC = setOf("absolutely", "definitely", "certainly", "indeed")
 
     private fun List<String>.startsWith(phrase: List<String>) = size >= phrase.size && subList(0, phrase.size) == phrase
 
@@ -296,9 +306,16 @@ object CorrectionRules {
             }
         }
 
-        // “Use Alex for the report” can refer to “email Sam the report”.
-        fun names(word: String?) = word != null && (subject == word ||
-            (word == "report" && verb == "email" && words.size in 3..4 && words.takeLast(2) == listOf("the", word)))
+        // “Use Alex for the report on taxes” identifies the whole document.
+        // A matching action, recipient or first word cannot stand in for it.
+        fun matchesObject(reference: List<String>): Boolean {
+            if (reference.isEmpty()) return false
+            if (reference.first() in SCHEDULED_JOBS) return matchesSchedule(reference)
+            if (!isSend) return false
+            if (matches(reference)) return true
+            if (verb == "send") return subject != null && objectWords == reference
+            return reference.first() == "report" && document(words)?.drop(1) == reference
+        }
     }
 
     private val DAY_PARTS = setOf("morning", "afternoon", "evening", "night")
@@ -409,13 +426,15 @@ object CorrectionRules {
             "more" -> if (marker == "wait no") request.drop(1) else emptyList()
             else -> emptyList()
         }
-        val ref = reference.firstOrNull()
+        // In the short “make the report for Alex”, Alex can be the new
+        // recipient. Never strip a trailing “for June” from a longer title.
+        val forRecipient = action == "make" && reference.size == 3 && reference.take(2) == listOf("report", "for")
         val candidates = jobs.filterValues { job ->
             when (action) {
-                "send" -> job.isSend && job.names(ref) && knownSendTail(request.drop(3))
+                "send" -> job.isSend && knownSendTail(reference.drop(1)) && job.matchesObject(reference.take(1))
                 "set" -> job.matchesSchedule(reference)
                 "make", "use", "change", "stop", "cancel", "more" ->
-                    if (ref in SCHEDULED_JOBS) job.matchesSchedule(reference) else job.names(ref)
+                    job.matchesObject(reference) || (forRecipient && job.matchesObject(listOf("report")))
                 "email" -> job.matchesEmail(request)
                 else -> action in content && job.matchesRequest(request)
             }
@@ -423,7 +442,7 @@ object CorrectionRules {
         // A second change can mention the same document without repeating
         // the action. Preserve that link for the stale warning only.
         if (candidates.isEmpty() && pointsBack && objectWord != null) {
-            return Change(null, mentioned = jobs.filterValues { it.names(objectWord) }.keys.singleOrNull())
+            return Change(null, mentioned = jobs.filterValues { it.matchesObject(listOf(objectWord)) }.keys.singleOrNull())
         }
         val id = candidates.keys.singleOrNull() ?: return unclear
         val change = pointsBack || marker in CANCELS || action in listOf("change", "make", "use", "stop", "cancel") ||

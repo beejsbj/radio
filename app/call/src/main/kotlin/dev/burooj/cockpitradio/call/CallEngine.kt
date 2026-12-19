@@ -1878,7 +1878,8 @@ class CallEngine(private val callId: String) {
         if (event.utteranceId == playing) {
             asides.playback(event)
             cards.reportPlayback(event)
-            if (event.state != PlaybackState.Started) playing = null
+            if (event.state == PlaybackState.Started) cards.interveningReply(event.utteranceId)
+            else playing = null
         }
         cards.playback(event.at, event.utteranceId, event.state)
         // The reply's first audio, or its end without any: its turn's timings are complete.

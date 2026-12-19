@@ -20,6 +20,32 @@ class OtherBotApprovalTest {
     @Test fun aLockedStartCannotTurnTheLateYesIntoWork() = cancelled("Otto, yes", locked = true)
     @Test fun anotherRequestCanStartWithYes() = cancelled("Otto, yes, what time is it?", fresh = true)
 
+    @Test fun emphasisAfterYesIsStillALateAnswer() = cancelled("Otto, yes absolutely")
+    @Test fun emphasisBeforeYesIsStillALateAnswer() = cancelled("Otto, definitely yes")
+    @Test fun aLongYesIsStillALateAnswer() = cancelled("Otto, yes, I really would like you to do that")
+    @Test fun aQualifiedYesCannotBecomeWorkWhenLocked() = cancelled("Yes absolutely, Otto", locked = true)
+    @Test fun aQualifiedNoCannotBecomeWorkOnRestart() = cancelled("Otto, no absolutely not", restart = true)
+    @Test fun aLongGoAheadCannotBecomeWork() = cancelled("Otto, go ahead with that please")
+    @Test fun anEmphaticReplyCannotBecomeWork() = cancelled("Otto, absolutely")
+    @Test fun emphaticApprovalAfterAFillerIsStillAnAnswer() = cancelled("Hey Otto, um yes of course")
+    @Test fun anUnplacedQuestionCannotBypassAddressing() {
+        val bot = CallBot("otto", "Otto")
+        val words = "Otto yes what time is it"
+        assertEquals(null, AddressingRules.addressed(words, bot.id, listOf(bot)).botId)
+        assertTrue(!CorrectionRules.answerAfterCorrection(words, bot))
+        cancelled(words)
+    }
+    @Test fun aFreshAddressedQuestionNeedsNoPunctuation() = cancelled("Hey Otto yes what time is it", fresh = true)
+    @Test fun aFreshQuestionCanMentionYes() = cancelled("Otto, what does yes mean?", fresh = true)
+    @Test fun aDifferentRequestStillGoesThrough() = cancelled("Otto, explain the train route", fresh = true)
+
+    @Test fun explicitStopCanStillBeAnOrdinaryCommand() = cancelled("Otto, stop the timer", fresh = true)
+    @Test fun aPrefixCanNeverApprove() {
+        for (text in listOf("yes absolutely", "absolutely", "go ahead with that please", "no absolutely not")) {
+            assertEquals(text, JudgeAnswer.YesOrNo.Unclear, YesOrNoRules.judge(text))
+        }
+    }
+
     private fun cancelled(words: String, restart: Boolean = false, locked: Boolean = false, fresh: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val original = "Otto, email Sam the report"

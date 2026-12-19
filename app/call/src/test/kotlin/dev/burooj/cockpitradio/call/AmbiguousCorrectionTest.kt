@@ -15,6 +15,36 @@ class AmbiguousCorrectionTest {
     @Test fun aFullWidthQuestionCannotSelectAnEmail() = ask("Otto, email Alex instead？")
     @Test fun anArabicQuestionMarkCannotSelectAnEmail() = ask("Otto, email Alex instead؟")
 
+    private val taxes = "Otto, email Sam the report on taxes"
+    private val useAlex = "Otto, no wait, use Alex for the report on taxes instead"
+    @Test fun aQualifiedReportCannotStopAnUnqualifiedOne() = ask(useAlex, first = sam)
+    @Test fun theWholeDocumentCanIdentifyTheJob() = ask(useAlex, sam, first = taxes, stopFirst = true)
+    @Test fun anExtraQualifierCannotNameTheSameJob() = ask(useAlex, first = "$taxes for June")
+    @Test fun duplicateReportsNeedClarification() = ask(useAlex, first = taxes, second = "Otto, email Lee the report on taxes")
+    @Test fun useCannotIgnoreARecipientsName() =
+        ask("Otto, use Alex for the email to Sam instead", first = taylor)
+    @Test fun wrongRecipientLeavesTheOtherJobAloneToo() =
+        ask("Otto, use Alex for the email to Sam instead", timer, first = taylor)
+    @Test fun useCanIdentifyAnEmailByRecipient() =
+        ask("Otto, use Alex for the email to Sam instead", taylor, first = sam, stopFirst = true)
+    @Test fun makeCannotDiscardAQualifier() = ask("Otto, actually make the report on taxes for Lee", first = sam)
+    @Test fun makePreservesTheEntireSubject() =
+        ask("Otto, actually make the report on taxes instead", sam, first = taxes, stopFirst = true)
+    @Test fun anAmbiguousEndingNeedsClarification() =
+        ask("Otto, actually make the report on taxes for Lee", sam, first = taxes)
+    @Test fun aMonthCannotDisappearFromTheTitle() =
+        ask("Otto, actually make the report on taxes for June instead", first = taxes)
+    @Test fun changeCannotDiscardAQualifier() = ask("Otto, actually change the report on taxes instead", first = sam)
+    @Test fun aMessageNeedsItsOwnSubject() =
+        ask("Otto, use Alex for the message about taxes instead", first = "Otto, send the message about rent")
+    @Test fun aDifferentReportCannotStopASend() =
+        ask(useAlex, first = "Otto, send the report on rent")
+    @Test fun aDifferentRecipientCannotStopASend() =
+        ask("Otto, use Alex for the message to Sam instead", first = "Otto, send the message to Taylor")
+    @Test fun aFullMessageReferenceSelectsOnlyOneJob() =
+        ask("Otto, use Alex for the message about taxes instead", "Otto, send the message about rent",
+            first = "Otto, send the message about taxes", stopFirst = true)
+
     private val dentistVisit = "Otto, check the dentist appointment on Thursday"
     private val rentPayment = "Otto, check the rent payment on Friday"
     private val newDay = "Otto, no wait, check the dentist appointment on Friday instead"
