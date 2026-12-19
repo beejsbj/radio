@@ -84,6 +84,22 @@ object AddressingRules {
         return names(bots.filter { it.id != current?.id }).any { (_, name) -> indexOf(words, name) >= 0 }
     }
 
+    // A display name and a spoken id can sound alike. Two aliases for one
+    // bot are harmless, but roster order cannot disambiguate different bots.
+    private fun sharedNames(bots: List<CallBot>) = names(bots).groupBy({ it.second }, { it.first })
+        .filterValues { ids -> ids.any { it != ids.first() } }
+
+    internal fun ambiguousName(text: String, bots: List<CallBot>): Boolean {
+        val shared = sharedNames(bots)
+        if (shared.isEmpty()) return false
+        val words = sentences(unquoted(text)).flatten().map { it.word }
+        return shared.keys.any { indexOf(words, it) >= 0 }
+    }
+
+    /** Check again when an offer, queued job or unsent POST outlives a roster change. */
+    fun uniqueRecipient(target: CallBot, bots: List<CallBot>) =
+        target in bots && sharedNames(bots).values.none { target.id in it }
+
     private data class Word(val word: String, val possessive: Boolean, val pauseAfter: Boolean)
 
     /** Each bot's name, as lowercase words: its display name and its id ("burooj-inc" is "burooj inc"). */

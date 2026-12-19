@@ -13,6 +13,7 @@ import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.backend.LiveUnavailableReason
 import dev.burooj.cockpitradio.backend.TurnStop
 import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.AddressingRules
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallEngine
 import dev.burooj.cockpitradio.call.CallEvent
@@ -823,7 +824,7 @@ class CallRuntime(
         post {
             // Publish the list only after a reconnect can no longer admit these jobs.
             val unsent = synchronized(waitingForStream) {
-                val missing = waitingForStream.filterValues { it !in roster }.keys
+                val missing = waitingForStream.filterValues { !AddressingRules.uniqueRecipient(it, roster) }.keys
                 waitingForStream.keys.removeAll(missing)
                 missing
             }

@@ -161,7 +161,17 @@ class CallEngine(private val callId: String) {
     // even an empty one, rules out any recipient it doesn't include.
     private var knownRoster: List<CallBot>? = null
     private val roster get() = knownRoster.orEmpty()
-    private fun availableForLive(target: CallBot) = knownRoster?.contains(target) != false
+    private fun availableForLive(target: CallBot) = knownRoster?.let { AddressingRules.uniqueRecipient(target, it) } != false
+
+    private fun unclearRecipient(text: String) = (mode == CallMode.Live || leftLiveAt != null) &&
+        AddressingRules.ambiguousName(text, roster)
+
+    private fun repeatRecipient(): List<CallAction> {
+        question?.retire()
+        asides.clear()
+        gate?.close()
+        return cue(Cue.RepeatRequest)
+    }
 
     /** Burooj's lines waiting on the judge, held or watched, in the order he said them (T-215, T-298). */
     private val verdicts = JudgeQueue()
@@ -502,7 +512,7 @@ class CallEngine(private val callId: String) {
                 }
                 for (target in (removed.map { it.bot } + unsent).distinct()) {
                     lostResults.addLast(LostResult(target,
-                        "I didn't send the work waiting for ${target.name}. That bot was missing from the list.", event.at))
+                        "I didn't send the work waiting for ${target.name}. I couldn't identify one bot.", event.at))
                 }
                 emptyList()
             }
@@ -1262,6 +1272,7 @@ class CallEngine(private val callId: String) {
         // The caller may be answering the other speaker. Keep this turn out of
         // the transcript, feedback, the judge and both send paths, even after fallback.
         cards.reaskAfterRoomSpeech(at)?.let { return it }
+        if (unclearRecipient(text)) return repeatRecipient()
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).
         if (Goodbye.isGoodbye(text, to, roster)) {
@@ -1649,6 +1660,8 @@ class CallEngine(private val callId: String) {
      *  the roster, and send the turn. With the own-voice gate, a turn it turns away is dropped instead (T-216). */
     private fun decided(at: Long, head: JudgeQueue.Line, answer: JudgeAnswer.Addressed): List<CallAction> {
         if (excludedAtFallback(head)) return emptyList()
+        // The roster may have changed while the judge was placing this line.
+        if (unclearRecipient(head.text)) return repeatRecipient()
         if (unavailableAddress(answer)) {
             asides.clear()
             gate?.close()
