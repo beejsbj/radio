@@ -13,6 +13,7 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- Confirm “Otto, add milk…Cancel my appointment.” Fail the run after it starts, wait for the warning, then drop Live at 16 seconds. At 18 seconds repeat the request with a period and no space. Reverse the two pauses. The fake should receive only the original request and a different job at 24 seconds. Check that prices, clock times and addresses still distinguish jobs.
 - Compare “Otto, add milk… Cancel my appointment.” with two sentences separated by a period. Neither should dispatch before consent. After an uncertain draft for Sam and a switch to Direct, replace a final ellipsis with a period and repeat without the address. Reverse the punctuation. Only a changed recipient should get another send.
 - Send “Otto, send my draft to Sam” before the roster arrives. Rename the same bot Harper, fail its run with unknown effects and lose Live. Repeat using the first name, the new name, the spoken ID or no name. Expect one total send for Sam and one new send for Pat. Use both an ID matching the old name and a separate ID.
 - Compare “Otto, delete the draft, right?” with “Otto, delete the draft”. Drop the punctuation, keep only the question mark, or use a full-width question mark after a closing name. Expect no send for the question before a fresh yes. Lose Live at 2.1 or 2.8 seconds and expect no transfer of the question. A clear deletion and “Otto, add milk and eggs” still reach the fake once.
