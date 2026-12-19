@@ -437,7 +437,7 @@ object AskOrChangeRules {
     private val IN_VALUE = Regex("""(?<=\d)[.:](?=\d)|@[\p{L}\p{N}-]+\.(?=\p{L})""")
 
     // In a transcript a dash can stand for a pause between instructions.
-    // Leave signs and word-internal hyphens alone. Only classification uses this text.
+    // Leave signs and word-internal hyphens alone in classification and comparison.
     private val CLAUSE_BREAK = Regex("""[—–&]|(?<!\S)[+\-]+(?!\S)""")
 
     private val WORD = Regex("""[\p{L}\p{N}']+|,""")
@@ -456,7 +456,7 @@ object AskOrChangeRules {
     // Match values first. Otherwise every sentence stop is a pause, with or
     // without a following space. Keep punctuation in numbers and email addresses.
     private val JOB_PART = Regex(
-        """(\b[\p{L}\p{N}_.+'%-]+@[\p{L}\p{N}.-]*[\p{L}\p{N}]|(?<=\d)[.,:](?=\d))|[,$STOPS—–]|(?<!\S)-+(?!\S)"""
+        """(\b[\p{L}\p{N}_.+'%&-]+@[\p{L}\p{N}.-]*[\p{L}\p{N}]|(?<=\d)[.,:](?=\d))|[,$STOPS]|${CLAUSE_BREAK.pattern}"""
     )
 
     internal fun jobKey(recipient: String, text: String, id: String = recipient, original: String = recipient): String {
@@ -478,7 +478,15 @@ object AskOrChangeRules {
         } else 0
         val cut = words.withoutClosingAddressAndCourtesy(names).size
         val end = tokens.getOrNull(cut)?.range?.first?.takeIf { it > start } ?: line.length
-        val payload = line.substring(start, end).replace(JOB_PART) { it.groups[1]?.value ?: " " }
+        // A second transcription may spell out a conjunction. Compare the spoken
+        // form without changing what goes to the bot or rewriting an address.
+        val payload = line.substring(start, end).replace(JOB_PART) { part ->
+            part.groups[1]?.value ?: when (part.value) {
+                "&" -> " and "
+                "+" -> " plus "
+                else -> " "
+            }
+        }
         return payload.trim().replace(Regex("""\s+"""), " ")
     }
 
