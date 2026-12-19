@@ -339,7 +339,11 @@ class Tools:
             raise ToolUnavailable("unexpected geocoding output")
         label = ", ".join(p for p in (_text(r.get("name")), _text(r.get("admin1")), _text(r.get("country"))) if p)
         try:
-            return Place(label, float(r["latitude"]), float(r["longitude"]))
+            lat, lon = r["latitude"], r["longitude"]
+            if (type(lat) not in (int, float) or type(lon) not in (int, float)
+                    or not -90 <= lat <= 90 or not -180 <= lon <= 180):
+                raise ValueError
+            return Place(label, float(lat), float(lon))
         except (KeyError, TypeError, ValueError):
             # A geocoding answer without a usable place is the source failing, not a server error (round 3, N7).
             raise ToolUnavailable("unexpected geocoding output") from None
