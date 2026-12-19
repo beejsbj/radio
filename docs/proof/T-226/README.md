@@ -15,6 +15,8 @@ On December 18 Burooj chose natural streaming, including the risk of a false spo
 
 - Let a card play one chunk, then write only two bytes of the next. Repeat with the playback head one frame short until the deadline. Both end as stopped. Say “yes” after the cut. Expect no bot send or approval and a new card reading. A complete card plays without the result sound.
 - In a two-event buffer, lose a conflicting message before the older draft and the success boundary. Resume from zero, then from just after the start. The server reports a gap. In Live and after fallback, expect a warning with no marked report. A complete replay with one answer still earns one report. Check a second job after the gap independently.
+- In `HandOffSendTest`, lose the POST receipt before the start and reconnect from position seven in an old epoch. The first response says complete. Replay from zero with a gap, no header, a different epoch, or no matching start. Expect one send, one warning and no marked reading. Repeat the gap after falling back to Direct. With a matching start and an intact new stream, expect one marked report after the warning.
+- Follow a complete draft with a Boolean correction, an unreadable competing reply or a damaged withdrawal. Even a complete replay ending in confirmed success must leave only a warning. Finish another run with no words, then supply two conflicting replies. Neither can reopen the run.
 - Deliver replies A and B, delete B, then deliver C. A and C disagree. Neither should earn the sound. When only A existed and was deleted, a single replacement C can still earn it.
 
 ## First connection and local speech
