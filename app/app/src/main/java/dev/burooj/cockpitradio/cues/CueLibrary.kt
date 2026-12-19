@@ -33,6 +33,8 @@ object CueLibrary {
     /** Names the speech engine and model profile the clips come from; a different engine renders anew. */
     const val ENGINE = "kokoro-short-turn"
 
+    // Serialize cache updates, but let a waiting Live reading take the speech
+    // engine between clips. A single uncached batch can exceed the reply timeout.
     private val batches = Mutex()
     private val speech = Mutex()
 
@@ -82,9 +84,10 @@ object CueLibrary {
 
     internal suspend fun renderMissing(
         cache: CueCache, specs: List<CueCatalog.Spec>, voice: String, render: CueCache.Renderer,
-    ): CueCache.Resolved = speech.withLock {
-        cache.ensureWithFallback(specs, ENGINE, voice, RadioSettings.DEFAULT_CUE_VOICE, render)
-    }
+    ): CueCache.Resolved =
+        cache.ensureWithFallback(specs, ENGINE, voice, RadioSettings.DEFAULT_CUE_VOICE) { text, preset ->
+            speech.withLock { render.render(text, preset) }
+        }
 
     /** Read each offer or hand-off outcome with the models the call prepared, even with cues off.
      * Never start a download, cache the words or reuse a clip for another recipient. */
