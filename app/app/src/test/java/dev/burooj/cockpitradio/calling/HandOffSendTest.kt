@@ -297,6 +297,58 @@ class HandOffSendTest {
     @Test fun malformedOutcomeMarkerCannotCertifyAHandOff() =
         checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":"true"""") }
 
+    @Test fun replayAfterEvictionCannotCertifyTheSurvivingMessage() = replay("gap", 1)
+    @Test fun replayFromZeroCannotCertifyASuffixAfterFallback() = replay("gap", 0, direct = true)
+    @Test fun anOlderServerCannotProveTheReplayIsComplete() = replay(null, 1)
+    @Test fun completeReplayFromZeroCanStillReportOnce() = replay("complete", 0)
+    @Test fun completeReplayCanStillRecoverInDirect() = replay("complete", 1, direct = true)
+
+    private fun replay(header: String?, after: Long, direct: Boolean = false) {
+        report(send())
+        if (after > 0) start()
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        // A two-event replay can lose the conflicting final answer before this older draft flushes.
+        MockWebServer().use { server ->
+            server.start()
+            val response = MockResponse.Builder().addHeader("X-Cockpit-Epoch", "e")
+            if (header != null) response.addHeader("X-Cockpit-Replay", header)
+            fun frame(seq: Int, type: String, fields: String) =
+                "id: $seq\nevent: $type\ndata: " +
+                    """{"type":"$type","bot":"otto","seq":$seq,"data":{"turn_id":"a",$fields}}""" + "\n\n"
+            val words = frame(3, "message.completed", """"message_id":"draft","text":"Added milk.","role":"assistant"""")
+            val end = frame(4, "turn.completed", """"client_message_id":"$first","outcome":"success","outcome_confirmed":true""")
+            server.enqueue(response.body(words + end).build())
+            val client = HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" })
+            runBlocking {
+                client.events("otto", StreamCursor("e", after)).collect { report(it.toRunEvent()) }
+            }
+            assertTrue(server.takeRequest().target.endsWith("?after=$after"))
+        }
+        val complete = header == "complete"
+        assertEquals(if (complete) 1 else 0, marked.size)
+        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(line, if (complete) "Added milk." in line else "check before repeating" in line)
+        assertEquals(1, sends.size)
+    }
+
+    @Test fun deletingOnlyTheLatestReplyCannotHideTheOtherSurvivor() = competingAfterDeletion(false)
+    @Test fun deletingAnEarlyReplyCannotHideAConflictOnFallback() = competingAfterDeletion(true)
+
+    private fun competingAfterDeletion(direct: Boolean) {
+        report(send())
+        if (!direct) start()
+        message("I couldn't add milk.")
+        stream(ConversationEvent.BotText(3, "otto", "removed", "a", "Retracted.", complete = true))
+        delete("removed")
+        stream(ConversationEvent.BotText(5, "otto", "third", "a", "Added milk.", complete = true))
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        assertTrue(marked.isEmpty())
+        val line = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(line, "check before repeating" in line)
+        assertEquals(1, sends.size)
+    }
+
     @Test fun competingMessagesHaveNoReliableLastAnswer() = competingReplies(false)
     @Test fun competingMessagesAtAMissedStartStayUnconfirmedInDirect() = competingReplies(true)
 
