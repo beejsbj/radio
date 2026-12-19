@@ -109,7 +109,7 @@ The app passing a job to the bot during a call, when the judge hears an ask or a
 _Avoid_: delegation, escalation
 
 **Verified result**:
-A hand-off report Radio can tie to the matching finished bot run and its complete answer. The phone plays two rising notes before reading it, even after a switch to Direct. The answer can describe a failed action. Live conversation never establishes a result.
+A hand-off report that matches both the finished bot run and independent evidence of the outcome at the destination. The phone plays two rising notes before reading it, even after a switch to Direct. The answer can describe a failed action. Live conversation never establishes a result.
 
 **Judge**:
 The small, fast calls that run a conversation, made on the phone where possible and by a chain of decision models otherwise: whether Burooj has finished talking, whom he is addressing, whether he is asking for a change, and how long a reply should be.
