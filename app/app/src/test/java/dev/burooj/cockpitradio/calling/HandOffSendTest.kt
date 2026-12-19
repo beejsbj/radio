@@ -309,6 +309,8 @@ class HandOffSendTest {
     @Test fun restartCannotJoinAnOldSendToAnAnswerWithoutAFreshStart() = replay("complete", 7, restart = true)
     @Test fun restartWithACompleteNewRunCanReportAfterAWarning() =
         replay("complete", 7, restart = true, freshStart = true)
+    @Test fun restartWithACompleteNewRunCanReportOnceTheDirectWarningFinishes() =
+        replay("complete", 7, direct = true, restart = true, freshStart = true)
     @Test fun restartWithAStartButMissingEvidenceStillCannotReport() =
         replay("gap", 7, restart = true, freshStart = true)
     @Test fun anotherRestartWhileOpeningTheReplayCannotCertifyARun() =
@@ -355,6 +357,14 @@ class HandOffSendTest {
             assertEquals(if (restart) 2 else 1, server.requestCount)
             assertTrue(server.takeRequest().target.endsWith("?after=$after"))
             if (restart) assertTrue(server.takeRequest().target.endsWith("?after=0"))
+        }
+        if (direct && restart) {
+            // Release the speaker. A premature assertion would miss a stale result parked behind this warning.
+            val warning = actions.filterIsInstance<CallAction.Speak>().single()
+            assertTrue(warning.text, "check before repeating" in warning.text)
+            step(CallEvent.Playback(++now, warning.utteranceId, PlaybackState.Started))
+            step(CallEvent.Playback(++now, warning.utteranceId, PlaybackState.Finished))
+            step(CallEvent.Tick(++now))
         }
         val complete = header == "complete" && epoch == "e" && (!restart || freshStart) && damage == null
         assertEquals(if (complete) 1 else 0, marked.size)
