@@ -482,6 +482,22 @@ class HandOffSendTest {
         assertEquals(1, marked.size)
     }
 
+    @Test fun deliveryAndACompletedRunCannotVerifyAClaim() = unwitnessed("", false)
+    @Test fun anEarlierDraftCannotVerifyAReplacementInDirect() = unwitnessed(""","verified_result_seq":1""", true)
+    @Test fun quotedEvidenceCannotVerifyAClaim() = unwitnessed(""","verified_result_seq":"2""" + '"', false)
+
+    private fun unwitnessed(extra: String, direct: Boolean) {
+        report(send())
+        start()
+        message("Added milk.")
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        wireCompletion(""""outcome":"success","outcome_confirmed":true$extra""")
+        assertTrue(marked.isEmpty())
+        val result = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(result, "check before repeating" in result)
+        assertTrue("Added milk." !in result)
+    }
+
     @Test fun confirmedOutcomeReportsTheRealResultOnce() {
         report(send())
         start()

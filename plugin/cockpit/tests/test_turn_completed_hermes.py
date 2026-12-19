@@ -383,3 +383,31 @@ def test_only_the_current_turns_hook_can_confirm_its_outcome(live):
     assert [(d["client_message_id"], d["outcome"], d["outcome_confirmed"])
             for d in (e["data"] for e in events if e["type"] == "turn.completed")] == [
         ("a", "success", False), ("b", "failure", True), ("c", "success", False)]
+
+
+@pytest.mark.parametrize("metadata", [{"job_id": "schedule"}, {"_interim_send": True}, {"non_conversational": True}])
+def test_a_notice_and_its_edit_never_join_the_active_reply(live, metadata):
+    from gateway.platforms.event import ProcessingOutcome
+
+    async def go():
+        messages = []
+
+        async def capture(event):
+            messages.append(event)
+        live.handle_message = capture
+        await live.send_text("otto", "add milk", "job", kind="voice_turn")
+        event, = messages
+        await live.on_processing_start(event)
+        notice = await live.send("otto", "Reminder", metadata=metadata)
+        await live.edit_message("otto", notice.message_id, "Updated reminder", finalize=True)
+        sent = await live.send("otto", "Added milk.", reply_to="job")
+        await live.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+        return notice.message_id, sent.message_id
+
+    events = _record(live)
+    notice, own = run(go())
+    completed = [e["data"] for e in events if e["type"] == "message.completed"]
+    assert [d["text"] for d in completed if d["message_id"] == notice] == ["Reminder", "Updated reminder"]
+    assert all(e["data"]["turn_id"] is None for e in events if e["data"].get("message_id") == notice)
+    assert [d["turn_id"] for d in completed if d["message_id"] == own] == [events[-1]["data"]["turn_id"]]
+    assert "verified_result_seq" not in events[-1]["data"]
