@@ -4,8 +4,16 @@ PR #45 targets main and includes the Live baseline from #36. All timeline eviden
 
 The engine can prove who started a job and which run supplied its result. The scripted false “Done!” produces no bot result or completion cue, but the caller can still hear those words. Live plays provider audio before receiving its transcript. Preventing that audible false claim remains open.
 
+## First connection and local speech
+
+- Open Otto’s stream with no earlier events, then with an earlier message and approval. Cut it after the POST but before the first event reaches the phone. Finish the job in the gap. Expect one POST, one recovered report and no old approval. With neither a starting position nor a first event in five seconds, expect zero POSTs.
+- Use a fake provider that responds to every reply request with “Done! I added cat food.” After the local question, answer yes or no. Expect “Trying Otto.” or “Nothing was passed to Otto.” Check playback, transcript and history actions. Only the yes starts a job. Deliver the matching result twice and expect one reading. On a switch to Rose, the next conversational turn still gets her context first.
+- Delay local synthesis by 15 seconds before first audio, then let the offer or result play. Allow no switch to Direct. Stall the result for 32 seconds and expect one Direct reading. This does not test native render time.
+- Give the renderer only the Supertonic directory and 441 synthetic samples at 44.1 kHz. Expect 240 samples at 24 kHz. Try an installed preset, an unavailable preset, missing models and all-zero samples. Check that Kokoro output at 24 kHz is unchanged.
+
 ## Fallback and confirmation checks
 
+- Compare “Otto, add milk… Cancel my appointment.” with two sentences separated by a period. Neither should dispatch before consent. After an uncertain draft for Sam and a switch to Direct, replace a final ellipsis with a period and repeat without the address. Reverse the punctuation. Only a changed recipient should get another send.
 - Send “Otto, send my draft to Sam” before the roster arrives. Rename the same bot Harper, fail its run with unknown effects and lose Live. Repeat using the first name, the new name, the spoken ID or no name. Expect one total send for Sam and one new send for Pat. Use both an ID matching the old name and a separate ID.
 - Compare “Otto, delete the draft, right?” with “Otto, delete the draft”. Drop the punctuation, keep only the question mark, or use a full-width question mark after a closing name. Expect no send for the question before a fresh yes. Lose Live at 2.1 or 2.8 seconds and expect no transfer of the question. A clear deletion and “Otto, add milk and eggs” still reach the fake once.
 - Ask “Otto, delete which draft?” with and without the address or punctuation. A bare yes cannot supply the missing choice. Lose Live on either side of recognition. Only a complete instruction such as “Otto, delete the draft” should start the run.
