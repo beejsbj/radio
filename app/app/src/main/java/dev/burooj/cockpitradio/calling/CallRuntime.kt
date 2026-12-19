@@ -357,9 +357,15 @@ class CallRuntime(
     /**
      * The live voice calls a read tool (T-226): the backend runs it, and its output goes back to the session that
      * asked. Read only, so a dry run runs it too. A failure goes back as an error, so the live voice says it
-     * couldn't look, rather than waiting. Logs the tool's name and time only.
+     * couldn't look, rather than waiting. Logs the elapsed time and failure class only.
      */
     private fun liveTool(callId: String, name: String, arguments: String) {
+        // The plugin checks configuration and arguments too. Provider-supplied names must
+        // never select an arbitrary route, including one added by a future backend.
+        if (name !in LIVE_READS) {
+            serially { live?.toolResult(callId, """{"error":"tool_not_allowed"}""") }
+            return
+        }
         sends.launch {
             val started = SystemClock.elapsedRealtime()
             val output = try {
@@ -367,10 +373,10 @@ class CallRuntime(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "live: tool $name failed (${e::class.simpleName})")
+                Log.w(TAG, "live: tool failed (${e::class.simpleName})")
                 """{"error":"tool_failed"}"""
             }
-            Log.i(TAG, "live: tool $name ms=${SystemClock.elapsedRealtime() - started}")
+            Log.i(TAG, "live: tool ms=${SystemClock.elapsedRealtime() - started}")
             serially { live?.toolResult(callId, output) }
         }
     }
@@ -868,6 +874,7 @@ class CallRuntime(
 
     companion object {
         private const val TAG = "RadioCall"
+        private val LIVE_READS = setOf("current_time", "weather", "calendar", "todays_plan")
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L
         private const val ROSTER_TIMEOUT_MS = 10_000L

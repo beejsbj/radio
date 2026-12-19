@@ -549,7 +549,6 @@ class LiveSession(
                     // At once, not behind the preamble's audio in the player's queue: the tool runs while it plays
                     // (PR #45 round 3, N5).
                     listener.onToolCall(invocation, event.name, event.arguments)
-                    log("live: tool call name=${event.name}")
                 }
                 is LiveServerEvent.ReplyDone -> {
                     if (event.refused != null) {
