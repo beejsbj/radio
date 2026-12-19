@@ -240,7 +240,7 @@ class Tools:
         home = f" Without one, {self.settings.home.name}." if self.settings.home else ""
         all_ = {
             "current_time": _function("current_time", "The date and time now, where Burooj is.", {}),
-            "weather": _function("weather", "The weather now and the forecast for a place." + home, {
+            "weather": _function("weather", "Weather and forecast for a place. Give the observation time with conditions." + home, {
                 "place": {"type": "string", "description": "A town or city, optionally with its country."},
                 "days": DAYS}),
             "calendar": _function("calendar", "Burooj's calendar events, read only.", {"date": DATE, "days": DAYS}),
@@ -293,15 +293,22 @@ class Tools:
                 raise ToolUnavailable("incomplete forecast")
             dates = [date.fromisoformat(day) for day in columns[0]]
             zone = data["timezone"]
-            if not isinstance(zone, str) or dates[0] != self.now().astimezone(ZoneInfo(zone)).date():
+            local = self.now().astimezone(ZoneInfo(zone)).replace(tzinfo=None)
+            if dates[0] != local.date():
                 raise ToolUnavailable("unexpected forecast day")
+            # Forecast dates don't date the measurements. The source reports
+            # wall time at the destination, without an offset.
+            observed = datetime.strptime(current["time"], "%Y-%m-%dT%H:%M")
+            if observed.date() != local.date() or observed > local:
+                raise ToolUnavailable("unexpected observation time")
             if any((later - earlier).days != 1 for earlier, later in zip(dates, dates[1:])):
                 raise ToolUnavailable("incomplete forecast")
             return {
                 "place": place.name,
-                "now": {"temperature_c": current["temperature_2m"], "feels_like_c": current["apparent_temperature"],
-                        "precipitation_mm": current["precipitation"], "wind_kmh": current["wind_speed_10m"],
-                        "sky": WEATHER_WORDS.get(current["weather_code"], "unknown")},
+                "observed": {"at": observed.isoformat(timespec="minutes"), "timezone": zone,
+                             "temperature_c": current["temperature_2m"], "feels_like_c": current["apparent_temperature"],
+                             "precipitation_mm": current["precipitation"], "wind_kmh": current["wind_speed_10m"],
+                             "sky": WEATHER_WORDS.get(current["weather_code"], "unknown")},
                 "days": [{"date": d, "high_c": hi, "low_c": lo, "chance_of_precipitation_percent": p,
                           "sky": WEATHER_WORDS.get(code, "unknown")}
                          for d, hi, lo, p, code in zip(*columns)],
