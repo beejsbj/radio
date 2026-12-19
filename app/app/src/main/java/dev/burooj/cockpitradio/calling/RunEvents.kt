@@ -10,14 +10,15 @@ fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.TurnStarted -> RunEvent.TurnStarted(botId, turnId, clientMessageId)
     is ConversationEvent.BotText ->
         RunEvent.BotMessage(botId, turnId, messageId, Transcript.cleanStreamingText(text), complete)
-    is ConversationEvent.TurnCompleted -> RunEvent.TurnCompleted(botId, turnId, clientTurnId = null, outcome = outcome)
+    // A resumed stream can contain the completion without the start that named the client turn.
+    is ConversationEvent.TurnCompleted -> RunEvent.TurnCompleted(botId, turnId, clientMessageId, outcome)
     // A restarted backend lost the turn it was running; a fresh stream is no news.
     is ConversationEvent.StreamOpened -> if (restarted) RunEvent.BackendRestarted(botId) else null
     // A call reads approvals and questions out, and answers them by voice (T-218). Hermes Agent's own prompt text
     // is never spoken: an approval is read from its command, as the bot that asked.
     is ConversationEvent.ApprovalRequested ->
-        RunEvent.ApprovalRequested(botId, approvalId, SpokenApprovals.approvalWords(command, description), choices.map { it.choice })
-    is ConversationEvent.QuestionAsked -> RunEvent.QuestionAsked(botId, questionId, text.trim(), choices, multiSelect)
+        RunEvent.ApprovalRequested(botId, approvalId, SpokenApprovals.approvalWords(command, description), choices.map { it.choice }, turnId)
+    is ConversationEvent.QuestionAsked -> RunEvent.QuestionAsked(botId, questionId, text.trim(), choices, multiSelect, turnId)
     is ConversationEvent.ApprovalResolved -> RunEvent.CardClosed(botId, approvalId, choice?.takeIf { outcome == "answered" })
     is ConversationEvent.QuestionAnswered -> RunEvent.CardClosed(botId, questionId, answer?.takeIf { outcome == "answered" })
     is ConversationEvent.UserMessage,

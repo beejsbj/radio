@@ -20,8 +20,8 @@ sealed interface JudgeQuestion {
     /** Is it an ask or a change, or just talk? */
     data class AskOrChange(val transcript: String) : JudgeQuestion
 
-    /** Was what Burooj said over a reply "stop"? [names] are the call's bots, which may come before it ("Otto, stop"). */
-    data class Interruption(val transcript: String, val names: List<String> = emptyList()) : JudgeQuestion
+    /** Was what Burooj said over a reply "stop"? [names] are the call's bots, which may come before it ("Otto, stop"). [verified]: the own-voice gate heard his voice (T-313). */
+    data class Interruption(val transcript: String, val names: List<String> = emptyList(), val verified: Boolean = false) : JudgeQuestion
 
     /** Was that a clear yes or no? */
     data class YesOrNo(val transcript: String) : JudgeQuestion
@@ -93,7 +93,7 @@ class FallbackJudge(
             }
             is JudgeQuestion.Interruption -> {
                 onFallback(failure)
-                InterruptionRules.interruption(question.transcript, question.names)
+                InterruptionRules.interruption(question.transcript, question.names, question.verified)
             }
             // Was that a clear yes or no (T-218)? The chain doesn't answer it yet, so the phone's rule usually does.
             is JudgeQuestion.YesOrNo -> {

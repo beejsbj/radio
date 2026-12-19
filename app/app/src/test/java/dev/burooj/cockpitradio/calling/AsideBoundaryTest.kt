@@ -11,6 +11,7 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.JudgeQuestion
 import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.WithoutJudge
 import dev.burooj.cockpitradio.voice.VoiceEngine
@@ -30,13 +31,14 @@ class AsideBoundaryTest {
     private val otto = CallBot("otto", "Otto", voice = "am_michael")
     private val aside = "delete the old drafts"
 
-    private class Played(guard: Boolean, private val unanswered: String? = null) {
+    private class Played(guard: Boolean, private val unanswered: String? = null, private val playOut: Boolean = false) {
         val fake = FakeBackend(Fixtures.read("bots.json"), null)
         private val judge = callJudge(fake)
         private val feedback = CallFeedback("c_test", VoiceEngine.Default, 0, newRecordId = { "fb_test" })
         private val engine = CallEngine("c_test")
         private val events = mutableListOf<CallEvent>()
         val actions = mutableListOf<CallAction>()
+        val sentAt = mutableListOf<Long>()
         // [guard]: the strict setting Burooj opts into with the judge off (WithoutJudge.NameOnly; T-312); off, today's
         // behaviour (WithoutJudge.Open) on T-298's path.
         val settings = CallSettings(handsFree = true, gateQuietMs = 60_000,
@@ -62,11 +64,25 @@ class AsideBoundaryTest {
 
         private suspend fun handle(event: CallEvent) {
             for (action in engine.handle(event).also { actions += it }) when (action) {
-                is CallAction.SendVoiceTurn -> fake.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                is CallAction.SendVoiceTurn -> {
+                    sentAt += event.at
+                    fake.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                    val id = "t_${fake.voiceTurns.size}"
+                    fake.turnStarted(action.bot.id, id, action.clientTurnId)
+                    handle(CallEvent.Run(event.at, RunEvent.TurnStarted(action.bot.id, id, action.clientTurnId)))
+                }
+                is CallAction.StopBotTurn -> {
+                    val outcome = CallRuntime.stopRun(fake, action).first
+                    handle(CallEvent.TurnStopped(event.at, action.bot.id, action.turnId, outcome))
+                }
                 // The chain is off: the phone's rules answer at once.
                 is CallAction.AskJudge -> {
                     if (unanswered != null && (action.question as? JudgeQuestion.Addressed)?.transcript == unanswered) continue
                     handle(CallEvent.JudgeAnswered(event.at, action.questionId, judge.answer(action.question)))
+                }
+                is CallAction.Speak -> if (playOut) {
+                    handle(CallEvent.Playback(event.at, action.utteranceId, PlaybackState.Started))
+                    handle(CallEvent.Playback(event.at, action.utteranceId, PlaybackState.Finished))
                 }
                 is CallAction.MarkFeltOff -> fake.sendFeedback(feedback.marker(action.mark))
                 else -> Unit
@@ -81,7 +97,7 @@ class AsideBoundaryTest {
             fake.history("otto", null, 100).messages.map { it.text }.filter { text in it } +
             fake.feedback.map { it.toString() }.filter { text in it }
 
-    private fun aCall(guard: Boolean) = Played(guard).apply {
+    private fun aCall(guard: Boolean) = Played(guard, playOut = true).apply {
         says("Otto, set a timer for ten minutes", 1_000, 2_500)
         says(aside, 8_000, 9_000)
         says("Radio, that felt off", 12_000, 13_200)
@@ -89,6 +105,11 @@ class AsideBoundaryTest {
         // The network drops and comes back after the held line's time has run out.
         at(CallEvent.Connectivity(18_000, online = false))
         at(CallEvent.Connectivity(40_000, online = true))
+        // “Stopping” only acknowledged the request. The cancellation arrives on the resumed stream.
+        if (guard) {
+            at(CallEvent.Run(40_100, RunEvent.TurnCompleted("otto", "t_1", null, "cancelled")))
+            says("Otto, set a fifteen minute timer", 50_000, 51_000)
+        }
     }
 
     @Test fun `an aside reaches the plugin in no form, and the requests around it do, in order`() = runTest {
@@ -97,7 +118,12 @@ class AsideBoundaryTest {
         call.play(otto, untilMs = 60_000)
 
         assertEquals("no turn, stored message or feedback carries it", emptyList<String>(), call.reached(aside))
-        assertEquals(listOf("Otto, set a timer for ten minutes", "Otto, make it fifteen"), call.fake.voiceTurns.map { it.second })
+        assertTrue(call.actions.filterIsInstance<CallAction.Speak>().any { "I didn't send the change" in it.text })
+        assertTrue("no automatic replacement on reconnect", call.reached("make it fifteen").isEmpty())
+        assertEquals(listOf("Otto, set a timer for ten minutes", "Otto, set a fifteen minute timer"), call.fake.voiceTurns.map { it.second })
+        assertEquals(listOf("otto" to "t_1"), call.fake.turnStops)
+        assertTrue("only after the fresh request", call.sentAt.last() >= 51_550)
+        assertEquals(call.fake.voiceTurns.map { it.second }, call.fake.history("otto", null, 100).messages.map { it.text })
         assertEquals("the mark still reached the intake", 1, call.fake.feedback.size)
     }
 
