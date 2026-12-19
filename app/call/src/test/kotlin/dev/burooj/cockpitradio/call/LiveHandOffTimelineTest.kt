@@ -929,6 +929,30 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun anAcknowledgementCannotAuthorizeACancellation() {
+        for (answer in listOf("Hmm, okay", "Oh, okay", "Otto, uh, OK.", "Well, okay", "Hmm. Okay, thanks.")) {
+            cancellationOffer(answer, emptyList())
+        }
+    }
+
+    @Test fun aPlainYesStillAuthorizesACancellation() {
+        for (answer in listOf("Yes.", "Okay", "Um, yes")) cancellationOffer(answer, listOf("Cancel my appointment"))
+    }
+
+    private fun cancellationOffer(answer: String, expected: List<String>) {
+        val job = "Cancel my appointment"
+        val call = pushToTalkCall()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.ignores()
+        call.pressAndSay(job, 500)
+        call.pressAndSay(answer, 6_000)
+        call.at(8_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.run(18_000)
+        assertEquals("Want me to pass that to Otto?", call.questionFor(job))
+        assertEquals(answer, expected, call.handOffs().map { it.value.text })
+        assertEquals(answer, expected, call.backend.received.map { it.text })
+    }
+
     @Test fun aYesWhileOttoWorksDistinguishesARepeatFromAWaitingJob() {
         val first = "Otto, add milk to my list"
         for (item in listOf("milk", "eggs")) {
