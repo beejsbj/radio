@@ -86,6 +86,11 @@ class Place:
     latitude: float
     longitude: float
 
+    def __post_init__(self) -> None:
+        if (type(self.latitude) not in (int, float) or type(self.longitude) not in (int, float)
+                or not -90 <= self.latitude <= 90 or not -180 <= self.longitude <= 180):
+            raise ValueError("invalid coordinates")
+
 
 @dataclass(frozen=True)
 class ToolSettings:
@@ -113,9 +118,7 @@ def settings_from_config(raw: Any) -> tuple[ToolSettings, list[str]]:
     if raw.get("home") is not None:
         h = raw["home"]
         try:
-            home = Place(str(h["name"]), float(h["latitude"]), float(h["longitude"]))
-            if not (-90 <= home.latitude <= 90 and -180 <= home.longitude <= 180):
-                raise ValueError
+            home = Place(str(h["name"]), h["latitude"], h["longitude"])
         except (KeyError, TypeError, ValueError):
             problems.append("live.tools.home must have a name, a latitude and a longitude; the weather needs a place")
             home = None
@@ -339,11 +342,7 @@ class Tools:
             raise ToolUnavailable("unexpected geocoding output")
         label = ", ".join(p for p in (_text(r.get("name")), _text(r.get("admin1")), _text(r.get("country"))) if p)
         try:
-            lat, lon = r["latitude"], r["longitude"]
-            if (type(lat) not in (int, float) or type(lon) not in (int, float)
-                    or not -90 <= lat <= 90 or not -180 <= lon <= 180):
-                raise ValueError
-            return Place(label, float(lat), float(lon))
+            return Place(label, r["latitude"], r["longitude"])
         except (KeyError, TypeError, ValueError):
             # A geocoding answer without a usable place is the source failing, not a server error (round 3, N7).
             raise ToolUnavailable("unexpected geocoding output") from None
