@@ -448,6 +448,18 @@ def test_a_day_with_no_plan_is_an_empty_day_and_an_odd_answer_is_the_source_fail
             raise AssertionError(f"an odd plan answer was read: {odd!r}")
 
 
+@pytest.mark.parametrize("field,bad", [
+    ("latitude", True), ("longitude", False), ("latitude", 91), ("longitude", -181),
+    ("latitude", float("nan")), ("longitude", float("inf")), ("latitude", "43.25"),
+])
+def test_invalid_coordinates_cannot_request_a_forecast(monkeypatch, field, bad):
+    monkeypatch.setitem(GEOCODED["results"][0], field, bad)
+    sources = Sources()
+    with pytest.raises(live_tools.ToolUnavailable, match="unexpected geocoding output"):
+        _call(sources.tools(), "weather", {"place": "Hamilton"})
+    assert [url for url, _, _ in sources.fetched] == [live_tools.GEOCODING_URL]
+
+
 def test_odd_geocoding_answers_are_the_source_failing():
     sources = Sources()
     answer = {}

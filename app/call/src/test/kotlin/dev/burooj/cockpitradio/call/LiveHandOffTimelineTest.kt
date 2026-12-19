@@ -1193,9 +1193,12 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun aClosingNameOrCourtesyCannotCompleteADeletion() {
+    @Test fun anIncompleteInstructionCannotBorrowItsMissingWordsFromAnAddress() {
         for (line in listOf("Otto, delete", "Delete, Otto.", "Otto, delete please", "Delete please, Otto",
-                "Delete, Otto, thanks.", "Otto, delete thank you", "Delete, Otto, cheers")) {
+                "Delete, Otto, thanks.", "Otto, delete thank you", "Delete, Otto, cheers",
+                "Otto, turn off", "Turn on, Otto", "Otto, turn off the", "Otto, ask", "Ask Otto if",
+                "Ask Otto whether", "Ask Otto about", "Otto, remind me", "Otto, remember to",
+                "Otto, don't forget", "Otto, let Sam know", "Otto, delete my")) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1228,7 +1231,8 @@ class LiveHandOffTimelineTest {
 
     @Test fun aSingleAddressAndACompleteRequestStillStartOneJob() {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
-                "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto)) {
+                "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
+                "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
