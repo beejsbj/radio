@@ -7,6 +7,7 @@ import dev.burooj.cockpitradio.backend.StreamCursor
 import dev.burooj.cockpitradio.backend.LiveCredential
 import dev.burooj.cockpitradio.backend.SendReceipt
 import dev.burooj.cockpitradio.call.CallMode
+import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.JudgeQuestion
@@ -133,17 +134,51 @@ class LiveSwitchTest {
         assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
     }
 
+    @Test fun cachedNameCannotHideTheOtherHarper() = renamedStart(duplicate = true)
+    @Test fun cachedNameCannotHideTheFirstHarper() = renamedStart(duplicate = true, reverse = true)
+    @Test fun theRenamedBotCanStillReceiveItsUniqueAddress() = renamedStart(duplicate = false)
+
+    private fun renamedStart(duplicate: Boolean, reverse: Boolean = false) {
+        val refreshed = object : Backend by gateway {
+            override suspend fun listBots() = call.backend.listBots().map {
+                if (it.id == "otto" || duplicate) it.copy(name = "Harper") else it
+            }.let { if (reverse) it.reversed() else it }
+        }
+        subscribed.complete(Unit)
+        rose.complete("fixture")
+        call.start(settings = CallSettings(handsFree = false), gateway = refreshed, live = { credential, listener ->
+            LiveSession(credential, player, listener)
+        })
+        call.waitFor("the first roster") { "rose" in call.runtime.state.value.botNames }
+        val draft = "Harper, send my draft to Sam"
+        call.runtime.talk()
+        call.waitFor("Talk pressed") { call.voice.isListening }
+        call.says(draft)
+        call.runtime.talk()
+        call.waitFor("Talk released") { !call.voice.isListening }
+        if (!duplicate) assertEquals(draft, posts.poll(5, TimeUnit.SECONDS))
+        assertEquals(null, posts.poll(700, TimeUnit.MILLISECONDS))
+        assertTrue(fetching.isEmpty())
+        val state = call.runtime.state.value
+        assertEquals("otto", state.botId)
+        assertEquals("Harper", state.botNames["otto"])
+        assertEquals("Harper", state.botName)
+        if (duplicate) assertTrue(state.lines.isEmpty() && frames.none { draft in it })
+    }
+
     @Test fun aMissingRecipientLosesTheDraftWaitingForReconnect() = lateRoster(allow = false)
+    @Test fun aRenamedRecipientLosesTheDraftWaitingForReconnect() = lateRoster(allow = false, rename = true)
     @Test fun aListedRecipientReceivesTheDraftOnceOnReconnect() = lateRoster(allow = true)
     @Test fun aMissingRecipientCannotRecallAnAdmittedPost() = lateRoster(allow = false, admitted = true)
 
-    private fun lateRoster(allow: Boolean, admitted: Boolean = false) {
+    private fun lateRoster(allow: Boolean, admitted: Boolean = false, rename: Boolean = false) {
         val lookup = CompletableDeferred<Unit>()
         val reconnect = CompletableDeferred<Unit>()
         startCall(object : Backend by gateway {
             private var first = true
             override suspend fun listBots() = call.backend.listBots().also { lookup.await() }
-                .filter { allow || it.id == "rose" }
+                .filter { allow || rename || it.id == "rose" }
+                .map { if (rename && it.id == "otto") it.copy(name = "Harper") else it }
 
             override fun events(botId: String, after: StreamCursor?) = call.backend.events(botId, after).let { stream ->
                 // Connect, then drop before the first replay cursor exists.

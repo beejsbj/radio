@@ -32,7 +32,7 @@ TOKEN = "tududi-test-token"
 
 FORECAST = {
     "timezone": "America/Toronto",
-    "current": {"temperature_2m": -3.1, "apparent_temperature": -8.0, "precipitation": 0.2, "weather_code": 71,
+    "current": {"time": "2026-12-15T09:15", "temperature_2m": -3.1, "apparent_temperature": -8.0, "precipitation": 0.2, "weather_code": 71,
                 "wind_speed_10m": 18.0},
     "daily": {"time": ["2026-12-15", "2026-12-16"], "temperature_2m_max": [-1.0, 2.0],
               "temperature_2m_min": [-6.5, -3.0], "precipitation_probability_max": [60, 25], "weather_code": [73, 3]},
@@ -139,8 +139,16 @@ def test_forecast_must_start_today_where_requested(monkeypatch, days, zone):
 
 def test_forecast_today_can_differ_from_the_callers_day(monkeypatch):
     monkeypatch.setitem(FORECAST, "timezone", "Pacific/Auckland")
+    monkeypatch.setitem(FORECAST["current"], "time", "2026-12-16T03:15")
     monkeypatch.setitem(FORECAST["daily"], "time", ["2026-12-16", "2026-12-17"])
     assert _call(Sources().tools(), "weather")["days"][0]["date"] == "2026-12-16"
+
+
+@pytest.mark.parametrize("stamp", ["2026-12-14T09:15", "2026-12-15T12:15", "2026-12-15", None])
+def test_weather_requires_a_timed_reading_from_today(monkeypatch, stamp):
+    monkeypatch.setitem(FORECAST["current"], "time", stamp)
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather")
 
 
 def test_the_read_tools_return_data():
@@ -151,7 +159,8 @@ def test_the_read_tools_return_data():
                                             "timezone": "America/Toronto"}
     weather = _call(tools, "weather")
     assert weather["place"] == "Toronto"
-    assert weather["now"] == {"temperature_c": -3.1, "feels_like_c": -8.0, "precipitation_mm": 0.2, "wind_kmh": 18.0,
+    assert weather["observed"] == {"at": "2026-12-15T09:15", "timezone": "America/Toronto",
+                              "temperature_c": -3.1, "feels_like_c": -8.0, "precipitation_mm": 0.2, "wind_kmh": 18.0,
                               "sky": "light snow"}
     assert weather["days"] == [{"date": "2026-12-15", "high_c": -1.0, "low_c": -6.5, "chance_of_precipitation_percent": 60,
                                 "sky": "snow"}]
