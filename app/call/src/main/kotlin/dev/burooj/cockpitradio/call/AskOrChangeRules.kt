@@ -265,9 +265,9 @@ object AskOrChangeRules {
         // Keep source positions. The normalized words decide consent but cannot reconstruct
         // the next instruction's case, addresses, decimal points or time separators.
         val tokens = CONFIRMATION_TOKEN.findAll(transcript).toList()
-            .dropLastWhile { it.value.first() in ",.?!;:" }
+            .dropLastWhile { it.value.first() in ",$STOPS" }
         var words = tokens.map {
-            if (it.value.first() in ".?!;:") "," else it.value.lowercase().replace('’', '\'')
+            if (it.value.first() in STOPS) "," else it.value.lowercase().replace('’', '\'')
         }
         // Enrolled callers may need to say the recipient's full name before yes.
         val name = bot.split(' ')
@@ -441,7 +441,10 @@ object AskOrChangeRules {
     private val CLAUSE_BREAK = Regex("""[—–&]|(?<!\S)[+\-]+(?!\S)""")
 
     private val WORD = Regex("""[\p{L}\p{N}']+|,""")
-    private val END = Regex("[.?!;:]+")
+    // A recognizer may write a pause as one character. Keep the same
+    // sentence boundary when parsing the original ask and a later answer.
+    private const val STOPS = ".?!;:…"
+    private val END = Regex("[$STOPS]+")
 
     // Keep offsets into the lower-case line so comparison can retain punctuation
     // inside the payload, even when a pause was transcribed as several dashes.
@@ -451,7 +454,7 @@ object AskOrChangeRules {
     }
 
     // Compare pauses consistently without collapsing prices, times, signs or email addresses.
-    private val JOB_PAUSE = Regex("""(?<!\d),|,(?!\d)|[!?;—–]+|[.:]+(?=\s|$)|(?<!\S)-+(?!\S)""")
+    private val JOB_PAUSE = Regex("""(?<!\d),|,(?!\d)|[!?;…—–]+|[.:]+(?=\s|$)|(?<!\S)-+(?!\S)""")
 
     internal fun jobKey(recipient: String, text: String, id: String = recipient, original: String = recipient): String {
         val names = setOf(recipient.trim().lowercase(), original.trim().lowercase(),
@@ -696,7 +699,7 @@ object AskOrChangeRules {
     private val POLITE = listOf("please", "thanks", "thank you", "cheers")
         .map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
-    private val CONFIRMATION_TOKEN = Regex("""[\p{L}\p{N}'’]+|,|[.?!;:]+""")
+    private val CONFIRMATION_TOKEN = Regex("""[\p{L}\p{N}'’]+|,|[$STOPS]+""")
 
     /** What joins a new line to a yes ("yes, and add eggs too"). Not "but": "yes, but…" changes the yes. */
     private val YES_JOINERS = listOf("and also", "and then", "and", "also", "plus", "then")
