@@ -1536,6 +1536,9 @@ class LiveHandOffTimelineTest {
         val original = job(originalBreak)
         val other = "Otto, add rice"
         val call = pushToTalkCall()
+        call.liveVoice.answers("Want me to pass that to Otto?")
+        call.liveVoice.answers("Trying Otto.")
+        call.liveVoice.readResultsVerbatim = true
         call.backend.fails("otto")
         call.pressAndSay(original, 500)
         call.run(7_000)
@@ -1545,6 +1548,7 @@ class LiveHandOffTimelineTest {
         call.pressAndSay(job(retryBreak), 18_000)
         call.pressAndSay(other, 24_000)
         call.run(30_000)
+        assertTrue(call.liveVoice.contexts.any { (at, text, spoken) -> at < 16_000 && spoken && text == failure })
         assertEquals(listOf(original to TurnKind.HandOff, other to TurnKind.Voice),
             call.backend.received.map { it.text to it.kind })
     }
