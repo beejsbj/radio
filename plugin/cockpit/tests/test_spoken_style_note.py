@@ -30,9 +30,11 @@ def test_the_note_has_no_sentence_word_or_time_cap():
     assert caps_length("Answer in one to three short sentences.") and caps_length("Keep it to 60 words.")
 
 
-def test_the_note_offers_to_post_in_the_chat_what_is_better_read_than_heard():
+@pytest.mark.parametrize("kind", contract.SPOKEN_KINDS)
+@pytest.mark.parametrize("length", [None, contract.REPLY_LONG, contract.REPLY_SHORT])
+def test_the_note_offers_to_post_in_the_chat_what_is_better_read_than_heard(kind, length):
     """Not tied to length: a recipe, steps, a command, a link or code is summed up aloud, then offered as text."""
-    note = SPOKEN_STYLE_NOTE.lower()
+    note = channel_prompt_for(kind, length).lower()
     assert "better read than heard" in note
     for thing in ("recipe", "steps", "command", "link", "code"):
         assert thing in note

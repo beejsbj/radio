@@ -51,7 +51,7 @@ class RadioViewModelAttachmentTest {
             throw BackendException.Unreachable(IOException("no route"))
         override suspend fun sendMessage(botId: String, text: String, clientMessageId: String, attachments: List<OutgoingAttachment>): SendReceipt =
             throw BackendException.Unreachable(IOException("no route"))
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt =
             throw BackendException.Unreachable(IOException("no route"))
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
         override suspend fun answerApproval(botId: String, approvalId: String, choice: String) = Unit

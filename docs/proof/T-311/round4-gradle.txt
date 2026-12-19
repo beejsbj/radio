@@ -1,0 +1,88 @@
+lock held at 06:10:17
+### red-first: 06:10:17
+exit 1, elapsed 26s
+tests 227, failed 25, skipped 0
+  red: gives the length he asked for["explain the first part briefly and then the second part in detail" is Long]
+  red: gives the length he asked for["explain the plan in detail and briefly mention the risks" is Long]
+  red: gives the length he asked for["explain part one briefly, then part two in depth" is Long]
+  red: gives the length he asked for["explain part one briefly then part two in depth" is Long]
+  red: gives the length he asked for["explain the plan in detail and give me the risks in one sentence" is Long]
+  red: gives the length he asked for["don't explain it in detail" is Usual]
+  red: gives the length he asked for["no need to explain it in detail" is Usual]
+  red: gives the length he asked for["don't walk me through it step by step" is Usual]
+  red: gives the length he asked for["don't be so detailed" is Usual]
+  red: gives the length he asked for["you don't need to explain it in detail" is Usual]
+  red: gives the length he asked for["I don't need you to explain it step by step" is Usual]
+  red: gives the length he asked for["don't explain how the backup works in detail" is Usual]
+  red: gives the length he asked for["dont explain it in detail" is Usual]
+  red: gives the length he asked for["explain it properly, not in one sentence" is Long]
+  red: gives the length he asked for["walk me through it not in one sentence" is Long]
+  red: gives the length he asked for["don't give me any more detail" is Usual]
+  red: gives the length he asked for["don't give me the long version" is Short]
+  red: gives the length he asked for["don't tell me the long version" is Short]
+  red: gives the length he asked for["spare me the long version" is Short]
+  red: gives the length he asked for["don't give me the short version" is Long]
+  red: gives the length he asked for["never give me the long version" is Short]
+  red: gives the length he asked for["stop with the long version" is Short]
+  red: gives the length he asked for["don't read me the whole explanation" is Short]
+  red: gives the length he asked for["don't give us the long version" is Short]
+  red: gives the length he asked for["tell my brother to quickly explain it" is Usual]
+### M1-reach: 06:10:43
+exit 1, elapsed 13s
+tests 227, failed 7, skipped 0
+  red: gives the length he asked for["don't explain it in detail" is Usual]
+  red: gives the length he asked for["no need to explain it in detail" is Usual]
+  red: gives the length he asked for["don't walk me through it step by step" is Usual]
+  ... and 4 more
+### M2-consumption: 06:10:56
+exit 1, elapsed 12s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["tell my brother to quickly explain it" is Usual]
+### M3-correction-ends-reach: 06:11:08
+exit 1, elapsed 13s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["don't explain it actually explain it in detail" is Long]
+### M4-spare: 06:11:21
+exit 1, elapsed 12s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["spare me the long version" is Short]
+### M5-skip: 06:11:33
+exit 1, elapsed 12s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["skip the long version" is Short]
+### M6-never: 06:11:45
+exit 1, elapsed 12s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["never give me the long version" is Short]
+### M7-stop: 06:11:58
+exit 1, elapsed 13s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["stop with the long version" is Short]
+### M8-partly-off: 06:12:11
+exit 1, elapsed 13s
+tests 227, failed 5, skipped 0
+  red: gives the length he asked for["explain the first part briefly and then the second part in detail" is Long]
+  red: gives the length he asked for["explain the plan in detail and briefly mention the risks" is Long]
+  red: gives the length he asked for["explain part one briefly, then part two in depth" is Long]
+  ... and 2 more
+### M9-own-words: 06:12:24
+exit 1, elapsed 12s
+tests 227, failed 3, skipped 0
+  red: gives the length he asked for["explain it in detail and briefly" is Short]
+  red: gives the length he asked for["briefly, explain the plan in detail" is Short]
+  red: gives the length he asked for["keep it short, and explain the second part in detail" is Short]
+### M10-way-not-verb: 06:12:36
+exit 1, elapsed 12s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["explain the backup and restore briefly" is Short]
+### M11-other-part: 06:12:48
+exit 1, elapsed 11s
+tests 227, failed 1, skipped 0
+  red: gives the length he asked for["explain it in detail but briefly" is Short]
+### suites: 06:12:59
+exit 0, elapsed 151s
+:call
+tests 657, failed 0, skipped 0
+:app
+tests 1300, failed 0, skipped 0
+done at 06:15:30

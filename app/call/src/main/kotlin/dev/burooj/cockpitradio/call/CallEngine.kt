@@ -1285,7 +1285,8 @@ class CallEngine(private val callId: String) {
         // A watched line's "heard you" waits for its verdict ([watchDecided]).
         val actions = (if (turn.quiet || watch) emptyList() else cue(Cue.HeardYou)) + listOfNotNull(
             if (inTranscript) null else append(line),
-            CallAction.SendVoiceTurn(to, turn.text, clientTurnId),
+            // How long a reply he asked for, from this turn's own words: no judge is waited on (T-311).
+            CallAction.SendVoiceTurn(to, turn.text, clientTurnId, ReplyLengthRules.judge(turn.text)),
         )
         if (!watch) return actions
         turn.sent = JudgeQueue.Sent(clientTurnId, to, line, neededName)

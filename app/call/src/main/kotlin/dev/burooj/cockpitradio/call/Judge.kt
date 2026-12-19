@@ -26,7 +26,7 @@ sealed interface JudgeQuestion {
     /** Was that a clear yes or no? */
     data class YesOrNo(val transcript: String) : JudgeQuestion
 
-    /** How long should the reply be? */
+    /** How long should the reply be? Asked of the turn itself; it never changes another turn (T-311). */
     data class ReplyLength(val transcript: String) : JudgeQuestion
 }
 
@@ -43,7 +43,11 @@ sealed interface JudgeAnswer {
     /** [Stop] cuts the reply; [PlaysOn] (a backchannel, another speaker, anything else) leaves it playing. */
     enum class Interruption : JudgeAnswer { Stop, PlaysOn }
     enum class YesOrNo : JudgeAnswer { Yes, No, Unclear }
-    enum class ReplyLength : JudgeAnswer { Short, Long }
+    /**
+     * [Short]: he asked for the short version. [Long]: he asked for the full explanation. [Usual]: he asked for neither,
+     * so the reply has the usual spoken style (T-297).
+     */
+    enum class ReplyLength : JudgeAnswer { Short, Usual, Long }
 }
 
 /**
@@ -95,12 +99,16 @@ class FallbackJudge(
                 onFallback(failure)
                 InterruptionRules.interruption(question.transcript, question.names)
             }
+            is JudgeQuestion.ReplyLength -> {
+                onFallback(failure)
+                ReplyLengthRules.judge(question.transcript)
+            }
             // Was that a clear yes or no (T-218)? The chain doesn't answer it yet, so the phone's rule usually does.
             is JudgeQuestion.YesOrNo -> {
                 onFallback(failure)
                 YesOrNoRules.judge(question.transcript)
             }
-            // The phone has rules for addressing, interruptions and yes-or-no only; the other questions arrive with later tickets.
+            // The phone has rules for addressing, interruptions, reply length and yes-or-no only; the other questions arrive with later tickets.
             else -> throw IllegalStateException("no judge for ${question::class.simpleName} ($failure)")
         }
     }

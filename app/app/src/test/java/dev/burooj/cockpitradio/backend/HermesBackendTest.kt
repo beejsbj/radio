@@ -82,7 +82,7 @@ class HermesBackendTest {
     @Test fun `sends a call turn as a voice turn holding only its transcript`() = runTest {
         respond(202, Fixtures.read("voice-turn-accepted.json"))
 
-        val receipt = backend.sendVoiceTurn("otto", "what time is it", "v1")
+        val receipt = backend.sendVoiceTurn("otto", "what time is it", "v1", null)
 
         assertEquals(SendReceipt("otto", "v1", "v1"), receipt)
         val request = server.takeRequest()
@@ -90,6 +90,26 @@ class HermesBackendTest {
         assertEquals(
             """{"text":"what time is it","client_message_id":"v1","kind":"voice_turn"}""",
             request.body!!.utf8(),
+        )
+    }
+
+    @Test fun `a call turn that asked for depth carries its reply length, as the shared fixture has it (T-311)`() = runTest {
+        respond(202, Fixtures.read("voice-turn-accepted.json"))
+
+        backend.sendVoiceTurn("otto", "walk me through how the kettle works", "v2", "long")
+
+        val sent = kotlinx.serialization.json.Json.parseToJsonElement(server.takeRequest().body!!.utf8())
+        assertEquals(kotlinx.serialization.json.Json.parseToJsonElement(Fixtures.read("voice-turn-long-request.json")), sent)
+    }
+
+    @Test fun `a call turn with no preference sends no reply length (T-311)`() = runTest {
+        respond(202, Fixtures.read("voice-turn-accepted.json"))
+
+        backend.sendVoiceTurn("otto", "what time is it", "v1", null)
+
+        assertEquals(
+            """{"text":"what time is it","client_message_id":"v1","kind":"voice_turn"}""",
+            server.takeRequest().body!!.utf8(),
         )
     }
 

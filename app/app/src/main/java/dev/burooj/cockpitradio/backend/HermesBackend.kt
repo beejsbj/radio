@@ -115,15 +115,17 @@ class HermesBackend(
         }
     }
 
-    override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt =
-        sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN)
+    override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt =
+        sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_TURN, replyLength)
 
     override suspend fun sendVoiceMessage(botId: String, transcript: String, clientMessageId: String): SendReceipt =
         sendMessage(botId, transcript, clientMessageId, ContractCodec.VOICE_MESSAGE)
 
-    private suspend fun sendMessage(botId: String, text: String, clientMessageId: String, kind: String): SendReceipt =
+    private suspend fun sendMessage(
+        botId: String, text: String, clientMessageId: String, kind: String, replyLength: String? = null,
+    ): SendReceipt =
         withContext(Dispatchers.IO) {
-            val body = ContractCodec.encodeSend(text, clientMessageId, kind).toRequestBody(JSON)
+            val body = ContractCodec.encodeSend(text, clientMessageId, kind, replyLength).toRequestBody(JSON)
             exchange(request("bots", botId, "messages").post(body).build(), botId) { ContractCodec.decodeReceipt(it) }
         }
 

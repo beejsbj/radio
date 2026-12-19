@@ -101,7 +101,7 @@ class CallTimeline(val engine: CallEngine) {
         when (action) {
             CallAction.OpenGate -> burooj.gateOpened(now).forEach { (time, make) -> at(time, make) }
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
-            is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
+            is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice, action.replyLength)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
             is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
@@ -268,7 +268,13 @@ class ScriptedBurooj(
 enum class TurnKind { Voice, HandOff }
 
 /** A turn a bot received, as the backend saw it. */
-data class ReceivedTurn(val at: Long, val botId: String, val text: String, val kind: TurnKind)
+data class ReceivedTurn(
+    val at: Long,
+    val botId: String,
+    val text: String,
+    val kind: TurnKind,
+    val replyLength: JudgeAnswer.ReplyLength = JudgeAnswer.ReplyLength.Usual,
+)
 
 /** How each bot answers, and what each bot received. */
 class ScriptedBackend {
@@ -345,6 +351,13 @@ class ScriptedBackend {
         queue(botId) += Answer.Fails(outcome, afterMs)
     }
 
+    private val styles = mutableMapOf<String, (JudgeAnswer.ReplyLength) -> String>()
+
+    /** A synthetic bot (T-311): once its scripted answers run out, each turn is answered by [reply] in the length asked. */
+    fun answersInStyle(botId: String, reply: (JudgeAnswer.ReplyLength) -> String) {
+        styles[botId] = reply
+    }
+
     /** [botId]'s next turn is never answered: no event ever comes back. */
     fun ignores(botId: String) {
         queue(botId) += Answer.Silent
@@ -357,10 +370,15 @@ class ScriptedBackend {
 
     private fun queue(botId: String) = answers.getOrPut(botId) { ArrayDeque() }
 
-    internal fun receive(now: Long, botId: String, text: String, clientTurnId: String, kind: TurnKind): List<Pair<Long, RunEvent>> {
-        val answer = queue(botId).removeFirstOrNull() ?: Answer.Silent
+    internal fun receive(
+        now: Long, botId: String, text: String, clientTurnId: String, kind: TurnKind,
+        replyLength: JudgeAnswer.ReplyLength = JudgeAnswer.ReplyLength.Usual,
+    ): List<Pair<Long, RunEvent>> {
+        val answer = queue(botId).removeFirstOrNull()
+            ?: styles[botId]?.let { Answer.Reply(it(replyLength), afterMs = 1_200, messageFirst = false) }
+            ?: Answer.Silent
         if (answer == Answer.Refuses) return listOf(now to RunEvent.TurnCompleted(botId, null, clientTurnId, "failure"))
-        received += ReceivedTurn(now, botId, text, kind)
+        received += ReceivedTurn(now, botId, text, kind, replyLength)
         val turnId = "t_${++turns}"
         clientOf[turnId] = clientTurnId
         tools.filterKeys { text.contains(it, ignoreCase = true) }.values

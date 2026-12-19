@@ -1,0 +1,76 @@
+lock held at 08:09:52
+### red-first: 08:09:52
+exit 1, elapsed 14s
+tests 491, failed 183, skipped 0
+  ... and 183 more
+  RedFirstAdversarial: 94 tests, 85 red
+  ReplyLengthRulesTest: 397 tests, 98 red
+### N11-no-frames: 08:10:07
+exit 1, elapsed 17s
+tests 403, failed 31, skipped 0
+  ... and 23 more
+  table rows red: 31
+### N3-depth-beats-refusal: 08:10:24
+exit 1, elapsed 16s
+tests 403, failed 90, skipped 0
+  ... and 82 more
+  table rows red: 87
+### N4-no-negated-limits: 08:10:40
+exit 1, elapsed 15s
+tests 403, failed 14, skipped 0
+  ... and 6 more
+  table rows red: 14
+### N8-refusal-before-limit: 08:10:55
+exit 1, elapsed 14s
+tests 403, failed 15, skipped 0
+  ... and 7 more
+  table rows red: 15
+### S1-bare-verbs-are-depth: 08:11:09
+exit 1, elapsed 14s
+tests 403, failed 32, skipped 0
+  ... and 24 more
+  table rows red: 30
+### S2-no-veto: 08:11:23
+exit 1, elapsed 15s
+tests 403, failed 37, skipped 0
+  ... and 29 more
+  table rows red: 36
+### S3-no-wont-cant: 08:11:38
+exit 1, elapsed 14s
+tests 403, failed 3, skipped 0
+  red: no brevity or refusal turn the re-checks quoted is long
+  table rows red: 2
+### S4-no-just-the: 08:11:52
+exit 1, elapsed 14s
+tests 403, failed 2, skipped 0
+  red: depth with brevity is never long
+  table rows red: 1
+### S5-keep-window-2: 08:12:06
+exit 1, elapsed 14s
+tests 403, failed 5, skipped 0
+  table rows red: 5
+### S6-only-curly-apostrophe: 08:12:20
+exit 1, elapsed 14s
+tests 403, failed 3, skipped 0
+  red: no brevity or refusal turn the re-checks quoted is long
+  table rows red: 2
+### S7-relay-window-4: 08:12:34
+exit 1, elapsed 14s
+tests 403, failed 5, skipped 0
+  table rows red: 5
+### note mutation: the old long note text: 08:12:48
+exit 1
+FAILED cockpit/tests/test_reply_length.py::test_the_long_note_lifts_only_the_usual_style_never_his_own_words
+1 failed, 8 passed in 0.57s
+worktree: 0 changed files
+### suites: 08:12:49
+exit 0, elapsed 114s
+:call
+tests 881, failed 0, skipped 0
+:app
+tests 1310, failed 0, skipped 0
+### plugin: 08:14:43
+exit 0
+705 passed, 1 skipped in 57.93s
+done at 08:15:43
+batch exit 0

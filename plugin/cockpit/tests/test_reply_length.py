@@ -1,0 +1,137 @@
+"""T-311: a spoken turn can ask for a long explanation or the short version, for that turn only. The app sends
+``reply_length`` with the voice turn; the plugin turns it into that turn's spoken style, the per-turn
+``channel_prompt`` (T-297). Driven through the real adapter and its HTTP route, with the gateway played by a stub."""
+
+from __future__ import annotations
+
+import json
+
+from cockpit.spoken_style import LONG_SPOKEN_NOTE, SHORT_SPOKEN_NOTE, SPOKEN_STYLE_NOTE
+
+from .conftest import FIXTURES, check_fixture, requires_hermes, run
+from .test_adapter_hermes import _client_for, adapter  # noqa: F401  (the adapter fixture)
+
+pytestmark = requires_hermes
+
+
+def _post(adapter, bodies):  # noqa: F811
+    """POST each body to Otto's messages route; return each (status, body)."""
+    key = adapter.keys.issue("radio-test")
+
+    async def go():
+        client = _client_for(adapter)
+        await client.start_server()
+        try:
+            out = []
+            for body in bodies:
+                resp = await client.post("/cockpit/v0/bots/otto/messages",
+                                         headers={"Authorization": f"Bearer {key}"}, json=body)
+                out.append((resp.status, await resp.json()))
+            return out
+        finally:
+            await client.close()
+
+    return run(go())
+
+
+def _turn(text, cid, reply_length=None, kind="voice_turn"):
+    body = {"text": text, "client_message_id": cid, "kind": kind}
+    if reply_length is not None:
+        body["reply_length"] = reply_length
+    return body
+
+
+def test_a_turn_that_asked_for_the_full_explanation_gets_the_long_note(adapter):  # noqa: F811
+    request = json.loads((FIXTURES / "voice-turn-long-request.json").read_text("utf-8"))
+    [(status, _)] = _post(adapter, [request])
+
+    prompt = adapter.received[-1].channel_prompt
+    assert status == 202
+    assert prompt == LONG_SPOKEN_NOTE != SPOKEN_STYLE_NOTE
+    assert "explanation" in prompt and "spoken aloud" in prompt
+
+
+def test_the_shared_request_fixture_is_what_the_app_sends():
+    """The app's HermesBackendTest sends this same body for a turn that asked for depth."""
+    check_fixture("voice-turn-long-request.json", _turn("walk me through how the kettle works", "v2", "long"))
+
+
+def test_the_short_version_and_no_preference_each_get_their_own_note(adapter):  # noqa: F811
+    _post(adapter, [_turn("give me the short version", "v1", "short"), _turn("what time is it", "v2")])
+
+    short, usual = (e.channel_prompt for e in adapter.received[-2:])
+    assert short == SHORT_SPOKEN_NOTE and short != LONG_SPOKEN_NOTE
+    assert "one sentence" in short and "explanation" not in short
+    assert usual == SPOKEN_STYLE_NOTE  # a missing preference keeps the existing behaviour
+
+
+def test_the_short_note_still_says_what_a_long_task_is_doing_first():
+    """#44 round 2 (Opus 6): "briefly, restart the backup" still gets a spoken "starting it now"."""
+    line = "When you start a task that takes a while, say briefly what you are doing first."
+    assert all(line in note for note in (SPOKEN_STYLE_NOTE, SHORT_SPOKEN_NOTE, LONG_SPOKEN_NOTE))
+
+
+def test_the_long_note_lifts_only_the_usual_style_never_his_own_words(adapter):  # noqa: F811
+    """Check the actual prompts. Whether a model obeys them still takes a real call."""
+    from cockpit.spoken_style import LONG_SCOPE
+
+    _post(adapter, [
+        _turn("walk me through how the backup works", "v1", "long"),
+        _turn("and is it on now", "v2"),
+        _turn("in one sentence, is it on", "v3", "short"),
+    ])
+    long_prompt, usual_prompt, short_prompt = (e.channel_prompt for e in adapter.received[-3:])
+
+    assert LONG_SCOPE in long_prompt
+    scope = LONG_SCOPE.lower()
+    assert "full explanation" in scope and "as many" in scope
+    assert "offering the rest in text" not in long_prompt
+    assert "one to three" not in long_prompt
+    assert "own words come first" in scope and "follow them" in scope
+    for overreach in ("ignore", "wherever it appears", "any instruction"):
+        assert overreach not in long_prompt.lower(), overreach
+    assert LONG_SCOPE not in usual_prompt
+    assert LONG_SCOPE not in short_prompt
+    for prompt in (long_prompt, short_prompt):
+        assert "better read than heard" in prompt
+        assert "say the gist and offer to post it in the chat" in prompt
+        assert all(item in prompt for item in ("recipe", "steps", "command", "link", "code"))
+
+
+def test_a_long_turn_changes_only_itself(adapter):  # noqa: F811
+    """Nothing lasting: the next turn, with no preference, is back to the usual note."""
+    _post(adapter, [_turn("explain it in detail", "v1", "long"), _turn("and is it on now", "v2")])
+
+    first, second = (e.channel_prompt for e in adapter.received[-2:])
+    assert first == LONG_SPOKEN_NOTE
+    assert second == SPOKEN_STYLE_NOTE
+
+
+def test_a_retried_long_turn_reaches_the_bot_once_with_its_length(adapter):  # noqa: F811
+    request = _turn("walk me through it", "v1", "long")
+    (first_status, first), (second_status, second) = _post(adapter, [request, request])
+
+    assert (first_status, second_status) == (202, 202)
+    assert second.get("duplicate") is True and "duplicate" not in first
+    assert [e.message_id for e in adapter.received] == ["v1"]  # the gateway ran it once
+    assert adapter.received[0].channel_prompt == LONG_SPOKEN_NOTE
+
+
+def test_typed_text_never_takes_a_spoken_length_and_keeps_its_own_style(adapter):  # noqa: F811
+    results = _post(adapter, [
+        _turn("explain it", "c1", "long", kind="text"),  # refused: a typed message has no spoken style
+        {"text": "explain it", "client_message_id": "c2"},
+        _turn("and in one line?", "vm1", kind="voice_message"),
+    ])
+
+    assert results[0][0] == 400 and results[0][1]["error"]["code"] == "bad_request"
+    assert [r[0] for r in results[1:]] == [202, 202]
+    typed, voice = adapter.received[-2:]
+    assert typed.message_id == "c2" and typed.channel_prompt is None
+    assert voice.message_id == "vm1" and voice.channel_prompt == SPOKEN_STYLE_NOTE
+
+
+def test_an_unknown_length_is_refused(adapter):  # noqa: F811
+    [(status, body)] = _post(adapter, [_turn("explain", "v1", "medium")])
+    assert status == 400 and body["error"]["code"] == "bad_request"
+    assert adapter.received == []

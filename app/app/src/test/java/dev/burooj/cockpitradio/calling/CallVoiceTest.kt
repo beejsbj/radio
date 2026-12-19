@@ -82,7 +82,7 @@ class CallVoiceTest {
 
     private abstract class StubBackend : Backend {
         override suspend fun sendText(botId: String, text: String, clientMessageId: String): SendReceipt = error("unused")
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String): SendReceipt = error("unused")
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?): SendReceipt = error("unused")
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = error("unused")
         override suspend fun history(botId: String, before: Long?, limit: Int): HistoryPage = error("unused")
         override suspend fun answerApproval(botId: String, approvalId: String, choice: String): Unit = error("unused")

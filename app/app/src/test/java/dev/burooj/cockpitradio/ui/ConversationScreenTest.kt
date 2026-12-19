@@ -52,7 +52,7 @@ class ConversationScreenTest {
         override suspend fun listBots() = botList
         override suspend fun sendText(botId: String, text: String, clientMessageId: String) =
             SendReceipt(botId, clientMessageId, clientMessageId)
-        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String) =
+        override suspend fun sendVoiceTurn(botId: String, transcript: String, clientMessageId: String, replyLength: String?) =
             SendReceipt(botId, clientMessageId, clientMessageId)
         override suspend fun history(botId: String, before: Long?, limit: Int) = HistoryPage(botId, emptyList(), null)
         override fun events(botId: String, after: StreamCursor?): Flow<ConversationEvent> = events.consumeAsFlow()

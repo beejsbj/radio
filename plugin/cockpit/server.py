@@ -448,6 +448,12 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 "bad_request", f"kind must be one of {', '.join(contract.MESSAGE_KINDS)}."), 400)
         if uploads and kind != contract.DEFAULT_MESSAGE_KIND:
             return _json(contract.error_body("bad_request", "Only a text message can carry attachments."), 400)
+        # T-311: how long this spoken turn's reply should be. Only a spoken kind takes it; without it, the usual style.
+        reply_length = body.get("reply_length")
+        if reply_length is not None and (reply_length not in contract.REPLY_LENGTHS or kind not in contract.SPOKEN_KINDS):
+            return _json(contract.error_body(
+                "bad_request", f"reply_length must be one of {', '.join(contract.REPLY_LENGTHS)}, on a spoken kind only."), 400)
+        length = {"reply_length": reply_length} if reply_length is not None else {}
         key = (bot_id, client_message_id)
         # What makes two copies "the same message": the text and the bytes of each file, in order.
         signature = (text, tuple(u.sha256 for u in uploads))
@@ -475,7 +481,7 @@ def create_app(bridge: Bridge, keys: DeviceKeyStore, hub: EventHub, *, backend_n
                 stored = await asyncio.to_thread(attachments.save, bot_id, uploads, types)
                 accepted = await bridge.send_text(bot_id, text, client_message_id, kind, attachments=stored)
             else:
-                accepted = await bridge.send_text(bot_id, text, client_message_id, kind)
+                accepted = await bridge.send_text(bot_id, text, client_message_id, kind, **length)
         except UnknownBot:
             return _json(contract.error_body("unknown_bot", f"No bot {bot_id!r} here."), 404)
         except BotNotRouted:

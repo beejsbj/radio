@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.LiveCredential
@@ -18,6 +19,7 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
+import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
 import dev.burooj.cockpitradio.call.LiveRefusal
@@ -503,7 +505,9 @@ class CallRuntime(
         if (event != null) for (action in engine.handle(event)) perform(action)
     }
 
-    private fun perform(action: CallAction) {
+    /** Carry out one of the engine's actions. Visible to tests: the one hop from the engine's decision to the wire. */
+    @VisibleForTesting
+    internal fun perform(action: CallAction) {
         when (action) {
             CallAction.OpenGate -> {
                 _state.update { it.copy(problem = null) }
@@ -647,7 +651,7 @@ class CallRuntime(
         }
         sends.launch {
             try {
-                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId)
+                backend.sendVoiceTurn(action.bot.id, action.text, action.clientTurnId, replyLengthOnWire(action.replyLength))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -722,6 +726,13 @@ class CallRuntime(
     }
 
     companion object {
+        /** The call's reply length as the contract's `reply_length` (T-311): none for the usual spoken style. */
+        fun replyLengthOnWire(length: JudgeAnswer.ReplyLength): String? = when (length) {
+            JudgeAnswer.ReplyLength.Long -> "long"
+            JudgeAnswer.ReplyLength.Short -> "short"
+            JudgeAnswer.ReplyLength.Usual -> null
+        }
+
         private const val TAG = "RadioCall"
         private const val TIMING = "RadioTurnTiming"
         private const val TICK_MS = 1_000L

@@ -1,0 +1,163 @@
+lock held at 07:36:46
+### red-first: 07:36:46
+exit 1, elapsed 31s
+tests 293, failed 70, skipped 0
+  red: gives the length he asked for["explain it in detail but briefly" is Usual]
+  red: gives the length he asked for["explain it in detail and briefly" is Usual]
+  red: gives the length he asked for["explain the first part briefly and then the second part in detail" is Usual]
+  red: gives the length he asked for["explain the plan in detail and briefly mention the risks" is Usual]
+  red: gives the length he asked for["explain part one briefly, then part two in depth" is Usual]
+  red: gives the length he asked for["explain part one briefly then part two in depth" is Usual]
+  red: gives the length he asked for["explain the plan in detail and give me the risks in one sentence" is Short]
+  red: gives the length he asked for["explain the plan briefly but the risks in detail" is Usual]
+  red: gives the length he asked for["briefly, explain the plan in detail" is Usual]
+  red: gives the length he asked for["explain the plan in detail briefly" is Usual]
+  red: gives the length he asked for["the short version, no wait, explain it fully" is Short]
+  red: gives the length he asked for["briefly, actually, walk me through it" is Short]
+  red: gives the length he asked for["keep it short, I mean, explain it properly" is Short]
+  red: gives the length he asked for["in one sentence, sorry, explain it in detail" is Short]
+  red: gives the length he asked for["the gist, scratch that, the long version" is Short]
+  red: gives the length he asked for["the short version, on second thought, the long version" is Short]
+  red: gives the length he asked for["keep it short, make that the long version" is Short]
+  red: gives the length he asked for["the gist, or rather the long version" is Short]
+  red: gives the length he asked for["I don't understand, can you explain it" is Usual]
+  red: gives the length he asked for["I don't get it, explain" is Usual]
+  red: gives the length he asked for["No, walk me through it again" is Usual]
+  red: gives the length he asked for["Not quite, tell me more" is Usual]
+  red: gives the length he asked for["don't worry, explain it" is Usual]
+  red: gives the length he asked for["never mind, explain it" is Usual]
+  red: gives the length he asked for["actually never mind, explain it fully" is Usual]
+  red: gives the length he asked for["I'm not sure, can you explain" is Usual]
+  red: gives the length he asked for["No, explain it to me fully" is Usual]
+  red: gives the length he asked for["no explain it again" is Usual]
+  red: gives the length he asked for["no no explain it again" is Usual]
+  red: gives the length he asked for["explain it properly, not in one sentence" is Usual]
+  red: gives the length he asked for["walk me through it not in one sentence" is Usual]
+  red: gives the length he asked for["not the short version but the long version" is Usual]
+  red: gives the length he asked for["don't explain it in detail just give me the gist" is Short]
+  red: gives the length he asked for["don't explain it actually explain it in detail" is Usual]
+  red: gives the length he asked for["don't explain it in detail but walk me through the steps" is Usual]
+  red: gives the length he asked for["I want the long version, not the short version" is Usual]
+  red: gives the length he asked for["I said explain it in detail, not just the gist" is Usual]
+  red: gives the length he asked for["I don't want the short version, explain it properly" is Usual]
+  red: gives the length he asked for["I don't have much time so keep it short and explain the main points" is Short]
+  red: gives the length he asked for["I don't have much time so keep it short and walk me through it" is Short]
+  red: gives the length he asked for["walk me through the options, I don't have much time so keep it short" is Short]
+  red: gives the length he asked for["remind me to keep it short, explain it in detail" is Short]
+  red: gives the length he asked for["tell Sam to keep it short and explain it" is Short]
+  red: gives the length he asked for["keep it really short and explain the risks" is Short]
+  red: gives the length he asked for["keep it very brief, explain the risks in detail" is Short]
+  red: gives the length he asked for["keep it super short and walk me through it" is Short]
+  red: gives the length he asked for["keep it quick, explain it" is Short]
+  red: gives the length he asked for["explain it, skip the details" is Usual]
+  red: gives the length he asked for["spare me the details, explain" is Usual]
+  red: gives the length he asked for["explain the options, don't make it long" is Usual]
+  red: gives the length he asked for["don't give me the long version, just explain how it works" is Usual]
+  red: gives the length he asked for["Don't give me the long version. Just explain how it works." is Usual]
+  red: gives the length he asked for["don't go into detail, just explain it" is Usual]
+  red: gives the length he asked for["I don't need a detailed answer, just explain it" is Usual]
+  red: gives the length he asked for["no need for the long version, just explain it" is Usual]
+  red: gives the length he asked for["I won't need the long version" is Usual]
+  red: gives the length he asked for["I haven't got time for the long version" is Usual]
+  red: gives the length he asked for["nothing too detailed" is Usual]
+  red: gives the length he asked for["none of the details, just explain it" is Usual]
+  red: gives the length he asked for["explain it in less detail" is Usual]
+  red: gives the length he asked for["explain it with fewer details" is Usual]
+  red: gives the length he asked for["briefly explain it, but not in one sentence" is Usual]
+  red: gives the length he asked for["explain it briefly, not in one sentence though" is Usual]
+  red: gives the length he asked for["explain the plan in detail and briefly mention the risks, don't explain the costs" is Usual]
+  red: gives the length he asked for["explain it quickly" is Short]
+  red: gives the length he asked for["no rush, explain it in detail" is Usual]
+  red: gives the length he asked for["tell my brother to quickly explain it" is Short]
+  red: gives the length he asked for["quickly add milk" is Short]
+  red: gives the length he asked for["explain it but don't go into too much detail" is Usual]
+  red: gives the length he asked for["walk me through it in detail, but keep it to one sentence" is Short]
+### N1-no-nt-suffix: 07:37:17
+exit 1, elapsed 16s
+tests 297, failed 56, skipped 0
+  red: gives the length he asked for["I don't understand, can you explain it" is Usual]
+  red: gives the length he asked for["I don't get it, explain" is Usual]
+  red: gives the length he asked for["don't worry, explain it" is Usual]
+  ... and 53 more
+### N10-both-kinds-long: 07:37:33
+exit 1, elapsed 20s
+tests 297, failed 10, skipped 0
+  red: gives the length he asked for["explain it in detail but briefly" is Usual]
+  red: gives the length he asked for["explain it in detail and briefly" is Usual]
+  red: gives the length he asked for["explain the first part briefly and then the second part in detail" is Usual]
+  ... and 7 more
+### N11-no-frames: 07:37:53
+exit 1, elapsed 15s
+tests 297, failed 43, skipped 0
+  red: gives the length he asked for["my boss said explain the reasoning" is Usual]
+  red: gives the length he asked for["he wants the long version" is Usual]
+  red: gives the length he asked for["Sam asked me to explain it" is Usual]
+  ... and 40 more
+### N12-limits-framed: 07:38:08
+exit 1, elapsed 16s
+tests 297, failed 2, skipped 0
+  red: gives the length he asked for["remind me to keep it short, explain it in detail" is Short]
+  red: gives the length he asked for["tell Sam to keep it short and explain it" is Short]
+### N2-no-intensifiers: 07:38:24
+exit 1, elapsed 16s
+tests 297, failed 4, skipped 0
+  red: gives the length he asked for["keep it really short and explain the risks" is Short]
+  red: gives the length he asked for["keep it very brief, explain the risks in detail" is Short]
+  red: gives the length he asked for["keep it super short and walk me through it" is Short]
+  ... and 1 more
+### N3-depth-beats-refusal: 07:38:40
+exit 1, elapsed 16s
+tests 297, failed 95, skipped 0
+  red: gives the length he asked for["I don't understand, can you explain it" is Usual]
+  red: gives the length he asked for["I don't get it, explain" is Usual]
+  red: gives the length he asked for["No, walk me through it again" is Usual]
+  ... and 92 more
+### N4-no-negated-limits: 07:38:56
+exit 1, elapsed 15s
+tests 297, failed 14, skipped 0
+  red: gives the length he asked for["explain it properly, not in one sentence" is Usual]
+  red: gives the length he asked for["walk me through it not in one sentence" is Usual]
+  red: gives the length he asked for["not the short version but the long version" is Usual]
+  ... and 11 more
+### N5-keep-reach-4: 07:39:11
+exit 1, elapsed 14s
+tests 297, failed 1, skipped 0
+  red: gives the length he asked for["I can't talk so keep it short" is Short]
+### N6-name-reach-2: 07:39:25
+exit 1, elapsed 14s
+tests 297, failed 6, skipped 0
+  red: gives the length he asked for["don't do the short version" is Usual]
+  red: gives the length he asked for["don't answer in one sentence" is Usual]
+  red: gives the length he asked for["I don't want the short version" is Usual]
+  ... and 3 more
+### N7-negation-crosses-punctuation: 07:39:39
+exit 1, elapsed 14s
+tests 297, failed 2, skipped 0
+  red: gives the length he asked for["tell me the long version, no wait, the short version" is Short]
+  red: gives the length he asked for["No, keep it short" is Short]
+### N8-refusal-before-limit: 07:39:53
+exit 1, elapsed 13s
+tests 297, failed 14, skipped 0
+  red: gives the length he asked for["tell me the long version, no wait, the short version" is Short]
+  red: gives the length he asked for["the short version, no wait, explain it fully" is Short]
+  red: gives the length he asked for["don't explain it in detail just give me the gist" is Short]
+  ... and 11 more
+### N9-verb-is-depth-beside-brevity: 07:40:06
+exit 1, elapsed 14s
+tests 297, failed 10, skipped 0
+  red: gives the length he asked for["quickly walk me through it" is Short]
+  red: gives the length he asked for["briefly explain how the backup works" is Short]
+  red: gives the length he asked for["briefly, explain how the backup works" is Short]
+  ... and 7 more
+worktree: 0 changed files
+### suites: 07:40:20
+exit 0, elapsed 127s
+:call
+tests 775, failed 0, skipped 0
+:app
+tests 1305, failed 0, skipped 0
+### plugin: 07:42:28
+exit 0
+705 passed, 1 skipped in 59.46s
+done at 07:43:29
+batch exit 0
