@@ -6,6 +6,9 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- Compare “Otto, delete”, “Delete, Otto” and “Otto, delete please”. Neither the name nor a courtesy supplies a missing object. Without a fresh yes, the bot must receive nothing. Repeat with loss during recognition or just after. “Delete the draft, Otto” should reach Otto in the original words once.
+- Give both private read tools a week date and a compact date instead of the advertised year-month-day form. Expect a bad argument before any source or token lookup. Repeat with a valid calendar date.
+
 - In Talk, compare “Otto, invite Sam, Rose” with “Otto, invite Sam” and “Invite Sam, Rose”. Try a disconnect during recognition and another after the turn. The conflicting names must cause no switch or send. Each single address should start one job for the named bot.
 - For the dentist change, play the actual text supplied by the engine. Require exactly one matching speech event after completion. Disable the scripted reading to check that silence fails the assertion.
 - In Talk, give two different bots the spoken name Otto. Try both roster orders, then lose Live while the phone is recognizing “Otto, send my draft to Sam”. Expect no switch and no request to either bot or the provider. With only one Otto, expect one hand-off. Introduce a second Otto between an offer and “yes”, remove it and verify the original offer stays retired.
