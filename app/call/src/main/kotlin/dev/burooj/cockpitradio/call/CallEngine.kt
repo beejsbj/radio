@@ -1322,6 +1322,8 @@ class CallEngine(private val callId: String) {
         if (text.isEmpty()) return emptyList()
         // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
         replyHold.turn(spokenFrom ?: at, at)
+        // A turn can renew the quiet even when the gate prevents it from answering a card (T-361).
+        cards.renewStopHold(spokenFrom ?: at, at)
         // The caller may be answering the other speaker. Keep this turn out of
         // the transcript, feedback, the judge and both send paths, even after fallback.
         cards.reaskAfterRoomSpeech(at)?.let { return it }

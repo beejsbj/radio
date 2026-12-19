@@ -155,6 +155,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return emptyList()
     }
 
+    internal fun renewStopHold(startedAt: Long, at: Long) = hold.turn(startedAt, at)
+
     /** A failed voice check breaks the link between an audible question and the caller's next turn. */
     internal fun otherVoice() {
         val a = asking ?: return
@@ -178,8 +180,6 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun heard(at: Long, text: String, spokenFrom: Long?): List<CallAction>? {
         val stopped = stoppedCard
         stoppedCard = null
-        // A turn begun inside the stop's hold renews it, though it ends after (T-355).
-        hold.turn(spokenFrom ?: at, at)
         // Said with the stop, in the stretch that stopped the reading ("stop, yes"): not an answer to a card he didn't
         // hear whole, so an answer to it goes to neither; anything else is for the bot (PR #42 rounds 3 and 4).
         if (stopped != null && spokenFrom != null && spokenFrom <= stopped.stretchFrom) {
@@ -366,17 +366,14 @@ class SpokenApprovals internal constructor(private val callId: String, private v
      */
     internal fun stopped(at: Long, utteranceId: String, stretchFrom: Long): List<CallAction> {
         val a = asking?.takeIf { it.readId == utteranceId }
-        if (a == null) {
-            if (utteranceId != cardLine) return emptyList()
-            // A card only told (a call started locked, one voice can't answer): nothing he says answers it, but a stop
-            // ends readings all the same (T-355).
-            hold.stopped(at)
-            return listOf(CallAction.ScheduleTick(hold.until))
+        if (a != null) {
+            asking = null
+            lines.removeAll { it.reading === a }
+            stoppedCard = Stopped(a.card, stretchFrom)
+        } else if (utteranceId != cardLine) {
+            // A reply was cut. A card behind it may still be waiting or already queued as a line (T-361).
+            if (waiting.isEmpty() && lines.none { it.cardId != null }) return emptyList()
         }
-        asking = null
-        lines.removeAll { it.reading === a }
-        stoppedCard = Stopped(a.card, stretchFrom)
-        // A stop ends readings: a card waiting is read only once the call has gone on without one for a while (round 4).
         hold.stopped(at)
         return listOf(CallAction.ScheduleTick(hold.until))
     }
@@ -485,7 +482,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         const val MAX_REASKS = 2
 
         /**
-         * After a stop over a reading, how long a card waiting is held: 10 s from the stop, and from the end of each
+         * After a stop over a reply or a reading, a waiting card is held 10 s from the stop and from the end of each
          * turn of his begun before the hold ran out, at most [StopHold.CAP_MS] from the stop (T-355). A stop ends
          * readings, so the next card waits for a gap in the call, not the moment after "stop"; 10 s is room for what he
          * stopped it to say. Its reply plays before the card only if it comes within the hold (a card is read only when
