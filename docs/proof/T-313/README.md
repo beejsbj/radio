@@ -51,6 +51,21 @@ cockpit resources run --profile local-small --wait 5400 -- plugin/test.sh -rs
   reply. Count one email stop and no new send or reuse offer. Two identical
   emails need clarification. “Wait, email Alex instead” over an approval used
   to start a second job. Require one stop and no second send.
+- On `e76f2318`, let the original email take effect and finish without
+  a spoken result during the 3,700 ms interruption decision. Verify that
+  completion arrives between the spoken change and the cut. Require
+  one original effect, no new send, no stop and no card answer. Repeat
+  with the change split across two stretches and with a second email.
+  Without playback, repeat with the email ending while the caller is
+  speaking and during the pause before the change is sent for a decision.
+  A silent success needs one explicit report of what remains unknown.
+  With a spoken result, require it to start on time. Keep both identities
+  through the overlapping speech and ask again instead of stopping either.
+- On `e76f2318`, “send the report to Alex instead” could stop “send the
+  report on taxes to Sam”. In `AmbiguousCorrectionTest`, require no stop
+  and one original effect. With both the plain and tax reports running,
+  require only the plain job's stop ID and only the tax report's effect.
+  Repeat across a delayed interruption in `AmbiguousPlaybackStopTest`.
 - On `72af4865`, “make the report for 2027 instead” stopped a plain
   report, even with an unrelated timer running. Run `AmbiguousCorrectionTest`
   and `AmbiguousPlaybackStopTest`. Require zero stops for the plain report

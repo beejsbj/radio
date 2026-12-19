@@ -15,6 +15,16 @@ class AmbiguousCorrectionTest {
     @Test fun aFullWidthQuestionCannotSelectAnEmail() = ask("Otto, email Alex instead？")
     @Test fun anArabicQuestionMarkCannotSelectAnEmail() = ask("Otto, email Alex instead؟")
 
+    private val plainSend = "Otto, send the report to Sam"
+    private val taxSend = "Otto, send the report on taxes to Sam"
+    private val changeSend = "Otto, actually send the report to Alex instead"
+    @Test fun theCategoryCannotIdentifyTheTaxReport() = ask(changeSend, first = taxSend)
+    @Test fun onlyThePlainReportChangesRecipient() = ask(changeSend, taxSend, first = plainSend, stopFirst = true)
+    @Test fun twoPlainReportsNeedClarification() = ask(changeSend, "Otto, send the report to Lee", first = plainSend)
+    @Test fun theSameObjectRuleAppliesToOtherSends() =
+        ask("Otto, actually send the message to Alex instead", first = "Otto, send the message about rent")
+    @Test fun aBareReportReferenceCannotCancelAQualifiedSend() = ask("Otto, cancel the report", first = taxSend)
+
     private val year = "Otto, actually make the report for 2027 instead"
     private val annual = "Otto, email Alex the report for 2027"
     @Test fun aYearCannotIdentifyAPlainReport() = ask(year)
@@ -256,7 +266,21 @@ class AmbiguousCorrectionTest {
     @Test fun aSharedVerbCannotSelectATimer() = ask("Otto, actually, set a reminder for Alex", first = timer)
     @Test fun aSharedVerbCannotSelectATimerInstead() = ask("Otto, actually, set a reminder instead", first = timer)
 
-    private fun ask(words: String, second: String? = null, stopFirst: Boolean = false, first: String = email) {
+    private val changeEmail = "Otto, no wait, email Lee instead"
+    @Test fun completingDuringSpeechCannotTurnACorrectionIntoANewJob() =
+        ask(changeEmail, during = 7_000L until 7_900L)
+    @Test fun completingDuringThePauseCannotTurnACorrectionIntoANewJob() =
+        ask(changeEmail, during = 7_900L until 8_450L)
+    @Test fun completingDuringSpeechCannotTransferTheCorrectionToAnotherEmail() =
+        ask(changeEmail, invoice, during = 7_000L until 7_900L)
+
+    @Test fun anAudibleResultDuringSpeechCannotStartAnotherEmail() =
+        ask(changeEmail, during = 7_000L until 7_900L, audible = true)
+    @Test fun anAudibleResultCannotLeaveAnotherEmailAsTheOnlyMatch() =
+        ask(changeEmail, invoice, during = 7_000L until 7_900L, audible = true)
+
+    private fun ask(words: String, second: String? = null, stopFirst: Boolean = false,
+                    first: String = email, during: LongRange? = null, audible: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val jobs = listOfNotNull(first, second)
         val call = CallTimeline(CallEngine("unclear")).apply {
@@ -267,20 +291,36 @@ class AmbiguousCorrectionTest {
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
                 listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
             ticks(untilMs = 40_000)
-            for (job in jobs) backend.works("otto", job, effectAfterMs = 24_000)
+            for (job in jobs) {
+                if (job == first && during != null) {
+                    val delay = if (during.first == 7_000L) 4_800L else 5_550L
+                    backend.works("otto", job, reply = if (audible) "Sent." else "",
+                        effectAfterMs = delay, replyAfterMs = 100)
+                } else backend.works("otto", job, effectAfterMs = 24_000)
+            }
             backend.works("otto", "unexpected replacement", effectAfterMs = 500)
             burooj.says(first, 1_000, 1_800)
             if (second != null) burooj.says(second, 3_500, 4_300)
             burooj.says(words, 7_000, 7_900)
         }.run(untilMs = 40_000)
 
+        if (during != null) {
+            val done = call.events.filterIsInstance<CallEvent.Run>().single {
+                (it.event as? RunEvent.TurnCompleted)?.turnId == "t_1"
+            }
+            assertTrue("Completion at ${done.at}, expected $during", done.at in during)
+        }
         assertEquals(jobs.filterNot { stopFirst && it == first }.associateWith { 1 }, call.backend.effects)
         assertEquals(if (stopFirst) listOf("unclear-turn-1") else emptyList(), call.backend.stopped.map { it.second })
         assertEquals(jobs, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(jobs, call.backend.received.map { it.text })
         assertTrue(call.backend.cardAnswers.isEmpty())
         if (stopFirst && ("cancel" in words || "stop " in words)) assertTrue(call.speaker.spoken.none { "use my correction" in it.text })
-        // Neither job speaks before its effect. A silent drop or a HeardYou cue cannot pass.
+        if (audible) assertTrue(call.speaker.spoken.single { it.text == "Sent." }.at in 7_000L until 7_900L)
+        if (!audible && during != null && second == null) assertEquals(1, call.speaker.spoken.count {
+            it.text.startsWith("The original run finished. I can't tell which changes took effect.")
+        })
+        // A silent drop or a HeardYou cue cannot pass.
         if (!stopFirst) assertTrue("No audible clarification for $words", call.events.any {
             it.at in 7_900L until 24_000L && (
                 (it is CallEvent.Playback && it.state == PlaybackState.Started) ||

@@ -81,12 +81,20 @@ internal class HandsFreeTurns(
         if (later.isEmpty() || at <= later.first().segment.startedAt) breakCorrection(at)
     }
 
+    private fun continuationLimit() = if (settings.endOfTurn == EndOfTurnMethod.Pause) settings.pauseMs
+        else minOf(settings.pauseMs, settings.turnModelMaxPauseMs)
+
+    // From speech onset through its pause or interruption verdict. A bare cut with
+    // no other words can still have one continuation within the same pause.
+    fun mayCorrect(at: Long): Boolean = inProgress || split?.let { (end, _) ->
+        at - end in 0L until continuationLimit()
+    } == true
+
     private fun continued(event: CallEvent.SpeechSegment): StopPrefix? {
         val (end, prefix) = split ?: return null
         split = null
         val slider = settings.endOfTurn == EndOfTurnMethod.Pause
-        val limit = if (slider) settings.pauseMs else minOf(settings.pauseMs, settings.turnModelMaxPauseMs)
-        if (event.ownVoice != OwnVoice.Burooj || event.startedAt - end !in 0L until limit) return null
+        if (event.ownVoice != OwnVoice.Burooj || event.startedAt - end !in 0L until continuationLimit()) return null
         return continuation(prefix, event.transcript, slider || (end in unfinishedPauses && end !in completePauses))
     }
 

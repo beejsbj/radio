@@ -6,6 +6,10 @@ import org.junit.Test
 
 /** Stopping a spoken answer gives no clue which of two unrelated jobs to cancel. */
 class AmbiguousPlaybackStopTest {
+    @Test fun aDelayedInterruptionPreservesTheQualifiedSend() =
+        interrupt("Otto, no wait, send the report to Alex instead", delay = 3_700, change = true,
+            original = "Otto, send the report to Sam", second = "Otto, send the report on taxes to Sam")
+
     @Test fun aNegatedStopCutsOnlyTheSound() = interrupt("Otto, don’t stop the email")
     @Test fun aNegatedStopBeforeTheVerdict() = interrupt("Otto, don't", next = "stop the email", delay = 3_700)
     @Test fun aNegatedStopAfterTheVerdict() = interrupt("Otto, do not", next = "stop the email")
@@ -120,9 +124,17 @@ class AmbiguousPlaybackStopTest {
     @Test fun anAddressInsideAStopCannotPickAnotherRecipient() =
         interrupt("Otto, stop sending the email to Sam Jones", clarify = true)
 
+    @Test fun silentCompletionDuringAnInterruptionCannotStartAReplacement() =
+        interrupt("Otto, no wait, email Alex instead", second = null, delay = 3_700, finishDuringSpeech = true)
+    @Test fun silentCompletionCannotTransferTheCorrectionToAnotherEmail() =
+        interrupt("Otto, no wait, email Alex instead", second = "Otto, email Lee the invoice",
+            delay = 3_700, finishDuringSpeech = true, clarify = true)
+    @Test fun silentCompletionDuringASplitCorrectionCannotStartAReplacement() =
+        interrupt("Otto, no wait", next = "email Alex instead", second = null, delay = 3_700, finishDuringSpeech = true)
+
     private fun interrupt(first: String, next: String? = null, delay: Long = 100, change: Boolean = false,
                           second: String? = "Otto, set a timer", complete: Boolean = false,
-                          original: String = email, clarify: Boolean = false) {
+                          original: String = email, clarify: Boolean = false, finishDuringSpeech: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val otherEffect = "other job"
         val question = "Otto, explain the route"
@@ -137,7 +149,8 @@ class AmbiguousPlaybackStopTest {
             at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
                 listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
             ticks(untilMs = 40_000)
-            backend.works("otto", "email", effectAfterMs = 22_000)
+            if (finishDuringSpeech) backend.works("otto", "email", effectAfterMs = 10_000, reply = "")
+            else backend.works("otto", "email", effectAfterMs = 22_000)
             if (second != null) backend.works("otto", otherEffect, effectAfterMs = 22_000)
             backend.answers("otto", route)
             backend.works("otto", "unexpected replacement", effectAfterMs = 500)
@@ -152,6 +165,12 @@ class AmbiguousPlaybackStopTest {
         val playback = call.events.filterIsInstance<CallEvent.Playback>().filter { it.utteranceId == reply.utteranceId }
         assertEquals(listOf(PlaybackState.Started, PlaybackState.Stopped), playback.map { it.state })
         assertTrue(playback.first().at < 10_500 && playback.last().at >= 11_200)
+        if (finishDuringSpeech) {
+            val done = call.events.filterIsInstance<CallEvent.Run>().single {
+                (it.event as? RunEvent.TurnCompleted)?.turnId == "t_1"
+            }
+            assertTrue(done.at in 11_201L until playback.last().at)
+        }
         val effects = buildMap {
             if (!change) put("email", 1)
             if (second != null) put(otherEffect, 1)
@@ -162,6 +181,9 @@ class AmbiguousPlaybackStopTest {
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
         assertEquals(expected, call.backend.received.map { it.text })
         assertTrue(call.backend.cardAnswers.isEmpty())
+        if (finishDuringSpeech && second == null) assertEquals(1, call.speaker.spoken.count {
+            it.text.startsWith("The original run finished. I can't tell which changes took effect.")
+        })
         if (next == aside) assertTrue(call.transcript.none { aside in it.text })
         if ("stop sending" in first || "stop the email" in first || "cancel the email" in first) assertTrue(call.speaker.spoken.none { "use my correction" in it.text.lowercase() })
         // Only a local clarification can play between the interruption and the first job finishing.

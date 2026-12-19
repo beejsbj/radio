@@ -234,6 +234,11 @@ object CorrectionRules {
         return if (questionMark(text)) "$marker, $rest?" else "$marker, $rest"
     }
 
+    // Only the complete “<object> to <one recipient>” form separates a
+    // destination from an object. Never shorten a qualified title to its noun.
+    private fun List<String>.sendObject(): List<String> =
+        if (size == 3 && first() in SEND_OBJECTS && this[1] == "to") dropLast(2) else this
+
     // Derive the job from its leading instruction. A timer's reminder and an email's
     // body are not jobs, even when they contain the exact words of a cancellation.
     private class Job(val words: List<String>) {
@@ -270,7 +275,8 @@ object CorrectionRules {
         }
 
         fun matches(reference: List<String>): Boolean {
-            if (reference.firstOrNull() != subject) return false
+            if (subject == null || reference.firstOrNull() != subject) return false
+            if (verb == "send") return reference == objectWords || reference == objectWords.sendObject()
             return reference.size == 1 || (isSend && reference.size == 3 &&
                 reference[1] == "to" && reference.last() == recipient)
         }
@@ -284,7 +290,7 @@ object CorrectionRules {
         }
 
         fun matchesEmail(change: List<String>): Boolean {
-            if (subject != "email") return false
+            if (subject != "email" || (verb == "send" && objectWords.sendObject().size != 1)) return false
             if (change.size == 2 && change.last() !in ARTICLES) return true
             // “Email Alex, I don't want Sam” identifies the old recipient.
             if (change.size == 6 && change.subList(2, 5) == listOf("i", "don't", "want"))
@@ -317,8 +323,7 @@ object CorrectionRules {
             if (reference.first() in SCHEDULED_JOBS) return matchesSchedule(reference)
             if (!isSend) return false
             if (matches(reference)) return true
-            if (verb == "send") return subject != null && objectWords == reference
-            return reference.first() == "report" && document(words)?.drop(1) == reference
+            return verb == "email" && reference.first() == "report" && document(words)?.drop(1) == reference
         }
     }
 
@@ -364,7 +369,7 @@ object CorrectionRules {
         // reminder (“to pay rent”). Never drop a reminder's identifying words.
         val subject = if (words.startsWith(listOf("change", "that"))) {
             val original = words.drop(2)
-            if (original.firstOrNull() in SCHEDULED_JOBS) original else original.takeWhile { it != "to" }
+            original.sendObject()
         } else stopSubject(words, names)
         if (subject != null) {
             if (subject.isEmpty() || questionMark(text)) return unclear
@@ -434,7 +439,8 @@ object CorrectionRules {
         // Keep the entire object even if the last word looks like a name.
         val candidates = jobs.filterValues { job ->
             when (action) {
-                "send" -> job.isSend && knownSendTail(reference.drop(1)) && job.matchesObject(reference.take(1))
+                "send" -> job.isSend && knownSendTail(reference.drop(1)) &&
+                    job.matchesObject(if (reference.size == 2) reference.dropLast(1) else reference.sendObject())
                 "set" -> job.matchesSchedule(reference)
                 "make", "use", "change", "stop", "cancel", "more" ->
                     job.matchesObject(reference)

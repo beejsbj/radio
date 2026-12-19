@@ -453,6 +453,7 @@ class CallEngine(private val callId: String) {
                 corrections.byTurn(event.botId, event.turnId)?.takeUnless { it.answered }?.let { resolve(it, event.outcome) }.orEmpty()
             is CallEvent.LiveVoice -> liveVoice(event)
         }
+        if (!decidingSpeech(event.at)) answeredDuringSpeech.clear()
         return actions + whenQuiet(event.at)
     }
 
@@ -1312,13 +1313,21 @@ class CallEngine(private val callId: String) {
 
     private fun awaitingAdmission(client: String): Boolean = verdicts.all.any { it.correction == client }
 
-    // A name may still claim an aside after the addressing verdict. Preserve identity
-    // across a lost start, but let real replies play while the words remain unclaimed.
-    private fun awaitingCorrection(client: String): Boolean = awaitingAdmission(client) || asides.holdingTarget(client)
+    private fun decidingSpeech(at: Long) = mode == CallMode.Direct && settings.handsFree &&
+        (bargeIn.pendingSpeechAt != null || handsFree.mayCorrect(at))
+
+    // A name may still claim a held change. Keep its target even across a lost start.
+    private fun awaitingCorrection(client: String, at: Long) =
+        awaitingAdmission(client) || decidingSpeech(at) || asides.holdingTarget(client)
+
+    // An answer must still play on time. Keep the job it answered in the candidate set
+    // for the overlapping speech only. Never stop it or redirect its change to a survivor.
+    private val answeredDuringSpeech = mutableMapOf<String, SentTurn>()
 
     private fun correctionChange(text: String, to: CallBot): CorrectionRules.Change<String>? {
-        val outstanding = sentTurns.filter { it.value.bot.id == to.id && corrections.of(it.key) == null }
-        return CorrectionRules.change(text, outstanding.mapValues { it.value.text }, botNames())
+        val jobs = (sentTurns + answeredDuringSpeech).filter { it.value.bot.id == to.id && corrections.of(it.key) == null }
+        val change = CorrectionRules.change(text, jobs.mapValues { it.value.text }, botNames()) ?: return null
+        return if (change.target in answeredDuringSpeech) CorrectionRules.Change(null) else change
     }
 
     /**
@@ -1645,7 +1654,7 @@ class CallEngine(private val callId: String) {
             is RunEvent.BackendRestarted ->
                 // A reply already in (parked: waiting for the judge or for the reply playing) is still spoken (T-342, N5).
                 cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) ->
-                    turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client)
+                    turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at)
                 }.keys.flatMap { noAnswer(event.at, it) }
             else -> emptyList()
         }
@@ -1688,7 +1697,7 @@ class CallEngine(private val callId: String) {
         if ((correction?.bot ?: sentTurns[client]?.bot)?.id != run.botId) return emptyList()
         if (run.turnId == null) {
             // A local send failure is no proof that the backend stopped (T-342).
-            if (correction != null || awaitingCorrection(client)) return emptyList()
+            if (correction != null || awaitingCorrection(client, at)) return emptyList()
         } else {
             val expected = correction?.turnId ?: backendTurns.entries.firstOrNull { it.value == client }?.key
             if (expected != null && expected != run.turnId) return emptyList()
@@ -1708,7 +1717,7 @@ class CallEngine(private val callId: String) {
         if (run.turnId != null) sentTurns[client]?.completion = run
         val reply = replies[client]
         if (run.outcome != "success" || reply.isNullOrBlank()) {
-            if (!awaitingAdmission(client)) return noAnswer(at, client)
+            if (!awaitingAdmission(client) && !decidingSpeech(at)) return noAnswer(at, client)
             // As for a parked reply, admission needs the actual result. On rejection the
             // original gets its usual NoAnswer instead, once, through nextReply.
             val turn = sentTurns.getValue(client)
@@ -1735,9 +1744,11 @@ class CallEngine(private val callId: String) {
             if (client !in readyReplies) readyReplies.addLast(client)
             return if (held) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
         }
-        val worked = sentTurns[client]?.working == true
-        val timing = sentTurns[client]?.timing
+        val turn = sentTurns[client] ?: return emptyList()
+        val worked = turn.working
+        val timing = turn.timing
         val utteranceId = "$callId-say-${++utteranceCount}"
+        if (decidingSpeech(at)) answeredDuringSpeech[client] = turn
         val to = forget(client, utteranceId) ?: return emptyList()
         playing = utteranceId
         unanswered = null
@@ -1825,7 +1836,7 @@ class CallEngine(private val callId: String) {
         for ((client, turn) in sentTurns.entries.toList()) {
             // A pending correction needs the original's identity even across a start or
             // quiet timeout. On rejection the unchanged deadline applies at the next tick.
-            if (turn.parked || awaitingCorrection(client)) continue
+            if (turn.parked || awaitingCorrection(client, at)) continue
             // A run waiting on Burooj's answer to a card is waiting on him, not lost (T-218).
             if (cards.holds(turn.bot.id, at)) {
                 turn.lastHeardAt = at
@@ -1907,7 +1918,9 @@ class CallEngine(private val callId: String) {
         while (playing == null && !talking()) {
             // One held back by a stop keeps its place; a later one may play first (T-355).
             val client = readyReplies.firstOrNull { id ->
-                id !in sentTurns || (!heldBack(at, id) && !awaitingAdmission(id) && !reportPending(id))
+                val turn = sentTurns[id] ?: return@firstOrNull true
+                !heldBack(at, id) && !awaitingAdmission(id) && !reportPending(id) &&
+                    (turn.silentOutcome == null || !decidingSpeech(at))
             } ?: break
             readyReplies.remove(client)
             if (sentTurns[client]?.silentOutcome != null) return noAnswer(at, client)
