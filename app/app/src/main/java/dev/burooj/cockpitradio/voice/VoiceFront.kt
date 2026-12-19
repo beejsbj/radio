@@ -834,6 +834,10 @@ class VoiceFront(
                                     failed = "Incomplete PCM frame"
                                     return@synthesizeStreaming
                                 }
+                                // Do not count silence or the chime itself as speech. Once speech
+                                // begins, keep the pauses in the reading and drain them normally.
+                                if (requireFullPlayback && firstAudioAt == null && chunk.pcm16.all { it.toInt() == 0 })
+                                    return@synthesizeStreaming
                                 boost.chunk()
                                 val arrivedAt = clock()
                                 chunks++
