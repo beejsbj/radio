@@ -6,6 +6,10 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- Send “Otto, send my draft to Sam” before the roster arrives. Rename the same bot Harper, fail its run with unknown effects and lose Live. Repeat using the first name, the new name, the spoken ID or no name. Expect one total send for Sam and one new send for Pat. Use both an ID matching the old name and a separate ID.
+- Ask “Otto, delete which draft?” with and without punctuation. A bare yes cannot supply the missing choice. Lose Live on either side of recognition. Only a complete instruction such as “Otto, delete the draft” should start the run.
+- Try an invalid home latitude and longitude in turn. A Boolean, quoted number, nonfinite value or out-of-range coordinate should disable home. An unnamed weather question must then require a place before any fetch.
+
 - Cut recognition after “Otto, turn off”, “Otto, ask” and “Ask Otto if”. Keep the call connected or drop Live at 2.1 or 2.8 seconds. No incomplete instruction should start work without a yes. Complete the target or question with “the lights” or “the invoice came in”. Expect one job with the original words.
 - Substitute a Boolean, nonfinite number, numeric string or coordinate beyond either pole or the date line in the fake geocoder. Expect an unavailable tool and zero forecast requests.
 
