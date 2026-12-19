@@ -2,16 +2,22 @@ package dev.burooj.cockpitradio.cues
 
 import android.content.Context
 import android.util.Log
+import audio.soniqo.speech.ModelManager
+import audio.soniqo.speech.SpeechSynthesisResult
 import audio.soniqo.speech.SpeechSynthesizer
 import audio.soniqo.speech.SpeechSynthesizerConfig
 import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.SpeechModels
+import dev.burooj.cockpitradio.voice.VoiceAssets
+import dev.burooj.cockpitradio.voice.VoiceChoice
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Renders Hermes's cues with the phone's own speech engine (on-phone Kokoro, from the models the
@@ -73,22 +79,42 @@ object CueLibrary {
             }
         }
 
-    /** Read each offer or hand-off outcome in the cue voice, even with optional cues off.
-     * Never cache the words or reuse a clip for another recipient. */
-    suspend fun renderLocalSpeech(context: Context, voice: String, text: String, rate: Int): ByteArray? =
+    /** Read each offer or hand-off outcome with the models the call prepared, even with cues off.
+     * Never start a download, cache the words or reuse a clip for another recipient. */
+    suspend fun renderLocalSpeech(context: Context, engine: VoiceEngine, voice: String, text: String, rate: Int): ByteArray? =
         withContext(Dispatchers.IO) {
             one.withLock {
-                if (!SpeechModels.ready(context)) return@withLock null
-                val modelDir = SpeechModels.store.fetch(context, VoiceEngine.Default).await()
-                val synth = SpeechSynthesizer(SpeechSynthesizerConfig(modelDir = modelDir))
-                try {
-                    val result = synth.synthesize(text, "en", voice)
-                    result.pcm16.takeIf { result.sampleRate == rate && it.any { sample -> sample.toInt() != 0 } }
-                } finally {
-                    synth.close()
+                renderReadySpeech(engine, voice, text, rate, readyModelDir = { selected ->
+                    if (SpeechModels.ready(context, selected)) ModelManager.modelDir(context, ttsModel = selected.model) else null
+                }) { config, words, preset ->
+                    SpeechSynthesizer(config).use { it.synthesize(words, "en", preset) }
                 }
             }
         }
+
+    internal fun renderReadySpeech(
+        engine: VoiceEngine,
+        voice: String,
+        text: String,
+        rate: Int,
+        readyModelDir: (VoiceEngine) -> String?,
+        synthesize: (SpeechSynthesizerConfig, String, String) -> SpeechSynthesisResult,
+    ): ByteArray? {
+        val modelDir = readyModelDir(engine) ?: return null
+        val preset = VoiceChoice(VoiceAssets.availableVoices(engine, File(modelDir))).resolve(voice)
+        val result = synthesize(SpeechSynthesizerConfig(modelDir = modelDir, ttsModel = engine.model), text, preset)
+        if (result.pcm16.size % 2 != 0) return null
+        // Supertonic speaks at 44.1 kHz. Live plays raw mono PCM16 at 24 kHz.
+        val pcm = when {
+            result.sampleRate == rate -> result.pcm16
+            engine == VoiceEngine.Supertonic && result.sampleRate == 44_100 -> {
+                val samples = Wav.fromPcm16(result.sampleRate, result.pcm16).resampled(rate).samples
+                ByteArray(samples.size * 2).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples) }
+            }
+            else -> return null
+        }
+        return pcm.takeIf { it.any { sample -> sample.toInt() != 0 } }
+    }
 
     /** The cues that are rendered now for [voice] and [bots], by key. */
     suspend fun load(context: Context, voice: String, bots: List<CueCatalog.Named>): Map<String, Clip> =
