@@ -303,6 +303,36 @@ def test_bad_sends_are_refused_with_reasons(tmp_path):
     check_fixture("unknown-bot.json", out["unknown_bot"][1])
 
 
+def test_live_only_subscription_has_a_replay_point_before_the_first_event(tmp_path):
+    app, _keys, key, hub, _bridge = _setup(tmp_path)
+    hub.publish("otto", contract.STATUS, {"state": "idle"})
+
+    async def during_prepare(request, response):
+        # The stream must already be listening as soon as the headers go out.
+        if request.path.endswith("/otto/events") and not request.query:
+            hub.publish("otto", contract.STATUS, {"state": "working"})
+
+    app.on_response_prepare.append(during_prepare)
+
+    async def go():
+        client = await _client(app)
+        try:
+            base = "/cockpit/v0/bots/otto/events"
+            empty = await client.get("/cockpit/v0/bots/rose/events", headers=auth(key))
+            assert empty.headers.get("X-Cockpit-After") == "0"
+            stream = await client.get(base, headers=auth(key))
+            after = stream.headers.get("X-Cockpit-After")
+            assert after == "1"
+            live, _ = await read_events(stream, 1)
+            again = await client.get(f"{base}?after={after}", headers=auth(key))
+            replay, _ = await read_events(again, 1)
+            assert replay == live and live[0]["seq"] == 2
+        finally:
+            await client.close()
+
+    run(go())
+
+
 def test_a_reconnecting_client_gets_what_it_missed_and_heartbeats_keep_the_stream_open(tmp_path):
     app, _keys, key, hub, _bridge = _setup(tmp_path)
     for n in range(3):

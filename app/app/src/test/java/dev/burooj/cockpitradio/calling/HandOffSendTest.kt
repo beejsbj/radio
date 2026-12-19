@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -87,11 +88,63 @@ class HandOffSendTest {
         return result
     }
 
-    // Unlike FakeBackend, the first connection has no replay. Rose finishes inside the POST.
+    @Test fun firstDropBeforeAnEventRecoversTheOnlyJob() = firstDrop("0")
+    @Test fun firstDropSkipsTheOldMessageAndApproval() = firstDrop("102")
+    @Test fun firstDropWithoutABaselineCannotRiskAPost() = firstDrop(null)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun firstDrop(baseline: String?) = runTest {
+        if (baseline == "102") {
+            backend.userEcho("otto", "old", "Earlier message")
+            backend.approvalRequested("otto", "old", "earlier command")
+        }
+        // Read the real opening headers. Hold the connection until the POST returns, then
+        // drop it before even the echo arrives. Only an explicit cursor replays the result.
+        val opening = MockWebServer().use { server ->
+            server.start()
+            val response = MockResponse.Builder().addHeader("X-Cockpit-Epoch", "fixture")
+            if (baseline != null) response.addHeader("X-Cockpit-After", baseline)
+            server.enqueue(response.body(": cockpit contract v0\n\n").build())
+            HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" }).events("otto").single()
+        }
+        val drop = CompletableDeferred<Unit>()
+        val gateway = object : Backend by backend {
+            override fun events(botId: String, after: StreamCursor?) =
+                if (after != null) backend.events(botId, after) else flow {
+                    emit(opening)
+                    drop.await()
+                }
+        }
+        val seen = mutableListOf<ConversationEvent>()
+        val follower = BotStreamFollower(gateway, "otto", { false }, {}, {
+            seen += it
+            report(it.toRunEvent())
+        }, {}, { error(it) })
+        backgroundScope.launch { follower.run() }
+        testScheduler.runCurrent()
+        report(follower.sendHandOff(sends.single()))
+        if (baseline == null) {
+            assertTrue(backend.delivered.isEmpty())
+            return@runTest
+        }
+        drop.complete(Unit)
+        testScheduler.runCurrent()
+        backend.turnStarted("otto", clientMessageId = first)
+        backend.botSays("otto", "m", "Added milk.")
+        backend.turnCompleted("otto")
+        testScheduler.advanceTimeBy(1_001)
+        assertEquals(listOf("Otto says: Added milk."), spoken)
+        assertEquals(listOf(first), backend.voiceTurns.map { it.third })
+        assertEquals(listOf(StreamCursor("fixture", baseline.toLong())), backend.streamRequests)
+        assertTrue(seen.none { it is ConversationEvent.ApprovalRequested })
+        assertEquals(listOf(first), seen.filterIsInstance<ConversationEvent.UserMessage>().map { it.clientMessageId })
+    }
+
+    // Rose finishes inside the POST.
     @Test fun switchedBotCannotFinishBeforeItsStreamOpens() = switchedBot(opens = true)
     @Test fun switchedBotWithoutAStreamReceivesNothingEvenIfItOpensLate() = switchedBot(opens = false)
 
-    @Test fun switchedBotWaitsForReconnectionAfterADropWithoutACursor() = switchedBot(opens = true, drop = true)
+    @Test fun switchedBotWaitsForReconnectionAfterADropBeforeTheFirstEvent() = switchedBot(opens = true, drop = true)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun switchedBot(opens: Boolean, drop: Boolean = false) = runTest {
@@ -110,7 +163,7 @@ class HandOffSendTest {
         val fast = object : Backend by backend {
             override fun events(botId: String, after: StreamCursor?) = flow {
                 assertEquals("rose", botId)
-                assertNull(after)
+                if (drop && !firstConnection) assertEquals(StreamCursor("e1", 0), after) else assertNull(after)
                 if (drop && firstConnection) {
                     firstConnection = false
                     emit(ConversationEvent.StreamOpened(0, botId, "e1", false))
