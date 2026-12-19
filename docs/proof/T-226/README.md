@@ -6,6 +6,9 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- Cut recognition after “Otto, turn off”, “Otto, ask” and “Ask Otto if”. Keep the call connected or drop Live at 2.1 or 2.8 seconds. No incomplete instruction should start work without a yes. Complete the target or question with “the lights” or “the invoice came in”. Expect one job with the original words.
+- Substitute a Boolean, nonfinite number, numeric string or coordinate beyond either pole or the date line in the fake geocoder. Expect an unavailable tool and zero forecast requests.
+
 - Compare “Otto, delete”, “Delete, Otto” and “Otto, delete please”. Neither the name nor a courtesy supplies a missing object. Without a fresh yes, the bot must receive nothing. Repeat with loss during recognition or just after. “Delete the draft, Otto” should reach Otto in the original words once.
 - Give both private read tools a week date and a compact date instead of the advertised year-month-day form. Expect a bad argument before any source or token lookup. Repeat with a valid calendar date.
 
