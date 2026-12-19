@@ -10,10 +10,14 @@ import dev.burooj.cockpitradio.conversation.Transcript
 fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.TurnStarted -> turnId.takeIf { it.isNotBlank() }?.let { RunEvent.TurnStarted(botId, it, clientMessageId) }
     is ConversationEvent.MessageDeleted -> RunEvent.MessageDeleted(botId, messageId)
-    is ConversationEvent.BotText -> turnId?.takeIf {
-        it.isNotBlank() && messageId.isNotBlank() && kind != LiveSpeaker.LiveVoice.wire
-    }?.let {
-        RunEvent.BotMessage(botId, it, messageId, Transcript.cleanStreamingText(text), complete)
+    is ConversationEvent.BotText -> when {
+        messageId.isBlank() -> null
+        // A final replacement can contradict a draft by ID, even if it carries no
+        // usable run. Neither unbound text nor conversation supplies report words.
+        turnId == null || kind == LiveSpeaker.LiveVoice.wire ->
+            if (complete) RunEvent.BotMessage(botId, null, messageId, "", true) else null
+        turnId.isBlank() -> null
+        else -> RunEvent.BotMessage(botId, turnId, messageId, Transcript.cleanStreamingText(text), complete)
     }
     // A completion naming both ids can recover a missed start. Without a backend id it cannot
     // identify a run (a local refusal is the only completion the runtime sends with no turn id).

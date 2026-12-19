@@ -29,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -446,6 +447,28 @@ class HandOffSendTest {
         val result = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
         assertTrue(result, (if (bound) "Could not add milk." else "check before repeating") in result)
         assertEquals(1, sends.size)
+    }
+
+    @Test fun aConflictingOwnerCannotBeRepairedByAnotherMessageOrReplay() {
+        start()
+        message("Added milk.")
+        message("Other run.", id = "b")
+        message("Added milk.")
+        stream(ConversationEvent.BotText(5, "otto", "new", "a", "Added milk.", true))
+        finish()
+        assertTrue(marked.isEmpty())
+        assertTrue("check before repeating" in spoken.single())
+    }
+
+    @Test fun aConversationCopyCannotLeaveAnOlderDraftQueuedForPlayback() {
+        start()
+        message("Added milk.")
+        finish()
+        val queued = (marked.single() as CallAction.PassContextToLiveVoice).pendingResult!!
+        stream(ConversationEvent.BotText(4, "otto", "message", "a", "Never mind.", true, kind = "live_voice"))
+        assertFalse(queued.beginReading())
+        step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        assertTrue(actions.none { it is CallAction.Speak && it.verifiedResult })
     }
 
     @Test fun aCorrectedBotReportMaySayTheActionFailed() {

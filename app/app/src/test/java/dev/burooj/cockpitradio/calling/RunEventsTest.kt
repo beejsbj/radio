@@ -27,7 +27,8 @@ class RunEventsTest {
 
     @Test fun aLiveConversationCopyCannotBecomeABotResultEvenWithARunId() {
         val copy = ConversationEvent.BotText(2, "otto", "msg", "a", "Done!", true, kind = "live_voice")
-        assertEquals(null, copy.toRunEvent())
+        assertEquals(RunEvent.BotMessage("otto", null, "msg", "", true), copy.toRunEvent())
+        assertEquals(null, copy.copy(complete = false).toRunEvent())
         assertEquals(null, copy.copy(kind = "text", messageId = " ").toRunEvent())
     }
 

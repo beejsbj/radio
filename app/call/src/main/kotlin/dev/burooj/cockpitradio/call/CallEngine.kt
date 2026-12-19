@@ -203,7 +203,7 @@ class CallEngine(private val callId: String) {
     /** Recovered results and notices are spoken one at a time in the bot's voice. */
     private class LostResult(
         val bot: CallBot, val text: String, val sentAt: Long,
-        val messageId: String? = null, val refusal: String? = null, val readingId: String? = null,
+        val reply: RunEvent.BotMessage? = null, val refusal: String? = null, val readingId: String? = null,
     )
     private val lostResults = ArrayDeque<LostResult>()
 
@@ -305,15 +305,17 @@ class CallEngine(private val callId: String) {
     private class CompleteReply(message: RunEvent.BotMessage, previous: CompleteReply? = null) {
         var latest: RunEvent.BotMessage? = message
             private set
-        val multiple: Boolean = previous != null && (previous.multiple || previous.latest?.messageId != message.messageId)
+        var ambiguous: Boolean = previous != null && (previous.ambiguous || previous.latest?.messageId != message.messageId)
+            private set
 
         // Discard withdrawn words, but don't forget that a different answer also existed.
         // We cannot recover the order of competing drafts from their finalization order.
-        fun removeIfWithdrawn(deletion: RunEvent.MessageDeleted): Boolean {
+        fun removeIfWithdrawn(deletion: RunEvent.MessageDeleted, disputed: Boolean): Boolean {
             val reply = latest ?: return false
             if (reply.botId != deletion.botId || reply.messageId != deletion.messageId) return false
             latest = null
-            return !multiple
+            if (disputed) ambiguous = true
+            return !ambiguous
         }
     }
 
@@ -821,7 +823,7 @@ class CallEngine(private val callId: String) {
             when {
                 // A refusal needs the same pause as a result. A cue during a phone hold is dropped.
                 relay?.uncertain == true -> lostResults.addLast(LostResult(turn.bot, checkFirst(turn.bot), turn.sentAt))
-                relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply.messageId, readingId = turn.id))
+                relay?.reply != null -> lostResults.addLast(LostResult(turn.bot, relay.reply.text, turn.sentAt, relay.reply, readingId = turn.id))
                 relay != null -> lostResults.addLast(refusal(turn.bot, turn.id, turn.sentAt))
                 // Its run is under way, and answers in the bot's voice: sending it again would be a second run.
                 turn.handedOff -> if (pending?.replyTo == turn.id && pending.line !== turn) {
@@ -1874,6 +1876,25 @@ class CallEngine(private val callId: String) {
         return CallAction.AppendTranscript(line)
     }
 
+    private fun conflictingOwner(edit: RunEvent.BotMessage): Boolean {
+        fun conflicts(m: RunEvent.BotMessage?) = m != null && m.botId == edit.botId &&
+            m.messageId == edit.messageId && m.turnId != edit.turnId
+        return replies.values.any { conflicts(it.latest) } || earlyMessages.values.any { conflicts(it.latest) } ||
+            liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) }
+    }
+
+    private fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean = false) {
+        withdrawn += deletion.botId to deletion.messageId
+        fun matches(m: RunEvent.BotMessage?) = m?.botId == deletion.botId && m.messageId == deletion.messageId
+        earlyMessages.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
+        replies.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
+        // The player may already have claimed this reading. Keep its place in that case.
+        liveTurns.removeAll { turn ->
+            val relay = turn.relay
+            relay != null && matches(relay.reply) && relay.pending.withdraw()
+        }
+    }
+
     private fun run(event: CallEvent.Run): List<CallAction> {
         return when (val run = event.event) {
             is RunEvent.HandOffAccepted -> {
@@ -1907,20 +1928,17 @@ class CallEngine(private val callId: String) {
                 emptyList()
             }
             is RunEvent.MessageDeleted -> {
-                withdrawn += run.botId to run.messageId
-                fun matches(m: RunEvent.BotMessage) = m.botId == run.botId && m.messageId == run.messageId
-                earlyMessages.values.removeAll { it.removeIfWithdrawn(run) }
-                replies.values.removeAll { it.removeIfWithdrawn(run) }
-                // Drop the expected answer only if the session hasn't taken it. Otherwise
-                // that response still owns its place ahead of the next turn.
-                liveTurns.removeAll { turn ->
-                    val relay = turn.relay
-                    relay?.reply?.let(::matches) == true && relay.pending.withdraw()
-                }
+                withdraw(run)
                 emptyList()
             }
             is RunEvent.BotMessage -> {
                 if (run.botId to run.messageId in withdrawn) return emptyList()
+                // Chat replaces a completed message by bot and message ID. A change
+                // of run (including loss of the ID) disqualifies both versions.
+                if (run.complete && conflictingOwner(run)) {
+                    withdraw(RunEvent.MessageDeleted(run.botId, run.messageId), disputed = true)
+                    return emptyList()
+                }
                 val turnId = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
                 val client = clientFor(run.botId, turnId)
                 if (client != null) {
@@ -2052,7 +2070,7 @@ class CallEngine(private val callId: String) {
         // A successful run can outlive both the send response and its message. Release the bot,
         // but don't invent the result or invite a repeat.
         // v0 delivers the reply before completion. Later words cannot repair missing evidence.
-        if (turn.evidence != Evidence.Intact || reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.multiple)) {
+        if (turn.evidence != Evidence.Intact || reply == null || reply.latest?.text.isNullOrBlank() || (turn.handOff && reply.ambiguous)) {
             return noAnswer(at, client, if (turn.handOff) MissingResult.Unconfirmed else MissingResult.Failed)
         }
         // The judge hasn't yet said the turn was for a bot: its reply waits (T-298).
@@ -2307,8 +2325,8 @@ class CallEngine(private val callId: String) {
 
     /** The next reply that was waiting for the one playing to end (N1). */
     private fun nextReply(at: Long): List<CallAction> {
-        // A result can be withdrawn before the switch or during another reading or a stop hold.
-        lostResults.removeAll { it.messageId != null && (it.bot.id to it.messageId) in withdrawn }
+        // A withdrawal can arrive after the player claims the reading but before fallback.
+        lostResults.removeAll { it.reply?.let { m -> m.botId to m.messageId in withdrawn } == true }
         if (!holdHandOff() && liveTurns.isEmpty()) lostResults.firstOrNull { !heldBack(at, it.sentAt) }?.let { result ->
             lostResults.remove(result)
             return readResult(at, result)
