@@ -125,7 +125,7 @@ object AskOrChangeRules {
                     continue
                 }
                 // A trailing word on a deletion is not a second shopping item.
-                val courtesy = said[i] == "," && rest.withoutCourtesy().isEmpty()
+                val courtesy = said[i] == "," && rest.withoutCourtesyOrFillers().isEmpty()
                 val closingName = said[i] == "," && said.closingPause(mine) == i
                 val listItem = (said[i] == "," || said[i] == "and") && rest.size == 1 &&
                     rest.first() !in ACTION_WORDS && rest.first() !in HOLDS &&
@@ -163,7 +163,7 @@ object AskOrChangeRules {
             var start = 0
             for (end in 0..said.size) {
                 if (end < said.size && said[end] !in QUALIFIERS && said[end] != "actually") continue
-                val clause = open(said.subList(start, end), names).words
+                val clause = open(said.subList(start, end).withoutCourtesyOrFillers(), names).words
                 start = end + 1
                 val want = WANTS.firstOrNull { clause.startsWith(*it) }
                 val words = clause.drop(want?.size ?: 0)
@@ -368,24 +368,30 @@ object AskOrChangeRules {
         sentences(text).any { words ->
             val end = words.closingPause(recipients.keys, allowCompound = true) ?: return@any false
             val first = open(words.take(end), recipients.keys).named ?: return@any false
-            val last = words.withoutCourtesy().drop(end + 1).joinToString(" ")
+            val last = words.withoutCourtesyOrFillers().drop(end + 1).joinToString(" ")
             recipients[first] != recipients[last]
         }
 
     // The pause belongs to the closing address. A name in “send it to Otto”
     // belongs to the payload, even when the caller adds “please”.
     private fun List<String>.closingPause(names: Set<String>, allowCompound: Boolean = false): Int? {
-        val end = withoutCourtesy()
+        val end = withoutCourtesyOrFillers()
         val pause = end.lastIndexOf(",")
         if (pause <= 0 || (!allowCompound && pause != end.size - 2)) return null
         return pause.takeIf { end.drop(it + 1).joinToString(" ") in names }
     }
 
-    private fun List<String>.withoutCourtesy(): List<String> {
+    // Compare and classify without a trailing hesitation, but keep the original
+    // words on the turn. Do not expand the grammar for answering an approval.
+    private val HESITATION = Regex("u+m+|u+h+|e+r+m*|h*m{2,}|a+h+")
+
+    private fun String.isFiller() = this in FILLERS || HESITATION.matches(this)
+
+    private fun List<String>.withoutCourtesyOrFillers(): List<String> {
         var end = size
         while (end > 0) {
             when {
-                this[end - 1] in setOf(",", "please", "thanks", "cheers") -> end--
+                this[end - 1] in setOf(",", "please", "thanks", "cheers") || this[end - 1].isFiller() -> end--
                 end >= 2 && this[end - 2] == "thank" && this[end - 1] == "you" -> end -= 2
                 else -> break
             }
@@ -440,7 +446,7 @@ object AskOrChangeRules {
             val before = tokens[first - 1].range.last + 1
             before + scan.substring(before).takeWhile { it.isWhitespace() }.length
         } else 0
-        val cut = words.closingPause(names, allowCompound = true) ?: words.withoutCourtesy().size
+        val cut = words.closingPause(names, allowCompound = true) ?: words.withoutCourtesyOrFillers().size
         val end = tokens.getOrNull(cut)?.range?.first?.takeIf { it > start } ?: line.length
         return line.substring(start, end).replace(JOB_PAUSE, " ").trim().replace(Regex("""\s+"""), " ")
     }
@@ -453,12 +459,15 @@ object AskOrChangeRules {
         // Decide who was addressed from the full sentence, but never let
         // “Otto” or “please” supply the missing object of “delete”.
         val end = said.closingPause(names, allowCompound = true) ?: said.size
-        val start = open(said.take(end).withoutCourtesy(), names)
+        val start = open(said.take(end).withoutCourtesyOrFillers(), names)
         val request = request(start.words, names, namedTools)
         // A question about feasibility can name the bot and a real action.
         // Ask before passing it on, even if recognition dropped the question mark.
         // A named instruction can still end mid-phrase when recognition cuts out.
-        val incomplete = start.words.lastOrNull() in UNFINISHED
+        // Even when an object is present, a trailing hesitation can signal a change of mind.
+        val incomplete = start.words.lastOrNull() in UNFINISHED || said.takeLastWhile {
+            it == "," || it in THANKS || it.isFiller()
+        }.any { it.isFiller() }
         // A spoken tag can survive even when both the comma and question mark disappear.
         val tagged = start.words.lastOrNull() in QUESTION_TAGS
         return if (request == AskVerdict.Ask && (start.tentative || incomplete || tagged)) AskVerdict.Unsure else request
