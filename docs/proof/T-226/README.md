@@ -7,7 +7,8 @@ The engine can prove who started a job and which run supplied its result. The sc
 ## Fallback and confirmation checks
 
 - Send “Otto, send my draft to Sam” before the roster arrives. Rename the same bot Harper, fail its run with unknown effects and lose Live. Repeat using the first name, the new name, the spoken ID or no name. Expect one total send for Sam and one new send for Pat. Use both an ID matching the old name and a separate ID.
-- Ask “Otto, delete which draft?” with and without punctuation. A bare yes cannot supply the missing choice. Lose Live on either side of recognition. Only a complete instruction such as “Otto, delete the draft” should start the run.
+- Ask “Otto, delete which draft?” with and without the address or punctuation. A bare yes cannot supply the missing choice. Lose Live on either side of recognition. Only a complete instruction such as “Otto, delete the draft” should start the run.
+- Try “Otto, send my draft to, actually delete the draft”. Drop the pause, or split the instructions into sentences. A second instruction cannot supply the missing destination. Check the entire backend log after a yes and after a disconnect at 2.1 or 2.8 seconds. Expect no request. “Otto, send my draft to Sam” should still arrive once.
 - Try an invalid home latitude and longitude in turn. A Boolean, quoted number, nonfinite value or out-of-range coordinate should disable home. An unnamed weather question must then require a place before any fetch.
 
 - Cut recognition after “Otto, turn off”, “Otto, ask” and “Ask Otto if”. Keep the call connected or drop Live at 2.1 or 2.8 seconds. No incomplete instruction should start work without a yes. Complete the target or question with “the lights” or “the invoice came in”. Expect one job with the original words.
