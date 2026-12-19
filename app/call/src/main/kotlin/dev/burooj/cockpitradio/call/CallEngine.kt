@@ -904,6 +904,8 @@ class CallEngine(private val callId: String) {
         if (text.isEmpty()) return emptyList()
         // His turn begun inside a stop's hold renews it for the replies queued before the stop (T-355).
         replyHold.turn(spokenFrom ?: at, at)
+        // A turn can renew the quiet even when the gate prevents it from answering a card (T-361).
+        cards.renewStopHold(spokenFrom ?: at, at)
         // "Bye" ends the call; it is never sent to the bot (T-220). With a voice enrolled it is one more line
         // the own-voice gate must pass, or a goodbye to someone in the room would end the call (PR #8, round 3).
         if (Goodbye.isGoodbye(text, to, roster)) {
