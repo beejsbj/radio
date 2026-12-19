@@ -102,6 +102,8 @@ class VoiceFront(
     private val ownVoice: OwnVoiceProfile? = null,
     /** Loads the voice printer; tests pass a stand-in. */
     private val loadPrinter: () -> VoicePrinter = { SpeakerPrint.load(context) },
+    /** Where the microphone and the pipeline are freed after they stop; tests pass one they can wait on. */
+    private val cleanup: CoroutineScope = VoiceFront.cleanup,
     /** What plays silence before a reply's first audio ([OutputPrimer]); tests pass a stand-in. */
     private val openPrimer: () -> AutoCloseable = { OutputPrimer(playback) },
 ) : CallVoice {
@@ -708,14 +710,19 @@ class VoiceFront(
             } else {
                 Log.w(TAG, "microphone loop didn't stop; leaving its recorder unreleased")
             }
-            // Not if the gate has opened again meanwhile: a new microphone is feeding the recogniser by now.
-            if (dropTurn && stopped && !gateOpen) dropTurnInFlight()
+            if (dropTurn && stopped) dropTurnIfShut()
         }
     }
 
-    /** Throw away the turn the recogniser has half-heard, without freeing the models. */
-    private fun dropTurnInFlight() {
-        withPipeline { runCatching { it.cancelCurrentTurn() } }
+    /**
+     * Drop the recogniser's unfinished turn while the gate is shut and keep the models loaded (T-281).
+     * Hold the pipeline's write lock across the check and drop. Audio frames take the read lock, so a
+     * drop that has already started finishes before the recogniser can receive audio from a reopened gate.
+     */
+    private fun dropTurnIfShut() {
+        native.write {
+            if (!gateOpen) pipeline?.let { runCatching { it.cancelCurrentTurn() } }
+        }
     }
 
     /**
@@ -728,7 +735,7 @@ class VoiceFront(
     override fun closeGate(dropTurn: Boolean) {
         if (handsFree) {
             // Hands-free, the gate shuts only when the call stops listening; the engine ends turns.
-            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { if (!gateOpen) dropTurnInFlight() }
+            if (gateOpen) releaseMic(dropTurn) else if (dropTurn) cleanup.launch { dropTurnIfShut() }
             return
         }
         if (!gateOpen) {

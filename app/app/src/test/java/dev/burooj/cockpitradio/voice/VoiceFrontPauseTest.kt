@@ -4,14 +4,19 @@ import android.app.Application
 import audio.soniqo.speech.PipelineState
 import audio.soniqo.speech.SpeechEvent
 import audio.soniqo.speech.SpeechPipeline
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +25,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 
 /**
  * T-262, PR #47 review (Haiku 3): a pause now leaves the recogniser loaded instead of freeing it, so what it had
@@ -66,6 +73,86 @@ class VoiceFrontPauseTest {
         Thread.sleep(300)
 
         assertEquals("the call engine ends its own turns", 0, pipeline.drops.get())
+    }
+
+    // T-281 (PR #47 review, Haiku M3): the microphone of a pause takes a moment to stop; if the screen comes back and the
+    // gate opens in that moment, the new microphone is already feeding the recogniser, so the drop must not happen.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a gate that opens again before the old microphone has stopped keeps the new turn`() = runTest {
+        val stopping = CompletableDeferred<Unit>()
+        val input = SlowToStopInput(stopping)
+        val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true,
+            input = input, cleanup = this)
+        assertTrue(front.adopt(pipeline))
+        assertTrue(front.openGate())
+
+        front.closeGate(dropTurn = true)
+        runCurrent()
+        assertTrue("open again while the old microphone is still stopping", front.openGate())
+        stopping.complete(Unit)
+        runCurrent()
+
+        assertEquals("the recogniser is hearing the new turn: nothing is dropped", 0, pipeline.drops.get())
+        assertTrue(front.isListening)
+    }
+
+    // T-281: the gate check and the drop share the write lock. A gate that opens while the drop is running waits for it,
+    // so the drop can't take the first audio of the new turn with it.
+    @Test fun `a gate that opens during the drop waits for it`() {
+        val blocking = BlockingDropPipeline()
+        val front = VoiceFront(app, scope, System::currentTimeMillis, NoListener, handsFree = true,
+            input = SilentInput(), cleanup = scope)
+        assertTrue(front.adopt(blocking))
+        assertTrue(front.openGate())
+        front.closeGate(dropTurn = true)
+
+        val opened = AtomicBoolean(false)
+        val reopen = Thread { opened.set(front.openGate()) }.apply { isDaemon = true }
+        try {
+            assertTrue("the drop started", blocking.dropping.await(5, TimeUnit.SECONDS))
+            reopen.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (reopen.isAlive && !parkedOnTheLock(reopen) && System.nanoTime() < deadline) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1))
+            }
+            assertTrue("the gate waits for the drop", parkedOnTheLock(reopen))
+            assertFalse("the gate is still shut", front.isListening)
+        } finally {
+            blocking.finish.countDown()
+            reopen.join(5_000)
+        }
+        assertTrue("open once the drop is done", opened.get() && front.isListening)
+        assertEquals(1, blocking.drops.get())
+    }
+
+    private fun parkedOnTheLock(t: Thread): Boolean =
+        LockSupport.getBlocker(t)?.javaClass?.name?.startsWith("java.util.concurrent.locks.ReentrantReadWriteLock") == true
+
+    /** An input that reports its loop stopped only when [stopped] completes. */
+    private class SlowToStopInput(private val stopped: CompletableDeferred<Unit>) : AudioInput {
+        override fun start(scope: CoroutineScope, onFrame: (FloatArray, Int) -> Unit): String? = null
+        override fun stop() {}
+        override suspend fun awaitStopped() = stopped.await()
+    }
+
+    /** A pipeline whose drop runs until [finish] is counted down. */
+    private class BlockingDropPipeline : SpeechPipeline {
+        val dropping = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val drops = AtomicInteger()
+        override val events: SharedFlow<SpeechEvent> = MutableSharedFlow()
+        override val state = PipelineState.Idle
+        override val nnapiFallbackReason: String? = null
+        override fun start() {}
+        override fun stop() {}
+        override fun pushAudio(samples: FloatArray) {}
+        override fun resumeListening() {}
+        override fun cancelCurrentTurn() {
+            drops.incrementAndGet()
+            dropping.countDown()
+            finish.await()
+        }
+        override fun close() {}
     }
 
     private class SilentInput : AudioInput {
