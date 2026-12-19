@@ -1233,6 +1233,45 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun twoBotsWithOneSpokenNameCannotChooseTheRecipientByRosterOrder() {
+        val words = "Otto, send my draft to Sam"
+        val other = CallBot("other", "OTTO")
+        for (loss in listOf(false, true)) {
+            for (bots in listOf(listOf(other, otto), listOf(otto, other), listOf(otto, rose))) {
+                val call = CallTimeline(CallEngine("names")).apply {
+                    judge = FallbackJudge(chain = null)
+                    at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, roster = bots) }
+                    ticks(untilMs = 15_000)
+                    liveVoice.answers("Checking.")
+                    pressAndSay(words, 500)
+                    if (loss) at(1_950) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                    run(12_000)
+                }
+                val label = "bots=$bots loss=$loss"
+                val expected = if (other in bots) emptyList() else listOf(otto.id)
+                assertEquals(label, expected, call.backend.received.map { it.botId })
+                assertEquals(label, expected, call.handOffs().map { it.value.bot.id })
+                assertTrue(label, call.actions.none { it.value is CallAction.SwitchBot })
+                if (other in bots) {
+                    assertTrue(label, call.liveVoice.received.isEmpty() && call.transcript.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test fun aSecondOttoRetiresAnOfferEvenIfOnlyOneIsLeftAtYes() {
+        val call = pushToTalkCall().apply {
+            liveVoice.answers("Want me to pass that to Otto?")
+            liveVoice.answers("Okay.")
+            pressAndSay("Send my draft to Sam", 500)
+            at(5_000) { CallEvent.Roster(it, listOf(otto, CallBot("other", "Otto"))) }
+            at(6_000) { CallEvent.Roster(it, listOf(otto, rose)) }
+            pressAndSay("yes", 7_000)
+            run(15_000)
+        }
+        assertTrue(call.backend.received.isEmpty() && call.handOffs().isEmpty())
+    }
+
     @Test fun theFirstRosterCanRuleOutTheStartingBotBeforeOrAfterAnOffer() {
         for (arrival in listOf(300L, 5_500L)) {
             for (bots in listOf(null, emptyList(), listOf(rose), listOf(CallBot("other", "Otto")), listOf(otto, rose))) {

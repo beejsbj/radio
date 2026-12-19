@@ -172,7 +172,8 @@ class SpokenApprovalsFollowUpsTimelineTest {
 
     private fun gapAfterCut(mode: CallMode) {
         val unrelated = "How’s dinner going?"
-        for (line in listOf(unrelated, "yes", "\"yes\"", "“no”", "Yes?", "No?", "Do it?", "yes？")) {
+        for (line in listOf(unrelated, "yes", "\"yes\"", "“no”", "'yes'", "‘no’", "‘don’t’",
+            "'go ahead' please", "Yes?", "No?", "Do it?", "yes？")) {
             val call = call(mode).apply {
                 speaker.fails(ScriptedSpeaker.Failure.CutOff) { it == reading }
                 ottoAsksApproval() // cut at 6.3 s, before the question ends
