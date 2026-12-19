@@ -287,7 +287,9 @@ class CockpitAdapter(BasePlatformAdapter):
         self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
-        self._reply_ids: dict[str, set[str]] = {}
+        # Keep ownership through final edits. Only an explicit matching reply
+        # anchor can identify an answer for a verified result.
+        self._anchored: dict[str, dict[str, bool]] = {}
         # No destination observer is installed. A trusted integration must supply
         # a local lookup keyed by the Radio turn. No model, metadata or HTTP setter.
         self.result_for_turn: Optional[Callable[[str], Optional[DestinationResult]]] = None
@@ -645,8 +647,7 @@ class CockpitAdapter(BasePlatformAdapter):
         self._publish_text(bot_id, message_id, text, "", bound=bound)
         if bound:
             self._open_messages[bot_id][message_id] = text
-            if anchors:
-                self._reply_ids[bot_id].add(message_id)
+            self._anchored[bot_id][message_id] = bool(anchors)
         else:
             self._publish_text(bot_id, message_id, text, None, bound=False)
         return SendResult(success=True, message_id=message_id)
@@ -655,7 +656,7 @@ class CockpitAdapter(BasePlatformAdapter):
                            finalize: bool = False) -> SendResult:
         bot_id = str(chat_id)
         open_messages = self._open_messages.get(bot_id, {})
-        bound = message_id in open_messages or message_id in self._reply_ids.get(bot_id, ())
+        bound = message_id in self._anchored.get(bot_id, {})
         text = content or ""
         self._publish_text(bot_id, message_id, text, open_messages.get(message_id, ""), bound=bound)
         if finalize or not bound:
@@ -668,7 +669,7 @@ class CockpitAdapter(BasePlatformAdapter):
     async def delete_message(self, chat_id: str, message_id: str) -> bool:
         bot_id = str(chat_id)
         self._open_messages.get(bot_id, {}).pop(message_id, None)
-        self._reply_ids.get(bot_id, set()).discard(message_id)
+        self._anchored.get(bot_id, {}).pop(message_id, None)
         self.hub.publish(bot_id, contract.MESSAGE_DELETED, {
             "message_id": message_id, "turn_id": self._turn_id(bot_id)})
         return True
@@ -702,7 +703,7 @@ class CockpitAdapter(BasePlatformAdapter):
             self._end_turn(bot_id, previous, self._deferred_outcomes.pop(bot_id, None))
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
-        self._reply_ids[bot_id] = set()
+        self._anchored[bot_id] = {}
         self._turn_ledger.start(bot_id, turn_id, self._turn_session_key(event))
         self._turn_events[bot_id] = event
         self._reply_forms.start(bot_id, event.message_id)
@@ -749,14 +750,15 @@ class CockpitAdapter(BasePlatformAdapter):
             observed = self.result_for_turn(turn_id)
         except Exception:
             return {}
-        if not isinstance(observed, DestinationResult) or not observed.report:
+        if not isinstance(observed, DestinationResult) or not isinstance(observed.report, str) or not observed.report.strip():
             return {}
-        if observed != DestinationResult(bot_id, turn_id, event.message_id, event.text, observed.report):
+        if (observed.bot_id, observed.turn_id, observed.client_message_id, observed.request) != (
+                bot_id, turn_id, event.message_id, event.text):
             return {}
         for row in reversed(self.hub.replay(bot_id)):
             data = row["data"]
             if row["type"] == contract.MESSAGE_COMPLETED and data.get("turn_id") == turn_id:
-                if data["message_id"] in self._reply_ids[bot_id] and data["text"] == observed.report:
+                if self._anchored[bot_id].get(data["message_id"]) and data["text"] == observed.report:
                     return {"verified_result_seq": row["seq"]}
                 break
         return {}
@@ -782,7 +784,7 @@ class CockpitAdapter(BasePlatformAdapter):
             "outcome_confirmed": confirmed,
             **(self._verified_result(bot_id, turn_id, event) if confirmed and outcome == "success" else {}),
         })
-        self._reply_ids.pop(bot_id, None)
+        self._anchored.pop(bot_id, None)
         self._turn_ids.pop(bot_id, None)
         self._turn_events.pop(bot_id, None)
         self._turn_ledger.finish(bot_id)

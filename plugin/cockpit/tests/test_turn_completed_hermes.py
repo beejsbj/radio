@@ -416,7 +416,7 @@ def test_a_notice_and_its_edit_never_join_the_active_reply(live, metadata):
 
 @pytest.mark.parametrize("case", ["created", "rejected", "false_claim", "skipped", "wrong_turn", "wrong_bot",
                                   "wrong_client", "wrong_request", "unanchored", "wrong_anchor", "unavailable",
-                                  "correction", "deleted", "forged_metadata", "failed_run"])
+                                  "correction", "unanchored_edits", "anchored_edits", "deleted", "forged_metadata", "failed_run"])
 def test_only_the_report_observed_at_the_destination_can_earn_the_sound(live, case):
     from dataclasses import replace
     from gateway.platforms.event import ProcessingOutcome
@@ -447,9 +447,12 @@ def test_only_the_report_observed_at_the_destination_can_earn_the_sound(live, ca
             def unavailable(_):
                 raise TimeoutError
             live.result_for_turn = unavailable
-        anchor = {"unanchored": None, "wrong_anchor": "other"}.get(case, "job")
+        anchor = {"unanchored": None, "unanchored_edits": None, "wrong_anchor": "other"}.get(case, "job")
         text = "The list rejected milk." if case == "rejected" else "Added milk."
         sent = await live.send("otto", text, reply_to=anchor, metadata={"verified_result_seq": 3})
+        if case.endswith("_edits"):
+            await live.edit_message("otto", sent.message_id, "Checking.", finalize=True)
+            await live.edit_message("otto", sent.message_id, "Added milk.", finalize=True)
         if case == "correction":
             await live.edit_message("otto", sent.message_id, "Added eggs.", finalize=True)
         if case == "deleted":
@@ -460,8 +463,11 @@ def test_only_the_report_observed_at_the_destination_can_earn_the_sound(live, ca
     run(live.send_text("otto", "add milk", "job", kind="voice_turn"))
     done, = [e["data"] for e in events if e["type"] == "turn.completed"]
     assert done["outcome_confirmed"]
-    if case in ("created", "rejected"):
-        words, = [row for row in events if row["type"] == "message.completed"]
+    replies = [row for row in events if row["type"] == "message.completed"]
+    if case.endswith("_edits"):
+        assert [row["data"]["turn_id"] for row in replies] == [done["turn_id"]] * 2
+    if case in ("created", "rejected", "anchored_edits"):
+        words = replies[-1]
         assert words["data"]["turn_id"] == done["turn_id"]
         assert words["data"]["text"] == ("Added milk." if items else "The list rejected milk.")
         assert done["verified_result_seq"] == words["seq"]
