@@ -313,9 +313,8 @@ class CallEngine(private val callId: String) {
 
     private var playing: String? = null
 
-    /** Live mode (T-225): turns given to the live voice and not yet answered in words, oldest first. [timing] is
-     *  null for a [relay]: a hand-off's outcome the live voice is to say (T-226). [handedOff]: the judge heard it as an
-     *  ask, and its run has started. */
+    /** Live turns awaiting playback, oldest first. A [relay] is a local reading with no [timing].
+     *  [handedOff] prevents another send, including while a job waits for its bot. */
     private class LiveTurn(
         val id: String,
         val bot: CallBot,
@@ -738,7 +737,7 @@ class CallEngine(private val callId: String) {
                     else if (turn?.id == q.replyTo) q.asked = turn.heard && !q.line.retired &&
                         live.localQuestion === turn.route && turn.route.question == live.text
                 }
-                // A relay's words are the live voice's alone: the bot's result is already in the transcript under its name.
+                // A local report has no caller line. The bot's result is already recorded under its name.
                 val asked = turn?.takeIf { it.relay == null }?.let { TranscriptLine(it.timing?.turnEndedAt ?: it.sentAt, Speaker.Burooj, it.text) }
                 val lines = listOfNotNull(asked, said)
                 listOf(shown, CallAction.KeepLiveExchange(turn?.id ?: "$callId-live-said-${++liveCount}", lines))
@@ -834,11 +833,9 @@ class CallEngine(private val callId: String) {
     }
 
     /**
-     * Live mode: give [turn] to the live voice, as text, instead of to [to] (T-225). Before it goes, the engine decides
-     * whether it is work for [to] (T-226, ADR 0002): an ask starts the run now; when the rules are unsure, the live voice
-     * asks, and a clear yes on Burooj's next turn starts it. The turn goes with a silent note of what was decided, so the
-     * live voice knows a send attempt does not establish delivery. A quiet turn (likely a
-     * cue's echo) is never taken for work: it must not start a run.
+     * The engine decides whether [turn] starts work for [to] before the provider can answer.
+     * When consent is needed the phone reads the question locally. Only a fresh yes after
+     * playback can authorize the offer. A quiet turn may be a cue echo and cannot start work.
      */
     private fun liveDispatch(at: Long, to: CallBot, turn: JudgeQueue.Line, claimed: Boolean? = null): List<CallAction> {
         val id = "$callId-live-${++liveCount}"
@@ -945,11 +942,8 @@ class CallEngine(private val callId: String) {
         }
     }
 
-    /**
-     * [live] answers yes to a question the live voice never put ("Should I hand that to Otto?", or nothing yet): the
-     * app passes nothing, and the voice is told so, so it doesn't answer "Okay" as if it had (PR #45 round 5). Null when
-     * [live] isn't a yes: it is a line of its own.
-     */
+    /** A yes without a completed local question cannot authorize the earlier request.
+     *  A separate request gets its own decision. */
     private fun unasked(at: Long, asked: LiveTurn, live: LiveTurn, names: List<String>, actions: MutableList<CallAction>): String? {
         val (reply, rest) = AskOrChangeRules.answerToOffer(live.text, asked.bot.name, asked.text)
         if (reply == AskOrChangeRules.Reply.No || reply == AskOrChangeRules.Reply.Changed)
@@ -1058,10 +1052,7 @@ class CallEngine(private val callId: String) {
         return listOf(CallAction.NoAnswer(result.bot, id)) + reading
     }
 
-    /**
-     * The engine starts the job (ADR 0002): one run of the bot [turn] was for, as a voice turn whose result the live
-     * voice will say. No cue: the live voice is the one talking. Its timings stay with the live turn.
-     */
+    /** Only the engine can request a run (ADR 0002). The phone reads a verified result locally. */
     private fun startHandOff(at: Long, turn: LiveTurn): List<CallAction> {
         if (turn.handedOff) return emptyList()
         turn.handedOff = true
@@ -1322,7 +1313,7 @@ class CallEngine(private val callId: String) {
         if (pending && cards.holds(to.id, at) && YesOrNoRules.possibleAnswer(text)) return emptyList()
         if (!blocked && (!guarded || gate?.open == true)) cards.heard(at, text, spokenFrom)?.let { answered ->
             lastActiveAt = at
-            // His answer went to a card: the live voice's question about an earlier line is over (PR #45 round 3).
+            // Answering a card retires the phone's earlier offer.
             question = null
             return listOf(append(TranscriptLine(at, Speaker.Burooj, text))) + answered
         }
@@ -2286,8 +2277,7 @@ class CallEngine(private val callId: String) {
             lostResults.remove(result)
             return readResult(at, result)
         }
-        // A hand-off's result relayed to the live voice doesn't take the speaker: the next one goes too, and the live
-        // voice says them in order (Opus's merge check). A reply spoken in a bot's voice does, and the rest wait for it.
+        // Local reports use the Live playback queue. A Direct reading owns the speaker until it ends.
         val actions = mutableListOf<CallAction>()
         while (playing == null && !talking()) {
             // One held back by a stop keeps its place; a later one may play first (T-355).

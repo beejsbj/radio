@@ -8,7 +8,7 @@ enum class AskVerdict {
     /** Talk or a question the live voice answers itself: no run. */
     Talk,
 
-    /** Could be either: the live voice asks Burooj whether to pass it on, and only his yes starts the run. */
+    /** The phone asks whether to pass it on. Only a fresh yes can start the run. */
     Unsure,
 
     /** A named ask and a separate unconfirmed request. Never forward the pair on loss of Live. */
@@ -397,6 +397,13 @@ object AskOrChangeRules {
         return pause.takeIf { end.drop(it + 1).joinToString(" ") in names }
     }
 
+    // “Please, Otto” and “Otto, please” leave the same request for both
+    // classification and retry comparison. Only strip an address after a pause.
+    private fun List<String>.withoutClosingAddressAndCourtesy(names: Set<String>): List<String> {
+        val end = closingPause(names, allowCompound = true) ?: size
+        return take(end).withoutCourtesyOrFillers()
+    }
+
     // Compare and classify without a trailing hesitation, but keep the original
     // words on the turn. Do not expand the grammar for answering an approval.
     private val HESITATION = Regex("u+m+|u+h+|e+r+m*|h*m{2,}|a+h+")
@@ -462,7 +469,7 @@ object AskOrChangeRules {
             val before = tokens[first - 1].range.last + 1
             before + scan.substring(before).takeWhile { it.isWhitespace() }.length
         } else 0
-        val cut = words.closingPause(names, allowCompound = true) ?: words.withoutCourtesyOrFillers().size
+        val cut = words.withoutClosingAddressAndCourtesy(names).size
         val end = tokens.getOrNull(cut)?.range?.first?.takeIf { it > start } ?: line.length
         return line.substring(start, end).replace(JOB_PAUSE, " ").trim().replace(Regex("""\s+"""), " ")
     }
@@ -474,8 +481,7 @@ object AskOrChangeRules {
     private fun sentence(said: List<String>, names: Set<String>, namedTools: Set<String>? = null): AskVerdict {
         // Decide who was addressed from the full sentence, but never let
         // “Otto” or “please” supply the missing object of “delete”.
-        val end = said.closingPause(names, allowCompound = true) ?: said.size
-        val start = open(said.take(end).withoutCourtesyOrFillers(), names)
+        val start = open(said.withoutClosingAddressAndCourtesy(names), names)
         val request = request(start.words, names, namedTools)
         // A question about feasibility can name the bot and a real action.
         // Ask before passing it on, even if recognition dropped the question mark.
