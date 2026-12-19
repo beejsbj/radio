@@ -105,13 +105,20 @@ def test_weather_units_request_matches_the_labels():
 
 
 @pytest.mark.parametrize(("section", "field", "unit"), [
-    ("current_units", "temperature_2m", "°F"), ("current_units", "wind_speed_10m", "mp/h"),
+    ("current_units", "temperature_2m", "°F"), ("current_units", "wind_speed_10m", "mph"),
     ("current_units", "precipitation", "inch"), ("current_units", "apparent_temperature", None),
     ("daily_units", "temperature_2m_max", "°F"), ("daily_units", "temperature_2m_min", "°F"),
     ("daily_units", "precipitation_probability_max", "fraction"),
 ])
 def test_weather_units_reject_conflicting_labels(monkeypatch, section, field, unit):
     monkeypatch.setitem(FORECAST[section], field, unit)
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather")
+
+
+@pytest.mark.parametrize("section", ["current_units", "daily_units"])
+def test_weather_units_are_required_before_using_the_measurements(monkeypatch, section):
+    monkeypatch.delitem(FORECAST, section)
     with pytest.raises(live_tools.ToolUnavailable):
         _call(Sources().tools(), "weather")
 
