@@ -291,12 +291,12 @@ class HandOffSendTest {
     }
 
     @Test fun provisionalOutcomeCannotCertifyOpenTextOrAllowARepeat() =
-        checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":false""") }
+        checkUnknownEffect { wireCompletion(""""verified_result_seq":2,"outcome":"success","outcome_confirmed":false""") }
 
-    @Test fun legacyOutcomeCannotCertifyAHandOff() = checkUnknownEffect { wireCompletion(""""outcome":"success"""") }
-    @Test fun missingOutcomeCannotCertifyAHandOff() = checkUnknownEffect { wireCompletion(""""outcome_confirmed":true""") }
+    @Test fun legacyOutcomeCannotCertifyAHandOff() = checkUnknownEffect { wireCompletion(""""verified_result_seq":2,"outcome":"success"""") }
+    @Test fun missingOutcomeCannotCertifyAHandOff() = checkUnknownEffect { wireCompletion(""""verified_result_seq":2,"outcome_confirmed":true""") }
     @Test fun malformedOutcomeMarkerCannotCertifyAHandOff() =
-        checkUnknownEffect { wireCompletion(""""outcome":"success","outcome_confirmed":"true"""") }
+        checkUnknownEffect { wireCompletion(""""verified_result_seq":2,"outcome":"success","outcome_confirmed":"true"""") }
 
     @Test fun replayAfterEvictionCannotCertifyTheSurvivingMessage() = replay("gap", 1)
     @Test fun replayFromZeroCannotCertifyASuffixAfterFallback() = replay("gap", 0, direct = true)
@@ -441,8 +441,9 @@ class HandOffSendTest {
             """{"type":"message.completed","seq":3,"bot":"otto","data":{${binding}"message_id":"message","text":"Could not add milk."}}""",
         ).toRunEvent())
         if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
-        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":3""")
         val bound = owner == "\"a\""
+        // Try the previously certified draft when an edit loses ownership.
+        wireCompletion(""""outcome":"success","outcome_confirmed":true,"verified_result_seq":${if (bound) 3 else 2}""")
         assertEquals(if (bound) 1 else 0, marked.size)
         val result = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
         assertTrue(result, (if (bound) "Could not add milk." else "check before repeating") in result)
@@ -483,19 +484,22 @@ class HandOffSendTest {
     }
 
     @Test fun deliveryAndACompletedRunCannotVerifyAClaim() = unwitnessed("", false)
-    @Test fun anEarlierDraftCannotVerifyAReplacementInDirect() = unwitnessed(""","verified_result_seq":1""", true)
+    @Test fun anEarlierDraftCannotVerifyAReplacementInDirect() = unwitnessed(""","verified_result_seq":2""", true)
     @Test fun quotedEvidenceCannotVerifyAClaim() = unwitnessed(",\"verified_result_seq\":\"2\"", false)
 
     private fun unwitnessed(extra: String, direct: Boolean) {
         report(send())
         start()
         message("Added milk.")
-        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        if (direct) {
+            stream(ConversationEvent.BotText(3, "otto", "message", "a", "Added eggs.", true))
+            step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        }
         wireCompletion(""""outcome":"success","outcome_confirmed":true$extra""")
         assertTrue(marked.isEmpty())
         val result = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
         assertTrue(result, "check before repeating" in result)
-        assertTrue("Added milk." !in result)
+        assertTrue("Added milk." !in result && "Added eggs." !in result)
     }
 
     @Test fun confirmedOutcomeReportsTheRealResultOnce() {
