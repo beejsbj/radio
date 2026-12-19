@@ -57,6 +57,12 @@ MAX_EVENTS = 15
 MAX_ITEMS = 20
 MAX_TEXT = 200
 
+# Labels in the tool result assume these units. Check both observations and forecasts.
+FORECAST_UNITS = {
+    "current_units": {"temperature_2m": "°C", "apparent_temperature": "°C", "precipitation": "mm", "wind_speed_10m": "km/h"},
+    "daily_units": {"temperature_2m_max": "°C", "temperature_2m_min": "°C", "precipitation_probability_max": "%"},
+}
+
 # WMO weather codes, in words the live voice can say.
 WEATHER_WORDS = {
     0: "clear", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
@@ -283,10 +289,14 @@ class Tools:
         place = await self._place(arguments.get("place"))
         data = await self.fetch(FORECAST_URL, {
             "latitude": place.latitude, "longitude": place.longitude, "timezone": "auto", "forecast_days": days,
+            "temperature_unit": "celsius", "wind_speed_unit": "kmh", "precipitation_unit": "mm",
             "current": "temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
         }, {})
         try:
+            for section, expected in FORECAST_UNITS.items():
+                if any(data[section][key] != unit for key, unit in expected.items()):
+                    raise ToolUnavailable("unexpected forecast units")
             current, daily = data["current"], data["daily"]
             columns = [daily[key] for key in ("time", "temperature_2m_max", "temperature_2m_min",
                                               "precipitation_probability_max", "weather_code")]

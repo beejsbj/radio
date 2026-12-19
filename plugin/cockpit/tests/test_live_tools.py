@@ -32,6 +32,8 @@ TOKEN = "tududi-test-token"
 
 FORECAST = {
     "timezone": "America/Toronto",
+    "current_units": {"temperature_2m": "°C", "apparent_temperature": "°C", "precipitation": "mm", "wind_speed_10m": "km/h"},
+    "daily_units": {"temperature_2m_max": "°C", "temperature_2m_min": "°C", "precipitation_probability_max": "%"},
     "current": {"time": "2026-12-15T09:15", "temperature_2m": -3.1, "apparent_temperature": -8.0, "precipitation": 0.2, "weather_code": 71,
                 "wind_speed_10m": 18.0},
     "daily": {"time": ["2026-12-15", "2026-12-16"], "temperature_2m_max": [-1.0, 2.0],
@@ -91,6 +93,27 @@ def _call(tools, name, arguments=None):
 
 
 # The tools ----------------------------------------------------------------------------------------
+
+
+def test_weather_units_request_matches_the_labels():
+    sources = Sources()
+    _call(sources.tools(), "weather")
+    _, params, _ = sources.fetched[0]
+    assert params["temperature_unit"] == "celsius"
+    assert params["wind_speed_unit"] == "kmh"
+    assert params["precipitation_unit"] == "mm"
+
+
+@pytest.mark.parametrize(("section", "field", "unit"), [
+    ("current_units", "temperature_2m", "°F"), ("current_units", "wind_speed_10m", "mp/h"),
+    ("current_units", "precipitation", "inch"), ("current_units", "apparent_temperature", None),
+    ("daily_units", "temperature_2m_max", "°F"), ("daily_units", "temperature_2m_min", "°F"),
+    ("daily_units", "precipitation_probability_max", "fraction"),
+])
+def test_weather_units_reject_conflicting_labels(monkeypatch, section, field, unit):
+    monkeypatch.setitem(FORECAST[section], field, unit)
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather")
 
 
 def test_forecast_requires_a_complete_row_for_each_requested_day(monkeypatch):
