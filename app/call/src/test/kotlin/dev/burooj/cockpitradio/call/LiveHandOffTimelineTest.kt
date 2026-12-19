@@ -1528,6 +1528,27 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun anUnspacedPeriodCannotRepeatAnUncertainJob() = repeatAfterPause(".", "…")
+    @Test fun anUnspacedEllipsisCannotRepeatAnUncertainJob() = repeatAfterPause("…", ".")
+
+    private fun repeatAfterPause(retryBreak: String, originalBreak: String) {
+        fun job(pause: String) = "Otto, add milk${pause}Cancel my appointment."
+        val original = job(originalBreak)
+        val other = "Otto, add rice"
+        val call = pushToTalkCall()
+        call.backend.fails("otto")
+        call.pressAndSay(original, 500)
+        call.run(7_000)
+        assertTrue(call.questionFor(original) != null && call.backend.received.isEmpty())
+        call.pressAndSay("yes", 8_000)
+        call.at(16_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+        call.pressAndSay(job(retryBreak), 18_000)
+        call.pressAndSay(other, 24_000)
+        call.run(30_000)
+        assertEquals(listOf(original to TurnKind.HandOff, other to TurnKind.Voice),
+            call.backend.received.map { it.text to it.kind })
+    }
+
     @Test fun droppingTheAddressAfterFallbackDoesNotRetryAnUncertainWrite() {
         val job = "send my draft to Sam"
         val other = "Send my draft to Otto"

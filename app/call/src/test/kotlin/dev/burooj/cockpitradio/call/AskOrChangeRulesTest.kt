@@ -197,6 +197,20 @@ class AskOrChangeRulesTest {
         assertTrue(key("Otto, don't forget to send the draft") != key("Otto, send the draft"))
     }
 
+    @Test fun pausesBetweenInstructionsDoNotChangeTheJobOrEraseData() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        val first = "Otto, send Sam.Jo@example.org -3.50 at 5:30"
+        val second = "Add milk"
+        for (pause in listOf("…", ".", "...", ":", ";", "!", "?", ",", " — ")) {
+            assertEquals(pause, key("$first $second"), key("$first$pause$second"))
+        }
+        for (changed in listOf("Sam Jo@example.org", "Sam.Jo@exampleorg", "Sam.Jo@other.org")) {
+            assertTrue(key(first) != key(first.replace("Sam.Jo@example.org", changed)))
+        }
+        assertTrue(key(first) != key(first.replace("3.50", "3 50")))
+        assertTrue(key(first) != key(first.replace("5:30", "5 30")))
+    }
+
     @Test fun pausesAroundThePayloadDoNotChangeItsIdentity() {
         fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
         val job = "send Sam-Jo -3.50 at 5:30"
