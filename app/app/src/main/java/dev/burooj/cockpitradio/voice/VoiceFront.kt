@@ -789,6 +789,8 @@ class VoiceFront(
         stopPlayback()
         if (closing) return
         ducked = false
+        // A card can take an answer only after the whole reading. Only a verified result gets the chime.
+        val requireFullPlayback = cutIfDucked || verifiedResult
         playingId.set(utteranceId)
         speakJob = scope.launch(Dispatchers.IO) {
             var t: AudioTrack? = null
@@ -826,8 +828,12 @@ class VoiceFront(
                             if (playingId.get() != utteranceId || failed != null) break
                             p.synthesizeStreaming(piece, "en", speakIn) { chunk, _ ->
                                 if (playingId.get() != utteranceId || failed != null) return@synthesizeStreaming
-                                // Never play the result chime on its own if synthesis gives us no speech.
-                                if (verifiedResult && chunk.pcm16.isEmpty()) return@synthesizeStreaming
+                                // An empty callback is neither the start of speech nor a reason to play the chime.
+                                if (requireFullPlayback && chunk.pcm16.isEmpty()) return@synthesizeStreaming
+                                if (requireFullPlayback && chunk.pcm16.size % 2 != 0) {
+                                    failed = "Incomplete PCM frame"
+                                    return@synthesizeStreaming
+                                }
                                 boost.chunk()
                                 val arrivedAt = clock()
                                 chunks++
@@ -838,7 +844,7 @@ class VoiceFront(
                                 }
                                 val first = firstAudioAt == null
                                 // One track and one write for the chime and first speech, even across sentence splits.
-                                val pcm16 = if (first && verifiedResult) {
+                                val pcm16 = if (first && verifiedResult && !cutIfDucked) {
                                     ResultChime.prepend(chunk.pcm16, chunk.sampleRate)
                                 } else chunk.pcm16
                                 if (first) stopPrimer(utteranceId)
@@ -886,11 +892,12 @@ class VoiceFront(
                                 // First audio is when the track was handed its first chunk, at the moment its write
                                 // began (a write that failed took none). It leaves out the device's output latency.
                                 // Tables before T-237 stamped it when the chunk arrived from the engine.
-                                if (first && (written > 0 || !verifiedResult && written == 0)) firstAudioAt = handedToTrackAt
-                                if (written < 0 || (verifiedResult && written != pcm16.size)) {
+                                if (first && (written > 0 || !requireFullPlayback && written == 0)) firstAudioAt = handedToTrackAt
+                                if (written < 0 || (requireFullPlayback && written != pcm16.size)) {
+                                    if (playingId.get() != utteranceId) return@synthesizeStreaming
                                     // The output went away (dead object, a call took it): stop
                                     // synthesising rather than wait for audio that will never play.
-                                    failed = if (written < 0) "Audio output failed (error $written)" else "Incomplete result audio"
+                                    failed = if (written < 0) "Audio output failed (error $written)" else "Incomplete audio write"
                                     runCatching { p.cancelSynthesis() }
                                 } else {
                                     frames += written / 2
@@ -907,16 +914,17 @@ class VoiceFront(
                 if (ran == null) return@launch
                 // Let the buffered tail play out, but never wait longer than it could take.
                 val tr = t ?: return@launch
-                played = firstAudioAt != null
                 val deadline = clock() + frames * 1_000 / maxOf(sampleRate, 1) + DRAIN_MARGIN_MS
                 while (isActive && playingId.get() == utteranceId && failed == null &&
                     tr.playState == AudioTrack.PLAYSTATE_PLAYING && tr.playbackHeadPosition < frames && clock() < deadline
                 ) {
                     delay(40)
                 }
-                if (verifiedResult && failed == null && playingId.get() == utteranceId && tr.playbackHeadPosition < frames) {
-                    failed = "Result playback stopped early"
+                if (!isActive || playingId.get() != utteranceId) return@launch
+                if (requireFullPlayback && failed == null && tr.playbackHeadPosition < frames) {
+                    failed = "Playback stopped early"
                 }
+                played = firstAudioAt != null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
