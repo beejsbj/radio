@@ -71,11 +71,13 @@ class EnrolledDirectTest {
         say(6_500, "Otto")
         assertEquals(listOf("Otto, first request", "second request"), sent())
         assertEquals(null, screen().last().turnId)
-        say(8_000, "Include what we just said")
+        say(10_000, "Include what we just said")
+        assertTrue(actions.none { it is CallAction.IncludeFeedbackWords })
+        event(CallEvent.Tick(12_501))
         val control = actions.filterIsInstance<CallAction.IncludeFeedbackWords>().single()
         assertTrue(control.allowed)
-        assertTrue(target().request(control, 8_600, "otto", original) != null)
-        assertEquals(null, target().request(control, 8_600, "otto", screen()))
+        assertTrue(target().request(control, 12_501, "otto", original) != null)
+        assertEquals(null, target().request(control, 12_501, "otto", screen()))
         assertTrue(record.transcript.isEmpty())
     }
 

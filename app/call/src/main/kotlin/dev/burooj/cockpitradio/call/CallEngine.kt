@@ -198,6 +198,9 @@ class CallEngine(private val callId: String) {
 
     /** Speech over playback can be absent from the pending turn. Keep its boundary for consent. */
     private var consentAfter = Long.MIN_VALUE
+    private var incompleteAt: Long? = null
+    private class WordsRequest(val endedAt: Long, val liveTurnId: String?)
+    private var pendingWords: WordsRequest? = null
 
     /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). A
      *  stretch that began after it shows it had none, and drops it (T-261). */
@@ -336,7 +339,8 @@ class CallEngine(private val callId: String) {
         val flush = prior != null && (event.at > markDeadline || event is CallEvent.SpeechStarted ||
             event is CallEvent.SpeechSegment || event is CallEvent.EndRequested)
         if (flush) pendingMark = null
-        val actions = waits.saw(event, rules(event))
+        val words = settleWords(event)
+        val actions = words + waits.saw(event, rules(event))
         if (flush) return listOfNotNull(prior) + deferMark(event, actions)
         // Mark first so a switch invalidates its words target even if its spotter timer was pending.
         if (pendingMark != null && (ended || actions.any { it is CallAction.SwitchMode || it is CallAction.SwitchBot })) {
@@ -344,6 +348,24 @@ class CallEngine(private val callId: String) {
             return listOfNotNull(prior) + actions
         }
         return deferMark(event, actions)
+    }
+
+    private fun canIncludeWords() = listening && heldSince == null && !offline && gate?.open == true &&
+        !asides.holding && verdicts.all.isEmpty()
+
+    // A continuation such as "only if I confirm" can start before its transcript arrives.
+    // Hold only a timestamp and Live turn id. A refusal consumes the original target.
+    private fun settleWords(event: CallEvent): List<CallAction> {
+        if (event is CallEvent.TurnModelVerdict && !event.complete) incompleteAt = event.pausedAt
+        val request = pendingWords ?: return emptyList()
+        val due = event is CallEvent.Tick && event.at > request.endedAt + FeltOff.SPLIT_GAP_MS
+        val cancel = event is CallEvent.SpeechStarted || event is CallEvent.SpeechSegment ||
+            event is CallEvent.KeywordHit || event is CallEvent.TalkReleased || event is CallEvent.PhoneHold ||
+            event is CallEvent.EndRequested || event is CallEvent.Connectivity && !event.online ||
+            incompleteAt == request.endedAt || !canIncludeWords()
+        if (!cancel && !due) return emptyList()
+        pendingWords = null
+        return listOf(CallAction.IncludeFeedbackWords(!cancel, request.liveTurnId))
     }
 
     private fun deferMark(event: CallEvent, actions: List<CallAction>): List<CallAction> {
@@ -764,11 +786,13 @@ class CallEngine(private val callId: String) {
             // Consume the control locally without releasing a held turn or sending it to a judge.
             val prior = handsFree.segment(event.copy(transcript = ""), echo = true)
             if (include) {
-                val allowed = verified && standalone && separateRequest &&
-                    gate?.open == true && !asides.holding && verdicts.all.isEmpty()
-                return (if (barged) restore() else emptyList()) +
-                    CallAction.IncludeFeedbackWords(allowed, liveTurns.firstOrNull()?.takeIf { it.heard }?.id) +
-                    apply(event.at, prior)
+                val resumed = speechStartedAt?.let { it >= event.endedAt } == true
+                val control = if (verified && standalone && separateRequest && !resumed &&
+                    incompleteAt != event.endedAt && canIncludeWords()) {
+                    pendingWords = WordsRequest(event.endedAt, liveTurns.firstOrNull()?.takeIf { it.heard }?.id)
+                    CallAction.ScheduleTick(event.endedAt + FeltOff.SPLIT_GAP_MS + 1)
+                } else CallAction.IncludeFeedbackWords(false, null)
+                return (if (barged) restore() else emptyList()) + control + apply(event.at, prior)
             }
             consentAfter = event.endedAt
             // Recognition may finish after another reply has started. Mark the interruption

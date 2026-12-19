@@ -4,7 +4,7 @@ Say “Radio, that felt off” during a call to mark the moment. In an enrolled 
 
 ## One mark at a time
 
-In a hands-free call with voice verification, say “include what we just said” as a separate utterance within 30 seconds. You can say it right after a marker alone. If you say other words first, wait more than two seconds. A shorter pause could split a refusal such as “please do not … include what we just said”, even while Otto is speaking.
+In a hands-free call with voice verification, say “include what we just said” as a separate utterance. You can say it right after a marker alone. Leave more than two seconds of quiet after the request and between it and any other speech. This must fit inside the mark’s 30 seconds. A shorter pause could split “please do not … include what we just said” or “include what we just said … only if I confirm”. Radio counts even speech it cannot verify or transcribe. A hold or a disconnect during that pause cancels the request.
 
 Both the mark and request must be verified. The app consults the existing call screen only then. A spotter hit alone, a closed gate, a pending judge decision, a held call, no eligible turn, a different bot or mode, or two recent marks cannot authorize words. Missing context leaves the mark private. The request is consumed even if refused.
 

@@ -42,7 +42,7 @@ class PrivateFeelTest {
             call.at(3_700) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(true)) }
             call.burooj.says("Radio, that felt off", 5_000, 6_000)
             if (include) call.burooj.says("Include what we just said", 9_000, 10_000)
-            call.run(untilMs = 12_000)
+            call.run(untilMs = 13_000)
             val mark = call.marks.single()
             assertEquals(MarkMoment.Playing, mark.during)
             assertEquals("call-1-live-1", mark.turnId)
@@ -185,6 +185,47 @@ class PrivateFeelTest {
             val request = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single()
             assertEquals(mode.name, prefix == null, request.allowed)
             assertEquals(1, call.backend.received.size + call.liveVoice.received.size)
+        }
+    }
+
+    @Test fun aConditionAlreadyBeingSpokenCannotAuthorizeWords() = unfinished(TurnModelSays.Incomplete) {
+        burooj.says("Only if I confirm later", 9_450, 11_500)
+    }
+
+    @Test fun speechResumingBeforeTheTranscriptOverridesACompleteVerdict() = unfinished {
+        burooj.says("Only if I confirm later", 9_450, 11_500)
+    }
+
+    @Test fun aLateIncompleteVerdictCannotAuthorizeWords() = unfinished {
+        at(10_000) { CallEvent.TurnModelVerdict(it, pausedAt = 9_000, complete = false) }
+    }
+
+    @Test fun aConditionAfterAPauseCannotAuthorizeWords() = unfinished {
+        burooj.says("Only after I confirm", 9_700, 11_500)
+    }
+
+    @Test fun aDisconnectCannotDeferPermissionUntilReconnect() = unfinished {
+        at(10_000) { CallEvent.Connectivity(it, false) }
+        at(10_500) { CallEvent.Connectivity(it, true) }
+    }
+
+    @Test fun aHoldCancelsPendingPermission() = unfinished {
+        at(10_000) { CallEvent.PhoneHold(it, true) }
+        at(10_500) { CallEvent.PhoneHold(it, false) }
+    }
+
+    private fun unfinished(verdict: TurnModelSays = TurnModelSays.Complete, then: CallTimeline.() -> Unit) {
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) {
+            val call = call(mode, BargeInStyle.Off)
+            val reply = "Synthetic reply. ".repeat(60)
+            if (mode == CallMode.Live) call.liveVoice.answers(reply) else call.backend.answers("otto", reply)
+            call.burooj.says("Otto, synthetic question", 1_000, 2_000)
+            call.burooj.says("Radio, that felt off", 6_000, 7_000)
+            call.burooj.says("Include what we just said", 8_000, 9_000, verdict)
+            call.then()
+            call.run(untilMs = 14_000)
+            assertTrue(call.marks.single().verified)
+            assertFalse(mode.name, call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }.single().allowed)
         }
     }
 
