@@ -156,6 +156,9 @@ class LiveSwitchTest {
         call.says(draft)
         call.runtime.talk()
         call.waitFor("Talk released") { !call.voice.isListening }
+        // The fake front does not run a recognizer when its gate closes.
+        call.voice.heard.onEndOfTurn()
+        call.waitFor("recognition ended") { call.runtime.state.value.phase != CallPhase.Recognising }
         if (!duplicate) assertEquals(draft, posts.poll(5, TimeUnit.SECONDS))
         assertEquals(null, posts.poll(700, TimeUnit.MILLISECONDS))
         assertTrue(fetching.isEmpty())
