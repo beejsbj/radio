@@ -297,6 +297,10 @@ class Tools:
             if any(type(value) not in (int, float) or not math.isfinite(value)
                    for row in (now, *columns[1:]) for value in row):
                 raise ToolUnavailable("incomplete forecast")
+            if current["wind_speed_10m"] < 0 or current["precipitation"] < 0:
+                raise ToolUnavailable("invalid weather observation")
+            if any(low > high for low, high in zip(daily["temperature_2m_min"], daily["temperature_2m_max"])):
+                raise ToolUnavailable("inconsistent forecast temperatures")
             if any(not 0 <= chance <= 100 for chance in daily["precipitation_probability_max"]):
                 raise ToolUnavailable("invalid precipitation probability")
             dates = [date.fromisoformat(day) for day in columns[0]]
