@@ -1276,6 +1276,27 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aChangeOfMindWithdrawsTheRequestBeforeDispatch() = changedMind(null)
+    @Test fun aChangeOfMindDuringRecognitionCannotTransferOnLoss() = changedMind(2_100)
+    @Test fun aChangeOfMindCannotReviveTheRequestAfterDispatchTime() = changedMind(2_800)
+
+    private fun changedMind(loss: Long?) {
+        val draft = "Otto send my draft to Sam"
+        for (ending in listOf(" I changed my mind", ". I’ve changed my mind.", " changed my mind send it to Pat",
+            " disregard that", " ignore that", "")) {
+            val call = pushToTalkCall()
+            call.liveVoice.answers("Okay.")
+            call.pressAndSay(draft + ending, 500)
+            if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+            call.run(12_000)
+            val label = "$draft$ending / loss=$loss"
+            val expected = if (ending.isEmpty()) listOf(draft) else emptyList()
+            assertEquals(label, expected, call.backend.received.map { it.text })
+            assertEquals(label, expected, call.handOffs().map { it.value.text })
+            assertTrue(label, call.actions.none { (it.value as? CallAction.SendToLiveVoice)?.route?.question != null })
+        }
+    }
+
     @Test fun aLaterNegationStopsTheWholeRequestInLiveAndOnFallback() {
         for (words in listOf("Otto, send my draft. Wait, don't send it.", "Otto, send my draft. Do not send it.",
             "Otto send my draft wait dont send it", "Otto, add milk and then don’t add it",
