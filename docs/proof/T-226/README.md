@@ -6,6 +6,8 @@ The engine can prove who started a job and which run supplied its result. The sc
 
 ## Fallback and confirmation checks
 
+- In Talk, compare “Otto, invite Sam, Rose” with “Otto, invite Sam” and “Invite Sam, Rose”. Try a disconnect during recognition and another after the turn. The conflicting names must cause no switch or send. Each single address should start one job for the named bot.
+- For the dentist change, play the actual text supplied by the engine. Require exactly one matching speech event after completion. Disable the scripted reading to check that silence fails the assertion.
 - In Talk, give two different bots the spoken name Otto. Try both roster orders, then lose Live while the phone is recognizing “Otto, send my draft to Sam”. Expect no switch and no request to either bot or the provider. With only one Otto, expect one hand-off. Introduce a second Otto between an offer and “yes”, remove it and verify the original offer stays retired.
 - Cut an approval reading at 6.3 seconds. At 7 seconds try ‘yes’, ‘no’ and ‘don’t’ with the quotation marks present. Neither send path should receive the answer. No card decision is made. The phone reads the question again. A dinner question still goes through.
 
