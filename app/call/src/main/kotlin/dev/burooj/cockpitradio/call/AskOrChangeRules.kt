@@ -113,7 +113,7 @@ object AskOrChangeRules {
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
             val own = sentence(said, called, if (named) readTools else null)
-                .let { if (it == AskVerdict.Ask && (!named || needsConfirmation)) AskVerdict.Unsure else it }
+                .let { if (it == AskVerdict.Ask && (!named || ownWords != transcript)) AskVerdict.Unsure else it }
             // Only count another instruction after a complete ask. The comma in
             // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
             for (i in said.indices) {
@@ -143,8 +143,11 @@ object AskOrChangeRules {
                 // Only a known preface can accompany the final sentence.
                 val single = sentences.size == 1 || (sentences.size == 2 &&
                     isPreface(sentences.first()))
-                if (single && verdicts.last() == AskVerdict.Ask && sentences.none(::optionalLookup))
-                    AskVerdict.Ask else AskVerdict.Mixed
+                when {
+                    !single || verdicts.last() != AskVerdict.Ask || sentences.any(::optionalLookup) -> AskVerdict.Mixed
+                    needsConfirmation -> AskVerdict.Unsure
+                    else -> AskVerdict.Ask
+                }
             }
             AskVerdict.Unsure in verdicts -> AskVerdict.Unsure
             else -> AskVerdict.Talk
