@@ -55,7 +55,7 @@ internal class WaitClock {
 
     /** When a turn was sent, when its answer began to play, and when it stopped (or stopped waiting). A [live]
      *  turn went to the live voice, whose reply begins and ends with its own speaking, not a player's (T-351). */
-    private class Span(val turnId: String, val sentAt: Long, val live: Boolean = false) {
+    private class Span(val turnId: String, val sentAt: Long, val live: Boolean = false, val botId: String? = null) {
         var firstAudioAt: Long? = null
         var endedAt: Long? = null
     }
@@ -94,7 +94,7 @@ internal class WaitClock {
             when (action) {
                 is CallAction.SendVoiceTurn -> {
                     waiting[action.clientTurnId] = Waiting()
-                    spans += Span(action.clientTurnId, event.at)
+                    spans += Span(action.clientTurnId, event.at, botId = action.bot.id)
                     while (spans.size > MAX_SPANS) spans.removeFirst()
                 }
                 // A live turn is a turn a mark can be about, though no bot has it (T-351).
@@ -244,6 +244,14 @@ internal class WaitClock {
         playing.entries.removeAll { (utterance, timing) -> (timing.clientTurnId == turnId).also { if (it) speakAt.remove(utterance) } }
     }
 
+    /** Match an interruption against audio the caller could hear when they began speaking. */
+    private fun playingAt(at: Long) = spans.lastOrNull { span ->
+        span.firstAudioAt.let { it != null && it <= at } && span.endedAt.let { it == null || at < it }
+    }
+
+    fun replyAt(at: Long, botId: String): String? =
+        playingAt(at)?.takeIf { it.live || it.botId == botId }?.turnId
+
     /**
      * Which turn [mark] is about, at the moment it was said: the mark's own time, or the start of the
      * stretch it was said in ([saidBy], given only for a marker the transcript alone heard) if that is
@@ -255,7 +263,7 @@ internal class WaitClock {
     private fun placed(mark: FeltOffMark, saidBy: Long?): FeltOffMark {
         val t = saidBy?.let { minOf(mark.at, it) } ?: mark.at
         fun open(span: Span) = span.endedAt.let { it == null || t < it }
-        val heard = spans.lastOrNull { s -> s.firstAudioAt.let { it != null && it <= t } && open(s) }
+        val heard = playingAt(t)
         val waited = spans.lastOrNull { s -> s.sentAt <= t && s.firstAudioAt.let { it == null || t < it } && open(s) }
         return when {
             heard != null -> mark.copy(turnId = heard.turnId, during = MarkMoment.Playing, mode = modeAt(t))

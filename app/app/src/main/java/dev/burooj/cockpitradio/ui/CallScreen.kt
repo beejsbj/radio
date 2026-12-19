@@ -280,7 +280,7 @@ private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, 
     val voice = if (live) hermes.name else bot.name
     val status = if (state.held) HELD_LINE else statusLine(state.phase, bot.name, state.handsFree, voice = voice)
     val shown = if (state.held) HELD_LINE else statusLine(state.phase, shortName(bot.name), state.handsFree, voice = shortName(voice))
-    val problem = state.problem
+    val problem = state.problem ?: state.feedbackStatus
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
@@ -320,7 +320,7 @@ private fun WhoAndHow(state: CallUiState, bot: Bot, hermes: Bot, live: Boolean, 
                     },
             )
             if (problem != null && problemLines > 0) {
-                Text(problem, style = type.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = align, maxLines = problemLines, overflow = TextOverflow.Ellipsis)
+                Text(problem, style = type.bodyMedium, color = if (state.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = align, maxLines = problemLines, overflow = TextOverflow.Ellipsis)
             }
         }
     }

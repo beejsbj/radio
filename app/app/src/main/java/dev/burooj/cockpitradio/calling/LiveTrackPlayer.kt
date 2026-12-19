@@ -21,8 +21,10 @@ class LiveTrackPlayer(
     /** Frames written since the track last started. */
     private var frames = 0L
 
-    override fun write(pcm16: ByteArray) {
+    override fun write(pcm16: ByteArray, current: () -> Boolean) {
         val t = synchronized(lock) {
+            // Check under the same lock as stop and play. Keep the blocking write outside.
+            if (!current()) return
             val t = track ?: newTrack().also { track = it }
             if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
             t

@@ -14,8 +14,9 @@ tell when Burooj stopped speaking is an estimate, and is reported apart. A recor
 doesn't say where its wait started, and its turns are reported apart too. A missing value is counted
 as missing, never as 0.
 
-Burooj's words stay where they are: transcripts are printed only with --show-transcripts, for the
-agent reading on bjslab, and never belong in a ticket.
+New marks keep words only on an explicit request for that mark (T-394). Older records may contain
+words by default. A line count says only how many were kept. Words are printed only with
+--show-transcripts, for the agent reading on bjslab, and never belong in a ticket.
 
     python3 plugin/feedback-report.py                       # ~/.hermes/plugin-data/cockpit/feedback
     python3 plugin/feedback-report.py --since 2026-12-14 --store DIR
@@ -39,6 +40,15 @@ PROGRESS = {"working"}
 # The parts of a wait, in the order they happen.
 PARTS = ("end_of_turn", "judge", "bot", "queued", "render")
 
+# Older intakes kept arbitrary scalar settings. This standalone report must not print
+# unknown keys or free text from those records. Keep in sync with cockpit.feedback.
+CHOICES = {
+    "voice_engine": ("kokoro", "supertonic"), "end_of_turn": ("turn_model", "pause"),
+    "barge_in": ("duck_then_judge", "stop_at_once", "off"), "admission": ("isolated", "fast"),
+    "without_judge": ("open", "name_only", "name_while_busy"), "mode": ("auto", "direct", "live"),
+    "gate": ("conversation",),
+}
+
 
 def load(store: Path, since: str | None) -> list[dict]:
     records = []
@@ -57,7 +67,12 @@ def load(store: Path, since: str | None) -> list[dict]:
 
 def arrangement(settings: dict) -> str:
     """The settings that make an arrangement, as one stable line. The pause only counts when it ends turns."""
-    shown = dict(settings)
+    shown = {key: settings[key] for key, choices in CHOICES.items() if settings.get(key) in choices}
+    if isinstance(settings.get("hands_free"), bool):
+        shown["hands_free"] = settings["hands_free"]
+    for key in ("pause_ms", "turn_model_max_pause_ms", "hold_on_max_ms"):
+        if type(settings.get(key)) is int and settings[key] >= 0:
+            shown[key] = settings[key]
     if shown.get("end_of_turn") != "pause" or not shown.get("hands_free"):
         shown.pop("pause_ms", None)
     if not shown.get("hands_free"):
@@ -315,7 +330,9 @@ def main(argv: list[str]) -> int:
                 said = f"{moment['during']} {on}: {turn}"
             else:
                 said = turn
-            print(f"- felt off at {moment['at']} with {moment['bot']}: {moment['record_id']} ({moment['lines']} lines); {said}")
+            # Since T-394 a mark keeps its words only when Burooj asked for that mark; say which, never the words.
+            words = f"words kept, {moment['lines']} lines" if moment["lines"] else "no words kept"
+            print(f"- felt off at {moment['at']} with {moment['bot']}: {moment['record_id']} ({words}); {said}")
             for line in moment.get("transcript", []):
                 print(f"    {line}")
         print()

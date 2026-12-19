@@ -23,6 +23,16 @@ class LiveTrackPlayerTest {
         assertThrows(IllegalStateException::class.java) { player.write(byteArrayOf(1, 2, 3, 4)) }
     }
 
+    @Test fun aCancelledFrameCannotRestartTheStoppedTrack() {
+        val track = FailingTrack(result = 4)
+        val player = LiveTrackPlayer(newTrack = { track })
+        player.write(byteArrayOf(1, 2, 3, 4))
+        player.stop()
+        player.write(byteArrayOf(5, 6, 7, 8)) { false }
+        assertEquals(1, track.writes)
+        assertEquals(AudioTrack.PLAYSTATE_STOPPED, track.playState)
+    }
+
     @Test fun `a write that plays is not a failure`() {
         val track = FailingTrack(result = 4)
         val player = LiveTrackPlayer(newTrack = { track })

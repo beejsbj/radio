@@ -225,7 +225,7 @@ sealed interface LiveVoiceEvent {
     data class Speaking(val started: Boolean) : LiveVoiceEvent
 
     /** What it said in its reply, in full (the provider's transcript of its own audio). */
-    data class Said(val text: String) : LiveVoiceEvent
+    data class Said(val text: String, val readyAt: Long? = null, val turnId: String? = null) : LiveVoiceEvent
 
     /** The provider refused, or the session failed: live mode is lost for this call. */
     data class Refused(val reason: LiveRefusal) : LiveVoiceEvent

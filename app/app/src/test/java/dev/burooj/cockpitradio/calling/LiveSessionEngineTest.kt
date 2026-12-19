@@ -9,6 +9,9 @@ import dev.burooj.cockpitradio.call.CallMode
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
+import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.feel.FeelSettings
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -137,8 +140,47 @@ class LiveSessionEngineTest {
         assertEquals(listOf("second", "third"), sentToBot)
     }
 
+    @Test fun delayedComplaintCannotStopTheFollowingLiveTurn() {
+        val call = CallEngine("synthetic")
+        val actions = mutableListOf<CallAction>()
+        fun event(e: CallEvent) { actions += call.handle(e) }
+        event(CallRuntime.callStarted(0, otto, CallMode.Live, FeelSettings().callSettings(), ownVoice = true, startedLocked = true))
+        fun say(at: Long, text: String) {
+            event(CallEvent.SpeechStarted(at))
+            event(CallEvent.SpeechSegment(at + 600, at, at + 500, text, OwnVoice.Burooj))
+            event(CallEvent.TurnModelVerdict(at + 600, at + 500, complete = true))
+        }
+        for ((i, text) in listOf("Otto, first", "Otto, second").withIndex()) {
+            val at = 1_000L + i * 2_000L
+            say(at, text)
+            val question = actions.filterIsInstance<CallAction.AskJudge>().last()
+            event(CallEvent.JudgeAnswered(at + 700, question.questionId, JudgeAnswer.Addressed("otto")))
+            val turn = actions.filterIsInstance<CallAction.SendToLiveVoice>().last()
+            session.say(turn.text, turn.clientTurnId)
+        }
+        provider.takeTurn()
+        provider.send(audio())
+        event(CallEvent.LiveVoice(5_000, heard.poll(5, TimeUnit.SECONDS)!!))
+        say(6_000, "You keep cutting me off")
+        val stop = actions.filterIsInstance<CallAction.StopPlayback>().single()
+        assertEquals("synthetic-live-1", actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark.turnId)
+
+        // Delay the call thread after issuing the stop. The player drains A and sends B
+        // before the call thread can handle A's quiet notification.
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        provider.takeTurn()
+        assertEquals("synthetic-live-1", stop.liveTurnId)
+        session.stop(stop.liveTurnId)
+        assertEquals(null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        reply("Second answer.")
+        repeat(4) { event(CallEvent.LiveVoice(7_000L + it, heard.poll(5, TimeUnit.SECONDS)!!)) }
+        event(CallEvent.Tick(16_000))
+        assertEquals(1, actions.filterIsInstance<CallAction.AppendTranscript>().count { it.line.text == "Second answer." })
+        assertEquals(0, actions.filterIsInstance<CallAction.SendVoiceTurn>().size)
+    }
+
     private class Provider : WebSocketListener() {
-        private val received = LinkedBlockingQueue<String>()
+        val received = LinkedBlockingQueue<String>()
         private val opened = LinkedBlockingQueue<WebSocket>()
         val socket: WebSocket by lazy { opened.poll(5, TimeUnit.SECONDS) ?: error("never opened") }
 
@@ -163,7 +205,7 @@ class LiveSessionEngineTest {
     }
 
     private class NullPlayer : LivePlayer {
-        override fun write(pcm16: ByteArray) = Unit
+        override fun write(pcm16: ByteArray, current: () -> Boolean) = Unit
         override fun drain() = Unit
         override fun stop() = Unit
         override fun close() = Unit
