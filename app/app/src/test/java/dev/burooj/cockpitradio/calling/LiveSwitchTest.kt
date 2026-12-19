@@ -28,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -42,6 +43,7 @@ class LiveSwitchTest {
     ))
     private val server = MockWebServer()
     private val frames = LinkedBlockingQueue<String>()
+    private val requestedTools = LinkedBlockingQueue<String>()
     private val localQuestions = LinkedBlockingQueue<String>()
     private val finished = LinkedBlockingQueue<Unit>()
     private val fetching = LinkedBlockingQueue<String>()
@@ -77,6 +79,12 @@ class LiveSwitchTest {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 frames.add(text)
                 if (text == LiveProtocol.reply()) {
+                    val tool = requestedTools.poll()
+                    if (tool != null) {
+                        webSocket.send("""{"type":"response.function_call_arguments.done","call_id":"read-1","name":"$tool","arguments":"{}"}""")
+                        webSocket.send("""{"type":"response.done","response":{"status":"completed"}}""")
+                        return
+                    }
                     webSocket.send("""{"type":"response.output_audio.delta","delta":"AQI="}""")
                     webSocket.send("""{"type":"response.output_audio_transcript.done","transcript":"Reply."}""")
                     webSocket.send("""{"type":"response.done","response":{"status":"completed"}}""")
@@ -100,7 +108,7 @@ class LiveSwitchTest {
                     listener.onSpeaking(stop)
                     if (stop == null) finished.add(Unit)
                 }
-            })
+            }, log = { android.util.Log.i("RadioCall", it) })
         })
     }
 
@@ -132,6 +140,27 @@ class LiveSwitchTest {
     // on that frame can interrupt the synthetic reply we just requested.
     private fun throughSpokenReply() = throughReply().also {
         assertEquals("missing end of playback", Unit, finished.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun anUnknownToolNameStaysOffTheWireAndOutOfDiagnostics() {
+        val marker = "synthetic private words"
+        val calls = LinkedBlockingQueue<String>()
+        startCall(object : Backend by gateway {
+            override suspend fun liveTool(name: String, arguments: String): String {
+                calls.add(name)
+                throw IllegalArgumentException(marker)
+            }
+        })
+        call.waitFor("roster in Live") { "rose" in call.runtime.state.value.botNames }
+        requestedTools.add(marker)
+        call.says("what time is it")
+        throughReply()
+        val response = throughSpokenReply()
+        val logs = ShadowLog.getLogsForTag("RadioCall").map { it.msg }
+        assertTrue(logs.any { "tool outputs sent" in it })
+        assertTrue(logs.none { marker in it })
+        assertTrue(response, "tool_not_allowed" in response)
+        assertTrue(calls.isEmpty())
     }
 
     @Test fun cachedNameCannotHideTheOtherHarper() = renamedStart(duplicate = true)
