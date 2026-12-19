@@ -1483,6 +1483,7 @@ class LiveHandOffTimelineTest {
             "Please, Otto, $job" to "Please $job.", "Okay, please Otto $job" to "Please $job.",
             "Otto, please $job" to "Please $job.", "Okay. Otto, $job" to "Okay, Otto, $job",
             "Okay, Otto, $job" to "Okay. Otto, $job", "Send my draft to Sam, Otto, please." to "$job, please.",
+            "Send my draft to Sam please, Otto." to "$job please.",
             "$job — Otto, thanks" to "$job, thanks.", "$job, Otto please" to "$job, please.",
             "Otto, don't forget to $job" to "Don't forget to $job",
             "Otto, don’t let me forget to $job" to "Don't let me forget to $job.",
@@ -1604,10 +1605,14 @@ class LiveHandOffTimelineTest {
     @Test fun aCourtesySentenceCannotRepeatAnUncertainSendInEitherDirection() {
         val job = "Otto, send my draft to Sam"
         val other = "Otto, send my draft to Pat."
-        for ((original, retry) in listOf("$job, please." to "$job. Please.", "$job. Please." to "$job, please.")) {
+        val plain = "Send my draft to Sam please."
+        for ((original, retry) in listOf(
+            "$job, please." to "$job. Please.", "$job. Please." to "$job, please.",
+            plain to "Send my draft to Sam please, Otto.",
+        )) {
             val call = pushToTalkCall()
-            if (". Please" in original) {
-                // Two sentences need consent. Only the comparison treats them alike.
+            if (". Please" in original || original == plain) {
+                // Two sentences or no address need consent. Only comparison treats them alike.
                 call.liveVoice.answers("Want me to pass that to Otto?")
                 call.pressAndSay("Yes.", 5_500)
             }
