@@ -153,7 +153,7 @@ object AskOrChangeRules {
     private fun needsSelection(sentences: List<List<String>>, names: Set<String>): Boolean {
         var unfinished = false
         for (said in sentences) {
-            var write = false
+            val namedQuestion = said.any(::questionWord) && addressed(said, names, names)
             var start = 0
             for (end in 0..said.size) {
                 if (end < said.size && said[end] !in QUALIFIERS && said[end] != "actually") continue
@@ -164,20 +164,20 @@ object AskOrChangeRules {
                 val verb = words.firstOrNull() ?: continue
                 if (unfinished && verb in ACTION_WORDS) return true
                 val action = verb in DOERS || verb in NOUN_VERBS || verb == "turn"
-                if (!action && !write && !unfinished) continue
+                if (!action && !unfinished) continue
                 // “Remind me why…” asks about the conversation. The ordinary
                 // rules below still require an offer for it.
-                if (!write && !unfinished && words.startsWith("remind", "me") && words.getOrNull(2) in QUESTIONS &&
-                    !addressed(said, names, names)) continue
-                if (words.any { it in QUESTIONS || it == "whom" || it == "whose" }) return true
+                if (!namedQuestion && !unfinished && words.startsWith("remind", "me") && words.getOrNull(2) in QUESTIONS) continue
+                if (namedQuestion || words.any(::questionWord)) return true
                 if (!action) continue
-                write = true
                 unfinished = words.size == 1 || words.last() in UNFINISHED ||
                     (verb == "turn" && words.size == 2 && words.last() in setOf("on", "off"))
             }
         }
         return false
     }
+
+    private fun questionWord(word: String) = word in QUESTIONS || word == "whom" || word == "whose"
 
     private val PREFACES = setOf("ok", "okay", "hey", "hi", "um", "uh", "oh", "well", "it's early", "it's late")
 
