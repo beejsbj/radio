@@ -58,6 +58,7 @@ class LiveSessionEngineTest {
     private val answers = mutableListOf<String>()
     private val transcript = mutableListOf<String>()
     private val direct = mutableListOf<String>()
+    private val switches = mutableListOf<CallMode>()
     private val exchanges = mutableListOf<List<String>>()
     private val engine = CallEngine("call-1")
     private val sentToBot = mutableListOf<String>()
@@ -116,6 +117,7 @@ class LiveSessionEngineTest {
             is CallAction.StartHandOff -> jobs += action
             is CallAction.AppendTranscript -> transcript += action.line.text
             is CallAction.Speak -> direct += action.text
+            is CallAction.SwitchMode -> switches += action.mode
             is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
                 if (action.spoken) checkNotNull(action.pendingResult)
@@ -206,6 +208,50 @@ class LiveSessionEngineTest {
         assertEquals(listOf("Cancel my appointment"), jobs.map { it.text })
         assertTrue(sentToBot.isEmpty())
         provider.takeTurn() // The first socket turn is the answer, never the offer.
+    }
+
+    @Test fun aSlowLocalQuestionStillNeedsAFreshYes() = slowReading(result = false)
+    @Test fun aSlowLocalResultIsReadOnlyOnce() = slowReading(result = true)
+    @Test fun aStalledLocalResultStillFallsBack() = slowReading(result = true, stalled = true)
+
+    private fun slowReading(result: Boolean, stalled: Boolean = false) {
+        val gate = CountDownLatch(1)
+        val expected = if (result) "Otto says: Added milk." else "Want me to pass that to Otto?"
+        try {
+            if (result) {
+                says("Otto, add milk to my list")
+                provider.takeTurn()
+                reply("Checking.")
+                relay(3)
+                beforeAudio = gate
+                val id = jobs.single().clientTurnId
+                handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
+                handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
+                handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", id, "success")))
+            } else {
+                beforeAudio = gate
+                says("Cancel my appointment")
+            }
+            assertEquals(expected, prompts.poll(5, TimeUnit.SECONDS))
+            now += if (stalled) 32_000 else 15_000
+            handle(CallEvent.Tick(now))
+            if (stalled) {
+                assertEquals(listOf(CallMode.Direct), switches)
+                assertEquals(listOf("Added milk."), direct)
+                return
+            }
+            assertTrue("switched while synthesizing: $switches", switches.isEmpty() && direct.isEmpty())
+        } finally {
+            gate.countDown()
+        }
+        relay(3)
+        assertEquals(1, answers.count { it == expected })
+        if (!result) {
+            assertTrue(jobs.isEmpty())
+            says("yes")
+        }
+        assertEquals(1, jobs.size)
+        assertTrue(sentToBot.isEmpty())
     }
 
     @Test fun unavailableLocalSpeechCannotAuthorizeOrTransferAnOffer() {
