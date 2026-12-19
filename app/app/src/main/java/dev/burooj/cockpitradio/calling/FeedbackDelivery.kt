@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import android.content.Context
 import dev.burooj.cockpitradio.BuildConfig
 import dev.burooj.cockpitradio.backend.Backend
+import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.FeedbackRecord
 import dev.burooj.cockpitradio.backend.HermesBackend
 import dev.burooj.cockpitradio.security.DeviceKeyVault
@@ -145,18 +146,20 @@ class FeedbackDelivery internal constructor(
     }
 
     /** Resolve the original pairing again. Words never enter the outbox or follow a re-pair. */
-    internal suspend fun attach(words: FeedbackRecord.Marker, callPairing: String?): String {
+    internal suspend fun attach(words: FeedbackRecord.Marker, callPairing: String?, connected: () -> Boolean): String {
         val intake = withContext(serial) {
             val box = runCatching { open() }.getOrNull()
             backend?.takeIf {
                 pairing == callPairing && box?.statuses?.value?.any { it.recordId == words.recordId && it.state != FeedbackState.Failed } == true
             }
         } ?: return FeedbackWords.UNAVAILABLE
+        if (!connected()) return FeedbackWords.UNAVAILABLE
         val id = words.recordId
         return FeedbackWords.attach(intake, words) {
             withContext(serial) {
                 if (backend === intake && pairingId() == callPairing) outbox?.receivedMarker(id)
             }
+            if (!connected()) throw BackendException.NotPermitted("The connection changed before attachment.")
         }
     }
 }

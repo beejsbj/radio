@@ -44,8 +44,10 @@ internal class FeedbackWords(private val feel: CallFeedback) {
         requested = true
         val mark = target ?: return null
         invalidate()
-        if (!action.allowed || mark.botId != bot || now - mark.atMs !in 0..FeltOff.WINDOW_MS ||
-            previous?.let { now - it <= FeltOff.WINDOW_MS } == true) return null
+        // Waiting for silence cannot disambiguate a request or extend the mark's lifetime.
+        if (!action.allowed || mark.botId != bot || action.requestedAt !in mark.atMs..now ||
+            now - mark.atMs > FeltOff.WINDOW_MS ||
+            previous?.let { action.requestedAt - it <= FeltOff.WINDOW_MS } == true) return null
         val about = mark.about ?: return null
         val turn = about.turnId ?: return null
         // After another admitted turn "what we just said" could mean something else.

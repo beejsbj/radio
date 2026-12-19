@@ -100,7 +100,7 @@ sealed interface CallAction {
     data class MarkFeltOff(val mark: FeltOffMark) : CallAction
 
     /** A separate per-mark request. Only the runtime has the existing screen transcript. */
-    data class IncludeFeedbackWords(val allowed: Boolean, val liveTurnId: String?) : CallAction
+    data class IncludeFeedbackWords(val allowed: Boolean, val liveTurnId: String?, val requestedAt: Long) : CallAction
 
     /** A turn's timings are complete (T-214): its reply began to play, or never will. */
     data class RecordTiming(val timing: TurnTiming) : CallAction

@@ -47,7 +47,7 @@ class PrivateFeelTest {
             assertEquals(MarkMoment.Playing, mark.during)
             assertEquals("call-1-live-1", mark.turnId)
             val requests = call.actions.mapNotNull { it.value as? CallAction.IncludeFeedbackWords }
-            if (include) assertEquals(CallAction.IncludeFeedbackWords(true, mark.turnId), requests.single())
+            if (include) assertEquals(CallAction.IncludeFeedbackWords(true, mark.turnId, 9_000), requests.single())
             else assertTrue(requests.isEmpty())
         }
     }
@@ -198,6 +198,15 @@ class PrivateFeelTest {
 
     @Test fun aLateIncompleteVerdictCannotAuthorizeWords() = unfinished {
         at(10_000) { CallEvent.TurnModelVerdict(it, pausedAt = 9_000, complete = false) }
+    }
+
+    @Test fun silenceCannotSubstituteForAMissingVerdict() = unfinished(TurnModelSays.Incomplete) {
+        burooj.turnModelMs = 1_800
+    }
+
+    @Test fun aReconnectBeforeTheTranscriptCannotAuthorizeWords() = unfinished {
+        at(9_200) { CallEvent.Connectivity(it, false) }
+        at(9_500) { CallEvent.Connectivity(it, true) }
     }
 
     @Test fun aConditionAfterAPauseCannotAuthorizeWords() = unfinished {

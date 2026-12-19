@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
 import dev.burooj.cockpitradio.backend.Backend
@@ -193,6 +194,7 @@ class CallRuntime(
     private val feedbackWords = FeedbackWords(feel)
     private var receiptJob: Job? = null
     private val sendsFeedback = !dryRun || feedbackInDryRun
+    private val feedbackConnection = FeedbackConnection(::now)
     private val cardAnswers = CardAnswers(backend, startedLocked, lockedNow, dryRun, sends, ::now, ::post) { Log.i(TAG, it) }
 
     /** The lock state as the engine knows it (T-345): a card read while it is locked says it is on the phone. */
@@ -343,6 +345,8 @@ class CallRuntime(
         _state.update { it.copy(mode = mode) }
         post {
             begun = true
+            if (sendsFeedback && feedback != null && checksVoice)
+                feedbackConnection.start(context.getSystemService(ConnectivityManager::class.java))
             callStarted(now(), bot, mode, callSettings, ownVoice = checksVoice, startedLocked = startedLocked)
         }
         if (refused != null) post { CallEvent.LiveVoice(now(), LiveVoiceEvent.Refused(refused)) }
@@ -613,7 +617,9 @@ class CallRuntime(
             is CallAction.IncludeFeedbackWords -> if (sendsFeedback && feedback != null) {
                 // A repeated command must not turn a confirmed or uncertain upload into a refusal.
                 if (feedbackWords.requested) return
-                val words = feedbackWords.request(action, now(), _state.value.botId, _state.value.lines) {
+                val connected = { feedbackConnection.permits(action.requestedAt) }
+                val checked = if (connected()) action else action.copy(allowed = false)
+                val words = feedbackWords.request(checked, now(), _state.value.botId, _state.value.lines) {
                     live?.currentWords()?.let { TranscriptLine(it.readyAt, Speaker.Hermes, it.text, it.turnId) }
                 }
                 receiptJob?.cancel()
@@ -621,7 +627,7 @@ class CallRuntime(
                 feedback.wordsStatus(_state.value.feedbackMarkId, message)
                 _state.update { it.copy(feedbackStatus = message) }
                 if (words != null) sends.launch {
-                    val result = feedback.attach(words, feedbackPairing)
+                    val result = feedback.attach(words, feedbackPairing, connected)
                     feedback.wordsStatus(words.recordId, result)
                     _state.update { it.receiptFor(words.recordId, result) }
                 }
@@ -752,6 +758,7 @@ class CallRuntime(
     private fun finish() {
         if (ended) return
         ended = true
+        feedbackConnection.stop()
         val last = _state.value
         if (sendsFeedback) feel.timings(last.botId, settings, now())?.let { feedback?.send(it, feedbackPairing) }
         if (voiceReady && sendsFeedback) endedCall = feel.ended(last.botId, last.botName, settings, now(), streamOpen)

@@ -9,7 +9,7 @@ import org.junit.Test
 
 class FeedbackWordsTest {
     private val feel = CallFeedback("c_synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
-    private val request = CallAction.IncludeFeedbackWords(true, null)
+    private val request = CallAction.IncludeFeedbackWords(true, null, 11_000)
     private val question = TranscriptLine(4_000, Speaker.Burooj, "synthetic question", "turn-1")
     private val answer = TranscriptLine(5_000, Speaker.Bot("otto"), "synthetic answer", "turn-1")
     private val lines = listOf(question, answer)
@@ -50,8 +50,16 @@ class FeedbackWordsTest {
             assertFalse(target.requested)
             assertTrue(next.transcript.isEmpty())
             assertTrue(base.transcript.isEmpty())
-            assertNull(target.request(request, 15_000, "otto", synthetic)) // ambiguous
+            assertNull(target.request(request.copy(requestedAt = 14_500), 15_000, "otto", synthetic)) // ambiguous
         }
+    }
+
+    @Test fun twoRecentMarksCannotBecomeUnambiguousDuringThePause() {
+        val target = FeedbackWords(feel)
+        target.marked(mark(), 9_000, true)
+        target.marked(mark(35_000), 34_000, true)
+        val recent = listOf(question.copy(at = 30_000), answer.copy(at = 31_000))
+        assertNull(target.request(request.copy(requestedAt = 38_000), 41_001, "otto", recent))
     }
 
     @Test fun aLaterClaimMakesTheEarlierExchangeAmbiguousEvenWithoutAShareableId() {
@@ -79,7 +87,7 @@ class FeedbackWordsTest {
         assertNull(target().request(request, 12_000, "otto", listOf(question.copy(turnId = null), answer)))
         assertNull(target().apply { invalidate() }.request(request, 12_000, "otto", lines))
         val old = FeedbackWords(feel).apply { marked(mark(35_000), 34_000, true) }
-        assertNull(old.request(request, 36_000, "otto", lines))
+        assertNull(old.request(request.copy(requestedAt = 35_500), 36_000, "otto", lines))
     }
 
     @Test fun liveReplyBeforeAndAfterDrainRequiresTheExactTurnAndPreexistingWords() {

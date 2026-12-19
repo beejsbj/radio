@@ -199,7 +199,8 @@ class CallEngine(private val callId: String) {
     /** Speech over playback can be absent from the pending turn. Keep its boundary for consent. */
     private var consentAfter = Long.MIN_VALUE
     private var incompleteAt: Long? = null
-    private class WordsRequest(val endedAt: Long, val liveTurnId: String?)
+    private var completeAt: Long? = null
+    private class WordsRequest(val startedAt: Long, val endedAt: Long, val liveTurnId: String?)
     private var pendingWords: WordsRequest? = null
 
     /** A keyword-spotter hit for the marker, waiting for its stretch's transcript (T-214). A
@@ -356,7 +357,11 @@ class CallEngine(private val callId: String) {
     // A continuation such as "only if I confirm" can start before its transcript arrives.
     // Hold only a timestamp and Live turn id. A refusal consumes the original target.
     private fun settleWords(event: CallEvent): List<CallAction> {
-        if (event is CallEvent.TurnModelVerdict && !event.complete) incompleteAt = event.pausedAt
+        if (event is CallEvent.TurnModelVerdict) {
+            if (event.complete) completeAt = event.pausedAt else incompleteAt = event.pausedAt
+        }
+        if (event is CallEvent.Connectivity || event is CallEvent.PhoneHold || event is CallEvent.TalkReleased)
+            consentAfter = maxOf(consentAfter, event.at)
         val request = pendingWords ?: return emptyList()
         val due = event is CallEvent.Tick && event.at > request.endedAt + FeltOff.SPLIT_GAP_MS
         val cancel = event is CallEvent.SpeechStarted || event is CallEvent.SpeechSegment ||
@@ -365,7 +370,8 @@ class CallEngine(private val callId: String) {
             incompleteAt == request.endedAt || !canIncludeWords()
         if (!cancel && !due) return emptyList()
         pendingWords = null
-        return listOf(CallAction.IncludeFeedbackWords(!cancel, request.liveTurnId))
+        val finished = settings.endOfTurn == EndOfTurnMethod.Pause || completeAt == request.endedAt
+        return listOf(CallAction.IncludeFeedbackWords(!cancel && finished, request.liveTurnId, request.startedAt))
     }
 
     private fun deferMark(event: CallEvent, actions: List<CallAction>): List<CallAction> {
@@ -777,7 +783,7 @@ class CallEngine(private val callId: String) {
         if (include && !listening) {
             spottedMarkAt = null
             lastHeard = null
-            return listOf(CallAction.IncludeFeedbackWords(false, null))
+            return listOf(CallAction.IncludeFeedbackWords(false, null, event.startedAt))
         }
         if (listening && (include || complaint)) {
             lastStretch = null
@@ -789,9 +795,9 @@ class CallEngine(private val callId: String) {
                 val resumed = speechStartedAt?.let { it >= event.endedAt } == true
                 val control = if (verified && standalone && separateRequest && !resumed &&
                     incompleteAt != event.endedAt && canIncludeWords()) {
-                    pendingWords = WordsRequest(event.endedAt, liveTurns.firstOrNull()?.takeIf { it.heard }?.id)
+                    pendingWords = WordsRequest(event.startedAt, event.endedAt, liveTurns.firstOrNull()?.takeIf { it.heard }?.id)
                     CallAction.ScheduleTick(event.endedAt + FeltOff.SPLIT_GAP_MS + 1)
-                } else CallAction.IncludeFeedbackWords(false, null)
+                } else CallAction.IncludeFeedbackWords(false, null, event.startedAt)
                 return (if (barged) restore() else emptyList()) + control + apply(event.at, prior)
             }
             consentAfter = event.endedAt
