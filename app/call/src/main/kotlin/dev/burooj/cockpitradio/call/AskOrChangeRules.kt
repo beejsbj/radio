@@ -266,12 +266,12 @@ object AskOrChangeRules {
         // the next instruction's case, addresses, decimal points or time separators.
         val tokens = CONFIRMATION_TOKEN.findAll(transcript).toList()
             .dropLastWhile { it.value.first() in ",$STOPS" }
-        var words = tokens.map {
+        val said = tokens.map {
             if (it.value.first() in STOPS) "," else it.value.lowercase().replace('’', '\'')
         }
         // Enrolled callers may need to say the recipient's full name before yes.
         val name = bot.split(' ')
-        if (name.size > 1 && words.take(name.size) == name) words = words.drop(name.size)
+        var words = if (name.size > 1 && said.take(name.size) == name) said.drop(name.size) else said
         words = words.dropWhile { it == "," || it in FILLERS || it == bot }
         val reply = when {
             NO_LEADS.any { words.startsWith(*it) } -> Reply.No
@@ -291,7 +291,7 @@ object AskOrChangeRules {
             val rest = original(next.drop(1).dropWhile { it == "," })
             return Confirmation(Reply.No, if (newLine(rest, bot)) rest else "")
         }
-        if (withdrawn(transcript)) return Confirmation(Reply.Changed, "")
+        if (YesOrNoRules.acknowledgement(said, FILLERS) || withdrawn(transcript)) return Confirmation(Reply.Changed, "")
         while (true) {
             // The line asked about, again, first: "send it to Otto" is longer than the yes "send it".
             val lead = pointBack(words, bot) ?: YES_LEADS.firstOrNull { words.startsWith(*it) }

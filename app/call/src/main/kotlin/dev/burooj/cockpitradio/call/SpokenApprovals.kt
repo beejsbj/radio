@@ -629,11 +629,16 @@ object YesOrNoRules {
     fun judge(transcript: String): JudgeAnswer.YesOrNo =
         if (questionOrQuote(transcript)) JudgeAnswer.YesOrNo.Unclear else wordsOnly(transcript)
 
+    // A filler before “okay” can mean “I see”. Check the original words for
+    // both a card and a hand-off before either parser drops those fillers.
+    internal fun acknowledgement(said: List<String>, fillers: Set<String> = FILLERS): Boolean {
+        val firstOkay = said.indexOfFirst { it in OKAY }
+        return firstOkay > 0 && said.take(firstOkay).any { it in fillers }
+    }
+
     private fun wordsOnly(transcript: String): JudgeAnswer.YesOrNo {
         val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
-        // "oh, okay", "hmm okay": as often "I see" as "go ahead" (provisional, T-218: drop this line to take them as yes).
-        val firstOkay = said.indexOfFirst { it in OKAY }
-        if (firstOkay > 0 && said.take(firstOkay).any { it in FILLERS }) return JudgeAnswer.YesOrNo.Unclear
+        if (acknowledgement(said)) return JudgeAnswer.YesOrNo.Unclear
         val words = said.filter { it !in FILLERS }
         if (words.isEmpty() || words.size > MAX_WORDS) return JudgeAnswer.YesOrNo.Unclear
         var yes = false
