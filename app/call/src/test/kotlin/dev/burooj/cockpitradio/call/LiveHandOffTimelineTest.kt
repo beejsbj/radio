@@ -1193,12 +1193,26 @@ class LiveHandOffTimelineTest {
         }
     }
 
-    @Test fun anIncompleteInstructionCannotBorrowItsMissingWordsFromAnAddress() {
-        for (line in listOf("Otto, delete", "Delete, Otto.", "Otto, delete please", "Delete please, Otto",
-                "Delete, Otto, thanks.", "Otto, delete thank you", "Delete, Otto, cheers",
-                "Otto, turn off", "Turn on, Otto", "Otto, turn off the", "Otto, ask", "Ask Otto if",
-                "Ask Otto whether", "Ask Otto about", "Otto, remind me", "Otto, remember to",
-                "Otto, don't forget", "Otto, let Sam know", "Otto, delete my")) {
+    @Test fun aHesitationCannotSupplyAMissingRecipient() = needsOffer(
+        "Otto, send my draft to, um…", "Otto send my draft to um", "Otto, send my draft to, uh, please",
+        "Send my draft to, um, Otto", "Otto, send my draft to, umm",
+    )
+
+    @Test fun aHesitationCannotSupplyAMissingObject() = needsOffer(
+        "Otto, delete, uh…", "Otto delete uh", "Delete, Otto, uh", "Otto, delete, please, erm",
+        "Otto, turn off, hmm", "Otto, delete, er", "Otto, delete the, uh, um…",
+    )
+
+    @Test fun anIncompleteInstructionCannotBorrowItsMissingWordsFromAnAddress() = needsOffer(
+        "Otto, delete", "Delete, Otto.", "Otto, delete please", "Delete please, Otto",
+        "Delete, Otto, thanks.", "Otto, delete thank you", "Delete, Otto, cheers",
+        "Otto, turn off", "Turn on, Otto", "Otto, turn off the", "Otto, ask", "Ask Otto if",
+        "Ask Otto whether", "Ask Otto about", "Otto, remind me", "Otto, remember to",
+        "Otto, don't forget", "Otto, let Sam know", "Otto, delete my",
+    )
+
+    private fun needsOffer(vararg lines: String) {
+        for (line in lines) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1235,7 +1249,7 @@ class LiveHandOffTimelineTest {
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
                 "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto,
                 "Otto, delete the draft, please" to otto, "Otto, add milk and eggs" to otto,
-                "Otto, add milk, eggs" to otto)) {
+                "Otto, add milk, eggs" to otto, "Otto, send my draft to Sam, um" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1839,7 +1853,7 @@ class LiveHandOffTimelineTest {
     )
 
     @Test fun aSecondInstructionCannotCompleteTheFirst() = needsSelection(
-        "Otto, send my draft to, actually delete the draft",
+        "Otto, send my draft to, actually delete the draft", "Otto, send my draft to um actually delete the draft",
         "Otto, send my draft to actually delete the draft", "Otto, send my draft to. Delete the draft.",
         "Send my draft to — delete the draft", "Otto, forward the report to, then archive the report",
         "Otto, turn off, actually delete the draft", "Otto, delete, send my draft to Pat",

@@ -126,6 +126,27 @@ def test_forecast_probability_cannot_leave_the_percentage_range(monkeypatch, cha
         _call(Sources().tools(), "weather", {"days": 2})
 
 
+@pytest.mark.parametrize(("section", "field", "bad"), [
+    ("current", "wind_speed_10m", -1),
+    ("current", "precipitation", -0.01),
+    ("daily", "temperature_2m_min", [-6.5, 2.5]),
+    ("daily", "temperature_2m_max", [-7, 2]),
+])
+def test_weather_bounds_reject_inconsistent_measurements(monkeypatch, section, field, bad):
+    monkeypatch.setitem(FORECAST[section], field, bad)
+    with pytest.raises(live_tools.ToolUnavailable):
+        _call(Sources().tools(), "weather", {"days": 2})
+
+
+def test_weather_bounds_allow_calm_dry_days_and_equal_freezing_temperatures(monkeypatch):
+    monkeypatch.setitem(FORECAST["current"], "wind_speed_10m", 0)
+    monkeypatch.setitem(FORECAST["current"], "precipitation", 0)
+    monkeypatch.setitem(FORECAST["daily"], "temperature_2m_min", [-1.0, 2.0])
+    report = _call(Sources().tools(), "weather", {"days": 2})
+    assert report["observed"]["wind_kmh"] == report["observed"]["precipitation_mm"] == 0
+    assert report["days"][0]["low_c"] == report["days"][0]["high_c"] == -1.0
+
+
 @pytest.mark.parametrize("missing", [None, "2", False, float("nan"), float("inf")])
 def test_forecast_requires_finite_measurements_in_every_row(monkeypatch, missing):
     for key, values in FORECAST["daily"].items():
