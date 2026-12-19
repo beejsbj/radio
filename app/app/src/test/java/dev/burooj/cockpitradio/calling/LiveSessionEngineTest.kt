@@ -12,6 +12,8 @@ import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.LiveTurnRoute
+import dev.burooj.cockpitradio.call.PendingLiveResult
+import dev.burooj.cockpitradio.voice.ResultChime
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -19,12 +21,14 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
+import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -58,6 +62,8 @@ class LiveSessionEngineTest {
     private val answers = mutableListOf<String>()
     private val transcript = mutableListOf<String>()
     private val direct = mutableListOf<String>()
+    private val markedDirect = mutableListOf<String>()
+    private val approvals = mutableListOf<CallAction.AnswerApproval>()
     private val switches = mutableListOf<CallMode>()
     private val exchanges = mutableListOf<List<String>>()
     private val engine = CallEngine("call-1")
@@ -86,6 +92,8 @@ class LiveSessionEngineTest {
                 beforeAudio?.let { check(it.await(5, TimeUnit.SECONDS)) }
                 return locallyRendered
             }
+            override fun onResultPlayed(result: PendingLiveResult) =
+                heard.put(LiveVoiceEvent.Said(result.reading, localResult = result))
             override fun onQuestionPlayed(route: LiveTurnRoute) =
                 heard.put(LiveVoiceEvent.Said(checkNotNull(route.question), route))
             override fun onRefused(reason: LiveRefusal) = heard.put(LiveVoiceEvent.Refused(reason))
@@ -116,7 +124,11 @@ class LiveSessionEngineTest {
             is CallAction.PlayCue -> cues += action.cue
             is CallAction.StartHandOff -> jobs += action
             is CallAction.AppendTranscript -> transcript += action.line.text
-            is CallAction.Speak -> direct += action.text
+            is CallAction.AnswerApproval -> approvals += action
+            is CallAction.Speak -> {
+                direct += action.text
+                if (action.verifiedResult) markedDirect += action.text
+            }
             is CallAction.SwitchMode -> switches += action.mode
             is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
@@ -147,7 +159,7 @@ class LiveSessionEngineTest {
         handle(CallEvent.LiveVoice(now, event))
     }
 
-    private fun audio() = """{"type":"response.output_audio.delta","delta":"${Base64.getEncoder().encodeToString(byteArrayOf(1, 2))}"}"""
+    private fun audio(samples: ByteArray = byteArrayOf(1, 2)) = """{"type":"response.output_audio.delta","delta":"${Base64.getEncoder().encodeToString(samples)}"}"""
 
     private fun reply(words: String) {
         provider.send(audio())
@@ -169,8 +181,7 @@ class LiveSessionEngineTest {
         relay(2) // the refusal and the voice's stop, in the session's order
     }
 
-    // Characterization of an open acceptance failure. Audio can already be in the
-    // player when the provider's unsupported words arrive. No real audio is used.
+    // T-226: ordinary streamed conversation can be wrong. It carries no result chime or authority.
     @Test fun unverifiedProviderAudioCanReachThePlayerBeforeItsTranscript() {
         says("cat food, we're out")
         provider.takeTurn()
@@ -185,6 +196,8 @@ class LiveSessionEngineTest {
         assertEquals(listOf("Done! I added cat food."), answers)
         assertEquals(listOf("cat food, we're out", "Done! I added cat food."), transcript)
         assertEquals(listOf(transcript), exchanges)
+        assertArrayEquals(byteArrayOf(1, 2), player.audio())
+        assertTrue(prompts.isEmpty() && approvals.isEmpty())
         assertEquals(0, jobs.size)
         assertEquals(emptyList<String>(), sentToBot)
     }
@@ -230,16 +243,26 @@ class LiveSessionEngineTest {
         assertTrue(provider.received.isEmpty() && sentToBot.isEmpty())
         assertTrue(falseClaim !in transcript && exchanges.none { falseClaim in it })
         assertEquals(if (answer == "yes") listOf(request) else emptyList(), jobs.map { it.text })
+        val speech = checkNotNull(locallyRendered)
+        val attempts = speech + speech
+        assertArrayEquals(attempts, player.audio())
         if (answer == "no") return
 
         val id = jobs.single().clientTurnId
+        handle(CallEvent.Run(++now, RunEvent.HandOffAccepted("otto", id)))
         handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "other", "wrong", falseClaim, true)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "other", id, "success")))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", "foreign", "success")))
+        assertArrayEquals(attempts, player.audio())
         handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added one item.", true)))
         assertEquals(2, prompts.size)
+        assertArrayEquals(attempts, player.audio())
         val done = RunEvent.TurnCompleted("otto", "run", id, "success")
         handle(CallEvent.Run(++now, done))
         relay(3)
         handle(CallEvent.Run(++now, done))
+        assertArrayEquals(attempts + ResultChime.prepend(speech, LiveProtocol.SAMPLE_RATE), player.audio())
         assertEquals(listOf(prompt, expected, "Otto says: Added one item."), answers)
         assertEquals(answers, prompts.toList())
         assertEquals(1, jobs.size)
@@ -469,6 +492,21 @@ class LiveSessionEngineTest {
         assertEquals(2, jobs.size)
     }
 
+    @Test fun failedRunWithAnOptimisticMessageGetsOnlyAnUnmarkedWarning() {
+        says("Otto, add milk to my list")
+        provider.takeTurn()
+        reply("Done!")
+        relay(3)
+        val client = jobs.single().clientTurnId
+        handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", client)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added milk.", true)))
+        handle(CallEvent.Run(++now, RunEvent.TurnCompleted("otto", "run", client, "failure")))
+        relay(3)
+        assertTrue("check before repeating" in prompts.single())
+        assertTrue("Added milk." !in transcript)
+        assertArrayEquals(byteArrayOf(1, 2) + checkNotNull(locallyRendered), player.audio())
+    }
+
     @Test fun thePhoneReadsADefinitiveRefusalWithoutAProviderReply() = localNotice(refused = true)
     @Test fun thePhoneDistinguishesAnUnconfirmedEffectFromRefusal() = localNotice(refused = false)
 
@@ -488,6 +526,7 @@ class LiveSessionEngineTest {
             else "I can't confirm whether Otto finished that job. Please check before repeating it."
         assertEquals(listOf(expected), prompts.toList())
         assertEquals(listOf("Checking.", expected), answers)
+        assertArrayEquals(byteArrayOf(1, 2) + checkNotNull(locallyRendered), player.audio())
         assertTrue(provider.received.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
         assertEquals(1, jobs.size)
     }
@@ -516,8 +555,13 @@ class LiveSessionEngineTest {
         handle(CallEvent.SpeechSegment(++now, onset, now - 100, ""))
         relay(3)
         assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
-        assertEquals(before + 1, player.writes)
+        assertMarkedMilkReport()
         assertTrue(provider.received.isEmpty() && direct.isEmpty() && sentToBot.isEmpty())
+    }
+
+    private fun assertMarkedMilkReport() {
+        val reading = ResultChime.prepend(checkNotNull(locallyRendered), LiveProtocol.SAMPLE_RATE)
+        assertArrayEquals(byteArrayOf(1, 2) + reading, player.audio())
     }
 
     @Test fun unrelatedSpeechCannotRetireAResultBeforeThePhoneReadsIt() {
@@ -613,8 +657,8 @@ class LiveSessionEngineTest {
                     handle(CallEvent.EndOfTurn(++now))
                 }
                 relay(if (first) 3 else 2)
-                assertEquals(before + if (hold == Hold.DuringDrain) 0 else 1, player.writes)
             }
+            assertMarkedMilkReport()
             assertEquals(listOf("Checking.", "Otto says: Added milk."), answers)
             provider.socket.close(1011, null)
             relay(1)
@@ -639,6 +683,7 @@ class LiveSessionEngineTest {
         handle(CallEvent.Run(now + 100, done))
         handle(CallEvent.Tick(now + 200))
         assertEquals(if (outcome == "completed") emptyList() else listOf("Added milk."), direct)
+        assertEquals(direct, markedDirect)
         assertEquals(1, transcript.count { it == "Added milk." })
         assertTrue("Otto says…" !in transcript && exchanges.none { "Otto says…" in it })
         assertEquals(1, jobs.size)
@@ -871,6 +916,8 @@ class LiveSessionEngineTest {
     }
 
     private class NullPlayer : LivePlayer {
+        private val samples = ByteArrayOutputStream()
+        fun audio(): ByteArray = samples.toByteArray()
         @Volatile var writes = 0
         val writing = CountDownLatch(1)
         var blockWrite = false
@@ -878,6 +925,7 @@ class LiveSessionEngineTest {
         var failDrain = false
         override fun write(pcm16: ByteArray, current: () -> Boolean) {
             check(!failWrite)
+            samples.write(pcm16)
             writes++
             if (blockWrite) {
                 writing.countDown()
