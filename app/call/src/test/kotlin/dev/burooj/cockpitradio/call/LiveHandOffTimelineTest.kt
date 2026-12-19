@@ -1859,6 +1859,33 @@ class LiveHandOffTimelineTest {
         "Otto, turn off, actually delete the draft", "Otto, delete, send my draft to Pat",
     )
 
+    @Test fun aCorrectedDestinationCannotAuthorizeBothSends() {
+        val fresh = "Otto, send my draft to Pat"
+        for (change in listOf(" actually send my draft to Pat", ", actually send my draft to Pat",
+                ". Actually, send my draft to Pat", " actually Pat", " I mean Pat", " to Pat instead")) {
+            for (loss in listOf(null, 2_100L, 2_800L)) {
+                val call = pushToTalkCall()
+                call.liveVoice.answers("Which destination?")
+                call.pressAndSay("Otto, send my draft to Sam$change", 500)
+                if (loss == null) call.pressAndSay("yes", 7_000)
+                else call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                call.pressAndSay(fresh, 12_000)
+                call.run(20_000)
+                val label = "$change / loss=$loss"
+                assertEquals(label, listOf("otto" to fresh), call.backend.received.map { it.botId to it.text })
+                assertTrue(label, call.backend.received.single().at >= 12_000)
+            }
+        }
+    }
+
+    @Test fun aCorrectionBeforeTheOnlyInstructionStillHasOneTarget() {
+        val text = "Otto, actually send my draft to Pat"
+        val call = pushToTalkCall()
+        call.pressAndSay(text, 500)
+        call.run(6_000)
+        assertEquals(listOf(text), call.handOffs().map { it.value.text })
+    }
+
     private fun needsSelection(vararg lines: String) {
         for (text in lines) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
