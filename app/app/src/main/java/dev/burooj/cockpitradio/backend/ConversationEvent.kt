@@ -140,7 +140,9 @@ sealed interface ConversationEvent {
      * Not a contract event: the backend accepted the stream. It comes first on every connection, so
      * a healthy stream with nothing to say still shows as connected. [restarted] means the backend
      * restarted since the cursor's epoch: its numbering began again, the stream replays from the
-     * start ([seq] is 0), and a turn that was running then was lost. Otherwise [seq] is the cursor's.
+     * start ([seq] is 0), and a turn that was running then was lost. Otherwise [seq] is the
+     * requested cursor or the live subscription's starting point. A live-only stream on an
+     * older backend supplies neither, so [resumable] is false and the zero is a placeholder.
      */
     data class StreamOpened(
         override val seq: Long,
@@ -148,6 +150,9 @@ sealed interface ConversationEvent {
         val epoch: String?,
         val restarted: Boolean,
         override val at: String = "",
+        val resumable: Boolean = true,
+        /** Events between the saved cursor and the retained suffix may be missing. */
+        val replayGap: Boolean = false,
     ) : ConversationEvent
 
     /** A type this version of the app doesn't know. Ignored, as the contract asks. */

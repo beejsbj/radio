@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -88,11 +89,120 @@ class VoiceFrontGapTest {
         scope.cancel()
     }
 
-    private fun speak(id: String = "u1"): SpokenTiming = runBlocking {
+    private fun speak(
+        id: String = "u1", cutIfDucked: Boolean = false, verifiedResult: Boolean = false,
+    ): SpokenTiming = runBlocking {
         assertTrue(voice.adopt(pipeline))
         withTimeout(10_000) {
-            voice.spoken.onSubscription { voice.speak(id, "A reply.", "") }.first { it.utteranceId == id }
+            voice.spoken.onSubscription {
+                voice.speak(id, "A reply.", "", cutIfDucked = cutIfDucked, verifiedResult = verifiedResult)
+            }
+                .first { it.utteranceId == id }
         }
+    }
+
+    @Test fun `a verified Live result in Direct plays the chime once with the first speech and counts its duration`() {
+        val writes = mutableListOf<ByteArray>()
+        track.capture = { writes += it }
+        val first = ResultChime.prepend(ByteArray(24_000), 24_000)
+        assertTrue(first.size > 24_000)
+        val firstMs = first.size / 48L // 24 kHz, 16-bit mono
+        // An empty callback must not play a chime alone. The next chunk arrives as the first finishes.
+        pipeline.chunks = listOf(0L to 0, 30L to 24_000, (30L + firstMs) to 12_000)
+
+        val timing = speak(verifiedResult = true)
+
+        assertEquals(2, writes.size)
+        assertArrayEquals(first, writes[0])
+        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertEquals(30L, timing.firstAudioMs)
+        assertEquals(firstMs + 250L, timing.audioMs)
+        assertEquals(0, timing.gaps)
+    }
+
+    @Test fun shortRecoveredWriteCannotConfirmPlaybackOfOnlyTheChime() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.writeResult = 2
+        assertNotNull(speak(verifiedResult = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun aRecoveredReportMustReachTheEndOfTheTrack() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.stoppedEarly = true
+        assertNotNull(speak(verifiedResult = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun aShortWriteCannotFinishACardEvenAfterACompleteFirstChunk() {
+        pipeline.chunks = listOf(0L to 24_000, 300L to 12_000)
+        pipeline.beforeChunk = { if (it == 1) track.writeResult = 2 }
+
+        assertNotNull(speak(cutIfDucked = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun aCardCannotFinishWhenTheTrackStallsOneFrameShort() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.headPosition = 11_999
+        track.inDrain = { now.addAndGet(5_000) } // Past the deadline, still PLAYSTATE_PLAYING.
+
+        assertNotNull(speak(cutIfDucked = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun anEmptyCardHasNoFirstAudioAndNeverFinishes() {
+        pipeline.chunks = listOf(0L to 0)
+
+        assertNull(speak(cutIfDucked = true).firstAudioMs)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun aCardFinishesAtItsLastFrameWithoutAResultChime() {
+        val writes = mutableListOf<ByteArray>()
+        track.capture = { writes += it }
+        pipeline.chunks = listOf(0L to 0, 30L to 24_000, 330L to 12_000)
+        track.headPosition = 18_000
+
+        val timing = speak(cutIfDucked = true)
+
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(true, stopped.single().second)
+        assertNull(timing.failed)
+        assertEquals(30L, timing.firstAudioMs)
+        assertEquals(2, writes.size)
+        assertArrayEquals(ByteArray(24_000), writes[0])
+        assertArrayEquals(ByteArray(12_000), writes[1])
+    }
+
+    @Test fun stoppingACardDuringDrainReportsOneStopWithoutAnOutputFailure() {
+        pipeline.chunks = listOf(0L to 24_000)
+        track.headPosition = 1
+        track.inDrain = { voice.stopPlayback() }
+
+        assertNull(speak(cutIfDucked = true).failed)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+    }
+
+    @Test fun `the same words in an ordinary Direct reply play without a chime`() {
+        val writes = mutableListOf<ByteArray>()
+        track.capture = { writes += it }
+        pipeline.chunks = listOf(30L to 24_000, 530L to 12_000)
+
+        val timing = speak()
+
+        assertEquals(2, writes.size)
+        assertArrayEquals(ByteArray(24_000), writes[0])
+        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertEquals(30L, timing.firstAudioMs)
+        assertEquals(750L, timing.audioMs)
+        assertEquals(0, timing.gaps)
     }
 
     @Test fun `a reply that renders slower than it plays reports its gaps and how long they lasted`() {
@@ -246,22 +356,26 @@ class VoiceFrontGapTest {
 
         /** Runs inside a write, as the time it blocks (the buffer is smaller than a chunk, so a write waits for it to play). */
         @Volatile var inWrite: (() -> Unit)? = null
+        @Volatile var capture: ((ByteArray) -> Unit)? = null
 
         override fun write(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
+            capture?.invoke(audioData.copyOfRange(offsetInBytes, offsetInBytes + sizeInBytes))
             inWrite?.invoke()
             return writeResult ?: sizeInBytes
         }
-        override fun getPlayState(): Int = PLAYSTATE_PLAYING
+        var stoppedEarly = false
+        override fun getPlayState(): Int = if (stoppedEarly) PLAYSTATE_STOPPED else PLAYSTATE_PLAYING
 
         // Asked for by the drain loop, which only runs once everything has been written: the
         // moment the queue played out. After it, the platform counts one more underrun.
         /** Runs when the drain loop first asks how far the queue has played: the last chunk playing out. */
         @Volatile var inDrain: (() -> Unit)? = null
+        var headPosition = Int.MAX_VALUE
 
         override fun getPlaybackHeadPosition(): Int {
             inDrain?.let { inDrain = null; it() }
             tailRan = true
-            return Int.MAX_VALUE
+            return if (stoppedEarly) 1 else headPosition
         }
 
         override fun getUnderrunCount(): Int = if (endOfStreamIsAnUnderrun && tailRan) 1 else 0

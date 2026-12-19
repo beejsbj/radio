@@ -62,18 +62,41 @@ class EnrolledDirectTest {
         answer(1700, "otto")
         say(2500, "a customer is here")
         answer(3200)
-        say(4000, "read the first one")
-        answer(4700, fallback = null)
-        assertEquals(3, actions.filterIsInstance<CallAction.SendToLiveVoice>().size)
+        say(3400, "which is first?")
+        answer(4100, fallback = null)
+        say(4200, "read the first one")
+        answer(4900, fallback = null)
+        val live = actions.filterIsInstance<CallAction.SendToLiveVoice>()
+        assertEquals(4, live.size)
+        assertTrue("Want me to pass" in live.last().route.question.orEmpty())
         say(5500, "private detail")
         event(CallEvent.LiveVoice(6200, LiveVoiceEvent.Refused(LiveRefusal.Network)))
         event(CallEvent.Credit(6300, liveAvailable = false))
         answer(6500)
         say(8000, "Radio, that felt off")
-        val placed = listOf("Otto, list the jobs", "read the first one")
+        val placed = listOf("Otto, list the jobs", "which is first?")
         assertEquals(placed, sent())
         assertEquals(placed, marked())
-        assertEquals(3, actions.filterIsInstance<CallAction.AppendTranscript>().size)
+        assertEquals(4, actions.filterIsInstance<CallAction.AppendTranscript>().size)
+    }
+
+    @Test fun enrolledLiveWithoutAJudgeNeedsTheNamedRequestEvenAfterAPrompt() {
+        start(CallMode.Live)
+        say(1_000, "Otto, add that to my list")
+        answer(1_700, "otto")
+        val prompt = actions.filterIsInstance<CallAction.SendToLiveVoice>().single()
+        assertTrue(prompt.route.question.orEmpty().contains("Want me to pass that to Otto?"))
+        event(CallEvent.LiveVoice(2_000, LiveVoiceEvent.Speaking(true)))
+        event(CallEvent.LiveVoice(2_100, LiveVoiceEvent.Said("Want me to pass that to Otto?")))
+        event(CallEvent.LiveVoice(4_000, LiveVoiceEvent.Speaking(false)))
+        say(5_000, "yes")
+        answer(5_700)
+        assertTrue(actions.none { it is CallAction.StartHandOff })
+        assertTrue(actions.filterIsInstance<CallAction.SendToLiveVoice>().last().note.orEmpty().contains("passed nothing"))
+        say(7_000, "Otto, add milk to my list")
+        answer(7_700, "otto")
+        assertEquals("Otto, add milk to my list", actions.filterIsInstance<CallAction.StartHandOff>().single().text)
+        assertTrue(sent().isEmpty())
     }
 
     @Test fun aRemovedLiveTargetNeverFallsBackToAnotherBot() {
@@ -92,7 +115,7 @@ class EnrolledDirectTest {
     @Test fun talkingHelpExplainsThePrintAndTheCostOfAWait() {
         fun help(key: String) = FeelPage.sections.flatMap { it.switches }.single { it.key == key }.help
         listOf("Direct", "voice print", "4 s per judge check", "10 s", "repeat").forEach { assertTrue(it, it in help("hands_free")) }
-        listOf("never hands off", "automatic switch to Direct", "unanswered requests can go to the bot", "repeat unplaced requests")
+        listOf("never hands off", "automatic switch to Direct can be silent", "unanswered requests can go to the bot", "repeat unplaced requests")
             .forEach { assertTrue(it, it in help("mode")) }
     }
 }

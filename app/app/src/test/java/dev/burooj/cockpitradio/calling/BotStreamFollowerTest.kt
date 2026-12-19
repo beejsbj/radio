@@ -17,6 +17,23 @@ import org.junit.Test
 class BotStreamFollowerTest {
     private val bots = """{"contract":"v0","bots":[{"id":"otto","name":"Otto"}]}"""
 
+    @Test fun firstDropResumesFromTheBotAtSubscriptionWithoutReadingEarlierCards() = runTest {
+        val backend = FakeBackend(bots, recordedStream = null, stayOpen = true, epoch = "e1")
+        backend.userEcho("otto", "old", "Earlier message")
+        backend.approvalRequested("otto", "old", "earlier command")
+        backend.botSays("rose", "other", "Another conversation")
+        val seen = mutableListOf<ConversationEvent>()
+        val follower = BotStreamFollower(backend, "otto", { false }, {}, { seen += it }, {}, { error(it) })
+        backgroundScope.launch { follower.run() }
+        runCurrent()
+        backend.dropConnection()
+        runCurrent()
+        backend.botSays("otto", "current", "New reply")
+        advanceTimeBy(1_500)
+        assertEquals(listOf(null, StreamCursor("e1", 102)), backend.streamRequests)
+        assertEquals(listOf(104L), seen.filterNot { it is ConversationEvent.StreamOpened }.map { it.seq })
+    }
+
     @Test fun `two drops in a row after a backend restart do not look like a second restart`() = runTest {
         val backend = FakeBackend(bots, recordedStream = null, stayOpen = true, epoch = "e1")
         val seen = mutableListOf<ConversationEvent>()

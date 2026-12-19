@@ -4,8 +4,13 @@ import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.BackendException
 import dev.burooj.cockpitradio.backend.ConversationEvent
 import dev.burooj.cockpitradio.backend.StreamCursor
+import dev.burooj.cockpitradio.call.CallAction
+import dev.burooj.cockpitradio.call.RunEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Follows one bot's live stream for the length of a call, reconnecting where it left off. It owns
@@ -30,12 +35,26 @@ internal class BotStreamFollower(
     private val onUnauthorized: (String?) -> Unit,
     private val log: (String) -> Unit,
 ) {
-    /** Where the next connection resumes; null until the stream has opened. */
+    /** The live subscription's starting point, then the last event processed. */
     var cursor: StreamCursor? = null
         private set
 
+    private val subscribed = MutableStateFlow(false)
+
+    /** Subscribe before the one-shot POST. A timeout here is a definite non-send.
+     * Never time out the POST itself as a refusal: the bot may already have acted. */
+    suspend fun sendHandOff(action: CallAction.StartHandOff, admit: () -> Boolean = { true }): RunEvent? {
+        require(action.bot.id == botId)
+        if (withTimeoutOrNull(5_000L) { subscribed.first { it } } == null) {
+            return RunEvent.TurnCompleted(botId, null, action.clientTurnId, "failure")
+        }
+        if (!admit()) return null // End or a roster change already accounted for this attempt.
+        return CallRuntime.sendHandOff(backend, action, log)
+    }
+
     suspend fun run() {
         var epoch: String? = null
+        var sawEvent = false
         var backoffMs = FIRST_BACKOFF_MS
         while (!isDone()) {
             try {
@@ -43,12 +62,15 @@ internal class BotStreamFollower(
                     backoffMs = FIRST_BACKOFF_MS
                     if (event is ConversationEvent.StreamOpened) {
                         epoch = event.epoch
-                        // The numbering began again: resume from the start of the new epoch, not
-                        // from the old epoch's seq.
-                        if (event.restarted) cursor = StreamCursor(event.epoch, event.seq)
+                        // Save the live baseline before admitting a POST. It can finish during
+                        // a disconnect before even its echo arrives. On restart this is seq 0.
+                        cursor = if (event.resumable) StreamCursor(epoch, event.seq) else null
+                        subscribed.value = cursor != null
                         onOpened()
                     } else {
                         cursor = StreamCursor(epoch, event.seq)
+                        sawEvent = true
+                        subscribed.value = true // An older backend supplied no opening cursor.
                     }
                     onEvent(event)
                 }
@@ -59,6 +81,10 @@ internal class BotStreamFollower(
                 return
             } catch (e: Exception) {
                 log("bot stream dropped: ${e.message}")
+            } finally {
+                // Preserve the initial wait for a fresh connection if we know it dropped
+                // before any event. Keep the cursor for a POST already admitted.
+                if (!sawEvent && !isDone()) subscribed.value = false
             }
             delay(backoffMs)
             backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)

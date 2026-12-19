@@ -3,12 +3,16 @@ package dev.burooj.cockpitradio.calling
 import android.app.Application
 import android.media.AudioManager
 import android.os.SystemClock
+import dev.burooj.cockpitradio.backend.Backend
 import dev.burooj.cockpitradio.backend.FakeBackend
+import dev.burooj.cockpitradio.backend.LiveCredential
+import dev.burooj.cockpitradio.feel.ModeChoice
 import dev.burooj.cockpitradio.call.CallBot
 import dev.burooj.cockpitradio.call.CallSettings
 import dev.burooj.cockpitradio.call.FallbackJudge
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.cues.CuePlayer
+import dev.burooj.cockpitradio.settings.RadioSettings
 import dev.burooj.cockpitradio.voice.CallVoice
 import dev.burooj.cockpitradio.voice.SpeechTuning
 import dev.burooj.cockpitradio.voice.SpokenTiming
@@ -53,9 +57,13 @@ class CallRuntimeHarness(
         settings: CallSettings = CallSettings(handsFree = true),
         startedLocked: Boolean = locked.get(),
         judge: Judge = FallbackJudge(chain = null),
+        gateway: Backend = backend,
+        live: ((LiveCredential, LiveSession.Listener) -> LiveSession)? = null,
     ): CallRuntime {
         runtime = CallRuntime(
-            app, backend, bot, onEnded = {},
+            app, gateway, bot, onEnded = {},
+            modeChoice = if (live == null) ModeChoice.Direct else ModeChoice.Live,
+            liveSessions = { credential, listener -> checkNotNull(live)(credential, listener) },
             settings = settings,
             judge = judge,
             startedLocked = startedLocked,
@@ -115,8 +123,14 @@ class CallRuntimeHarness(
     private fun advance(ms: Long) = ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
 
     override fun close() {
-        if (::runtime.isInitialized) runtime.end()
-        if (::voice.isInitialized) voice.close()
+        try {
+            if (::runtime.isInitialized) runtime.end()
+            if (::voice.isInitialized) voice.close()
+        } finally {
+            // CallRuntime binds the process store to this test's Robolectric application.
+            // The next test needs the preferences of its own application.
+            RadioSettings.forgetForTest()
+        }
     }
 }
 
@@ -131,7 +145,9 @@ class FakeCallVoice(
     val heard: VoiceFront.Listener,
     audio: AudioManager,
 ) : CallVoice {
-    data class Said(val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean)
+    data class Said(
+        val utteranceId: String, val text: String, val voice: String, val cutIfDucked: Boolean, val verifiedResult: Boolean,
+    )
 
     val said = CopyOnWriteArrayList<Said>()
     @Volatile var holdPlayback = false
@@ -149,8 +165,10 @@ class FakeCallVoice(
     override fun closeGate(dropTurn: Boolean) { gateOpen = false }
     override fun turnEnded(at: Long, text: String) {}
 
-    override fun speak(utteranceId: String, text: String, voice: String, cutIfDucked: Boolean) {
-        said += Said(utteranceId, text, voice, cutIfDucked)
+    override fun speak(
+        utteranceId: String, text: String, voice: String, cutIfDucked: Boolean, verifiedResult: Boolean,
+    ) {
+        said += Said(utteranceId, text, voice, cutIfDucked, verifiedResult)
         player.execute {
             playing = utteranceId
             heard.onPlayback(utteranceId, started = true, finished = false)

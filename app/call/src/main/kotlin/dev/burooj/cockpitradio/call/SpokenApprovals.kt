@@ -21,7 +21,7 @@ package dev.burooj.cockpitradio.call
  *    played or was cut off (another app had the audio, the output went, a navigation prompt ducked it) wasn't heard:
  *    it is read again once the call is quiet and [REREAD_PAUSE_MS] have passed, so it doesn't talk over whatever cut
  *    it, [MAX_REASKS] times at most. A one-way action needs an answer to the question as heard. A turn begun after the
- *    reading was cut and before it is read again goes to the bot, unless it reads as an answer to the card (a clear
+ *    reading was cut and before it is read again goes to the bot, unless it reads as an answer to the card (a possible
  *    yes or no, or a choice named): that is kept from the bot, and the card is read again (T-345). A question without
  *    choices has no answer to tell apart from talk: his words in that gap go to the bot as an ordinary turn, even when
  *    he meant them as the answer, and the card is still read again.
@@ -86,6 +86,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal var lockedNow = false
 
     private var asking: Asking? = null
+    /** Keep the next reply private even if the interrupted card closes during recognition. */
+    private var interruptedCardId: String? = null
     private val waiting = ArrayDeque<Card>()
     private val lines = ArrayDeque<Line>()
 
@@ -155,6 +157,22 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     internal fun renewStopHold(startedAt: Long, at: Long) = hold.turn(startedAt, at)
 
+    /** A failed voice check breaks the link between an audible question and the caller's next turn. */
+    internal fun otherVoice() {
+        val a = asking ?: return
+        if (a.readAt != null && a.judging == null) interruptedCardId = a.card.id
+    }
+
+    /** Consume that turn without ever taking its words. Only a fresh reading can take another answer. */
+    internal fun reaskAfterRoomSpeech(at: Long): List<CallAction>? {
+        val interrupted = interruptedCardId ?: return null
+        val a = asking?.takeIf { it.card.id == interrupted }
+        if (a != null && a.card.bot.id in heldBots) return emptyList()
+        interruptedCardId = null
+        if (a == null) return emptyList()
+        return askAgain(at, a, a.question)
+    }
+
     /**
      * Burooj's turn [text], whose speech began at [spokenFrom]: the answer to the card being asked, or null when it is
      * a turn for the bot. Kept from the bot (an empty list, or the card read again) when it began over the reading.
@@ -191,6 +209,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** Ask the judge whether [text] is a clear yes or no. */
     private fun askJudge(at: Long, a: Asking, text: String): List<CallAction> {
+        // The judge can lose punctuation. Read again before accepting a fresh yes or no.
+        if (YesOrNoRules.questionOrQuote(text)) return askAgain(at, a, a.question)
         val questionId = "$callId-card-${++judgeCount}"
         a.judging = Judging(questionId, text, at)
         return listOf(CallAction.AskJudge(questionId, JudgeQuestion.YesOrNo(text)), CallAction.ScheduleTick(at + CallEngine.JUDGE_TIMEOUT_MS))
@@ -283,7 +303,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun quiet(at: Long): List<CallAction> {
         // A reading that wasn't heard, and that no answer of his has asked again: read it again once the pause is over
         // (the call is woken for it then), so it doesn't talk over the prompt that cut it.
-        val cutReading = asking?.takeIf { a -> a.cut && lines.none { it.reading === a } }
+        val cutReading = asking?.takeIf { a -> a.cut && a.card.id != interruptedCardId && lines.none { it.reading === a } }
         if (cutReading != null) {
             val due = (cutReading.cutAt ?: at) + REREAD_PAUSE_MS
             if (at < due) {
@@ -372,6 +392,17 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** The hold's end the call has been asked to wake for. */
     private var holdTickFor: Long? = null
+
+    /** The next answer could be for another speaker. Require a fresh reading before
+     *  accepting it. Keep the card open so the first attempted answer requests that reading. */
+    internal fun interveningReply(utteranceId: String? = null) {
+        val a = asking ?: return
+        if (utteranceId != null && a.readId == utteranceId) return
+        a.heardAt = null
+        // An overlapped reading may still report Started or Finished later.
+        // Neither can count toward a new reading.
+        a.readId = null
+    }
 
     /** The last card line said, read out or only told: a stop over it holds the cards behind it (T-355). */
     private var cardLine: String? = null
@@ -551,9 +582,9 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             return if (yes >= 0 && no >= 0) choices[yes] to choices[no] else null
         }
 
-        /** Whether [text] reads as an answer to [card]: a clear yes or no, or a choice it names. */
+        /** A possible answer must stay with the interrupted card even when it cannot authorize anything. */
         private fun readsAsAnswer(card: Card, text: String): Boolean = when {
-            card is Approval || card is Question && yesAndNo(card.choices) != null -> YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear
+            card is Approval || card is Question && yesAndNo(card.choices) != null -> YesOrNoRules.possibleAnswer(text)
             card is Question && card.choices.isNotEmpty() -> choiceIn(text, card.choices) != null
             else -> false
         }
@@ -582,13 +613,31 @@ object YesOrNoRules {
     private const val MAX_WORDS = 6
     private val WORD = Regex("[\\p{L}\\p{N}']+")
 
-    fun judge(transcript: String): JudgeAnswer.YesOrNo {
-        val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
-        // "oh, okay", "hmm okay": as often "I see" as "go ahead" (provisional, T-218: drop this line to take them as yes).
+    /** Check the original words before a judge or the phone can reduce “Yes?” to “yes”. */
+    internal fun questionOrQuote(text: String) =
+        text.any { it in "?？؟¿⁇⁈⁉‽﹖" } || AddressingRules.unquoted(text) != text
+
+    /** For routing only. A quoted or questioned answer may belong to the card but cannot answer it. */
+    internal fun possibleAnswer(text: String) = wordsOnly(text.replace(QUOTE_EDGE, " ")) != JudgeAnswer.YesOrNo.Unclear
+
+    // Preserve the apostrophe in "don't". Never strip quotes on the authorization path.
+    private val QUOTE_EDGE = Regex("""(?<![\p{L}\p{N}])['’]|['’](?![\p{L}\p{N}])""")
+
+    fun judge(transcript: String): JudgeAnswer.YesOrNo =
+        if (questionOrQuote(transcript)) JudgeAnswer.YesOrNo.Unclear else wordsOnly(transcript)
+
+    // A filler before “okay” can mean “I see”. Check the original words for
+    // both a card and a hand-off before either parser drops those fillers.
+    internal fun acknowledgement(said: List<String>, fillers: Set<String> = FILLERS): Boolean {
         val firstOkay = said.indexOfFirst { it in OKAY }
-        if (firstOkay > 0 && said.take(firstOkay).any { it in FILLERS }) return JudgeAnswer.YesOrNo.Unclear
+        return firstOkay > 0 && said.take(firstOkay).any { it in fillers }
+    }
+
+    private fun wordsOnly(transcript: String): JudgeAnswer.YesOrNo {
+        val said = WORD.findAll(transcript.lowercase().replace('’', '\'')).map { it.value }.toList()
+        if (acknowledgement(said)) return JudgeAnswer.YesOrNo.Unclear
         val words = said.filter { it !in FILLERS }
-        if (words.isEmpty() || words.size > MAX_WORDS || '?' in transcript) return JudgeAnswer.YesOrNo.Unclear
+        if (words.isEmpty() || words.size > MAX_WORDS) return JudgeAnswer.YesOrNo.Unclear
         var yes = false
         var no = false
         var i = 0

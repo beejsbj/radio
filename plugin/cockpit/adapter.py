@@ -682,9 +682,8 @@ class CockpitAdapter(BasePlatformAdapter):
         elif not self._is_running_turn(bot_id, event):
             # T-320: a follow-up Hermes Agent ran inside the previous turn's task (its hooks fire here, after the
             # previous turn's reply was delivered and before this turn's run). That turn ends now, under its own id.
-            # The outcome is not known here; Hermes Agent's own completion hook for it comes last, after the whole
-            # chain, and finds the turn already ended. success is provisional.
-            self._end_turn(bot_id, previous, "success")
+            # Normally the hook is still to come. Only a hook already seen for this turn can certify it.
+            self._end_turn(bot_id, previous, self._deferred_outcomes.pop(bot_id, None))
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
         self._turn_ledger.start(bot_id, turn_id, self._turn_session_key(event))
@@ -703,10 +702,11 @@ class CockpitAdapter(BasePlatformAdapter):
             # including the last turn's, which Hermes Agent's outer loop sends after that turn's own hook. The turn
             # still running (the last follow-up, or the opener itself) ends here, under its own id.
             del self._chain_openers[bot_id]
-            outcome_of_last = self._deferred_outcomes.pop(bot_id, value)
+            deferred = self._deferred_outcomes.pop(bot_id, None)
             running = self._turn_events.get(bot_id)
             if running is not None:
-                self._end_turn(bot_id, running, outcome_of_last)
+                # An outer success cannot certify a follow-up whose own completion hook never arrived.
+                self._end_turn(bot_id, running, value if self._same_event(running, opener) else deferred)
         elif self._is_running_turn(bot_id, event):
             # A follow-up's own hook: its reply is still to come from the outer loop, so only note how it ended.
             self._deferred_outcomes[bot_id] = value
@@ -723,7 +723,7 @@ class CockpitAdapter(BasePlatformAdapter):
         running = self._turn_events.get(bot_id)
         return running is not None and self._same_event(running, event)
 
-    def _end_turn(self, bot_id: str, event: MessageEvent, outcome: str) -> None:
+    def _end_turn(self, bot_id: str, event: MessageEvent, outcome: Optional[str]) -> None:
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
             self._complete(bot_id, message_id, text)
         self._open_messages[bot_id] = {}
@@ -731,10 +731,16 @@ class CockpitAdapter(BasePlatformAdapter):
         while self._open_tools.get(bot_id):
             self._finish_tool(bot_id)
         self._set_idle(bot_id)
+        # An ID-less follow-up can speak under this turn's id without starting a new turn.
+        # The dequeue retired the original run. Even its own hook cannot attribute those words.
+        turn_id = self._turn_ids[bot_id]
+        owner = self._turn_ledger.lookup(bot_id, turn_id)
         self.hub.publish(bot_id, contract.TURN_COMPLETED, {
-            "turn_id": self._turn_id(bot_id),
+            "turn_id": turn_id,
             "client_message_id": event.message_id,
-            "outcome": outcome,
+            # Keep the v0 reply boundary for older Direct clients. Hand-offs need positive evidence.
+            "outcome": "success" if outcome is None else outcome,
+            "outcome_confirmed": outcome is not None and owner is not None and owner[0] == RUNNING and bool(owner[1]),
         })
         self._turn_ids.pop(bot_id, None)
         self._turn_events.pop(bot_id, None)
@@ -748,7 +754,7 @@ class CockpitAdapter(BasePlatformAdapter):
         shortcut: ``_event_session_key`` is a protected method of the public base class, not on Hermes
         Agent's published plugin list, because the list offers no way to build the key. A test pins that it
         exists and names the session the gateway guards; when it moves, stopping answers 503
-        ``stop_unavailable`` (logged once) and nothing else changes. Move to the published way when
+        ``stop_unavailable`` (logged once) and hand-off outcomes stay unconfirmed. Move to the published way when
         Hermes Agent adds one."""
         try:
             return self._event_session_key(event)

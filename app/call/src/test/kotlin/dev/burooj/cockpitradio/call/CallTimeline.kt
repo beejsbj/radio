@@ -106,8 +106,9 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
             is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
                 .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken, action.pendingResult).forEach { (time, make) -> at(time, make) }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
-            is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text).forEach { (time, make) -> at(time, make) }
+            is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text, action.note, action.route).forEach { (time, make) -> at(time, make) }
             CallAction.StopPlayback -> speaker.stop(now)?.let { make -> at(now, make) }
             CallAction.DuckPlayback -> speaker.duck(now)
             CallAction.ResumePlayback -> speaker.resume(now)
@@ -273,8 +274,9 @@ data class ReceivedTurn(val at: Long, val botId: String, val text: String, val k
 /** How each bot answers, and what each bot received. */
 class ScriptedBackend {
     private sealed interface Answer {
-        /** The turn ends with [text]; with [messageFirst] its message arrives before TurnStarted. */
-        data class Reply(val text: String, val afterMs: Long, val messageFirst: Boolean) : Answer
+        /** The turn ends with [text]; with [messageFirst] its message arrives before TurnStarted. [tools]: the
+         *  turn runs that many tools on the way (T-226). */
+        data class Reply(val text: String, val afterMs: Long, val messageFirst: Boolean, val tools: List<String> = emptyList()) : Answer
         /** The turn ends with [outcome] and no message. */
         data class Fails(val outcome: String, val afterMs: Long) : Answer
         /** The backend never answers. */
@@ -336,8 +338,8 @@ class ScriptedBackend {
     }
 
     /** [botId]'s next turn ends with [text], [afterMs] after the turn was sent. */
-    fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false) {
-        queue(botId) += Answer.Reply(text, afterMs, messageFirst)
+    fun answers(botId: String, text: String, afterMs: Long = 1_200, messageFirst: Boolean = false, tools: List<String> = emptyList()) {
+        queue(botId) += Answer.Reply(text, afterMs, messageFirst, tools)
     }
 
     /** [botId]'s next turn ends with [outcome] (`failure` or `cancelled`) and says nothing. */
@@ -367,7 +369,8 @@ class ScriptedBackend {
             .forEach { toolPlans += ToolPlan(turnId, Triple(now + TOOL_MS, it, text)) }
         val messageId = "m_$turns"
         val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
-        return when (answer) {
+        val receipt = if (kind == TurnKind.HandOff) listOf(now to RunEvent.HandOffAccepted(botId, clientTurnId)) else emptyList()
+        return receipt + when (answer) {
             is Answer.Reply -> {
                 val half = RunEvent.BotMessage(botId, turnId, messageId, answer.text.take(answer.text.length / 2), complete = false)
                 val whole = RunEvent.BotMessage(botId, turnId, messageId, answer.text, complete = true)
@@ -377,7 +380,12 @@ class ScriptedBackend {
                 } else {
                     listOf(started, now + answer.afterMs / 2 to half, now + answer.afterMs to whole)
                 }
-                ordered + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success"))
+                // Each tool starts and finishes inside the turn, before its message.
+                val tools = answer.tools.flatMapIndexed { i, name ->
+                    val t = now + 100 + i * 200L
+                    listOf(t to RunEvent.Tool(botId, turnId, name, finished = false), t + 100 to RunEvent.Tool(botId, turnId, name, finished = true))
+                }
+                (ordered + tools).sortedBy { it.first } + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success"))
             }
             is Answer.Fails -> listOf(started, now + answer.afterMs to RunEvent.TurnCompleted(botId, turnId, null, answer.outcome))
             Answer.Silent, Answer.Refuses -> emptyList()
