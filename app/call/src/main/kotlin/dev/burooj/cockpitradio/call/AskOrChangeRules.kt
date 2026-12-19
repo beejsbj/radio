@@ -174,13 +174,17 @@ object AskOrChangeRules {
                 // Even a complete first instruction must not be sent with its replacement.
                 // Keep this state across pauses, sentences and empty clauses.
                 val verb = words.firstOrNull()
+                // Use the same request check as dispatch. Some actions start
+                // with a phrase (“don't forget”) rather than a single verb.
+                val action = verb in DOERS || verb in NOUN_VERBS || verb == "turn" ||
+                    request(words, names, null) == AskVerdict.Ask
+                val instruction = action || verb in ACTION_WORDS
                 // “Edit: I meant Friday” and “delete that” have neither an
                 // addressee nor a specific object. Keep their ordinary offer.
-                if (verb in ACTION_WORDS && (named || words.drop(1).any { it !in POINTERS })) sawInstruction = true
+                if (instruction && (named || words.drop(1).any { it !in POINTERS })) sawInstruction = true
                 if (sawInstruction && boundary in CORRECTIONS) return true
                 if (verb == null) continue
-                if (unfinished && verb in ACTION_WORDS) return true
-                val action = verb in DOERS || verb in NOUN_VERBS || verb == "turn"
+                if (unfinished && instruction) return true
                 if (!action && !unfinished) continue
                 // “Remind me why…” asks about the conversation. The ordinary
                 // rules below still require an offer for it.
