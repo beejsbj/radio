@@ -540,7 +540,7 @@ class CallEngine(private val callId: String) {
      * Once the call is quiet (nothing playing, Burooj not mid-turn), the cards say their next line (T-218): a card is
      * never read over his turn or over another line, the live voice's included, and a confirmation never cuts the next
      * card's reading. A live reply owed but not yet begun counts as speaking: its audio would start over the card
-     * (T-339). [LIVE_REPLY_TIMEOUT_MS] bounds that wait.
+     * (T-339). The first-audio deadlines in [liveTimedOut] bound that wait.
      */
     private fun whenQuiet(at: Long): List<CallAction> {
         if (!active || ended || heldSince != null || speaking || liveTurns.any { !it.heard }) return emptyList()
@@ -823,13 +823,15 @@ class CallEngine(private val callId: String) {
         return actions + nextReply(at)
     }
 
-    /** The live voice hasn't begun a reply for too long: as good as refused, for want of a network. */
+    /** A local reading can spend longer producing the first audio buffer than a streamed reply. */
     private fun liveTimedOut(at: Long): List<CallAction> {
         if (!livePlaybackAllowed || heldSince != null) return emptyList()
         val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)
-        return if (!liveSpeaking && at - since >= LIVE_REPLY_TIMEOUT_MS) liveLost(at) else emptyList()
+        val local = waiting.route.rendering || waiting.relay?.pending?.claimed == true
+        val timeout = if (local) LOCAL_SPEECH_TIMEOUT_MS else LIVE_REPLY_TIMEOUT_MS
+        return if (!liveSpeaking && at - since >= timeout) liveLost(at) else emptyList()
     }
 
     /**
@@ -2399,6 +2401,10 @@ class CallEngine(private val callId: String) {
         /** How long the live voice has to begin its reply before the call counts it as refused, for want of a
          *  network, and carries on in direct mode (T-225). Provisional. */
         const val LIVE_REPLY_TIMEOUT_MS = 8_000L
+
+        /** A whole local buffer can take over 20 s on a locked phone (T-212).
+         *  Bound a stalled render separately. This never extends consent. */
+        private const val LOCAL_SPEECH_TIMEOUT_MS = 30_000L
 
         /**
          * How long "Want me to pass that to Otto?" stands, from the line it is about (PR #45 round 3). The voice asks

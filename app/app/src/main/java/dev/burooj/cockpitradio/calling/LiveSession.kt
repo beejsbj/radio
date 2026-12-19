@@ -350,6 +350,7 @@ class LiveSession(
             // frames while reading and leave the next switch for a conversation.
             val local = pending.result?.reading ?: pending.route?.question
             if (local != null) {
+                pending.route?.beginRendering()
                 reply = Reply.Draining
                 queue.trySend(Op.Reading(generation.get(), local, pending.route, playback))
                 return

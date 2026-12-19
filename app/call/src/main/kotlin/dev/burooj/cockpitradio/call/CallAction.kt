@@ -10,6 +10,12 @@ class LiveTurnRoute internal constructor() {
     var question: String? = null
         internal set
 
+    /** Set when the socket admits this local reading, never by a provider frame.
+     *  Only changes the wait for first audio. It cannot establish playback or consent. */
+    @Volatile var rendering = false
+        private set
+    fun beginRendering() { rendering = true }
+
     private val owner = AtomicReference<CallMode?>()
     fun beginRead() = owner.compareAndSet(null, CallMode.Live) || owner.get() == CallMode.Live
     internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
@@ -21,6 +27,8 @@ class PendingLiveResult internal constructor(val reading: String) {
     private val pending = AtomicBoolean(true)
     internal fun withdraw() = pending.getAndSet(false)
     fun beginReading() = pending.getAndSet(false)
+    // A withdrawn result leaves the engine queue. The remaining claimed one is rendering.
+    internal val claimed get() = !pending.get()
 }
 
 /**
