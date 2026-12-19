@@ -324,6 +324,16 @@ object AskOrChangeRules {
         return said.closingPause(mine) != null
     }
 
+    /** A closing address can also be a list item. It must not override a different
+     * recipient at the start, including an indirect request such as "ask Otto to". */
+    internal fun conflictingRecipients(text: String, recipients: Map<String, String>): Boolean =
+        sentences(text).any { words ->
+            val end = words.closingPause(recipients.keys, allowCompound = true) ?: return@any false
+            val first = open(words.take(end), recipients.keys).named ?: return@any false
+            val last = words.withoutCourtesy().drop(end + 1).joinToString(" ")
+            recipients[first] != recipients[last]
+        }
+
     // The pause belongs to the closing address. A name in “send it to Otto”
     // belongs to the payload, even when the caller adds “please”.
     private fun List<String>.closingPause(names: Set<String>, allowCompound: Boolean = false): Int? {

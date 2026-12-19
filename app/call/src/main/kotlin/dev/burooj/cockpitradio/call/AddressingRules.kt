@@ -90,10 +90,14 @@ object AddressingRules {
         .filterValues { ids -> ids.any { it != ids.first() } }
 
     internal fun ambiguousName(text: String, bots: List<CallBot>): Boolean {
-        val shared = sharedNames(bots)
-        if (shared.isEmpty()) return false
-        val words = sentences(unquoted(text)).flatten().map { it.word }
-        return shared.keys.any { indexOf(words, it) >= 0 }
+        if (bots.size < 2) return false
+        val spoken = unquoted(text)
+        val aliases = names(bots)
+        val words = sentences(spoken).flatten().map { it.word }
+        val mentioned = aliases.filter { (_, name) -> indexOf(words, name) >= 0 }
+        if (mentioned.map { it.first }.distinct().size < 2) return false
+        if (sharedNames(bots).keys.any { indexOf(words, it) >= 0 }) return true
+        return AskOrChangeRules.conflictingRecipients(spoken, aliases.associate { (id, name) -> name.joinToString(" ") to id })
     }
 
     /** Check again when an offer, queued job or unsent POST outlives a roster change. */
