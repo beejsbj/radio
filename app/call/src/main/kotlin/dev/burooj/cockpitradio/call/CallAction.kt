@@ -10,6 +10,11 @@ class LiveTurnRoute internal constructor() {
     var question: String? = null
         internal set
 
+    /** A local notice cannot arm an answer to a question. */
+    var notice: String? = null
+        internal set
+    val reading: String? get() = question ?: notice
+
     /** Set when the socket admits this local reading, never by a provider frame.
      *  Only changes the wait for first audio. It cannot establish playback or consent. */
     @Volatile var rendering = false

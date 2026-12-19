@@ -104,10 +104,10 @@ class LiveSessionEngineTest {
         for (action in engine.handleWithLive(event, session)) when (action) {
             is CallAction.SendToLiveVoice -> {
                 val note = action.note
-                assertEquals("only a local question omits the note", action.route.question != null, note == null)
+                assertEquals("only a local reading omits the note", action.route.reading != null, note == null)
                 // Negative controls deliberately simulate losing the route at the adapter.
                 val route = action.route.takeUnless { omitLocalRoute }
-                if (route?.question == null) {
+                if (route?.reading == null) {
                     val context = listOfNotNull(note?.let { LiveProtocol.context(it) })
                     provider.expect(context + LiveProtocol.say(action.text))
                 }
@@ -207,7 +207,42 @@ class LiveSessionEngineTest {
         says("yes")
         assertEquals(listOf("Cancel my appointment"), jobs.map { it.text })
         assertTrue(sentToBot.isEmpty())
-        provider.takeTurn() // The first socket turn is the answer, never the offer.
+        relay(3)
+        assertEquals("Trying Otto.", answers.last())
+        assertTrue(provider.received.isEmpty())
+    }
+
+    @Test fun aYesReportsOnlyAnAttemptUntilTheMatchingRunFinishes() = answerOffer("yes", "Trying Otto.")
+    @Test fun aNoCannotGetAFabricatedSuccessFromTheProvider() = answerOffer("no", "Nothing was passed to Otto.")
+
+    private fun answerOffer(answer: String, expected: String) {
+        val request = "Add buy cat food to my list"
+        val prompt = "Want me to pass that to Otto?"
+        val falseClaim = "Done! I added cat food."
+        provider.onReplyRequested = { reply(falseClaim) }
+        says(request)
+        relay(3)
+        assertEquals(listOf(prompt), answers)
+        says(answer)
+        relay(3)
+        assertEquals(listOf(prompt, expected), answers)
+        assertEquals(answers, prompts.toList())
+        assertTrue(provider.received.isEmpty() && sentToBot.isEmpty())
+        assertTrue(falseClaim !in transcript && exchanges.none { falseClaim in it })
+        assertEquals(if (answer == "yes") listOf(request) else emptyList(), jobs.map { it.text })
+        if (answer == "no") return
+
+        val id = jobs.single().clientTurnId
+        handle(CallEvent.Run(++now, RunEvent.TurnStarted("otto", "run", id)))
+        handle(CallEvent.Run(++now, RunEvent.BotMessage("otto", "run", "msg", "Added one item.", true)))
+        assertEquals(2, prompts.size)
+        val done = RunEvent.TurnCompleted("otto", "run", id, "success")
+        handle(CallEvent.Run(++now, done))
+        relay(3)
+        handle(CallEvent.Run(++now, done))
+        assertEquals(listOf(prompt, expected, "Otto says: Added one item."), answers)
+        assertEquals(answers, prompts.toList())
+        assertEquals(1, jobs.size)
     }
 
     @Test fun aSlowLocalQuestionStillNeedsAFreshYes() = slowReading(result = false)

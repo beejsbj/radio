@@ -909,7 +909,7 @@ class CallEngine(private val callId: String) {
         question?.takeIf { it.replyTo == id }?.let {
             live.route.question = it.namedPrompt ?: "Want me to pass that to ${it.line.bot.name}?"
         }
-        actions += CallAction.SendToLiveVoice(turn.text, id, note.takeIf { live.route.question == null }, live.route)
+        actions += CallAction.SendToLiveVoice(turn.text, id, note.takeIf { live.route.reading == null }, live.route)
         return actions
     }
 
@@ -928,13 +928,27 @@ class CallEngine(private val callId: String) {
         val then = { if (rest.isEmpty()) "" else " As for what he said after that: " + decided(at, live, rest, names, actions, also = true) }
         return when (reply) {
             AskOrChangeRules.Reply.Yes -> {
-                if (alreadySent(asked.bot, asked.text, asked.spokenFrom)) return duplicate(asked.bot) + then()
+                val repeated = alreadySent(asked.bot, asked.text, asked.spokenFrom)
                 val queued = handOffBusy(asked.bot)
-                actions += startHandOff(at, asked)
+                if (!repeated) actions += startHandOff(at, asked)
+                // A plain answer needs no provider response. Only a separate clause
+                // may call for more conversation or a new question on this turn.
+                if (rest.isEmpty()) {
+                    live.route.notice = when {
+                        repeated -> "Nothing sent again. Please check the earlier request with $bot."
+                        queued -> "Queued on this phone for $bot. Ending the call discards waiting jobs."
+                        else -> "Trying $bot."
+                    }
+                    return ""
+                }
+                if (repeated) return duplicate(asked.bot) + then()
                 "Burooj said yes: " + jobNotice(asked.bot, queued, "his earlier line", also = false).replaceFirstChar { it.lowercase() } +
                     "Say so in a few words. ${notDoneYet(asked.bot)}${then()}"
             }
-            AskOrChangeRules.Reply.No -> "Burooj said no: the app has passed nothing from his earlier line to $bot. " +
+            AskOrChangeRules.Reply.No -> if (rest.isEmpty()) {
+                live.route.notice = "Nothing was passed to $bot."
+                ""
+            } else "Burooj said no: the app has passed nothing from his earlier line to $bot. " +
                 "Don't say anything will be done about it.${then()}"
             AskOrChangeRules.Reply.Changed -> "Burooj didn't give a plain yes. " +
                 "The app has NOT passed his earlier line to $bot, nor anything he said now. Tell him so in a few words, " +

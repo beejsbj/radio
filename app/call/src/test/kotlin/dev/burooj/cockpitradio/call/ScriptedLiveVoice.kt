@@ -42,7 +42,7 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
         received += now to text
         notes += note
         // The scripted player also stands in for local synthesis of the app's question.
-        return reply(now, route?.takeIf { it.question != null })
+        return reply(now, route?.takeIf { it.question != null }, route?.notice)
     }
 
     /** Context from the call (T-226). Kept silent, it changes nothing now; to be spoken, it takes the next answer. */
@@ -52,14 +52,15 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
         return if (spoken) reply(now) else emptyList()
     }
 
-    private fun reply(now: Long, question: LiveTurnRoute? = null): List<Pair<Long, (Long) -> CallEvent>> {
+    private fun reply(now: Long, question: LiveTurnRoute? = null, notice: String? = null): List<Pair<Long, (Long) -> CallEvent>> {
         return when (val answer = answers.removeFirstOrNull() ?: Answer.Silent) {
             is Answer.Reply -> {
                 val start = now + firstAudioMs
+                val words = notice ?: answer.text
                 listOf(
                     start to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = true)) },
-                    start + 1 to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Said(answer.text, question)) },
-                    start + answer.text.length * msPerChar to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = false)) },
+                    start + 1 to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Said(words, question)) },
+                    start + words.length * msPerChar to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = false)) },
                 )
             }
             is Answer.Refuses -> listOf(now + refusalMs to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Refused(answer.reason)) })

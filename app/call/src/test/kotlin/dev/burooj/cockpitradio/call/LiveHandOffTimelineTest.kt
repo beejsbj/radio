@@ -203,6 +203,9 @@ class LiveHandOffTimelineTest {
     private fun CallTimeline.questionFor(line: String) =
         actions.map { it.value }.filterIsInstance<CallAction.SendToLiveVoice>().first { it.text == line }.route.question
 
+    private fun CallTimeline.noticeFor(line: String) =
+        actions.map { it.value }.filterIsInstance<CallAction.SendToLiveVoice>().first { it.text == line }.route.notice
+
     private fun CallTimeline.noteFor(line: String): String? =
         liveVoice.received.indexOfFirst { it.second == line }.let { liveVoice.notes.getOrNull(it) }
 
@@ -253,7 +256,8 @@ class LiveHandOffTimelineTest {
         val handOff = call.handOffs().single()
         assertEquals("the run is of the line he was asked about", "I need to buy cat food", handOff.value.text)
         assertTrue("started on his yes, not before", handOff.at >= 8_400)
-        assertTrue(call.noteFor("yes")!!.startsWith("Burooj said yes: the app is trying to pass his earlier line to Otto"))
+        assertEquals("Trying Otto.", call.noticeFor("yes"))
+        assertEquals(null, call.noteFor("yes"))
         assertEquals(listOf(TurnKind.HandOff), call.backend.received.map { it.kind })
     }
 
@@ -919,9 +923,34 @@ class LiveHandOffTimelineTest {
             call.run(untilMs = 30_000)
 
             assertEquals(answer, listOf("I need to buy cat food"), call.handOffs().map { it.value.text })
-            val note = call.noteFor(answer)!!
-            assertTrue(answer, note.startsWith("Burooj said yes: the app is trying to pass his earlier line to Otto"))
-            assertTrue("$answer: nothing more is asked about", !note.contains("whether to pass it"))
+            assertEquals(answer, "Trying Otto.", call.noticeFor(answer))
+            assertEquals(answer, null, call.noteFor(answer))
+            assertEquals(answer, null, call.questionFor(answer))
+        }
+    }
+
+    @Test fun aYesWhileOttoWorksDistinguishesARepeatFromAWaitingJob() {
+        val first = "Otto, add milk to my list"
+        for (item in listOf("milk", "eggs")) {
+            val call = pushToTalkCall()
+            val second = "add $item to my list"
+            call.backend.answers("otto", "Milk added.", afterMs = 18_000)
+            call.liveVoice.answers("Checking.")
+            call.liveVoice.answers("Want me to pass that to Otto?")
+            call.liveVoice.answers("Done!")
+            call.pressAndSay(first, 500)
+            call.pressAndSay(second, 5_000)
+            call.pressAndSay("yes", 10_000)
+            call.run(18_000)
+            assertEquals(listOf(first), call.backend.received.map { it.text })
+            val repeated = item == "milk"
+            val notice = if (repeated) "Nothing sent again. Please check the earlier request with Otto."
+                else "Queued on this phone for Otto. Ending the call discards waiting jobs."
+            assertEquals(item, notice, call.noticeFor("yes"))
+            assertEquals(null, call.noteFor("yes"))
+            assertTrue(call.transcript.any { it.text == notice } && call.transcript.none { it.text == "Done!" })
+            call.run(26_000)
+            assertEquals(if (repeated) listOf(first) else listOf(first, second), call.backend.received.map { it.text })
         }
     }
 

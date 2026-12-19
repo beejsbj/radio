@@ -198,7 +198,7 @@ class LiveSession(
     fun say(text: String, note: String? = null, route: LiveTurnRoute? = null) {
         synchronized(lock) {
             if (finished) return
-            val frames = if (route?.question != null) emptyList()
+            val frames = if (route?.reading != null) emptyList()
                 else listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)
             waiting.addLast(Pending(text.length, frames, route = route))
         }
@@ -348,11 +348,12 @@ class LiveSession(
             playback++
             // The phone owns offers and work reports. Ignore unrelated provider
             // frames while reading and leave the next switch for a conversation.
-            val local = pending.result?.reading ?: pending.route?.question
+            val local = pending.result?.reading ?: pending.route?.reading
             if (local != null) {
                 pending.route?.beginRendering()
                 reply = Reply.Draining
-                queue.trySend(Op.Reading(generation.get(), local, pending.route, playback))
+                val question = pending.route?.takeIf { it.question != null }
+                queue.trySend(Op.Reading(generation.get(), local, question, playback))
                 return
             }
             reply = Reply.Receiving
