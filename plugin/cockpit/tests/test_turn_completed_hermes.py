@@ -393,6 +393,7 @@ def test_a_notice_and_its_edit_never_join_the_active_reply(live, metadata):
         messages = []
 
         async def capture(event):
+            event._gateway_accepted = True
             messages.append(event)
         live.handle_message = capture
         await live.send_text("otto", "add milk", "job", kind="voice_turn")
@@ -411,3 +412,61 @@ def test_a_notice_and_its_edit_never_join_the_active_reply(live, metadata):
     assert all(e["data"]["turn_id"] is None for e in events if e["data"].get("message_id") == notice)
     assert [d["turn_id"] for d in completed if d["message_id"] == own] == [events[-1]["data"]["turn_id"]]
     assert "verified_result_seq" not in events[-1]["data"]
+
+
+@pytest.mark.parametrize("case", ["created", "rejected", "false_claim", "skipped", "wrong_turn", "wrong_bot",
+                                  "wrong_client", "wrong_request", "unanchored", "wrong_anchor", "unavailable",
+                                  "correction", "deleted", "forged_metadata", "failed_run"])
+def test_only_the_report_observed_at_the_destination_can_earn_the_sound(live, case):
+    from dataclasses import replace
+    from gateway.platforms.event import ProcessingOutcome
+    from cockpit.adapter import DestinationResult
+
+    events = _record(live)
+    items = []
+    observed = {}
+
+    async def handle(event):
+        event._gateway_accepted = True
+        await live.on_processing_start(event)
+        turn = live._turn_ids["otto"]
+        # The synthetic destination owns the write and records its own outcome.
+        # It never sees the reply the model is about to claim.
+        if case not in ("skipped", "forged_metadata"):
+            if case not in ("rejected", "false_claim"):
+                items.append("milk")
+            result = DestinationResult("otto", turn, "job", "add milk",
+                                       "Added milk." if items else "The list rejected milk.")
+            changes = {"wrong_turn": "turn_id", "wrong_client": "client_message_id",
+                       "wrong_bot": "bot_id", "wrong_request": "request"}
+            if case in changes:
+                result = replace(result, **{changes[case]: "other"})
+            observed[turn] = result
+        live.result_for_turn = observed.get
+        if case == "unavailable":
+            def unavailable(_):
+                raise TimeoutError
+            live.result_for_turn = unavailable
+        anchor = {"unanchored": None, "wrong_anchor": "other"}.get(case, "job")
+        text = "The list rejected milk." if case == "rejected" else "Added milk."
+        sent = await live.send("otto", text, reply_to=anchor, metadata={"verified_result_seq": 3})
+        if case == "correction":
+            await live.edit_message("otto", sent.message_id, "Added eggs.", finalize=True)
+        if case == "deleted":
+            await live.delete_message("otto", sent.message_id)
+        await live.on_processing_complete(event, ProcessingOutcome.FAILURE if case == "failed_run" else ProcessingOutcome.SUCCESS)
+
+    live.handle_message = handle
+    run(live.send_text("otto", "add milk", "job", kind="voice_turn"))
+    done, = [e["data"] for e in events if e["type"] == "turn.completed"]
+    assert done["outcome_confirmed"]
+    if case in ("created", "rejected"):
+        words, = [row for row in events if row["type"] == "message.completed"]
+        assert words["data"]["turn_id"] == done["turn_id"]
+        assert words["data"]["text"] == ("Added milk." if items else "The list rejected milk.")
+        assert done["verified_result_seq"] == words["seq"]
+    else:
+        assert "verified_result_seq" not in done
+    if case == "false_claim":
+        assert not items
+        assert any(e["type"] == "message.completed" and e["data"]["text"] == "Added milk." for e in events)

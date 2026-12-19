@@ -176,6 +176,16 @@ def bot_from_profile(profile: str, home: Path, default_bot: str,
     )
 
 
+@dataclass(frozen=True)
+class DestinationResult:
+    """An independent observer supplies the request and its canonical report, never model output."""
+    bot_id: str
+    turn_id: str
+    client_message_id: str
+    request: str
+    report: str
+
+
 @dataclass
 class _Card:
     """An approval or question shown in a bot's conversation, until it is answered or closes."""
@@ -277,6 +287,10 @@ class CockpitAdapter(BasePlatformAdapter):
         self._mirror_failing: set[str] = set()
         self._open_messages: dict[str, dict[str, str]] = {}
         self._turn_ids: dict[str, str] = {}
+        self._reply_ids: dict[str, set[str]] = {}
+        # No destination observer is installed. A trusted integration must supply
+        # a local lookup keyed by the Radio turn. No model, metadata or HTTP setter.
+        self.result_for_turn: Optional[Callable[[str], Optional[DestinationResult]]] = None
         self._idle_held: set[str] = set()  # T-301: bots whose idle status a stop in progress holds back
         self._turn_ledger = TurnLedger()  # T-301: which turn runs for each bot, and which are done
         # T-320: per bot, the event of the running turn; the event that opened the chain of turns it belongs to (its
@@ -604,48 +618,49 @@ class CockpitAdapter(BasePlatformAdapter):
         kind = self._reply_forms.reply_kind(bot_id)
         return {"kind": kind} if kind else {}
 
-    def _publish_text(self, bot_id: str, message_id: str, text: str, previous: str) -> None:
-        self.hub.publish(bot_id, contract.MESSAGE_DELTA, {
-            "message_id": message_id,
-            "turn_id": self._turn_id(bot_id),
-            "role": "assistant",
-            "text": text,
-            "delta": contract.appended_suffix(previous, text),
-            **self._reply_kind(bot_id),
-        })
-
-    def _complete(self, bot_id: str, message_id: str, text: str) -> None:
-        self.hub.publish(bot_id, contract.MESSAGE_COMPLETED, {
-            "message_id": message_id,
-            "turn_id": self._turn_id(bot_id),
-            "role": "assistant",
-            "text": text,
-            **self._reply_kind(bot_id),
-        })
+    def _publish_text(self, bot_id: str, message_id: str, text: str, previous: Optional[str], *,
+                      bound: bool = True) -> None:
+        data = {"message_id": message_id, "turn_id": self._turn_id(bot_id) if bound else None,
+                "role": "assistant", "text": text}
+        if bound:
+            data.update(self._reply_kind(bot_id))
+        if previous is None:
+            self.hub.publish(bot_id, contract.MESSAGE_COMPLETED, data)
+        else:
+            data["delta"] = contract.appended_suffix(previous, text)
+            self.hub.publish(bot_id, contract.MESSAGE_DELTA, data)
 
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None,
                    metadata: Optional[dict[str, Any]] = None) -> SendResult:
         bot_id = str(chat_id)
         message_id = "m_" + uuid.uuid4().hex[:16]
         text = content or ""
-        self._publish_text(bot_id, message_id, text, "")
-        if bot_id in self._turn_ids:
-            self._open_messages.setdefault(bot_id, {})[message_id] = text
+        event = self._turn_events.get(bot_id)
+        meta = metadata or {}
+        # Cron and advisory sends use the same adapter as replies. A chat ID
+        # alone is not an attribution, even while this bot is working.
+        anchors = [a for a in (reply_to, meta.get("reply_to_message_id")) if a is not None]
+        bound = (event is not None and "job_id" not in meta and not meta.get("_interim_send")
+                 and not meta.get("non_conversational") and all(a == event.message_id for a in anchors))
+        self._publish_text(bot_id, message_id, text, "", bound=bound)
+        if bound:
+            self._open_messages[bot_id][message_id] = text
+            if anchors:
+                self._reply_ids[bot_id].add(message_id)
         else:
-            # Outside a turn (a scheduled delivery, a late notice): nothing will edit it.
-            self._complete(bot_id, message_id, text)
+            self._publish_text(bot_id, message_id, text, None, bound=False)
         return SendResult(success=True, message_id=message_id)
 
     async def edit_message(self, chat_id: str, message_id: str, content: str, *,
                            finalize: bool = False) -> SendResult:
         bot_id = str(chat_id)
-        open_messages = self._open_messages.setdefault(bot_id, {})
-        previous = open_messages.get(message_id, "")
+        open_messages = self._open_messages.get(bot_id, {})
+        bound = message_id in open_messages or message_id in self._reply_ids.get(bot_id, ())
         text = content or ""
-        self._publish_text(bot_id, message_id, text, previous)
-        if finalize:
+        self._publish_text(bot_id, message_id, text, open_messages.get(message_id, ""), bound=bound)
+        if finalize or not bound:
             open_messages.pop(message_id, None)
-            self._complete(bot_id, message_id, text)
+            self._publish_text(bot_id, message_id, text, None, bound=bound)
         else:
             open_messages[message_id] = text
         return SendResult(success=True, message_id=message_id)
@@ -653,6 +668,7 @@ class CockpitAdapter(BasePlatformAdapter):
     async def delete_message(self, chat_id: str, message_id: str) -> bool:
         bot_id = str(chat_id)
         self._open_messages.get(bot_id, {}).pop(message_id, None)
+        self._reply_ids.get(bot_id, set()).discard(message_id)
         self.hub.publish(bot_id, contract.MESSAGE_DELETED, {
             "message_id": message_id, "turn_id": self._turn_id(bot_id)})
         return True
@@ -686,6 +702,7 @@ class CockpitAdapter(BasePlatformAdapter):
             self._end_turn(bot_id, previous, self._deferred_outcomes.pop(bot_id, None))
         turn_id = "t_" + uuid.uuid4().hex[:16]
         self._turn_ids[bot_id] = turn_id
+        self._reply_ids[bot_id] = set()
         self._turn_ledger.start(bot_id, turn_id, self._turn_session_key(event))
         self._turn_events[bot_id] = event
         self._reply_forms.start(bot_id, event.message_id)
@@ -723,9 +740,30 @@ class CockpitAdapter(BasePlatformAdapter):
         running = self._turn_events.get(bot_id)
         return running is not None and self._same_event(running, event)
 
+    def _verified_result(self, bot_id: str, turn_id: str, event: MessageEvent) -> dict[str, int]:
+        # Look up a destination observation without ever passing the claimed
+        # outcome to the observer. An edit gets a new sequence, even with the same ID.
+        if self.result_for_turn is None or not event.message_id:
+            return {}
+        try:
+            observed = self.result_for_turn(turn_id)
+        except Exception:
+            return {}
+        if not isinstance(observed, DestinationResult) or not observed.report:
+            return {}
+        if observed != DestinationResult(bot_id, turn_id, event.message_id, event.text, observed.report):
+            return {}
+        for row in reversed(self.hub.replay(bot_id)):
+            data = row["data"]
+            if row["type"] == contract.MESSAGE_COMPLETED and data.get("turn_id") == turn_id:
+                if data["message_id"] in self._reply_ids[bot_id] and data["text"] == observed.report:
+                    return {"verified_result_seq": row["seq"]}
+                break
+        return {}
+
     def _end_turn(self, bot_id: str, event: MessageEvent, outcome: Optional[str]) -> None:
         for message_id, text in list(self._open_messages.get(bot_id, {}).items()):
-            self._complete(bot_id, message_id, text)
+            self._publish_text(bot_id, message_id, text, None)
         self._open_messages[bot_id] = {}
         # A tool line nobody finished (the run was stopped mid-tool) ends with its turn.
         while self._open_tools.get(bot_id):
@@ -735,13 +773,16 @@ class CockpitAdapter(BasePlatformAdapter):
         # The dequeue retired the original run. Even its own hook cannot attribute those words.
         turn_id = self._turn_ids[bot_id]
         owner = self._turn_ledger.lookup(bot_id, turn_id)
+        confirmed = outcome is not None and owner is not None and owner[0] == RUNNING and bool(owner[1])
         self.hub.publish(bot_id, contract.TURN_COMPLETED, {
             "turn_id": turn_id,
             "client_message_id": event.message_id,
             # Keep the v0 reply boundary for older Direct clients. Hand-offs need positive evidence.
             "outcome": "success" if outcome is None else outcome,
-            "outcome_confirmed": outcome is not None and owner is not None and owner[0] == RUNNING and bool(owner[1]),
+            "outcome_confirmed": confirmed,
+            **(self._verified_result(bot_id, turn_id, event) if confirmed and outcome == "success" else {}),
         })
+        self._reply_ids.pop(bot_id, None)
         self._turn_ids.pop(bot_id, None)
         self._turn_events.pop(bot_id, None)
         self._turn_ledger.finish(bot_id)
