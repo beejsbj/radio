@@ -322,6 +322,7 @@ class CallEngine(private val callId: String) {
         val text: String,
         val sentAt: Long,
         val timing: TurnTiming?,
+        val spokenFrom: Long = sentAt,
         val line: TranscriptLine? = null,
         val route: LiveTurnRoute = LiveTurnRoute(),
         var mayTransfer: Boolean = true,
@@ -372,6 +373,10 @@ class CallEngine(private val callId: String) {
     // A completed job frees its bot, but not its own retry key. Keep it through
     // fallback. A cut, failed or withdrawn reading may leave the caller unaware.
     private val unreadJobs = mutableMapOf<String, JobKey>()
+    private var startedReading: String? = null
+    // Recognition and the interruption or address verdict can outlast a reading.
+    // Only a request begun after the reading can deliberately repeat that job.
+    private val readDuringTurn = mutableMapOf<JobKey, Long>()
 
     /** The live voice's audio is playing. */
     private var liveSpeaking = false
@@ -442,7 +447,10 @@ class CallEngine(private val callId: String) {
         // Remember the overlap before a verdict or card close. Recognition can finish after either.
         if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
             cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
-        return waits.saw(event, rules(event))
+        val actions = rules(event)
+        if (readDuringTurn.isNotEmpty() && !bargeIn.active && !handsFree.inProgress && !talking() &&
+            !placementPending && question == null) readDuringTurn.clear()
+        return waits.saw(event, actions)
     }
 
     private fun rules(event: CallEvent): List<CallAction> {
@@ -722,7 +730,7 @@ class CallEngine(private val callId: String) {
                 val shown = append(said)
                 val turn = liveTurns.removeFirstOrNull()
                 // LiveSession reports local words only after the player drains.
-                if (turn?.relay?.reply != null && turn.heard && turn.text == live.text) unreadJobs.remove(turn.id)
+                if (turn?.relay?.reply != null && turn.heard && turn.text == live.text) finishedReading(turn.id, at)
                 // The reply that was to ask whether to pass a line on: his next yes answers it only if it did (round 4).
                 // One that didn't leaves the question unasked, so a yes to it is told as not passed (round 5).
                 question?.let { q ->
@@ -807,7 +815,8 @@ class CallEngine(private val callId: String) {
                 }
                 else -> {
                     val timing = turn.timing ?: continue
-                    val again = JudgeQueue.Line(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt)
+                    val again = JudgeQueue.Line(turn.text, endedAt = timing.turnEndedAt, speechEndedAt = timing.speechEndedAt,
+                        spokenFrom = turn.spokenFrom)
                     actions += dispatch(at, turn.bot, again, inTranscript = true)
                 }
             }
@@ -858,6 +867,7 @@ class CallEngine(private val callId: String) {
             return cue(Cue.RepeatRequest)
         }
         val live = LiveTurn(id, to, turn.text, sentAt = at, timing = timing, line = line,
+            spokenFrom = turn.spokenFrom ?: turn.spokenAt,
             mayTransfer = placed && !namedAnswer && !turn.quiet && !AskOrChangeRules.withdrawn(turn.text))
         liveTurns.addLast(live)
         val actions = mutableListOf<CallAction>(append(line))
@@ -919,7 +929,7 @@ class CallEngine(private val callId: String) {
         val then = { if (rest.isEmpty()) "" else " As for what he said after that: " + decided(at, live, rest, names, actions, also = true) }
         return when (reply) {
             AskOrChangeRules.Reply.Yes -> {
-                if (alreadySent(asked.bot, asked.text)) return duplicate(asked.bot) + then()
+                if (alreadySent(asked.bot, asked.text, asked.spokenFrom)) return duplicate(asked.bot) + then()
                 val queued = handOffBusy(asked.bot)
                 actions += startHandOff(at, asked)
                 "Burooj said yes: " + jobNotice(asked.bot, queued, "his earlier line", also = false).replaceFirstChar { it.lowercase() } +
@@ -967,7 +977,7 @@ class CallEngine(private val callId: String) {
         if (!also && needsFreshRequest(verdict, text, to)) live.mayTransfer = false
         return when (verdict) {
             AskVerdict.Ask -> {
-                if (alreadySent(to, text)) {
+                if (alreadySent(to, text, live.spokenFrom)) {
                     live.handedOff = true
                     return duplicate(to)
                 }
@@ -986,7 +996,7 @@ class CallEngine(private val callId: String) {
     private fun offer(at: Long, live: LiveTurn, text: String, also: Boolean): String {
         val to = live.bot
         val prompt = if (protectDirect && judgeOff) "Say the name before yes. Want me to pass that to ${to.name}?" else null
-        val asked = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null) else live
+        val asked = if (also) LiveTurn(live.id, to, text, sentAt = at, timing = null, spokenFrom = live.spokenFrom) else live
         question = Question(asked, replyTo = live.id, namedPrompt = prompt)
         return "" // A local question has no provider note.
     }
@@ -1012,8 +1022,16 @@ class CallEngine(private val callId: String) {
     private fun jobKey(to: CallBot, text: String) =
         JobKey(to.id, to.name, AskOrChangeRules.jobKey(to.name, text, to.id))
 
-    private fun alreadySent(to: CallBot, text: String) =
-        unconfirmedJobs.any { it.matches(to, text) } || unreadJobs.values.any { it.matches(to, text) } ||
+    private fun finishedReading(id: String, at: Long) {
+        unreadJobs.remove(id)?.let { readDuringTurn[it] = at }
+    }
+
+    private fun unreadWhenSpoken(to: CallBot, text: String, began: Long) =
+        unreadJobs.values.any { it.matches(to, text) } ||
+            readDuringTurn.any { (job, end) -> began <= end && job.matches(to, text) }
+
+    private fun alreadySent(to: CallBot, text: String, began: Long) =
+        unconfirmedJobs.any { it.matches(to, text) } || unreadWhenSpoken(to, text, began) ||
             sentTurns.values.any { it.job != null && jobKey(it.bot, it.job).matches(to, text) } ||
             queuedHandOffs.any { jobKey(it.bot, it.text).matches(to, text) }
 
@@ -1492,6 +1510,7 @@ class CallEngine(private val callId: String) {
         val turn = if (mode == CallMode.Direct) held.single() else JudgeQueue.Line(
             held.joinToString(" ") { it.text }, endedAt = held.last().endedAt,
             speechEndedAt = held.last().speechEndedAt, quiet = held.all { it.quiet },
+            spokenFrom = held.first().spokenFrom ?: held.first().spokenAt,
         )
         actions += if (mode == CallMode.Live) liveDispatch(at, named, turn, claimed = single)
         else dispatch(at, named, turn)
@@ -1622,6 +1641,9 @@ class CallEngine(private val callId: String) {
         // A stop's bare address is part of the stop, even if a preceding line is still waiting on its verdict.
         val current = bot ?: return actions
         if (guarded && AsideGuard.bareName(rest, botsFor(current)) != null) return actions
+        // The normal turn buffer can have gone quiet while the judge was deciding.
+        // The words after “stop” began over the reading even if admitted much later.
+        if (readDuringTurn.isNotEmpty()) turnFrom = minOf(turnFrom ?: stretch.startedAt, stretch.startedAt)
         // Admitted apart from any newer stretch, which keeps its own state (T-355).
         return actions + apply(at, handsFree.admit(at, stretch.startedAt, stretch.endedAt, rest))
     }
@@ -1778,8 +1800,9 @@ class CallEngine(private val callId: String) {
             if (start > lostAt && !turn.quiet) interruptedQuestion = null
             if (answersPassQuestion(turn.text, name)) return cue(Cue.RepeatRequest)
         }
-        if (alreadySent(to, turn.text)) {
-            val notice = if (unreadJobs.values.any { it.matches(to, turn.text) })
+        val began = turn.spokenFrom ?: turn.spokenAt
+        if (alreadySent(to, turn.text, began)) {
+            val notice = if (unreadWhenSpoken(to, turn.text, began))
                 "I didn't send that again. Please check the earlier result." else checkFirst(to)
             lostResults.addLast(LostResult(to, notice, at))
             return nextReply(at)
@@ -2223,12 +2246,15 @@ class CallEngine(private val callId: String) {
         lastActiveAt = event.at
         if (event.utteranceId == playing) {
             if (event.state == PlaybackState.Started) {
+                if (event.utteranceId in unreadJobs) startedReading = event.utteranceId
                 question?.asked = false
                 // A yes can now be for this reply. Only the card's own reading
                 // can arm it, regardless of which mode the call started in.
                 cards.interveningReply(event.utteranceId)
             } else {
-                if (event.state == PlaybackState.Finished) unreadJobs.remove(event.utteranceId)
+                if (event.state == PlaybackState.Finished && startedReading == event.utteranceId)
+                    finishedReading(event.utteranceId, event.at)
+                startedReading = null
                 playing = null
             }
         }
