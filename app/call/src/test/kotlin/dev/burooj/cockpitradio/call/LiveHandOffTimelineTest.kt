@@ -1233,7 +1233,7 @@ class LiveHandOffTimelineTest {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
                 "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
-                "Otto, delete the draft" to otto)) {
+                "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto)) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.ignores()
@@ -1798,10 +1798,30 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun aChoiceNeedsASelectionEvenAfterYesOrLiveLoss() {
-        for (text in listOf("Otto, send my draft to Sam or delete it?", "Otto send my draft to Sam or delete it",
+        needsSelection("Otto, send my draft to Sam or delete it?", "Otto send my draft to Sam or delete it",
             "Otto, send it to Sam or Alex", "Otto, add milk or eggs",
             "Otto, delete which draft?", "Otto, delete which draft", "Delete what, Otto?",
-            "Otto, send my draft to whom?", "Otto, turn off which lights")) {
+            "Otto, send my draft to whom?", "Otto, turn off which lights")
+        val call = pushToTalkCall()
+        call.pressAndSay("Otto, add milk and eggs", 500)
+        call.run(6_000)
+        assertEquals(listOf("Otto, add milk and eggs"), call.handOffs().map { it.value.text })
+    }
+
+    @Test fun aMissingTargetCannotBeSuppliedByYes() = needsSelection(
+        "Delete which draft?", "Delete which draft", "Please send the draft to whom",
+        "I need to delete which draft", "Okay, delete which draft?", "Send which draft, please",
+    )
+
+    @Test fun aSecondInstructionCannotCompleteTheFirst() = needsSelection(
+        "Otto, send my draft to, actually delete the draft",
+        "Otto, send my draft to actually delete the draft", "Otto, send my draft to. Delete the draft.",
+        "Send my draft to — delete the draft", "Otto, forward the report to, then archive the report",
+        "Otto, turn off, actually delete the draft", "Otto, delete, send my draft to Pat",
+    )
+
+    private fun needsSelection(vararg lines: String) {
+        for (text in lines) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
                 call.liveVoice.answers("Want me to pass that to Otto?")
@@ -1813,10 +1833,6 @@ class LiveHandOffTimelineTest {
                 assertTrue(call.handOffs().isEmpty())
             }
         }
-        val call = pushToTalkCall()
-        call.pressAndSay("Otto, add milk and eggs", 500)
-        call.run(6_000)
-        assertEquals(listOf("Otto, add milk and eggs"), call.handOffs().map { it.value.text })
     }
 
     private fun guardedDirect() = CallTimeline(CallEngine("reported")).apply {
