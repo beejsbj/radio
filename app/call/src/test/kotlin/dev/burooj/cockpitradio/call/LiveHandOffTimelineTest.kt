@@ -1603,6 +1603,7 @@ class LiveHandOffTimelineTest {
             "Otto, delete the draft, tomorrow", "Otto, delete the draft, yes")) {
             for (loss in listOf(null, 2_100L, 2_800L)) {
                 val call = pushToTalkCall()
+                call.liveVoice.answers("Want me to pass that to Otto?")
                 call.pressAndSay(text, 500)
                 if (loss != null) call.at(loss) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
                 call.run(7_000)

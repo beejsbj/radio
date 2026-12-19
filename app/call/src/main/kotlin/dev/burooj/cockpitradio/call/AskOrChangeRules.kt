@@ -100,6 +100,8 @@ object AskOrChangeRules {
         val mine = to?.lowercase()?.let { setOf(it) } ?: called
         // Reported speech supplies neither a recipient nor an instruction. An explicit
         // request outside a quote still needs consent to pass the entire original line.
+        // Keep the question evidence before sentence splitting consumes punctuation.
+        val needsConfirmation = YesOrNoRules.questionOrQuote(transcript)
         val ownWords = AddressingRules.unquoted(transcript)
         val sentences = sentences(ownWords).filter { it.isNotEmpty() }
         // The caller must choose a job or a recipient. A question mark may be missing.
@@ -111,7 +113,7 @@ object AskOrChangeRules {
             // An ask names its bot in its own sentence: "Otto, hang on. Cancel your plans" asks the room (round 5).
             val named = addressed(said, called, mine)
             val own = sentence(said, called, if (named) readTools else null)
-                .let { if (it == AskVerdict.Ask && (!named || ownWords != transcript)) AskVerdict.Unsure else it }
+                .let { if (it == AskVerdict.Ask && (!named || needsConfirmation)) AskVerdict.Unsure else it }
             // Only count another instruction after a complete ask. The comma in
             // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
             for (i in said.indices) {
@@ -122,12 +124,13 @@ object AskOrChangeRules {
                     if (other != AskVerdict.Talk) return@map AskVerdict.Unsure
                     continue
                 }
-                // A single list item can follow a comma or “and”. A longer
-                // unmatched clause could itself be an instruction.
+                // A trailing word on a deletion is not a second shopping item.
+                val courtesy = said[i] == "," && rest.withoutCourtesy().isEmpty()
                 val closingName = said[i] == "," && said.closingPause(mine) == i
                 val listItem = (said[i] == "," || said[i] == "and") && rest.size == 1 &&
-                    rest.first() !in ACTION_WORDS && rest.first() !in HOLDS
-                if (other == AskVerdict.Talk && (listItem || closingName)) continue
+                    rest.first() !in ACTION_WORDS && rest.first() !in HOLDS &&
+                    open(said.take(i), called).words.firstOrNull() in setOf("add", "buy")
+                if (other == AskVerdict.Talk && (listItem || closingName || courtesy)) continue
                 if (sentence(said.take(i), called) == AskVerdict.Ask) return AskVerdict.Mixed
             }
             own
@@ -453,9 +456,12 @@ object AskOrChangeRules {
         // Ask before passing it on, even if recognition dropped the question mark.
         // A named instruction can still end mid-phrase when recognition cuts out.
         val incomplete = start.words.lastOrNull() in UNFINISHED
-        return if (request == AskVerdict.Ask && (start.tentative || incomplete)) AskVerdict.Unsure else request
+        // A spoken tag can survive even when both the comma and question mark disappear.
+        val tagged = start.words.lastOrNull() in QUESTION_TAGS
+        return if (request == AskVerdict.Ask && (start.tentative || incomplete || tagged)) AskVerdict.Unsure else request
     }
 
+    private val QUESTION_TAGS = setOf("right", "correct", "okay", "ok", "yes", "yeah", "sure")
     private val UNFINISHED = setOf("a", "an", "the", "my", "our", "your", "to", "for", "and", "with", "if", "whether", "about")
 
     private fun request(words: List<String>, names: Set<String>, namedTools: Set<String>?): AskVerdict {
