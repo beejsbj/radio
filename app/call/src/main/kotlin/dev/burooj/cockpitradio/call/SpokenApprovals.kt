@@ -621,7 +621,10 @@ object YesOrNoRules {
         text.any { it in "?？؟¿⁇⁈⁉‽﹖" } || AddressingRules.unquoted(text) != text
 
     /** For routing only. A quoted or questioned answer may belong to the card but cannot answer it. */
-    internal fun possibleAnswer(text: String) = wordsOnly(text) != JudgeAnswer.YesOrNo.Unclear
+    internal fun possibleAnswer(text: String) = wordsOnly(text.replace(QUOTE_EDGE, " ")) != JudgeAnswer.YesOrNo.Unclear
+
+    // Preserve the apostrophe in "don't". Never strip quotes on the authorization path.
+    private val QUOTE_EDGE = Regex("""(?<![\p{L}\p{N}])['’]|['’](?![\p{L}\p{N}])""")
 
     fun judge(transcript: String): JudgeAnswer.YesOrNo =
         if (questionOrQuote(transcript)) JudgeAnswer.YesOrNo.Unclear else wordsOnly(transcript)
