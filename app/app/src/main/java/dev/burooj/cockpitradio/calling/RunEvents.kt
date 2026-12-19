@@ -1,6 +1,7 @@
 package dev.burooj.cockpitradio.calling
 
 import dev.burooj.cockpitradio.backend.ConversationEvent
+import dev.burooj.cockpitradio.backend.LiveSpeaker
 import dev.burooj.cockpitradio.call.RunEvent
 import dev.burooj.cockpitradio.call.SpokenApprovals
 import dev.burooj.cockpitradio.conversation.Transcript
@@ -9,7 +10,9 @@ import dev.burooj.cockpitradio.conversation.Transcript
 fun ConversationEvent.toRunEvent(): RunEvent? = when (this) {
     is ConversationEvent.TurnStarted -> turnId.takeIf { it.isNotBlank() }?.let { RunEvent.TurnStarted(botId, it, clientMessageId) }
     is ConversationEvent.MessageDeleted -> RunEvent.MessageDeleted(botId, messageId)
-    is ConversationEvent.BotText -> turnId?.takeIf { it.isNotBlank() }?.let {
+    is ConversationEvent.BotText -> turnId?.takeIf {
+        it.isNotBlank() && messageId.isNotBlank() && kind != LiveSpeaker.LiveVoice.wire
+    }?.let {
         RunEvent.BotMessage(botId, it, messageId, Transcript.cleanStreamingText(text), complete)
     }
     // A completion naming both ids can recover a missed start. Without a backend id it cannot
