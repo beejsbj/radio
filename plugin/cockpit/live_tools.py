@@ -195,7 +195,10 @@ def _day(arguments: Mapping[str, Any], today: date) -> date:
     if raw is None:
         return today
     try:
-        return date.fromisoformat(raw)
+        day = date.fromisoformat(raw)
+        if day.isoformat() != raw:
+            raise ValueError
+        return day
     except ValueError:
         raise ToolBadArguments("date must be YYYY-MM-DD") from None
 
