@@ -101,20 +101,38 @@ class VoiceFrontGapTest {
         }
     }
 
+    @Test fun silenceCannotFinishAnApproval() = silentReading(card = true)
+    @Test fun silenceCannotPlayTheResultChimeOrReleaseARepeat() = silentReading(card = false)
+
+    private fun silentReading(card: Boolean) {
+        pipeline.silentChunks = 2
+        pipeline.chunks = listOf(0L to 24_000, 300L to 12_000)
+        track.headPosition = 30_000
+        val writes = mutableListOf<Int>()
+        track.capture = { writes += it.size }
+
+        val timing = speak(cutIfDucked = card, verifiedResult = !card)
+        assertTrue(playbackEnded.await(5, TimeUnit.SECONDS))
+        assertEquals(false, stopped.single().second)
+        assertNull(timing.firstAudioMs)
+        assertEquals(emptyList<Int>(), writes)
+    }
+
     @Test fun `a verified Live result in Direct plays the chime once with the first speech and counts its duration`() {
         val writes = mutableListOf<ByteArray>()
         track.capture = { writes += it }
-        val first = ResultChime.prepend(ByteArray(24_000), 24_000)
+        val first = ResultChime.prepend(samples(24_000), 24_000)
         assertTrue(first.size > 24_000)
         val firstMs = first.size / 48L // 24 kHz, 16-bit mono
-        // An empty callback must not play a chime alone. The next chunk arrives as the first finishes.
-        pipeline.chunks = listOf(0L to 0, 30L to 24_000, (30L + firstMs) to 12_000)
+        // Neither an empty nor an all-zero callback may start the chime.
+        pipeline.silentChunks = 2
+        pipeline.chunks = listOf(0L to 0, 10L to 960, 30L to 24_000, (30L + firstMs) to 12_000)
 
         val timing = speak(verifiedResult = true)
 
         assertEquals(2, writes.size)
         assertArrayEquals(first, writes[0])
-        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertArrayEquals(samples(12_000), writes[1])
         assertEquals(30L, timing.firstAudioMs)
         assertEquals(firstMs + 250L, timing.audioMs)
         assertEquals(0, timing.gaps)
@@ -166,7 +184,8 @@ class VoiceFrontGapTest {
     @Test fun aCardFinishesAtItsLastFrameWithoutAResultChime() {
         val writes = mutableListOf<ByteArray>()
         track.capture = { writes += it }
-        pipeline.chunks = listOf(0L to 0, 30L to 24_000, 330L to 12_000)
+        pipeline.silentChunks = 2
+        pipeline.chunks = listOf(0L to 0, 10L to 960, 30L to 24_000, 330L to 12_000)
         track.headPosition = 18_000
 
         val timing = speak(cutIfDucked = true)
@@ -176,8 +195,8 @@ class VoiceFrontGapTest {
         assertNull(timing.failed)
         assertEquals(30L, timing.firstAudioMs)
         assertEquals(2, writes.size)
-        assertArrayEquals(ByteArray(24_000), writes[0])
-        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertArrayEquals(samples(24_000), writes[0])
+        assertArrayEquals(samples(12_000), writes[1])
     }
 
     @Test fun stoppingACardDuringDrainReportsOneStopWithoutAnOutputFailure() {
@@ -198,8 +217,8 @@ class VoiceFrontGapTest {
         val timing = speak()
 
         assertEquals(2, writes.size)
-        assertArrayEquals(ByteArray(24_000), writes[0])
-        assertArrayEquals(ByteArray(12_000), writes[1])
+        assertArrayEquals(samples(24_000), writes[0])
+        assertArrayEquals(samples(12_000), writes[1])
         assertEquals(30L, timing.firstAudioMs)
         assertEquals(750L, timing.audioMs)
         assertEquals(0, timing.gaps)
@@ -311,9 +330,15 @@ class VoiceFrontGapTest {
         assertTrue("stopPlayback waited for the primer's track to be built", returned)
     }
 
+    private companion object {
+        // A synthetic square wave. Silence is explicit in the tests that exercise it.
+        fun samples(size: Int) = ByteArray(size) { if (it % 48 < 24) 8 else -8 }
+    }
+
     private class ScriptedPipeline(private val now: AtomicLong) : SpeechPipeline {
         /** (the time the chunk arrives, its size in bytes), in order. */
         @Volatile var chunks: List<Pair<Long, Int>> = emptyList()
+        @Volatile var silentChunks = 0
         /** When synthesis throws, after its last chunk, if it does (T-351). */
         @Volatile var throwsAt: Long? = null
         /** Runs before chunk number i (from 0) arrives (T-351). */
@@ -336,7 +361,8 @@ class VoiceFrontGapTest {
             chunks.forEachIndexed { i, (at, bytes) ->
                 beforeChunk?.invoke(i)
                 now.set(start + at)
-                onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = ByteArray(bytes)), i == chunks.lastIndex)
+                val pcm = if (i < silentChunks) ByteArray(bytes) else samples(bytes)
+                onChunk(SpeechSynthesisResult(sampleRate = 24_000, pcm16 = pcm), i == chunks.lastIndex)
             }
             throwsAt?.let { now.set(start + it); throw IllegalStateException("synthesis failed") }
         }

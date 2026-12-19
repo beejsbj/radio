@@ -425,10 +425,34 @@ class HandOffSendTest {
         assertTrue(actions.filterIsInstance<CallAction.AppendTranscript>().none { it.line.text == "Added milk." })
     }
 
+    @Test fun unboundEditCannotCertifyTheDraft() = editedReport("null", direct = false)
+    @Test fun missingOwnerCannotCertifyTheEarlyDraftInDirect() = editedReport(null, direct = true)
+    @Test fun reassignedEditCannotCertifyTheDraft() = editedReport("\"b\"", direct = false)
+    @Test fun reassignedEditCannotCertifyTheEarlyDraftInDirect() = editedReport("\"b\"", direct = true)
+    @Test fun aBoundEditCanStillBeReadInDirect() = editedReport("\"a\"", direct = true)
+
+    private fun editedReport(owner: String?, direct: Boolean) {
+        report(send())
+        if (!direct) start()
+        message("Added milk.")
+        val binding = owner?.let { """"turn_id":$it,""" }.orEmpty()
+        report(ContractCodec.decodeEvent(
+            """{"type":"message.completed","seq":3,"bot":"otto","data":{${binding}"message_id":"message","text":"Could not add milk."}}""",
+        ).toRunEvent())
+        if (direct) step(CallEvent.LiveVoice(++now, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+        wireCompletion(""""outcome":"success","outcome_confirmed":true""")
+        val bound = owner == "\"a\""
+        assertEquals(if (bound) 1 else 0, marked.size)
+        val result = if (direct) actions.filterIsInstance<CallAction.Speak>().single().text else spoken.single()
+        assertTrue(result, (if (bound) "Could not add milk." else "check before repeating") in result)
+        assertEquals(1, sends.size)
+    }
+
     @Test fun aCorrectedBotReportMaySayTheActionFailed() {
         report(send())
         message("Added milk.")
         message("I couldn't add milk.")
+        report(ConversationEvent.BotText(3, "otto", "notice", null, "News", true).toRunEvent())
         start()
         wireCompletion(""""outcome":"success","outcome_confirmed":true""")
         assertEquals(listOf("Otto says: I couldn't add milk."), spoken)
