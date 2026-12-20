@@ -186,7 +186,16 @@ class CallEngine(private val callId: String) {
     private val corrections = Corrections()
 
     // The phrase requests another normal turn. It can never answer a bot's question or approval.
-    private class Proposal(val target: String, val bot: CallBot, val words: String)
+    private class Proposal(val target: String, val bot: CallBot, val words: String) {
+        var end: Corrections.End? = null
+    }
+
+    // A later finish can dispute the same object even after the offer played.
+    private fun Proposal.canReuse(): Boolean {
+        val result = end ?: return false
+        return !result.disputed && result.botId == bot.id && bot.id to target !in disputedClients &&
+            runEnds[bot.id to result.turnId] === result && directRun(bot.id, target) == result.turnId
+    }
     private var proposal: Proposal? = null
 
     private fun expireProposal(event: CallEvent) {
@@ -2433,9 +2442,11 @@ class CallEngine(private val callId: String) {
     ): List<CallAction> {
         // A rival can lose its owner while we wait for the stop target.
         // The surviving run's end says nothing about that rival's effects.
-        if (correction.bot.id to correction.target in disputedClients) {
+        if (correction.bot.id to correction.target in disputedClients)
             cards.competingRun(correction.bot.id, correction.target)
-            if (proposal?.target == correction.target) proposal = null
+        proposal?.takeIf { it.target == correction.target }?.let { saved ->
+            saved.end = end
+            if (!saved.canReuse()) proposal = null
         }
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
         if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end, correction.target)
@@ -2661,7 +2672,7 @@ class CallEngine(private val callId: String) {
             return emptyList()
         }
         val reuse = command == CorrectionRules.FollowUp.Use
-        if (reuse && (saved == null || saved.bot != to || watch || !guarded || !listening ||
+        if (reuse && (saved == null || saved.bot != to || !saved.canReuse() || watch || !guarded || !listening ||
                 cards.activePrompt || cards.hasOpenCard(to.id) || working(to) ||
                 cards.heardReport(to.id, saved.target)?.let { heard ->
                     turn.spokenFrom != null && turn.spokenFrom > heard && at <= heard + Corrections.REUSE_MS
@@ -2982,6 +2993,7 @@ class CallEngine(private val callId: String) {
         // or retired turn. Rejection can release only an undisputed reply.
         val end = runEnds.getOrPut(key) { Corrections.End(run.botId, id, run.outcome) }
         if (end.outcome != run.outcome || (key in runOwners && runOwners[key] == null)) end.dispute()
+        if (end.disputed && proposal?.end === end) proposal = null
         cards.withdrawQuotes(::invalidates)
         if (mode != CallMode.Live && handOffCount == 0) return emptyList()
         return revokeHandOffReadings { report ->

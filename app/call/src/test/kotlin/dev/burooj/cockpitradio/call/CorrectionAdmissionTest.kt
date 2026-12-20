@@ -1279,7 +1279,7 @@ class CorrectionAdmissionTest {
 
     @Test fun stoppingOneRunDoesNotAuthoriseReuseAfterACompetingClaim() {
         val client = "finished-turn-1"
-        for (fallback in listOf(false, true)) for (clearAt in listOf(10_100L, 13_000L)) {
+        for (fallback in listOf(false, true)) for (clearAt in listOf(9_900L, 10_100L, 13_000L)) {
             val call = heldUntilName(correction, "Sent.", fallback = fallback, effect = 30_000)
             call.at(10_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", client)) }
             call.at(clearAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "another")) }
@@ -1300,6 +1300,27 @@ class CorrectionAdmissionTest {
             assertTrue(call.transcript.none { "use my correction" in it.text || it.text.startsWith(Corrections.STOPPED) })
             call.checkDispatch(original)
             assertTrue(call.backend.effects.isEmpty())
+        }
+    }
+
+    @Test fun aContradictoryFinishRetiresReuseBeforeOrAfterTheOfferPlays() {
+        // Before the name, during synthesis, after playback and during the spoken confirmation.
+        for (fallback in listOf(false, true)) for (at in listOf(10_000L, 12_200L, 23_500L, 24_500L)) {
+            val call = heldUntilName(correction, "Sent.", fallback = fallback)
+            val stop = RunEvent.TurnCompleted("otto", "t_1", "finished-turn-1", "interrupted", seq = 81)
+            call.at(at) { CallEvent.Run(it, stop) }
+            call.at(at + 50) { CallEvent.Run(it, stop.copy(outcome = "success", seq = 82)) }
+            call.burooj.says("Otto, I checked, use my correction", 24_000, 24_800)
+            call.run(untilMs = 45_000)
+            val reports = call.transcript.filter { it.speaker == Speaker.Bot("otto") && it.at > 11_500 }
+            if (at < 20_000) {
+                assertEquals(listOf(Corrections.finished(null) + " " + Corrections.askAgain(otto)), reports.map { it.text })
+            } else {
+                assertTrue(reports.any { "use my correction" in it.text })
+            }
+            call.checkDispatch(original)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("original" to 1), call.backend.effects)
         }
     }
 

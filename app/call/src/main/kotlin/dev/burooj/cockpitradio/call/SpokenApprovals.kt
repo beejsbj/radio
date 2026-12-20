@@ -96,9 +96,9 @@ class SpokenApprovals internal constructor(
                     else Corrections.finished(null)
                 return "$known Another run may still act." + guidance
             }
-            val result = if (end?.disputed == true) Corrections.finished(null)
-                else quote?.let { Corrections.finished(it.text) } ?: text
-            return result + guidance
+            if (end?.disputed == true) return Corrections.finished(null) +
+                if (report == null) "" else " " + Corrections.askAgain(bot)
+            return (quote?.let { Corrections.finished(it.text) } ?: text) + guidance
         }
     }
 
