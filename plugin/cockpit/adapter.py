@@ -893,10 +893,13 @@ class CockpitAdapter(BasePlatformAdapter):
     # Approval and question cards (T-222) -------------------------------------------------------
 
     def _card_run(self, bot_id: str) -> dict[str, Any]:
-        """Snapshot both IDs when publishing. A card can reach Radio long after a reset."""
+        """Do not lend the outer hook's IDs to a wake after the run retires."""
         turn_id = self._turn_id(bot_id)
+        owner = self._turn_ledger.lookup(bot_id, turn_id) if turn_id else None
+        if not owner or owner[0] != RUNNING or not owner[1]:
+            return {"turn_id": None}
         event = self._turn_events.get(bot_id)
-        if turn_id and event and event.message_id:
+        if event and event.message_id:
             return {"turn_id": turn_id, "client_message_id": event.message_id}
         return {"turn_id": turn_id}
 

@@ -90,6 +90,32 @@ def test_a_failing_follow_up_reports_its_own_failure_and_a_still_completes_once(
                               ("turn.started", b, "a2", None), ("turn.completed", b, "a2", "failure")]
 
 
+def test_only_the_running_turn_can_lend_its_ids_to_cards(live):
+    live.drains, live.drain_hooks = True, False
+
+    async def publish(key):
+        await live.send_exec_approval("otto", "echo timer", key, description="test timer", request_id=None)
+        await live.send_clarify("otto", "How long?", ["Five", "Ten"], "timer-choice", key)
+
+    async def go():
+        timer = await _start(live, "otto", "timer")
+        turn = live.turns_by_bot["otto"]
+        await publish(turn.key)
+        _queue(live, turn.key, turn.event)
+        turn.release.set()
+        await _wait(lambda: live.turns_by_bot["otto"] is not turn, "the wake did not start")
+        await publish(turn.key)
+        live.turns_by_bot["otto"].release.set()
+        await _wait(lambda: not live._turn_ids.get("otto"), "the wake did not finish")
+        return timer
+
+    timer = run(go())
+    for kind in ("approval.requested", "question.asked"):
+        original, wake = [e["data"] for e in live.hub.replay("otto") if e["type"] == kind]
+        assert (original["turn_id"], original["client_message_id"]) == (timer, "timer")
+        assert wake["turn_id"] is None and "client_message_id" not in wake
+
+
 def test_a_follow_up_without_a_message_id_runs_under_the_earlier_turn_which_completes_at_the_end(live):
     """No hooks for B (a wake, a goal continuation): no turn of its own, so nothing ends A earlier."""
     live.drains, live.drain_hooks = True, False
