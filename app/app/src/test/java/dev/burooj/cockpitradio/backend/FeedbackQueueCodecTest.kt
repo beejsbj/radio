@@ -1,11 +1,7 @@
 package dev.burooj.cockpitradio.backend
 
 import dev.burooj.cockpitradio.backend.FeedbackQueueCodec.Stored
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
 /**

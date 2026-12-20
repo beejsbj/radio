@@ -1,8 +1,6 @@
 package dev.burooj.cockpitradio.call
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
 class PrivateFeelTest {
@@ -163,13 +161,12 @@ class PrivateFeelTest {
         assertEquals(listOf(2_650L, 3_850L, 6_550L), call.marks.map { it.at })
     }
 
-    @Test fun aSplitRefusalOverPlaybackCannotAuthorizeWords() = duringReply("Please do not")
-    @Test fun aSplitConditionOverPlaybackCannotAuthorizeWords() = duringReply("Only if I confirm later")
-    @Test fun aRefusalAtTheEndOfTheMarkStillCounts() = duringReply("Please do not", withMark = true)
-    @Test fun aShortUnjudgedRefusalCannotAuthorizeWords() = duringReply("Don't", voice = OwnVoice.Unjudged)
-    @Test fun missingWordsBeforeTheRequestCannotAuthorizeWords() = duringReply("", voice = OwnVoice.Unjudged)
-    @Test fun aRejectedVoiceCannotMakeTheNextStretchStandalone() = duringReply("Don't", voice = OwnVoice.SomeoneElse)
-    @Test fun anImmediateSeparateRequestAfterTheMarkCanAuthorizeWords() = duringReply(null)
+    @Test fun onlyAnImmediateSeparateRequestCanAuthorizeWordsOverPlayback() {
+        for (prefix in listOf("Please do not", "Only if I confirm later", null)) duringReply(prefix)
+        duringReply("Please do not", withMark = true)
+        for (prefix in listOf("Don't", "")) duringReply(prefix, voice = OwnVoice.Unjudged)
+        duringReply("Don't", voice = OwnVoice.SomeoneElse)
+    }
 
     private fun duringReply(prefix: String?, withMark: Boolean = false, voice: OwnVoice = OwnVoice.Burooj) {
         for (mode in modes) {
@@ -280,7 +277,7 @@ class PrivateFeelTest {
     @Test fun complaintsYieldImmediatelyEvenOfflineAndOnlyUnquotedOnesMarkTheMoment() {
         val phrases = listOf("Otto, you keep cutting me off!", "You keep cutting me off.", "Radio, that felt off")
         val scenarios = listOf(7_550L, 9_000L, 9_001L).flatMap { listOf(it to null, it to "whole") } +
-            listOf(7_550L to "split", 7_550L to "unjudged")
+            listOf("split", "unjudged", "blank", "question").map { 7_550L to it }
         for (mode in modes) for (text in phrases) for ((at, quote) in scenarios) {
             val call = answering(mode)
             if (mode == CallMode.Direct) call.at(5_000) { CallEvent.Connectivity(it, online = false) }
@@ -288,9 +285,11 @@ class PrivateFeelTest {
                 call.at(if (t == 7_550L) at else t, make)
             }
             if (quote == "whole") call.burooj.says("is the example she gave me", 7_700, 9_200)
-            if (quote == "split" || quote == "unjudged") {
+            if (quote == "question") call.burooj.says("is the example she gave me. How should I reply?", 7_700, 10_500)
+            if (quote in listOf("split", "unjudged", "blank")) {
                 val voice = if (quote == "split") OwnVoice.Burooj else OwnVoice.Unjudged
-                call.burooj.stretch("is the", 7_700, 8_300, TurnModelSays.Incomplete, voice).forEach { (t, make) -> call.at(t, make) }
+                val fragment = if (quote == "blank") "" else "is the"
+                call.burooj.stretch(fragment, 7_700, 8_300, TurnModelSays.Incomplete, voice).forEach { (t, make) -> call.at(t, make) }
                 call.burooj.says("example she gave me", 8_950, 10_050)
             }
             call.run(untilMs = 14_000)
@@ -312,6 +311,7 @@ class PrivateFeelTest {
         assertEquals(example to false, FeltOff.strip(example))
         assertEquals(0, FeltOff.splitAt("Radio", example.substringAfter(", ")))
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
+        for (pause in listOf(",", ".")) assertEquals("can you repeat that?" to true, FeltOff.strip("Radio, that felt off$pause can you repeat that?"))
         for (lead in listOf("She said, hey", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready."))
             assertFalse(lead, FeltOff.strip("$lead Radio, that felt off").second)
         for (mode in modes) {

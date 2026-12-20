@@ -68,17 +68,18 @@ object FeltOff {
     private const val SUBJECT = "(?:that|she|he|they|I|you|we)"
     private const val ARTICLE = "(?:the|an?|my|your|his|her|their)"
     private val ATTRIBUTION = Regex(
-        """^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)|what)\s+$SUBJECT\b""", RegexOption.IGNORE_CASE,
+        """^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)|what)(?:\s+$SUBJECT\b|\s*$)""", RegexOption.IGNORE_CASE,
     )
-    private val CONTINUATION = Regex("""^(?:$VERB|$SUBJECT)\b""", RegexOption.IGNORE_CASE)
+    private val CONTINUATION = Regex("""^(?:$VERB|$SUBJECT\s+(?:said|says|quoted)|example|quote|phrase)\b""", RegexOption.IGNORE_CASE)
     private val FRAGMENT = Regex("""(?:$VERB(?:\s+(?:$ARTICLE|what))?|$SUBJECT)[.,…!]*""", RegexOption.IGNORE_CASE)
-    fun attribution(text: String) = '?' !in text && ATTRIBUTION.containsMatchIn(text.trimStart()) && quoting(text)
-    fun ambiguous(text: String) = FRAGMENT.matches(text.trim()) ||
-        '?' !in text && CONTINUATION.containsMatchIn(text.trimStart()) && quoting(text)
+    private fun clause(text: String) = text.trimStart { it.isWhitespace() || it == ',' }.takeWhile { it !in ".,!;…" }
+    fun attribution(text: String) = clause(text).let { '?' !in it && ATTRIBUTION.containsMatchIn(it) && quoting(it) }
+    fun ambiguous(text: String) = clause(text).let {
+        FRAGMENT.matches(it.trim()) || '?' !in it && CONTINUATION.containsMatchIn(it) && quoting(it)
+    }
     private fun attributed(text: String, match: MatchResult): Boolean {
-        val afterOff = match.range.first + match.value.trimEnd { !it.isLetter() }.length
-        val tail = text.substring(afterOff).takeWhile { it !in ".!?" }
-        return quoting(tail) || FRAGMENT.matches(tail.trim())
+        val tail = text.substring(match.range.first + match.value.trimEnd { !it.isLetter() }.length)
+        return attribution(tail) || tail.firstOrNull() in listOf('"', '”', '’', '»')
     }
 
     private val SPACES = Regex("""\s+""")

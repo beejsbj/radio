@@ -335,7 +335,8 @@ class CallEngine(private val callId: String) {
     private var pendingMark: CallAction.MarkFeltOff? = null
     private var markDeadline = Long.MIN_VALUE
     private var unclearMark = false
-    private fun continuing() = speechStarts.any { it in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline }
+    private var blankThrough = Long.MIN_VALUE
+    private fun continuing() = speechStarts.any { it > blankThrough && it in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline }
 
     fun handle(event: CallEvent): List<CallAction> {
         if (ended) return emptyList()
@@ -345,11 +346,14 @@ class CallEngine(private val callId: String) {
         if (mode == CallMode.Direct && guarded && placementPending && bot?.let { cards.hasOpenCard(it.id) } == true)
             cardBlockedThrough = maxOf(cardBlockedThrough, event.at)
         val prior = pendingMark
-        val waiting = prior != null && continuing()
-        val flush = prior != null && (event.at > markDeadline && !waiting ||
-            event is CallEvent.SpeechSegment || event is CallEvent.EndRequested)
         val next = (event as? CallEvent.SpeechSegment)?.takeIf { prior != null && heldSince == null &&
             it.ownVoice != OwnVoice.SomeoneElse && it.startedAt in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline }
+        // Blank recognition resolves a start but cannot decide what the caller meant.
+        val blank = next != null && next.transcript.isBlank()
+        if (next != null && blank) blankThrough = next.endedAt
+        val waiting = prior != null && continuing()
+        val flush = prior != null && (event.at > markDeadline && !waiting ||
+            event is CallEvent.SpeechSegment && !blank || event is CallEvent.EndRequested)
         val ambiguous = next != null && FeltOff.ambiguous(next.transcript)
         val prefix = lastStretch?.takeIf { ambiguous && next?.ownVoice == OwnVoice.Burooj && FeltOff.attribution(next.transcript) &&
             prior?.mark?.verified == true && it.startedAt == markedStretch && it.ownVoice == OwnVoice.Burooj &&
