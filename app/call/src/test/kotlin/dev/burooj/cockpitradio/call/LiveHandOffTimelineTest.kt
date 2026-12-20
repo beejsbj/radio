@@ -958,7 +958,8 @@ class LiveHandOffTimelineTest {
 
     @Test fun aYesWhileOttoWorksDistinguishesARepeatFromAWaitingJob() {
         val first = "Otto, add milk to my list"
-        for (prefix in listOf("", "Stop, Otto, ", "Well, stop, Otto, ", "Hmm, stop, Otto, ")) for (item in listOf("milk", "eggs")) {
+        for (prefix in listOf("", "Stop, Otto, ", "Well, stop, Otto, ", "Hmm, stop, Otto, ",
+            "Wait, wait, Otto, ", "Wait, Otto, wait, ")) for (item in listOf("milk", "eggs")) {
             val call = pushToTalkCall()
             val second = "${prefix}add $item to my list"
             call.backend.answers("otto", "Milk added.", afterMs = 18_000)
@@ -1645,10 +1646,12 @@ class LiveHandOffTimelineTest {
 
     @Test fun aStopDuringSynthesisCannotRepeatAnUnreadJob() {
         for (stop in listOf("Stop", "Okay, stop", "Okay…stop", "Okay—stop", "Well, stop", "Hi…stop", "Hmm, stop"))
-            checkStopDuringSynthesis(stop)
+            checkStopDuringSynthesis("$stop, Otto")
+        checkStopDuringSynthesis("Wait, wait, Otto")
+        checkStopDuringSynthesis("Wait, Otto, wait")
     }
 
-    private fun checkStopDuringSynthesis(stop: String) {
+    private fun checkStopDuringSynthesis(prefix: String) {
         for ((recipient, withdraw) in listOf("Sam" to false, "Pat" to false, "Sam" to true)) {
             val call = call(cues = false)
             val job = "Otto, send my draft to Sam"
@@ -1657,7 +1660,7 @@ class LiveHandOffTimelineTest {
             call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
             call.burooj.says(job, 1_000, 2_000)
             call.at(4_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-            val retry = "$stop, Otto, send my draft to $recipient"
+            val retry = "$prefix, send my draft to $recipient"
             call.burooj.says(retry, 4_600, 5_400)
             if (withdraw) call.at(4_750) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_1")) }
             call.run(12_000)
