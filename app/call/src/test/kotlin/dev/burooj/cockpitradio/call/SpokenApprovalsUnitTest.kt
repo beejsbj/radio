@@ -100,6 +100,23 @@ class SpokenApprovalsUnitTest {
         }
     }
 
+    @Test fun audioThatOutlastsAClosedCardProtectsPrivacyButCannotArmAnAnswer() {
+        for (end in listOf(PlaybackState.Finished, PlaybackState.Stopped)) for (overlap in listOf(false, true)) {
+            val id = "closed-" + ++said
+            cards.requested(100, otto, approval(id))
+            val speech = cards.quiet(500).filterIsInstance<CallAction.Speak>().single()
+            assertTrue(speech.beginPlayback())
+            cards.closed(700, "otto", id, null)
+            assertTrue(!cards.withdrawStaleReading()) // first write won before its callback
+            cards.startedReading(speech.utteranceId)
+            cards.playback(600, speech.utteranceId, PlaybackState.Started)
+            cards.playback(1_000, speech.utteranceId, end)
+            assertEquals(null, cards.heard(1_200, "yes", 1_100))
+            cards.otherVoice(if (overlap) 900 else 1_001, 1_200)
+            assertEquals(overlap, cards.reaskAfterRoomSpeech(2_000, 1_500) { true } != null)
+        }
+    }
+
     @Test fun aLegacyCardCanLoseItsRunWhileYesIsBeingJudged() {
         cards.replaced(100, "otto", "email", "old")
         cards.requested(200, otto, approval("late").copy(turnId = "rival"))

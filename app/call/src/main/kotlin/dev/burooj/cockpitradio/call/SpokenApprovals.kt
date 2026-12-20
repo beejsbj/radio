@@ -123,6 +123,10 @@ class SpokenApprovals internal constructor(
     /** Keep the next reply private even if the interrupted card closes during recognition. */
     private var interruptedCardId: String? = null
     private val pastReadings = mutableListOf<Pair<String, LongRange>>()
+    // Closing a card retires its answer immediately. Its audio can outlast
+    // the card, including when the first write won but Started is in flight.
+    private class PromptAudio(val cardId: String, val utteranceId: String, val from: Long)
+    private var promptAudio: PromptAudio? = null
     private class Retired(val at: Long, val firstReading: String?) {
         var withdrawn = false
     }
@@ -249,6 +253,11 @@ class SpokenApprovals internal constructor(
         val a = asking
         if (a != null && a.readingInterval(Long.MAX_VALUE)?.let(::overlaps) == true) {
             interruptedCardId = a.card.id
+            return
+        }
+        val audio = promptAudio
+        if (audio != null && maxOf(startedAt, endedAt) >= audio.from) {
+            interruptedCardId = audio.cardId
             return
         }
         val prior = pastReadings.lastOrNull { overlaps(it.second) } ?: return
@@ -475,6 +484,7 @@ class SpokenApprovals internal constructor(
             a.readAt = at
             a.readId = id
             a.readLocked = noOnly != null
+            promptAudio = id?.let { PromptAudio(a.card.id, it, at) }
         }
         val ready = if (speech != null && (line.end != null || line.stop != null || line.cardId != null)) {
             // A report or card can lose its owner during synthesis. Only
@@ -495,8 +505,14 @@ class SpokenApprovals internal constructor(
         return current.append
     }
 
+    private fun Preparing.withdraw(): Boolean {
+        if (!speech.deferReport()) return false
+        if (promptAudio?.utteranceId == speech.utteranceId) promptAudio = null
+        return true
+    }
+
     internal fun cancelPreparation() {
-        preparing?.speech?.deferReport()
+        preparing?.withdraw()
         preparing = null
     }
 
@@ -506,7 +522,7 @@ class SpokenApprovals internal constructor(
         val line = current.line
         val stale = line.cardId?.let { it !in open || !identified(line.bot.id, it) }
             ?: (line.words() != current.speech.text)
-        if (!stale || !current.speech.deferReport()) return false
+        if (!stale || !current.withdraw()) return false
         retired?.takeIf { it.firstReading == current.speech.utteranceId }?.withdrawn = true
         preparing = null
         // The prompt has already been retired. Only a correction report
@@ -524,6 +540,12 @@ class SpokenApprovals internal constructor(
      * or his Talk cut it), wasn't: it is read again.
      */
     internal fun playback(at: Long, utteranceId: String, state: PlaybackState) {
+        val audio = promptAudio
+        if (state != PlaybackState.Started && audio?.utteranceId == utteranceId) {
+            // A late speaker verdict still needs the interval after closure.
+            if (asking?.readId != utteranceId) pastReadings.add(audio.cardId to (audio.from..at))
+            promptAudio = null
+        }
         val a = asking?.takeIf { it.readId == utteranceId } ?: return
         when {
             state == PlaybackState.Started -> a.started = true

@@ -155,7 +155,7 @@ class CorrectionAdmissionTest {
     private fun deadline(
         start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false,
         changeAt: Long = 20_000, reply: String = "Done.", afterFallback: Boolean = false,
-        timerStart: Long = 80, timerEffect: Long = 29_000, locked: Boolean = true,
+        timerStart: Long = 80, timerEffect: Long = 29_000, locked: Boolean = true, protectDirect: Boolean = false,
     ) = CallTimeline(CallEngine("deadline")).apply {
         judge = FallbackJudge(Judge { q ->
             if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
@@ -167,7 +167,7 @@ class CorrectionAdmissionTest {
         burooj.checksVoice = true
         val mode = if (afterFallback) CallMode.Live else CallMode.Direct
         at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true),
-            roster = listOf(otto, rose), ownVoice = true, startedLocked = locked) }
+            roster = listOf(otto, rose), ownVoice = true, startedLocked = locked, protectDirect = protectDirect) }
         ticks(untilMs = 225_000)
         val offset = if (afterFallback) 15_000L else 0L
         if (afterFallback) {
@@ -207,31 +207,49 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun anUnheardWithdrawnApprovalCannotSwallowALaterNamedCorrection() {
-        for (hold in listOf(false, true))
         for (withdrawal in listOf(RunEvent.TurnStarted("otto", "other", "b"), RunEvent.CardClosed("otto", "old")))
-        for (fallback in listOf(false, true)) for (room in listOf(null, OwnVoice.SomeoneElse, OwnVoice.Unjudged)) {
+            checkClosedPrompt(withdrawal, closeAt = 12_100, roomAt = 12_050)
+    }
+
+    @Test fun closingAnAudibleApprovalKeepsOnlyTheOverlappingReplyPrivate() {
+        val close = RunEvent.CardClosed("otto", "old")
+        checkClosedPrompt(close, closeAt = 12_400, roomAt = 12_600)
+        checkClosedPrompt(close, closeAt = 12_400, roomAt = 16_500)
+    }
+
+    private fun checkClosedPrompt(withdrawal: RunEvent, closeAt: Long, roomAt: Long) {
+        for (hold in listOf(false, true)) for (fallback in listOf(false, true))
+        for (room in listOf(null, OwnVoice.SomeoneElse, OwnVoice.Unjudged)) {
             val offset = if (fallback) 15_000L else 0L
-            val call = deadline(start = 21_000, afterFallback = fallback, locked = false)
+            val call = deadline(start = 21_000, afterFallback = fallback, locked = false, protectDirect = true)
             call.at(offset + 11_000) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "other", "a")) }
             call.at(offset + 12_000) {
                 CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send stale email", turnId = "other"))
             }
-            call.at(offset + 12_100) { CallEvent.Run(it, withdrawal) }
-            // The voice check arrives at 13.40 s, after withdrawal. No
-            // intervening reading before the named correction at 20 s.
-            if (room != null) call.burooj.stretch("Is the parcel here?", offset + 12_050, offset + 12_850,
+            call.at(offset + closeAt) { CallEvent.Run(it, withdrawal) }
+            val from = offset + roomAt
+            if (room != null) call.burooj.stretch("Is the parcel here?", from, from + 800,
                 voice = room).forEach { (at, make) -> call.at(at, make) }
+            // The voice check arrives 1,350 ms after speech starts.
             if (hold) {
-                call.at(offset + 13_300) { CallEvent.PhoneHold(it, true) }
-                call.at(offset + 14_000) { CallEvent.PhoneHold(it, false) }
+                call.at(from + 1_250) { CallEvent.PhoneHold(it, true) }
+                call.at(from + 1_950) { CallEvent.PhoneHold(it, false) }
             }
             call.run(untilMs = offset + 45_000)
             val stale = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { "send stale email" in it.text }
-            assertTrue(!stale.beginPlayback())
-            assertTrue(call.transcript.none { it.text == stale.text })
+            if (closeAt < 12_300) {
+                assertTrue(!stale.beginPlayback())
+                assertTrue(call.transcript.none { it.text == stale.text })
+            } else {
+                val audio = call.events.filterIsInstance<CallEvent.Playback>().filter { it.utteranceId == stale.utteranceId }
+                assertEquals(listOf(PlaybackState.Started, PlaybackState.Finished), audio.map { it.state })
+                assertEquals(offset + 12_300, audio.first().at)
+                if (roomAt == 12_600L) assertTrue(audio.last().at > from + 800)
+                else assertTrue(audio.last().at < from)
+            }
             assertTrue(call.backend.cardAnswers.isEmpty())
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
-            if (room != null) {
+            if (room != null && roomAt < 16_500) {
                 assertTrue(call.backend.stopped.isEmpty())
                 assertTrue(call.actions.none { it.value is CallAction.StopBotTurn ||
                     ((it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed)?.transcript == changed })
