@@ -958,7 +958,7 @@ class LiveHandOffTimelineTest {
 
     @Test fun aYesWhileOttoWorksDistinguishesARepeatFromAWaitingJob() {
         val first = "Otto, add milk to my list"
-        for (prefix in listOf("", "Stop, Otto, ")) for (item in listOf("milk", "eggs")) {
+        for (prefix in listOf("", "Stop, Otto, ", "Well, stop, Otto, ")) for (item in listOf("milk", "eggs")) {
             val call = pushToTalkCall()
             val second = "${prefix}add $item to my list"
             call.backend.answers("otto", "Milk added.", afterMs = 18_000)
@@ -1644,7 +1644,7 @@ class LiveHandOffTimelineTest {
     }
 
     @Test fun aStopDuringSynthesisCannotRepeatAnUnreadJob() {
-        for (stop in listOf("Stop", "Okay, stop", "Okay…stop", "Okay—stop"))
+        for (stop in listOf("Stop", "Okay, stop", "Okay…stop", "Okay—stop", "Well, stop", "Hi…stop"))
             checkStopDuringSynthesis(stop)
     }
 
@@ -1657,7 +1657,8 @@ class LiveHandOffTimelineTest {
             call.backend.answers("otto", "Sent the draft to Sam.", afterMs = 800)
             call.burooj.says(job, 1_000, 2_000)
             call.at(4_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
-            call.burooj.says("$stop, Otto, send my draft to $recipient", 4_600, 5_400)
+            val retry = "$stop, Otto, send my draft to $recipient"
+            call.burooj.says(retry, 4_600, 5_400)
             if (withdraw) call.at(4_750) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_1")) }
             call.run(12_000)
 
@@ -1668,9 +1669,7 @@ class LiveHandOffTimelineTest {
             assertTrue(starts.none { it.utteranceId == reports.first().utteranceId })
             assertEquals(if (withdraw) 0 else 1, starts.count { event -> reports.any { it.utteranceId == event.utteranceId } })
             val sent = call.backend.received.map { it.text }
-            assertEquals(job, sent.first())
-            if (recipient == "Sam") assertEquals(listOf(job), sent)
-            else assertTrue(sent.size == 2 && sent.last().endsWith("send my draft to Pat"))
+            assertEquals("$retry / withdraw=$withdraw", if (recipient == "Sam") listOf(job) else listOf(job, retry), sent)
         }
     }
 
