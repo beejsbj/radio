@@ -157,8 +157,10 @@ object AskOrChangeRules {
         }
     }
 
+    // The condition can span a clause ("after I have had a chance to approve").
+    // An explicit "only after" reserves the decision even without an approval verb.
     private val RESERVED_APPROVAL = Regex(
-        """\b(?:(?:after|before|until|when|once|if|unless) (?:i|we)(?:'ve| have)? (?:explicitly |personally )?""" +
+        """\b(?:only (?:after|once|when|if)|(?:after|before|until|when|once|if|unless) (?:i|we)\b.*\b""" +
             """(?:approved?|confirm(?:ed)?|sign(?:ed)? off|say|tell|give|ok|okay|consent|authorize)|""" +
             """(?:my|our) (?:approval|permission|consent|authorization|confirmation|go ahead|sign off|ok|okay))\b"""
     )
