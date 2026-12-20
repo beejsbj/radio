@@ -2,6 +2,12 @@
 
 PR #45 targets main and includes the Live baseline from #36. All timeline evidence here uses a scripted voice, bots and tool sources. T-225 and T-382/T-452 remain open. No paid call or device check was run.
 
+## Synthetic Hermes cards on December 20
+
+The prior adapter from `ada35119` failed the wake-card test because the queued wake inherited the timer’s turn ID. With plugin tree `9cefbb65` and contract tree `c4847ba3`, the active timer retained both IDs and the queued wake borrowed neither, for both approvals and questions. The approval, single-choice and multi-select fixture tests also passed. The four current tests passed with zero skips. The three fixture tests check five JSON files with recording disabled. The logs report results per test.
+
+The phase logs match the managed job transcript. The prior adapter exited 1 as required by the regression check. The current adapter and fixture phases each exited 0. The managed job exited 0 with no memory kills. The separately reported outer shell exit 1 remains unexplained. This covers the synthetic card producer only.
+
 ## Conversation and the two rising notes
 
 On December 18 Burooj chose natural streaming, including the risk of a false spoken claim or an inaccurate transcript. Neither can authorize work, approve a card or change job status. Radio adds two rising notes to a local reading of the matching bot’s report, even with optional cues off. The sound means a verified report follows. The words may describe failure. An independent observation at the destination must support the exact words. The default plugin has no production observer. Live stays off.
