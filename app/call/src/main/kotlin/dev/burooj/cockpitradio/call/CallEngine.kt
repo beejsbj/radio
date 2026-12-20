@@ -431,29 +431,39 @@ class CallEngine(private val callId: String) {
     // owner stays unknown for this bot's epoch, even on replay.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
 
-    // When two requests leave before either has a run, the first start
-    // could be either job's. Remember just the missing client IDs through
-    // NoAnswer, even if neither finish has arrived. A later request cannot
-    // cast doubt on a run already identified before that request was sent.
-    private val missingPeers = mutableMapOf<Pair<String, String>, MutableSet<String>>()
+    // Keep the overlap through NoAnswer. A run known before the second
+    // send separates the jobs only while its ownership remains intact.
+    private class Overlap(val earlier: String, val later: String, val priorRun: String?) {
+        var sharedRun: String? = null
+
+        fun peer(client: String) = when (client) {
+            earlier -> later
+            later -> earlier
+            else -> null
+        }
+    }
+
+    private val overlaps = mutableMapOf<String, MutableList<Overlap>>()
 
     private fun trackOverlap(botId: String, client: String) {
         for ((other, turn) in sentTurns) {
-            if (turn.bot.id != botId || turn.handOff || turn.parked || turn.backendId != null ||
-                corrections.of(other)?.released == true) continue
-            missingPeers.getOrPut(botId to other) { mutableSetOf() }.add(client)
-            missingPeers.getOrPut(botId to client) { mutableSetOf() }.add(other)
+            if (turn.bot.id != botId || turn.handOff || turn.parked || corrections.of(other)?.released == true) continue
+            overlaps.getOrPut(botId) { mutableListOf() }.add(Overlap(other, client, turn.backendId))
         }
     }
 
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
-        // Even a competing claim identifies the peer. The shared run
-        // itself becomes ineligible below. Only a distinct run can survive.
-        if (client != null) missingPeers.entries.removeAll { (request, peers) ->
-            request.first == key.first && peers.remove(client) && peers.isEmpty()
-        }
         if (key !in runOwners) runOwners[key] = client
-        if (runOwners[key] == client) return true
+        val prior = runOwners[key]
+        if (prior == client) return true
+        // If these two requests claimed the same run, exclude that run.
+        // Only a distinct surviving run can answer either request. A stray
+        // or unidentified owner says nothing about the missing peer.
+        if (prior != null && client != null) {
+            for (overlap in overlaps[key.first].orEmpty()) {
+                if (overlap.peer(prior) == client && overlap.priorRun != key.second) overlap.sharedRun = key.second
+            }
+        }
         disputeRun(key)
         return false
     }
@@ -483,9 +493,19 @@ class CallEngine(private val callId: String) {
     // Resolve ownership before testing liveness. An end does not disqualify its
     // run in favour of some other start. The epoch's ownership record survives
     // NoAnswer without retaining the request or its reply for the stop.
+    private fun uniqueRun(botId: String, client: String) =
+        runOwners.entries.singleOrNull { it.key.first == botId && it.value == client }?.key?.second
+
     private fun directRun(botId: String, client: String): String? {
-        if (botId to client in missingPeers) return null
-        return runOwners.entries.singleOrNull { it.key.first == botId && it.value == client }?.key?.second
+        val id = uniqueRun(botId, client) ?: return null
+        for (overlap in overlaps[botId].orEmpty()) {
+            val peer = overlap.peer(client) ?: continue
+            val prior = overlap.priorRun
+            if (prior != null && runOwners[botId to prior] == overlap.earlier) continue
+            if (overlap.sharedRun != null && overlap.sharedRun != id) continue
+            if (uniqueRun(botId, peer) == null) return null
+        }
+        return id
     }
 
     private fun bindDirectRun(client: String, id: String?) {
@@ -2781,7 +2801,7 @@ class CallEngine(private val callId: String) {
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
                 runEnds.keys.removeAll { it.first == run.botId }
-                missingPeers.keys.removeAll { it.first == run.botId }
+                overlaps.remove(run.botId)
                 for (turn in sentTurns.values) if (turn.bot.id == run.botId) turn.awaitingOwner = false
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
@@ -2916,7 +2936,7 @@ class CallEngine(private val callId: String) {
                 // binding, or let it settle a correction or overlapping work.
                 if (correction == null && (run.clientTurnId == null || key !in earlyMessages ||
                         turn?.backendId != null || turn?.awaitingOwner == true || awaitingCorrection(client, at) ||
-                        run.botId to client in missingPeers)) return emptyList()
+                        overlaps[run.botId].orEmpty().any { it.peer(client) != null })) return emptyList()
             }
             turn?.backendId = run.turnId
         }

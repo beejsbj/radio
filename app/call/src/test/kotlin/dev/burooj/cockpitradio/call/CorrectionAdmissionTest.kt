@@ -504,7 +504,44 @@ class CorrectionAdmissionTest {
         }
     }
 
-    private fun checkTimerOverlap(effect: Long, start: Long, timerStart: Long = 23_000) {
+    private enum class Stray { Unidentified, EarlierEmail, DisputedTimer }
+
+    private fun CallTimeline.strayStart(offset: Long, stray: Stray) {
+        val timerClient = "deadline-turn-2"
+        val earlier = stray == Stray.EarlierEmail
+        val owner = when (stray) {
+            Stray.Unidentified -> null
+            Stray.EarlierEmail -> first
+            Stray.DisputedTimer -> timerClient
+        }
+        val rival = if (stray == Stray.Unidentified) timerClient else "other"
+        // The earlier email binding is disputed just after the timer leaves.
+        // The other two disputes are just before the correction verdict.
+        at(offset + (if (earlier) 3_000 else 24_000)) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", owner)) }
+        at(offset + (if (earlier) 5_100 else 24_100)) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", rival)) }
+    }
+
+    @Test fun aDiscardedStartCannotReleaseTheStopOrAnswerTheEmail() {
+        checkTimerOverlap(effect = 23_000, start = 35_000, stray = Stray.Unidentified)
+        checkTimerOverlap(effect = 21_500, start = 35_000, stray = Stray.EarlierEmail)
+        checkTimerOverlap(effect = 23_000, start = 35_000, stray = Stray.DisputedTimer)
+    }
+
+    @Test fun anEarlierUndisputedEmailDoesNotWaitForTheTimer() {
+        for (fallback in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 650, timerStart = 90_000, effect = 10_000, reply = "Sent to Sam.",
+                changeAt = 230_000, afterFallback = fallback)
+            call.run(untilMs = offset + 18_000)
+            val line = call.transcript.single { it.speaker == Speaker.Bot("otto") && it.at >= offset }
+            assertEquals(first, line.turnId)
+            assertEquals("Sent to Sam.", line.text)
+            assertEquals(1, call.speaker.spoken.count { it.text == line.text })
+            assertTrue(call.backend.stopped.isEmpty())
+        }
+    }
+
+    private fun checkTimerOverlap(effect: Long, start: Long, timerStart: Long = 23_000, stray: Stray? = null) {
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (withdraw in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val emailId = if (fallback) "t_2" else "t_1"
@@ -512,6 +549,7 @@ class CorrectionAdmissionTest {
             val call = deadline(start = start, effect = effect, reject = reject, reply = "Sent to Sam.",
                 afterFallback = fallback, timerStart = timerStart)
             call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            if (stray != null) call.strayStart(offset, stray)
             if (withdraw) call.at(offset + effect + 2_700) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$emailId")) }
             call.run(untilMs = offset + 45_000)
             assertTrue(call.backend.stopped.isEmpty())
@@ -528,6 +566,11 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aTimerFinishDuringAdmissionCannotSettleAnEmailCorrection() {
+        for (stray in listOf(null, Stray.Unidentified, Stray.EarlierEmail, Stray.DisputedTimer))
+            checkEarlyTimerFinish(stray)
+    }
+
+    private fun checkEarlyTimerFinish(stray: Stray?) {
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (extra in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val timerId = if (fallback) "t_3" else "t_2"
@@ -536,6 +579,7 @@ class CorrectionAdmissionTest {
             val call = deadline(start = 23_500, effect = 35_000, reply = "Sent to Sam.", reject = reject,
                 afterFallback = fallback, timerStart = 23_000, timerEffect = 18_500)
             call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            if (stray != null) call.strayStart(offset, stray)
             if (extra) call.at(offset + 24_000) {
                 CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", null, "success"))
             }
