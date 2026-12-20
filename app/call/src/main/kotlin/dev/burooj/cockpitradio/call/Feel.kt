@@ -7,12 +7,8 @@ package dev.burooj.cockpitradio.call
  * feedback intake. Neither ever holds audio.
  */
 object FeltOff {
-    /** How much of the call's transcript a mark keeps: the lines of the 30 seconds before it. */
+    /** Upper bound on the window for a separate, explicit request to include words. */
     const val WINDOW_MS = 30_000L
-
-    /** A second mark this soon after the last is the same one heard twice (the keyword spotter's
-     *  hit, then the transcript of the same words). */
-    const val SAME_MARK_MS = 5_000L
 
     /** The longest pause between two stretches of speech that one marker can be split across:
      *  "Radio, [pause] that felt off". The start comes off only while the turn holding it is unsent:
@@ -45,6 +41,56 @@ object FeltOff {
     private val TAILS = (1..3).associateWith { k ->
         Regex("""^$GAP*""" + WORDS.drop(k).joinToString("""\s+""") + OFF_END + """$GAP*""", RegexOption.IGNORE_CASE)
     }
+    // Whole utterances only. Never turn an example, a question, or a longer request into consent.
+    private val INCLUDE = Regex("""(?:radio[, ]+)?include\s+what\s+we\s+just\s+said[.!]*""", RegexOption.IGNORE_CASE)
+    private val COMPLAINT = Regex(
+        """(?:hey[, ]+)?otto[, ]+(?:you keep cutting me off|you['’]re cutting me off|you are cutting me off|stop cutting me off|you keep interrupting me)[.!]*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val OVER_REPLY = Regex(
+        """(?:you keep cutting me off|you['’]re cutting me off|you are cutting me off|(?:please )?stop cutting me off)[.!]*""",
+        RegexOption.IGNORE_CASE,
+    )
+    // The spotter needs only a possible quotation to abstain. For a new clause, check the lead-in.
+    // Ignore apostrophes inside words, never use one to close an earlier quote.
+    private val QUOTING = Regex(
+        """\b(?:said|says|say|saying|example|quote|quoted|repeat|phrase|called|heard|told me)\b|["“”‘«»]|(?<!\p{L})['’]|['’](?!\p{L})""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun markerHead(text: String) = HEADS.values.any { head ->
+        head.find(text)?.let { markerStart(text, it.range.first) } != null
+    }
+    fun includeWords(text: String) = INCLUDE.matches(text.trim())
+    // A bare “you” needs the reply it interrupts. The call being open is insufficient.
+    fun complaint(text: String, overReply: Boolean = false) =
+        COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
+    fun quoting(text: String) = QUOTING.containsMatchIn(text)
+    // Only a completed report or request can separate a cue from a following marker.
+    private val REPORT = Regex("""\b(?:heard|repeat)\s+(?!after\b|to\b|the following\b)[^:!?…]+[.!?]\s*$""", RegexOption.IGNORE_CASE)
+    fun introducesQuote(text: String) = text.trimEnd().endsWith(':') || QUOTING.findAll(text).any {
+        it.value.length == 1 || !REPORT.matches(text.substring(it.range.first))
+    }
+    // Only clear attribution can restore a spoken example. A fragment can only veto the mark.
+    private const val VERB = "(?:is|was|were|are|as)"
+    private const val SUBJECT = "(?:that|she|he|they|I|you|we)"
+    private const val ARTICLE = "(?:the|an?|my|your|his|her|their)"
+    private const val REPORTED = """$SUBJECT\s+(?:said|says|quoted|told me)"""
+    private val ATTRIBUTION = Regex(
+        """^$REPORTED\s*$|^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)(?:\s+$SUBJECT\b|\s*$)|what\s+$REPORTED\b)""", RegexOption.IGNORE_CASE,
+    )
+    private val CONTINUATION = Regex("""^(?:$VERB|$REPORTED|example|quote|phrase)\b""", RegexOption.IGNORE_CASE)
+    private val FRAGMENT = Regex("""(?:$VERB(?:\s+(?:$ARTICLE|what))?|$SUBJECT)[.,…!]*""", RegexOption.IGNORE_CASE)
+    private fun clause(text: String) = text.trimStart { it.isWhitespace() || it == ',' }.takeWhile { it !in ".,!;…" }
+    fun attribution(text: String) = clause(text).let { '?' !in it && ATTRIBUTION.containsMatchIn(it) }
+    fun ambiguous(text: String) = clause(text).let {
+        attribution(it) || FRAGMENT.matches(it.trim()) || '?' !in it && CONTINUATION.containsMatchIn(it) && quoting(it)
+    }
+    private fun attributed(text: String, match: MatchResult): Boolean {
+        val tail = text.substring(match.range.first + match.value.trimEnd { !it.isLetter() }.length)
+        return attribution(tail) || tail.firstOrNull() in listOf('"', '”', '’', '»')
+    }
+
     private val SPACES = Regex("""\s+""")
 
     private fun tidy(text: String) = text.replace(SPACES, " ").trim()
@@ -57,6 +103,8 @@ object FeltOff {
      * off", "on the radio", "car radio") and the whole line is his, sent to the bot.
      */
     private fun markerStart(text: String, radioAt: Int): Int? {
+        val prefix = text.substring(0, radioAt)
+        if (introducesQuote(prefix)) return null
         var words = WORD.findAll(text.substring(0, radioAt)).toList()
         var start = radioAt
         // "Cockpit Radio" is the app's own name: it counts as "Radio", and comes off with it.
@@ -78,6 +126,7 @@ object FeltOff {
      */
     fun strip(transcript: String): Pair<String, Boolean> {
         for (match in PHRASE.findAll(transcript)) {
+            if (attributed(transcript, match)) continue
             val from = markerStart(transcript, match.range.first) ?: continue
             val rest = transcript.substring(match.range.last + 1)
             return tidy(transcript.substring(0, from) + " " + rest) to true
@@ -95,7 +144,7 @@ object FeltOff {
      */
     fun splitAt(before: String, after: String): Int = (3 downTo 1).firstOrNull { k ->
         val head = HEADS.getValue(k).find(before)
-        head != null && markerStart(before, head.range.first) != null && TAILS.getValue(k).containsMatchIn(after)
+        head != null && markerStart(before, head.range.first) != null && TAILS.getValue(k).find(after)?.let { !attributed(after, it) } == true
     } ?: 0
 
     /** [before] without the phrase's first [k] words at its end, and their lead-ins. */
@@ -111,9 +160,7 @@ object FeltOff {
 
 /**
  * "Radio, that felt off", heard at [at] (call time) on a call with [botId], running with
- * [settings]. [transcript] is what was said in the [FeltOff.WINDOW_MS] before it: the call's lines
- * from then, the reply playing at the time even if it began earlier, and the words of a turn not
- * yet sent (stamped [at]).
+ * [settings]. A mark has no words, including when the judge is still deciding a turn.
  *
  * Which turn it is about (T-310), filled in by [WaitClock] at the moment it was said (not when its
  * transcript arrived): [turnId] is the turn whose reply was playing, else the newest turn still
@@ -125,13 +172,17 @@ data class FeltOffMark(
     val at: Long,
     val botId: String,
     val settings: CallSettings,
-    val transcript: List<TranscriptLine>,
     val turnId: String? = null,
     val during: MarkMoment? = null,
     val mode: CallMode = CallMode.Direct,
     /** The keyword spotter heard it, and [at] is its hit; false: the transcript alone heard it, and [at] is when
      *  the transcript arrived (T-351). */
     val spotted: Boolean = false,
+    /** A complaint yields the floor locally. It never waits for the keyword spotter. */
+    val interruption: Boolean = false,
+    /** Consent cannot reach past the beginning of the marker into later speech. */
+    val saidAt: Long = at,
+    val verified: Boolean = false,
 )
 
 /** What Burooj was doing when he marked a moment (T-310). */

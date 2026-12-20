@@ -3,6 +3,7 @@ package dev.burooj.cockpitradio.calling
 import dev.burooj.cockpitradio.call.*
 import dev.burooj.cockpitradio.feel.FeelPage
 import dev.burooj.cockpitradio.feel.FeelSettings
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,7 +31,10 @@ class EnrolledDirectTest {
     }
 
     private fun sent() = actions.filterIsInstance<CallAction.SendVoiceTurn>().map { it.text }
-    private fun marked() = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark.transcript.map { it.text }
+    private fun marked(at: Long): FeltOffMark {
+        event(CallEvent.Tick(at))
+        return actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
+    }
 
     @Test fun mixedHoldsRequireANamedRestatementEvenAfterASettingsRefresh() {
         start()
@@ -42,11 +46,39 @@ class EnrolledDirectTest {
         say(3500, "Otto")
         say(5000, "Radio, that felt off")
         assertTrue(actions.any { it is CallAction.PlayCue && it.cue == Cue.RepeatRequest })
-        assertTrue(marked().isEmpty())
+        val mark = marked(7_501)
+        assertTrue(!mark.verified && "customer" !in mark.toString())
         assertTrue(actions.none { it is CallAction.AppendTranscript })
-        say(7000, "Otto, make it fifteen")
-        answer(7700, "otto")
+        say(8000, "Otto, make it fifteen")
+        answer(8700, "otto")
         assertEquals(listOf("Otto, make it fifteen"), sent())
+    }
+
+    @Test fun claimingAnotherTurnInvalidatesTheEarlierMarkEvenForTheSameBot() {
+        start()
+        say(1_000, "Otto, first request")
+        assertEquals(listOf("Otto, first request"), sent())
+        say(2_000, "Radio, that felt off")
+        val mark = marked(4_501)
+        assertTrue(mark.verified)
+        val feel = CallFeedback("synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
+        val record = feel.marker(mark)
+        fun target() = FeedbackWords(feel) { CallMode.Direct }.apply { marked(record, mark.saidAt, mark.verified) }
+        fun screen() = actions.filterIsInstance<CallAction.AppendTranscript>().map { it.line }
+        val original = screen()
+        say(5_000, "second request")
+        answer(5_700)
+        say(6_500, "Otto")
+        assertEquals(listOf("Otto, first request", "second request"), sent())
+        assertEquals(null, screen().last().turnId)
+        say(10_000, "Include what we just said")
+        assertTrue(actions.none { it is CallAction.IncludeFeedbackWords })
+        event(CallEvent.Tick(12_501))
+        val control = actions.filterIsInstance<CallAction.IncludeFeedbackWords>().single()
+        assertTrue(control.allowed)
+        assertTrue(target().request(control, 12_501, "otto", original) != null)
+        assertEquals(null, target().request(control, 12_501, "otto", screen()))
+        assertTrue(record.transcript.isEmpty())
     }
 
     @Test fun staleFlagsAndEndCannotPlaceTheFirstLine() {
@@ -56,7 +88,7 @@ class EnrolledDirectTest {
         assertTrue(sent().isEmpty())
     }
 
-    @Test fun onlyAuthorizedUnansweredLiveLinesTransferOnceAndRemainInDirectMarks() {
+    @Test fun onlyAuthorizedUnansweredLiveLinesTransferOnceAndDirectMarksHaveNoWords() {
         start(CallMode.Live)
         say(1000, "Otto, list the jobs")
         answer(1700, "otto")
@@ -76,8 +108,12 @@ class EnrolledDirectTest {
         say(8000, "Radio, that felt off")
         val placed = listOf("Otto, list the jobs", "which is first?")
         assertEquals(placed, sent())
-        assertEquals(placed, marked())
-        assertEquals(4, actions.filterIsInstance<CallAction.AppendTranscript>().size)
+        val mark = marked(10_501)
+        assertTrue((placed + listOf("a customer is here", "private detail", "read the first one")).none { it in mark.toString() })
+        val screen = actions.filterIsInstance<CallAction.AppendTranscript>().map { it.line }
+        // The judge placed this turn for Live. The separate hand-off question is unanswered.
+        assertEquals(placed + "read the first one", screen.filter { it.turnId != null }.map { it.text })
+        assertEquals(4, screen.size)
     }
 
     @Test fun enrolledLiveWithoutAJudgeNeedsTheNamedRequestEvenAfterAPrompt() {

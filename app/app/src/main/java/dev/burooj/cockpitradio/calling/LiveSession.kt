@@ -71,7 +71,8 @@ class LiveSession(
         fun onSpeaking(stop: (() -> Unit)?)
         fun onInterruptedBeforeStart()
         fun onSaid(text: String)
-        fun onResultPlayed(result: PendingLiveResult) = onSaid(result.reading)
+        fun onSaidAt(text: String, readyAt: Long, turnId: String?) = onSaid(text)
+        fun onResultPlayed(result: PendingLiveResult, readyAt: Long, turnId: String?) = onSaid(result.reading)
         suspend fun renderLocalSpeech(text: String): ByteArray? = null
         fun onQuestionPlayed(route: LiveTurnRoute) {}
         fun onRefused(reason: LiveRefusal)
@@ -122,9 +123,13 @@ class LiveSession(
     private class Switch(val context: String) : Queued
     private var nextSwitch: String? = null
     private class Pending(
-        val chars: Int, val frames: List<String>, val result: PendingLiveResult? = null, val route: LiveTurnRoute? = null,
+        val chars: Int, val frames: List<String>, val turnId: String? = null,
+        val result: PendingLiveResult? = null, val route: LiveTurnRoute? = null,
     ) : Queued
     private var currentRoute: LiveTurnRoute? = null
+    private var replyingTo: String? = null
+    // A cancelled response still owns its trailing frames until response.done.
+    private var replyGeneration = 0
 
     /** Silent context given before the session opened: sent as it opens. */
     private val early = mutableListOf<String>()
@@ -140,7 +145,12 @@ class LiveSession(
     private var speaking = false // the player's thread only
 
     // The words of the reply under way, until its audio has played. The player's thread only.
-    private var said: String? = null
+    // The player already holds these words until drain. An explicit request may consult them
+    // during playback, never the queue of future replies.
+    internal data class Said(val text: String, val readyAt: Long, val generation: Int, val turnId: String?)
+    @Volatile private var said: Said? = null
+    internal fun currentWords(): Said? = said?.takeIf { it.generation == generation.get() }
+    internal var clock: () -> Long = { System.nanoTime() / 1_000_000 }
 
     // The session's one refusal, once it has stopped taking frames; and whether the engine has heard it (the player's
     // thread only). A refusal is reported once, and before the voice's stop, however the faults fall (T-343).
@@ -152,11 +162,11 @@ class LiveSession(
         class Play(
             override val generation: Int, val pcm16: ByteArray, val playback: Long, val result: PendingLiveResult? = null,
         ) : Op
+        class Said(override val generation: Int, val text: String, val turnId: String?, val readyAt: Long) : Op
         class Reading(
             override val generation: Int, val text: String, val question: LiveTurnRoute?,
-            val playback: Long, val result: PendingLiveResult?,
+            val playback: Long, val turnId: String?, val result: PendingLiveResult?,
         ) : Op
-        class Said(override val generation: Int, val text: String) : Op
         /** The reply is over: its audio plays out, then its words (unless it was cut short) and the voice's stop are reported. */
         class End(override val generation: Int, val words: Boolean = true, val local: Reading? = null) : Op
         class Stopped(override val generation: Int, val interrupted: Boolean) : Op
@@ -202,18 +212,18 @@ class LiveSession(
 
     /** Give the live voice one of Burooj's turns, with [note], the call's silent word on it, just before it (T-226):
      *  both go when the voice is free, so a note never lands on the reply before. */
-    fun say(text: String, note: String? = null, route: LiveTurnRoute? = null) {
+    fun say(text: String, note: String? = null, turnId: String? = null, route: LiveTurnRoute? = null) {
         synchronized(lock) {
             if (finished) return
             val frames = if (route?.reading != null) emptyList()
                 else listOfNotNull(note?.let { LiveProtocol.context(it) }) + LiveProtocol.say(text)
-            waiting.addLast(Pending(text.length, frames, route = route))
+            waiting.addLast(Pending(text.length, frames, turnId, route = route))
         }
         next()
     }
 
     /** The phone reads a spoken outcome in turn. Only silent progress goes to the provider. */
-    fun context(text: String, spoken: Boolean, pendingResult: PendingLiveResult? = null) {
+    fun context(text: String, spoken: Boolean, turnId: String? = null, pendingResult: PendingLiveResult? = null) {
         val ws = synchronized(lock) {
             if (finished) return
             when {
@@ -221,7 +231,7 @@ class LiveSession(
                     // If the adapter lost the result, let Direct recover it. Never
                     // ask the provider to invent the missing reading.
                     if (pendingResult == null) return refuse(LiveRefusal.Network)
-                    waiting.addLast(Pending(text.length, emptyList(), pendingResult))
+                    waiting.addLast(Pending(text.length, emptyList(), turnId, pendingResult))
                     null
                 }
                 !open -> {
@@ -294,8 +304,9 @@ class LiveSession(
     }
 
     /** Stop the reply that is playing (none follows until the next turn). */
-    fun stop(expectedPlayback: Long? = null) {
+    fun stop(turnId: String? = null, expectedPlayback: Long? = null) {
         synchronized(lock) {
+            if (turnId != null && replyingTo != turnId) return
             if (expectedPlayback != null && expectedPlayback != playing) return
             val interrupted = playing != null
             playing = null
@@ -351,6 +362,8 @@ class LiveSession(
             if (finished || !open || stoppingPlayer || !playbackAllowed.value || phoneHeld.value || reply != Reply.Idle || waiting.isEmpty()) return
             val ws = socket ?: return
             val pending = nextPending() ?: return
+            replyGeneration = generation.get()
+            replyingTo = pending.turnId
             currentRoute = pending.route
             playback++
             // The phone owns offers and work reports. Ignore unrelated provider
@@ -360,7 +373,7 @@ class LiveSession(
                 pending.route?.beginRendering()
                 reply = Reply.Draining
                 val question = pending.route?.takeIf { it.question != null }
-                queue.trySend(Op.Reading(generation.get(), local, question, playback, pending.result))
+                queue.trySend(Op.Reading(generation.get(), local, question, playback, pending.turnId, pending.result))
                 return
             }
             reply = Reply.Receiving
@@ -478,7 +491,11 @@ class LiveSession(
                 }
             }
             // A reply that called tools speaks in parts: its words are all of them.
-            is Op.Said -> said = said?.let { "$it ${op.text}" } ?: op.text
+            is Op.Said -> {
+                val before = currentWords()?.takeIf { it.turnId == op.turnId }
+                val words = before?.let { "${it.text} ${op.text}" } ?: op.text
+                said = Said(words, op.readyAt, op.generation, op.turnId)
+            }
             is Op.End -> {
                 if (speaking) player.drain()
                 // The hold can start while the last frame is draining.
@@ -489,9 +506,9 @@ class LiveSession(
                 }
                 val local = op.local
                 if (local?.question != null) listener.onQuestionPlayed(local.question)
-                else if (local?.result?.verifiedResult == true) listener.onResultPlayed(local.result)
-                else if (local != null) listener.onSaid(local.text)
-                else if (op.words) said?.let { listener.onSaid(it) }
+                else if (local?.result?.verifiedResult == true) listener.onResultPlayed(local.result, clock(), local.turnId)
+                else if (local != null) listener.onSaidAt(local.text, clock(), local.turnId)
+                else if (op.words) currentWords()?.let { listener.onSaidAt(it.text, it.readyAt, it.turnId) }
                 said = null
                 if (speaking) {
                     speaking = false
@@ -537,7 +554,10 @@ class LiveSession(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (synchronized(lock) { finished }) return
+            val gen = synchronized(lock) {
+                if (finished) return
+                replyGeneration
+            }
             when (val event = LiveProtocol.read(text)) {
                 LiveServerEvent.Damaged -> receiveOutput {
                     // Do not let a damaged reply consume a verified result.
@@ -546,13 +566,13 @@ class LiveSession(
                 is LiveServerEvent.Audio -> receiveOutput {
                     hasAudio = true
                     progressNs = System.nanoTime()
-                    queue.trySend(Op.Play(generation.get(), event.pcm16, playback))
+                    queue.trySend(Op.Play(gen, event.pcm16, playback))
                 }
                 // The reply's end (below) plays its audio out.
                 LiveServerEvent.AudioDone -> Unit
                 is LiveServerEvent.Said -> receiveOutput {
                     hasWords = true
-                    queue.trySend(Op.Said(generation.get(), event.text))
+                    queue.trySend(Op.Said(gen, event.text, replyingTo, clock()))
                 }
                 is LiveServerEvent.ToolCall -> receiveOutput {
                     // Claim the actual turn before starting the lookup, even without audio.

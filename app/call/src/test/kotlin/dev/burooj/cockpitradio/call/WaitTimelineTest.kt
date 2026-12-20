@@ -123,7 +123,6 @@ class WaitTimelineTest {
         call.burooj.says("how's it going", fromMs = 1_000, toMs = 2_000)
         call.burooj.says("Radio, that felt off", fromMs = 3_500, toMs = 4_300)
         call.at(3_900) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-        // Marks more than 5 s apart: closer ones are the same mark heard twice (FeltOff.SAME_MARK_MS).
         call.at(6_000) { CallEvent.LiveVoice(it, LiveVoiceEvent.Speaking(started = true)) }
         call.burooj.says("Radio, that felt off", fromMs = 9_100, toMs = 9_900)
         call.at(9_500) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
@@ -573,5 +572,20 @@ class WaitTimelineTest {
         assertTrue("the second answer was in before the first's end was handled ($botDone vs $firstEnded)",
             botDone > firstEnded && botDone < firstEnded + 1_000)
         assertTrue("asked to play at ${second.speakAt}, before its bot finished at $botDone", second.speakAt!! >= botDone)
+    }
+
+    @Test fun transcriptThenHitAcrossFirstAudioPlacesOneMarkInPlayback() {
+        val call = handsFreeCall()
+        call.burooj.says("Synthetic question", fromMs = 1_000, toMs = 2_000)
+        call.backend.answers("otto", reply, afterMs = 6_000)
+        call.burooj.says("Radio, that felt off", fromMs = 7_000, toMs = 8_000)
+        // Transcript at 8,550. First audio at 8,870. The late hit changes which wait was marked.
+        call.at(9_000) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+        call.run()
+        assertEquals(8_870L, call.timings.single().firstAudioAt)
+        val mark = call.marks.single()
+        assertEquals(9_000L, mark.at)
+        assertEquals("call-1-turn-1", mark.turnId)
+        assertEquals(MarkMoment.Playing, mark.during)
     }
 }

@@ -49,7 +49,8 @@ class LiveFeedbackPrivacyTest {
         val marker = "Radio, that felt off"
         stretch(5_000, if (sameStretch) "$aside $marker" else aside)
         if (!sameStretch) stretch(7_000, marker)
-        // Capture exactly what would be sent now. A later rejection cannot retract it.
+        // Let the spotter deadline elapse, still before the addressing verdict.
+        event(CallEvent.Tick(if (sameStretch) 8_001 else 10_001))
         val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
         val feedback = CallFeedback("c_live", VoiceEngine.Default, 0, newRecordId = { "fb_live" })
         val encoded = FeedbackCodec.encode(feedback.marker(mark))
@@ -60,7 +61,8 @@ class LiveFeedbackPrivacyTest {
         assertEquals(JsonPrimitive(if (sameStretch) 6_250L else 8_250L), fields["at_ms"])
         assertEquals(JsonPrimitive(true), fields.getValue("settings").jsonObject["hands_free"])
 
-        answer(8_500, aside)
+        assertEquals("[]", fields.getValue("transcript").toString())
+        answer(10_100, aside)
         assertEquals(listOf(request), actions.filterIsInstance<CallAction.StartHandOff>().map { it.text })
         assertEquals(listOf(request), actions.filterIsInstance<CallAction.SendToLiveVoice>().map { it.text })
         assertFalse(actions.filterIsInstance<CallAction.AppendTranscript>().any { "porch" in it.line.text })

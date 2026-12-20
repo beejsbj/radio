@@ -39,7 +39,14 @@ class DeviceKeyVault(private val context: Context) {
 
     fun hasKey(): Boolean = key() != null
 
+    /** A local namespace derived from the encrypted record even when a previous app version wrote it. */
+    internal fun pairingId(): String? = prefs.getString(PREF_CIPHERTEXT, null)?.let { encrypted ->
+        java.security.MessageDigest.getInstance("SHA-256").digest(encrypted.encodeToByteArray()).toHexString()
+    }
+
     fun store(key: String) {
+        // Reinstalling the same key must not discard pending feedback.
+        if (key == this.key()) return
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val ciphertext = cipher.doFinal(key.toByteArray(Charsets.UTF_8))

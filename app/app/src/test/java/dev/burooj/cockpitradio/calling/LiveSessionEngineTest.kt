@@ -14,6 +14,9 @@ import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.LiveTurnRoute
 import dev.burooj.cockpitradio.call.PendingLiveResult
 import dev.burooj.cockpitradio.voice.ResultChime
+import dev.burooj.cockpitradio.call.JudgeAnswer
+import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.feel.FeelSettings
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -60,6 +63,7 @@ class LiveSessionEngineTest {
     private val cues = mutableListOf<Cue>()
     private val jobs = mutableListOf<CallAction.StartHandOff>()
     private val answers = mutableListOf<String>()
+    private val answerIds = mutableListOf<String?>()
     private val transcript = mutableListOf<String>()
     private val direct = mutableListOf<String>()
     private val markedDirect = mutableListOf<String>()
@@ -87,15 +91,17 @@ class LiveSessionEngineTest {
             }
             override fun onInterruptedBeforeStart() = heard.put(LiveVoiceEvent.InterruptedBeforeStart)
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
+            override fun onSaidAt(text: String, readyAt: Long, turnId: String?) =
+                heard.put(LiveVoiceEvent.Said(text, readyAt, turnId))
             override suspend fun renderLocalSpeech(text: String): ByteArray? {
                 prompts.put(text)
                 beforeAudio?.let { check(it.await(5, TimeUnit.SECONDS)) }
                 return locallyRendered
             }
-            override fun onResultPlayed(result: PendingLiveResult) =
-                heard.put(LiveVoiceEvent.Said(result.reading, localResult = result))
+            override fun onResultPlayed(result: PendingLiveResult, readyAt: Long, turnId: String?) =
+                heard.put(LiveVoiceEvent.Said(result.reading, readyAt, turnId, localResult = result))
             override fun onQuestionPlayed(route: LiveTurnRoute) =
-                heard.put(LiveVoiceEvent.Said(checkNotNull(route.question), route))
+                heard.put(LiveVoiceEvent.Said(checkNotNull(route.question), localQuestion = route))
             override fun onRefused(reason: LiveRefusal) = heard.put(LiveVoiceEvent.Refused(reason))
         }, OkHttpClient())
         handle(CallEvent.CallStarted(0, otto, CallMode.Live, CallSettings(handsFree = false)))
@@ -119,7 +125,7 @@ class LiveSessionEngineTest {
                     val context = listOfNotNull(note?.let { LiveProtocol.context(it) })
                     provider.expect(context + LiveProtocol.say(action.text))
                 }
-                session.say(action.text, note, route)
+                session.say(action.text, note, action.clientTurnId, route)
             }
             is CallAction.PlayCue -> cues += action.cue
             is CallAction.StartHandOff -> jobs += action
@@ -133,9 +139,9 @@ class LiveSessionEngineTest {
             is CallAction.KeepLiveExchange -> exchanges += action.lines.map { it.text }
             is CallAction.PassContextToLiveVoice -> {
                 if (action.spoken) checkNotNull(action.pendingResult)
-                session.context(action.text, action.spoken, action.pendingResult)
+                session.context(action.text, action.spoken, action.relayTurnId, action.pendingResult)
             }
-            CallAction.StopPlayback -> stopLivePlayback?.invoke()
+            is CallAction.StopPlayback -> if (action.liveTurnId != null) session.stop(action.liveTurnId) else stopLivePlayback?.invoke()
             is CallAction.SendVoiceTurn -> sentToBot += action.text
             else -> Unit
         }
@@ -154,7 +160,10 @@ class LiveSessionEngineTest {
     private fun relay(n: Int) = repeat(n) {
         val event = heard.poll(5, TimeUnit.SECONDS) ?: error("the session reported nothing")
         if (event is LiveVoiceEvent.Speaking) stopLivePlayback = if (event.started) starts.remove() else null
-        if (event is LiveVoiceEvent.Said) answers += event.text
+        if (event is LiveVoiceEvent.Said) {
+            answers += event.text
+            answerIds += event.turnId
+        }
         now += 100
         handle(CallEvent.LiveVoice(now, event))
     }
@@ -887,6 +896,8 @@ class LiveSessionEngineTest {
         relay(1)
         val acknowledged = if (drained) listOf("Passing it on.") else emptyList()
         assertEquals(acknowledged + listOf("Otto says: Added milk.", "Nothing else."), answers)
+        val first = if (drained) listOf("call-1-live-1") else emptyList()
+        assertEquals(first + listOf("call-1-live-2", "call-1-live-3"), answerIds)
         assertEquals(emptyList<String>(), sentToBot)
         assertEquals(1, jobs.size)
     }
@@ -929,6 +940,48 @@ class LiveSessionEngineTest {
         assertEquals(listOf("What time is it?"), sentToBot)
     }
 
+    @Test fun delayedComplaintCannotStopTheFollowingLiveTurn() {
+        val call = CallEngine("synthetic")
+        val actions = mutableListOf<CallAction>()
+        fun event(e: CallEvent) { actions += call.handle(e) }
+        event(CallRuntime.callStarted(0, otto, CallMode.Live, FeelSettings().callSettings(), ownVoice = true, startedLocked = true))
+        fun say(at: Long, text: String) {
+            event(CallEvent.SpeechStarted(at))
+            event(CallEvent.SpeechSegment(at + 600, at, at + 500, text, OwnVoice.Burooj))
+            event(CallEvent.TurnModelVerdict(at + 600, at + 500, complete = true))
+        }
+        for ((i, text) in listOf("Otto, first", "Otto, second").withIndex()) {
+            val at = 1_000L + i * 2_000L
+            say(at, text)
+            val question = actions.filterIsInstance<CallAction.AskJudge>().last()
+            event(CallEvent.JudgeAnswered(at + 700, question.questionId, JudgeAnswer.Addressed("otto")))
+            val turn = actions.filterIsInstance<CallAction.SendToLiveVoice>().last()
+            val note = requireNotNull(turn.note)
+            provider.expect(listOf(LiveProtocol.context(note)) + LiveProtocol.say(turn.text))
+            session.say(turn.text, note, turn.clientTurnId, turn.route)
+        }
+        provider.takeTurn()
+        provider.send(audio())
+        event(CallEvent.LiveVoice(5_000, heard.poll(5, TimeUnit.SECONDS)!!))
+        say(6_000, "You keep cutting me off")
+        val stop = actions.filterIsInstance<CallAction.StopPlayback>().single()
+
+        // Delay the call thread after issuing the stop. The player drains A and sends B
+        // before the call thread can handle A's transcript or quiet notification.
+        provider.send("""{"type":"response.output_audio_transcript.done","transcript":"First answer."}""")
+        provider.send("""{"type":"response.done","response":{"status":"completed"}}""")
+        provider.takeTurn()
+        assertEquals("synthetic-live-1", stop.liveTurnId)
+        session.stop(stop.liveTurnId)
+        assertEquals(null, provider.received.poll(250, TimeUnit.MILLISECONDS))
+        reply("Second answer.")
+        repeat(5) { event(CallEvent.LiveVoice(7_000L + it, heard.poll(5, TimeUnit.SECONDS)!!)) }
+        event(CallEvent.Tick(16_000))
+        assertEquals("synthetic-live-1", actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark.turnId)
+        assertEquals(1, actions.filterIsInstance<CallAction.AppendTranscript>().count { it.line.text == "Second answer." })
+        assertEquals(0, actions.filterIsInstance<CallAction.SendVoiceTurn>().size)
+    }
+
     private class Provider : WebSocketListener() {
         @Volatile var onReplyRequested: (() -> Unit)? = null
         val received = LinkedBlockingQueue<String>()
@@ -969,6 +1022,7 @@ class LiveSessionEngineTest {
         var failWrite = false
         var failDrain = false
         override fun write(pcm16: ByteArray, current: () -> Boolean) {
+            if (!current()) return
             check(!failWrite)
             samples.write(pcm16)
             writes++

@@ -247,7 +247,8 @@ sealed interface LiveVoiceEvent {
 
     /** Only the local player can return the question or result it finished playing. */
     data class Said(
-        val text: String, val localQuestion: LiveTurnRoute? = null, val localResult: PendingLiveResult? = null,
+        val text: String, val readyAt: Long? = null, val turnId: String? = null,
+        val localQuestion: LiveTurnRoute? = null, val localResult: PendingLiveResult? = null,
     ) : LiveVoiceEvent
 
     /** The provider refused, or the session failed: live mode is lost for this call. */

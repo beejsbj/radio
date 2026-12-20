@@ -49,7 +49,7 @@ class SpeechExpiryControlTest {
         assertEquals(listOf("lookup"), call.backend.toolCalls.map { it.second })
         assertTrue(call.actions.none { old in ((it.value as? CallAction.AppendTranscript)?.line?.text ?: "") })
         val mark = call.actions.mapNotNull { (it.value as? CallAction.MarkFeltOff)?.mark }.single()
-        assertTrue(mark.transcript.none { old in it.text })
+        assertTrue(old !in mark.toString())
     }
 
     @Test fun missingSegmentCannotExtendTheHoldForAnotherName() = ignoredBeforeExpiry(null)

@@ -109,7 +109,7 @@ class CallTimeline(val engine: CallEngine) {
             is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken, action.pendingResult).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text, action.note, action.route).forEach { (time, make) -> at(time, make) }
-            CallAction.StopPlayback -> {
+            is CallAction.StopPlayback -> {
                 speaker.stop(now)?.let { make -> at(now, make) }
                 liveVoice.stop(now)?.let { event -> at(now) { event } }
             }

@@ -499,9 +499,11 @@ class LiveHandOffTimelineTest {
         setup()
         burooj.says(reply, 12_500, 13_100)
         burooj.says("Radio, that felt off", 17_000, 17_700)
-        burooj.says(if (card is RunEvent.ApprovalRequested) "yes" else "route B", 19_000, 19_800)
+        // T-394 keeps the spoken mark pending until the spotter's window closes.
+        val marked = 17_700 + FeltOff.SPOT_LAG_MS + 1
+        burooj.says(if (card is RunEvent.ApprovalRequested) "yes" else "route B", marked + 500, marked + 1_300)
         ticks(untilMs = 23_000)
-        run(18_500)
+        run(marked)
         assertEquals(1, handOffs().size)
         assertTrue(speaker.spoken.first().at in 5_500L until 10_000)
     }
@@ -826,7 +828,7 @@ class LiveHandOffTimelineTest {
         val expected = if (expectSecond) listOf(first, "No mail.") else listOf(first)
         assertEquals("deletion at $deletedAt", expected, call.speaker.spoken.map { it.text })
         assertEquals(expected, call.actions.mapNotNull { (it.value as? CallAction.Speak)?.text })
-        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        val cut = call.actions.single { it.value == CallAction.StopPlayback() }.at
         if (expectSecond) assertEquals(cut + StopHold.HOLD_MS + call.speaker.firstAudioMs, call.speaker.spoken.last().at)
         // The original transcript action preceded the deletion.
         assertEquals(1, call.transcript.count { it.text == "No mail." })
@@ -1640,7 +1642,7 @@ class LiveHandOffTimelineTest {
         call.pressAndSay(other, 8_000)
         call.run(10_200)
         assertTrue(call.liveVoice.contexts.any { it.third && it.first < 4_000 && "Sent the draft to Sam." in it.second })
-        if (loss) assertTrue(call.actions.any { it.at == 4_500L && it.value is CallAction.StopPlayback })
+        if (loss) assertTrue(call.actions.any { it.at == 4_500L && it.value is CallAction.StopPlayback() })
         assertEquals(listOf(job, other), call.backend.received.map { it.text })
     }
 
@@ -1667,7 +1669,7 @@ class LiveHandOffTimelineTest {
 
             val reports = call.actions.mapNotNull { it.value as? CallAction.Speak }.filter { it.verifiedResult }
             assertEquals(4_500L, call.actions.first { it.value == reports.first() }.at)
-            assertTrue(call.actions.any { it.at == 4_600L && it.value == CallAction.StopPlayback })
+            assertTrue(call.actions.any { it.at == 4_600L && it.value == CallAction.StopPlayback() })
             val starts = call.events.filterIsInstance<CallEvent.Playback>().filter { it.state == PlaybackState.Started }
             assertTrue(starts.none { it.utteranceId == reports.first().utteranceId })
             assertEquals(if (withdraw) 0 else 1, starts.count { event -> reports.any { it.utteranceId == event.utteranceId } })
@@ -1739,7 +1741,7 @@ class LiveHandOffTimelineTest {
         call.pressAndSay(job, 500)
         call.pressAndSay(job, 4_000)
         call.run(10_000)
-        assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback })
+        assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback() })
         assertTrue(call.events.filterIsInstance<CallEvent.LiveVoice>().none { (it.event as? LiveVoiceEvent.Said)?.localResult != null })
         assertEquals(listOf(job), call.backend.received.map { it.text })
     }
@@ -2567,7 +2569,7 @@ class LiveHandOffTimelineTest {
         call.run(untilMs = 12_000)
 
         assertTrue("the live voice was speaking", call.events.any { it is CallEvent.LiveVoice && it.at < 4_000 })
-        assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback })
+        assertTrue(call.actions.any { it.at == 4_000L && it.value == CallAction.StopPlayback() })
     }
 
     // Opus's merge check (Codex at CallEngine.kt:1397): in push-to-talk, two hand-off results that come in while Talk is
@@ -2693,7 +2695,7 @@ class LiveHandOffTimelineTest {
             call.burooj.says("stop", 9_600, 10_000)
             call.run(untilMs = 25_000)
 
-            val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+            val cut = call.actions.single { it.value == CallAction.StopPlayback() }.at
             val release = cut + StopHold.HOLD_MS
             assertTrue(call.completedAt() in 8_301L until release)
             assertEquals(delay == 6_600L, call.completedAt() < cut)
@@ -2717,7 +2719,7 @@ class LiveHandOffTimelineTest {
             call.at(18_000) { CallEvent.Run(it, approval.copy(botId = "rose")) }
             call.burooj.says("stop", 19_600, 20_000)
             call.run(35_000)
-            val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+            val cut = call.actions.single { it.value == CallAction.StopPlayback() }.at
             val result = call.liveVoice.contexts.single { it.third }
             assertEquals(cut + StopHold.HOLD_MS, result.first)
             assertTrue(if (success) result.second.endsWith("Saved.") else "can't confirm" in result.second)
@@ -2756,7 +2758,7 @@ class LiveHandOffTimelineTest {
         call.burooj.says("stop", 9_800, 10_500)
         call.run(untilMs = 30_000)
 
-        val cut = call.actions.single { it.value == CallAction.StopPlayback }.at
+        val cut = call.actions.single { it.value == CallAction.StopPlayback() }.at
         assertEquals(2, call.handOffs().count { it.at < 7_500 })
         assertEquals(2, call.speaker.spoken.size)
         if (failed) assertTrue(call.speaker.spoken.last().text.contains("check before repeating"))
@@ -2803,7 +2805,7 @@ class LiveHandOffTimelineTest {
         call.at(10_000) { CallEvent.EndRequested(it) }
         call.run(untilMs = 30_000)
 
-        assertTrue(call.actions.any { it.at == 10_000L && it.value == CallAction.StopPlayback })
+        assertTrue(call.actions.any { it.at == 10_000L && it.value == CallAction.StopPlayback() })
         assertTrue(call.liveVoice.contexts.none { it.third })
         assertTrue(call.transcript.none { it.text == "Added eggs." })
     }

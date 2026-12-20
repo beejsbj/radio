@@ -553,7 +553,7 @@ class HandOffSendTest {
         if (deleteDuring) delete()
         if (failedReplay) failedFinish()
         val revoked = dispute || deleteDuring || failedReplay
-        assertEquals(revoked, CallAction.StopPlayback in actions)
+        assertEquals(revoked, CallAction.StopPlayback() in actions)
         step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Finished))
         ask("milk")
         assertEquals(1, sends.size)
@@ -578,10 +578,10 @@ class HandOffSendTest {
         step(CallEvent.SpeechStarted(from))
         assertEquals(audible, CallAction.DuckPlayback in actions)
         if (audible) {
-            assertFalse(CallAction.StopPlayback in actions)
+            assertFalse(CallAction.StopPlayback() in actions)
             return
         }
-        assertTrue(CallAction.StopPlayback in actions)
+        assertTrue(CallAction.StopPlayback() in actions)
         assertFalse(original.beginPlayback())
         step(CallEvent.Playback(++now, original.utteranceId, PlaybackState.Stopped))
         if (withdraw) delete()

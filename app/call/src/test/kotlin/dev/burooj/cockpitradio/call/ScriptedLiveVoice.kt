@@ -92,7 +92,7 @@ class ScriptedLiveVoice(var firstAudioMs: Long = 450, var msPerChar: Long = 60, 
                 val words = notice ?: answer.text
                 listOf(
                     start to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = true)) },
-                    start + 1 to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Said(words, question)) },
+                    start + 1 to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Said(words, localQuestion = question)) },
                     start + words.length * msPerChar to { t: Long -> CallEvent.LiveVoice(t, LiveVoiceEvent.Speaking(started = false)) },
                 )
             }
