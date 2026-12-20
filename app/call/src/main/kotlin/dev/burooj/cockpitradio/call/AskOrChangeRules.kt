@@ -109,9 +109,18 @@ object AskOrChangeRules {
         if (sentences.any { words -> words.any { it in ACTION_WORDS } }) {
             // Approval reserved for later cannot be granted by agreeing to pass the line now.
             // A quote can withhold authority ("written 'OK' from Legal"), never grant it.
-            val condition = WORD.findAll(pauses(transcript.lowercase())).map { it.value.trim('\'') }
-                .filter { it.isNotEmpty() && it != "," }.joinToString(" ")
-            if (sentences.any { "or" in it } || RESERVED_APPROVAL.containsMatchIn(condition)) return AskVerdict.Choice
+            val words = WORD.findAll(pauses(transcript.lowercase())).map { it.value.trim('\'') }
+                .filter { it.isNotEmpty() && it != "," }.toList()
+            if (sentences.any { "or" in it } || RESERVED_APPROVAL.containsMatchIn(words.joinToString(" "))) {
+                return AskVerdict.Choice
+            }
+            // Check the whole turn before an opener or tag can turn the instruction
+            // into an offer. A yes to passing it on cannot satisfy a future condition.
+            if (words.any { it in DEFERRED } && !timingQuestion(words, called)) return AskVerdict.Choice
+            // "Ask Otto if…" is a lookup. For a conditional action we need
+            // a fresh request unless the condition is an ordinary availability check.
+            if ("if" in words && words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" } &&
+                !AVAILABILITY.matches(words.dropWhile { it != "if" }.joinToString(" "))) return AskVerdict.Choice
         }
         if (needsSelection(sentences, called)) return AskVerdict.Choice
         val verdicts = sentences.map { said ->
@@ -119,9 +128,6 @@ object AskOrChangeRules {
             val named = addressed(said, called, mine)
             val own = sentence(said, called, if (named) readTools else null)
                 .let { if (it == AskVerdict.Ask && (!named || ownWords != transcript)) AskVerdict.Unsure else it }
-            // Never infer immediate authority from a named command that defers
-            // execution to a future event. A feasibility question still gets its offer.
-            if (own == AskVerdict.Ask && said.any { it in DEFERRED }) return AskVerdict.Choice
             // Only count another instruction after a complete ask. The comma in
             // "Otto, add milk" and the conjunction in "add milk and eggs" don't qualify.
             for (i in said.indices) {
@@ -162,7 +168,19 @@ object AskOrChangeRules {
         }
     }
 
-    private val DEFERRED = setOf("after", "once", "until", "when", "upon", "following")
+    private val DEFERRED = setOf("after", "before", "once", "until", "when", "upon", "following", "unless")
+    private val AVAILABILITY = Regex("""if the \p{L}+ is (?:open|closed|available)""")
+
+    // An eligibility question about an unspecified booking and a time boundary
+    // can still get an offer. Never treat an arbitrary clause as a time boundary.
+    private fun timingQuestion(words: List<String>, names: Set<String>): Boolean {
+        val question = open(words, names)
+        return question.tentative && BOOKING_TIME.matches(question.words.joinToString(" "))
+    }
+
+    private val BOOKING_TIME = Regex(
+        """cancel a (?:hotel )?(?:reservation|booking|ticket) after (?:check ?in|check ?out|the deadline|departure|arrival)"""
+    )
 
     // Explicit permission language can occur on either side of the request,
     // without any particular conjunction. A bare "yes", "okay" or "go ahead" can also

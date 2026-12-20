@@ -2061,6 +2061,11 @@ class LiveHandOffTimelineTest {
         val reserved = "Otto, could you send the draft after Legal clears it?"
         needsSelection(reserved, "Otto could you send the draft after Legal clears it",
             "Otto, could you send a draft after Legal clears it?",
+            "Otto, can you cancel a booking after Legal clears it?",
+            "Otto, can you cancel my booking after the deadline?",
+            "Otto, could you send the draft if Legal clears it?",
+            "Otto, send the draft if the team gives its blessing",
+            "Otto, let Sam know if Legal clears it",
             "Could you send the draft. After Legal clears it, Otto?",
             "Otto, would you send the draft once Legal gives its blessing?",
             "Otto, send the draft after Legal clears it, okay?",
