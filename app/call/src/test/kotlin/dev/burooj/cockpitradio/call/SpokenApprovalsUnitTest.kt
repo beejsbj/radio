@@ -85,6 +85,21 @@ class SpokenApprovalsUnitTest {
         }
     }
 
+    @Test fun aCutReadingEndsAtTheCutEvenWhenTheCardClosesLater() {
+        for (closed in listOf(false, true)) for (overlap in listOf(false, true)) {
+            val id = "cut-" + ++said
+            cards.requested(100, otto, approval(id))
+            val reading = cards.quiet(500).filterIsInstance<CallAction.Speak>().single().utteranceId
+            cards.playback(600, reading, PlaybackState.Started)
+            cards.playback(1_000, reading, PlaybackState.Stopped)
+            if (closed) cards.closed(1_100, "otto", id, null)
+            cards.otherVoice(if (overlap) 900 else 1_001, 1_200)
+            if (!closed) cards.closed(1_300, "otto", id, null)
+            val held = cards.reaskAfterRoomSpeech(2_000, 1_500) { true }
+            assertEquals(overlap, held != null)
+        }
+    }
+
     @Test fun aLegacyCardCanLoseItsRunWhileYesIsBeingJudged() {
         cards.replaced(100, "otto", "email", "old")
         cards.requested(200, otto, approval("late").copy(turnId = "rival"))

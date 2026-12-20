@@ -229,8 +229,11 @@ class SpokenApprovals internal constructor(
 
     // A card can disappear before recognition identifies the speaker. Keep
     // the intervals separately so speech between two prompts doesn't count.
+    private fun Asking.readingInterval(until: Long): LongRange? =
+        if (judging != null) null else readAt?.let { it..minOf(cutAt ?: until, until) }
+
     private fun rememberReading(a: Asking, at: Long) {
-        if (a.judging == null) a.readAt?.let { pastReadings.add(a.card.id to (it..at)) }
+        a.readingInterval(at)?.let { pastReadings.add(a.card.id to it) }
     }
 
     private fun stopAsking(a: Asking, at: Long) {
@@ -241,15 +244,14 @@ class SpokenApprovals internal constructor(
 
     /** A failed voice check breaks the link between an audible question and the caller's next turn. */
     internal fun otherVoice(startedAt: Long, endedAt: Long) {
+        fun overlaps(interval: LongRange) =
+            minOf(startedAt, endedAt) <= interval.last && maxOf(startedAt, endedAt) >= interval.first
         val a = asking
-        val from = a?.readAt
-        if (a != null && from != null && a.judging == null && maxOf(startedAt, endedAt) >= from) {
+        if (a != null && a.readingInterval(Long.MAX_VALUE)?.let(::overlaps) == true) {
             interruptedCardId = a.card.id
             return
         }
-        val prior = pastReadings.lastOrNull { (_, interval) ->
-            minOf(startedAt, endedAt) <= interval.last && maxOf(startedAt, endedAt) >= interval.first
-        } ?: return
+        val prior = pastReadings.lastOrNull { overlaps(it.second) } ?: return
         interruptedCardId = prior.first
     }
 
