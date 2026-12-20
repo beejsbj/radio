@@ -164,7 +164,7 @@ class CallEngine(private val callId: String) {
         if (named != null && named != owner.id) return null
         if (named == null && (!unfinished || prefix.botName == null)) return null
         val request = CorrectionRules.playbackRequest("wait", text, botNames()) ?: return null
-        if (correctionChange(request, owner) == null) return null
+        if (correctionChange(request, owner, turnFrom ?: now) == null) return null
         return HandsFreeTurns.StopPrefix(prefix.botName.takeIf { named == null }, "wait")
     }
 
@@ -1258,13 +1258,14 @@ class CallEngine(private val callId: String) {
 
     // The first roster may rename the bot after the POST. Either name can be
     // repeated, but neither grants authority to send to a different bot.
-    private data class JobKey(val id: String, val name: String, val payload: String) {
+    private data class JobKey(val client: String, val id: String, val name: String, val payload: String) {
         fun matches(to: CallBot, text: String) = id == to.id &&
             payload == AskOrChangeRules.jobKey(to.name, text, id, name)
     }
 
-    private fun jobKey(to: CallBot, text: String) =
-        JobKey(to.id, to.name, AskOrChangeRules.jobKey(to.name, text, to.id))
+    private fun jobKey(action: CallAction.StartHandOff) = with(action) {
+        JobKey(clientTurnId, bot.id, bot.name, AskOrChangeRules.jobKey(bot.name, text, bot.id))
+    }
 
     private fun finishedReading(id: String, at: Long) {
         unreadJobs.remove(id)?.let { readDuringTurn[it] = at }
@@ -1277,7 +1278,7 @@ class CallEngine(private val callId: String) {
     private fun alreadySent(to: CallBot, text: String, began: Long) =
         unconfirmedJobs.any { it.matches(to, text) } || unreadWhenSpoken(to, text, began) ||
             sentTurns.values.any { it.job?.matches(to, text) == true } ||
-            queuedHandOffs.any { jobKey(it.bot, it.text).matches(to, text) }
+            queuedHandOffs.any { jobKey(it).matches(to, text) }
 
     private fun duplicate(to: CallBot) =
         "The app already tried to pass this job to ${to.name}. It hasn't sent it again. Ask him to check before repeating it."
@@ -1322,7 +1323,7 @@ class CallEngine(private val callId: String) {
     }
 
     private fun start(at: Long, action: CallAction.StartHandOff): List<CallAction> {
-        sentTurns[action.clientTurnId] = SentTurn(action.bot, action.text, lastHeardAt = at, timing = null, job = jobKey(action.bot, action.text))
+        sentTurns[action.clientTurnId] = SentTurn(action.bot, action.text, lastHeardAt = at, timing = null, job = jobKey(action))
         return listOf(action)
     }
 
@@ -1671,7 +1672,8 @@ class CallEngine(private val callId: String) {
         val pending = guarded && placementPending
         val blocked = mode == CallMode.Direct && guarded &&
             ((spokenFrom ?: speechEndedAt ?: saidAt) <= cardBlockedThrough || (pending && cards.hasOpenCard(to.id)))
-        val named = if (blocked || sentTurns.isNotEmpty() || answeredDuringSpeech.isNotEmpty() || cards.hasReplacements)
+        val named = if (blocked || sentTurns.isNotEmpty() || answeredDuringSpeech.isNotEmpty() ||
+            unreadJobs.isNotEmpty() || readDuringTurn.isNotEmpty() || cards.hasReplacements)
             AddressingRules.addressed(addressingText, to.id, botsFor(to)).botId else null
         val claim = guarded && (asides.holding || verdicts.holding) && AsideGuard.bareName(text, botsFor(to)) != null
         // Even an unclear answer to an approval could enter a mark. Never admit overlapping unnamed speech.
@@ -1694,7 +1696,8 @@ class CallEngine(private val callId: String) {
             proposal = null
             return cue(Cue.RepeatRequest)
         }
-        val change = if (mode == CallMode.Direct && !reserved) correctionChange(request, owner) else null
+        val change = if (mode == CallMode.Direct && !reserved)
+            correctionChange(request, owner, spokenFrom ?: speechEndedAt ?: saidAt) else null
         // A completed "Otto, don't" cannot lend its address to a second thought.
         // Keep an identified correction, never use the join to start work or answer a card.
         if (joinedNegation && change?.target == null) return emptyList()
@@ -2094,10 +2097,22 @@ class CallEngine(private val callId: String) {
     private var interruptedJobs = emptySet<String>()
     private val answeredDuringSpeech = mutableMapOf<String, SentTurn>()
 
-    private fun correctionChange(text: String, to: CallBot): CorrectionRules.Change<String>? {
-        val jobs = (sentTurns + answeredDuringSpeech).filter { !it.value.handOff && it.value.bot.id == to.id && corrections.of(it.key) == null }
-        val change = CorrectionRules.change(text, jobs.mapValues { it.value.text }, botNames()) ?: return null
-        return if (change.target in answeredDuringSpeech) CorrectionRules.Change(null) else change
+    private fun correctionChange(text: String, to: CallBot, began: Long): CorrectionRules.Change<String>? {
+        val jobs = (sentTurns + answeredDuringSpeech).filter { it.value.bot.id == to.id && corrections.of(it.key) == null }
+        val requests = jobs.mapValuesTo(mutableMapOf()) { it.value.text }
+        // Fallback can move a report between playback IDs. Match the original job across
+        // that move and a late verdict, but never stop a hand-off or reuse its correction.
+        fun include(job: JobKey) {
+            if (job.id == to.id) requests[job.client] = job.payload
+        }
+        unreadJobs.values.forEach(::include)
+        readDuringTurn.forEach { (job, end) -> if (began <= end) include(job) }
+        if (requests.isEmpty()) return null
+        val names = botNames()
+        val request = if (jobs.values.all { it.handOff }) CorrectionRules.afterRepeatedWait(text, names) else text
+        val change = CorrectionRules.change(request, requests, names) ?: return null
+        return if (change.target != null && sentTurns[change.target]?.handOff != false)
+            CorrectionRules.Change(null) else change
     }
 
     /**
@@ -2291,7 +2306,8 @@ class CallEngine(private val callId: String) {
                         to.name, liveReadTools) == AskVerdict.Ask) unsent++
                 continue
             }
-            if (line.correctionBotId == null && correctionChange(line.correctionText, to) == null && corrections.waiting(to.id) == null) {
+            if (line.correctionBotId == null && corrections.waiting(to.id) == null &&
+                correctionChange(line.correctionText, to, line.spokenFrom ?: line.spokenAt) == null) {
                 actions += dispatch(at, to, line, correcting = false)
             }
         }
@@ -2381,7 +2397,7 @@ class CallEngine(private val callId: String) {
             // Preserve ambiguity through the addressing verdict or a name claim. Sending
             // this as an ordinary turn could itself interrupt the running job.
             val change = if (turn.correctionBotId != null) CorrectionRules.Change(turn.correction)
-                else correctionChange(turn.correctionText, to)
+                else correctionChange(turn.correctionText, to, began)
             if (change != null && (change.target == null || watch)) {
                 cards.tell(to, "I didn't stop or send anything. Say which request you want to change.")
                 return emptyList()

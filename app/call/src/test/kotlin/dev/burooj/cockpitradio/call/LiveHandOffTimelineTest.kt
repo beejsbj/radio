@@ -1679,6 +1679,48 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun aCorrectionOverARecoveredEmailCannotSendAnotherEmail() {
+        // The result can reach Direct either side of fallback. Recognition can outlast playback.
+        for (afterMs in listOf(800L, 2_500L)) for (delay in listOf(100L, 3_000L)) {
+            val original = "Otto, email Sam the report"
+            val fresh = "Otto, email Alex the report"
+            val call = CallTimeline(CallEngine("recovery")).apply {
+                judge = FallbackJudge(null)
+                judgeLatencyFor = { if (it is JudgeQuestion.Interruption) delay else null }
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
+                    roster = listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
+                liveVoice.answers(namedPrompt)
+                liveVoice.ignores()
+                liveVoice.ignores()
+                backend.answers("otto", "Sent the report to Sam.", afterMs = afterMs)
+                backend.answers("otto", "Sent it to Alex.")
+                burooj.says(original, 1_000, 2_000)
+                burooj.says("Otto, yes", 8_500, 9_000)
+                at(11_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                val over = if (afterMs == 800L) 12_000L else 13_000L
+                burooj.says("Otto, actually, email Alex the report instead", over, over + 350)
+                burooj.says(fresh, 33_000, 34_000)
+                ticks(untilMs = 39_000)
+            }.run(39_000)
+
+            assertTrue(call.handOffs().single().at > 9_000)
+            val report = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { it.verifiedResult }
+            assertEquals("Sent the report to Sam.", report.text)
+            val played = call.events.filterIsInstance<CallEvent.Playback>().filter { it.utteranceId == report.utteranceId }
+            assertEquals(PlaybackState.Started, played.first().state)
+            val duck = call.actions.single { it.value == CallAction.DuckPlayback }.at
+            assertTrue(duck in played.first().at until played.last().at)
+            assertEquals(if (delay == 100L) PlaybackState.Stopped else PlaybackState.Finished, played.last().state)
+            assertTrue(call.speaker.spoken.any { it.text.startsWith("I didn't stop or send anything.") })
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(TurnKind.HandOff to original, TurnKind.Voice to fresh),
+                call.backend.received.map { it.kind to it.text })
+            assertTrue(call.backend.received.last().at >= 34_000)
+        }
+    }
+
     @Test fun aLateStopCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(5_400, "Sam")
 
     @Test fun aLateTranscriptCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(6_800, "Sam")
