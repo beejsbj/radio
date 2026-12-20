@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Where the live voice's reply is played. Called from one thread at a time. */
 interface LivePlayer {
-    /** Play [pcm16] after what was written before; may block while the buffer is full. */
-    fun write(pcm16: ByteArray, current: () -> Boolean = { true })
+    /** Call [beforeWrite] after any phone hold and before samples can sound, even if the write blocks. */
+    fun write(pcm16: ByteArray, beforeWrite: () -> Unit = {}, current: () -> Boolean = { true })
 
     /** Return only once everything written has played. An incomplete drain must throw. */
     fun drain()
@@ -436,6 +436,12 @@ class LiveSession(
         listener.onRefused(reason)
     }
 
+    private fun startSpeaking(id: Long) {
+        if (speaking) return
+        speaking = true
+        listener.onSpeaking { stop(expectedPlayback = id) }
+    }
+
     private suspend fun play(op: Op) {
         // A refusal is always reported: the engine must hear it even after a stop or a failure.
         if (op is Op.Refused) return reportRefusal(op.reason)
@@ -473,7 +479,11 @@ class LiveSession(
                 // Ownership can change during synthesis or while the phone holds an
                 // admitted frame. Stop this playback only, preserving the next reply.
                 fun current() = op.generation == generation.get() && op.result?.withdrawn != true
-                if (current()) player.write(op.pcm16, ::current)
+                // A report can already be audible while the first write blocks. Give it
+                // the feedback and stop target now. Only a successful drain earns its words.
+                if (current()) player.write(op.pcm16, beforeWrite = {
+                    if (op.result != null) startSpeaking(op.playback)
+                }, current = ::current)
                 if (op.result?.withdrawn == true) {
                     stop(expectedPlayback = op.playback)
                     return
@@ -484,11 +494,7 @@ class LiveSession(
                     player.stop()
                     return
                 }
-                if (!speaking) {
-                    speaking = true
-                    val current = op.playback
-                    listener.onSpeaking { stop(expectedPlayback = current) }
-                }
+                if (op.result == null) startSpeaking(op.playback)
             }
             // A reply that called tools speaks in parts: its words are all of them.
             is Op.Said -> {

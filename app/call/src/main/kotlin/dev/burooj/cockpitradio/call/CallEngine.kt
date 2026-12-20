@@ -2438,7 +2438,8 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), reply, timing?.clientTurnId)
         playingLine = line
-        timing?.let { awaitingAudio[utteranceId] = it }
+        if (timing != null) awaitingAudio[utteranceId] = timing
+        else waits.directReading(utteranceId, to.id, at)
         // "Done" closes a "working": a quick answer has neither.
         return (if (worked && report == null) cue(Cue.Done) else emptyList()) + listOfNotNull(
             if (inTranscript) append(line) else null,

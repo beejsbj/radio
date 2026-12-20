@@ -68,7 +68,9 @@ class LiveSwitchTest {
         }
     }
     private val player = object : LivePlayer {
-        override fun write(pcm16: ByteArray, current: () -> Boolean) = Unit
+        override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
+            if (current()) beforeWrite()
+        }
         override fun drain() = Unit
         override fun stop() = Unit
         override fun close() = Unit

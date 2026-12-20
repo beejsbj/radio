@@ -776,7 +776,8 @@ class LiveSessionTest {
         private val stoppedLatch = java.util.concurrent.atomic.AtomicReference(java.util.concurrent.CountDownLatch(1))
         val writeFailures = java.util.concurrent.CountDownLatch(1)
 
-        override fun write(pcm16: ByteArray, current: () -> Boolean) {
+        override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
+            beforeWrite()
             if (failWriteWhenStopped) {
                 waiting++
                 stoppedLatch.get().await(5, TimeUnit.SECONDS)

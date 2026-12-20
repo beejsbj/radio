@@ -17,6 +17,7 @@ import dev.burooj.cockpitradio.voice.ResultChime
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.FeltOffMark
 import dev.burooj.cockpitradio.call.MarkMoment
 import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.feel.FeelSettings
@@ -975,11 +976,10 @@ class LiveSessionEngineTest {
         if (fallback) {
             event(CallEvent.LiveVoice(2_100, LiveVoiceEvent.Refused(LiveRefusal.Network)))
             event(CallEvent.Run(2_200, failure))
-            fun play(at: Long): String {
+            fun play(at: Long) {
                 val utterance = actions.filterIsInstance<CallAction.Speak>().last().utteranceId
                 event(CallEvent.Playback(at, utterance, PlaybackState.Started))
                 event(CallEvent.Playback(at + 500, utterance, PlaybackState.Finished))
-                return utterance
             }
             play(2_300)
             say(4_000, question)
@@ -1002,8 +1002,9 @@ class LiveSessionEngineTest {
             player.blockWrite = true
             session.context(warning.text, true, id, warning.pendingResult)
             check(player.writing.await(5, TimeUnit.SECONDS))
-            assertEquals(LiveVoiceEvent.Speaking(true), heard.poll())
-            event(CallEvent.LiveVoice(8_000, LiveVoiceEvent.Speaking(true)))
+            val firstWrite = checkNotNull(heard.poll())
+            assertEquals(LiveVoiceEvent.Speaking(true), firstWrite)
+            event(CallEvent.LiveVoice(8_000, firstWrite))
         }
         try {
             say(10_000, if (complaint) "You keep cutting me off" else "Radio, that felt off")
@@ -1032,12 +1033,13 @@ class LiveSessionEngineTest {
         val earlier = requireNotNull(lines.single { it.text == question }.turnId)
         assertEquals(listOf(question, "Fine."), lines.filter { it.turnId == earlier }.map { it.text })
         val feel = CallFeedback("synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
-        fun attachment(turn: String) = FeedbackWords(feel) { mark.mode }.run {
-            marked(feel.marker(mark.copy(turnId = turn)), mark.saidAt, mark.verified)
+        fun attach(target: FeltOffMark) = FeedbackWords(feel) { mark.mode }.run {
+            marked(feel.marker(target), target.saidAt, target.verified)
             request(optIn, 17_000, "otto", lines)
         }
-        assertTrue(attachment(earlier) != null)
-        assertTrue(attachment(id) == null)
+        // The earlier exchange would be eligible if the warning borrowed its identity.
+        assertTrue(attach(mark.copy(turnId = earlier)) != null)
+        assertTrue(attach(mark) == null)
     }
 
     @Test fun delayedComplaintCannotStopTheFollowingLiveTurn() {
@@ -1121,8 +1123,9 @@ class LiveSessionEngineTest {
         var blockWrite = false
         var failWrite = false
         var failDrain = false
-        override fun write(pcm16: ByteArray, current: () -> Boolean) {
+        override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
             if (!current()) return
+            beforeWrite()
             check(!failWrite)
             samples.write(pcm16)
             writes++

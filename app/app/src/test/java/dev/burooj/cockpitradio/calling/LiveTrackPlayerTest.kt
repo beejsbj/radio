@@ -95,10 +95,12 @@ class LiveTrackPlayerTest {
         val player = LiveTrackPlayer(newTrack = { track })
         val current = AtomicBoolean(true)
         val entered = CountDownLatch(1)
+        val announced = AtomicBoolean(false)
+        track.duringWrite = { assertTrue(announced.get()) }
         // The session already admitted the frame. The phone wins the track lock.
         player.phoneHold(true)
         val pending = FutureTask {
-            player.write(ByteArray(4)) {
+            player.write(ByteArray(4), beforeWrite = { announced.set(true) }) {
                 entered.countDown()
                 current.get()
             }
@@ -107,12 +109,14 @@ class LiveTrackPlayerTest {
         try {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(0, track.writes)
+            assertEquals(false, announced.get())
             if (stop) {
                 current.set(false)
                 player.stop()
             } else player.phoneHold(false)
             pending.get(3, TimeUnit.SECONDS)
             assertEquals(if (stop) 0 else 1, track.writes)
+            assertEquals(!stop, announced.get())
         } finally {
             player.phoneHold(false)
             player.close()

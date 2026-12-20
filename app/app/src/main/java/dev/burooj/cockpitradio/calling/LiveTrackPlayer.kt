@@ -23,7 +23,7 @@ class LiveTrackPlayer(
     /** Frames owed by this reply, including the current blocking write. */
     private var frames = 0L
 
-    override fun write(pcm16: ByteArray, current: () -> Boolean) {
+    override fun write(pcm16: ByteArray, beforeWrite: () -> Unit, current: () -> Boolean) {
         check(pcm16.isNotEmpty() && pcm16.size % 2 == 0) { "invalid live PCM16 frame" }
         val t = synchronized(lock) {
             // The phone can take the track after the session admits a frame. Stop changes
@@ -38,6 +38,9 @@ class LiveTrackPlayer(
             frames += pcm16.size / 2
             t
         }
+        if (!current()) return
+        beforeWrite()
+        if (!current()) return
         val written = t.write(pcm16, 0, pcm16.size)
         // LiveSession rejects the reply on failure and ignores errors from an intentional interruption.
         check(written == pcm16.size) { "incomplete live audio write ($written of ${pcm16.size})" }
