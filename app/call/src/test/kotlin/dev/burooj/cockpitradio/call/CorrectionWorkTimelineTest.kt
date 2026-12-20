@@ -193,6 +193,17 @@ class CorrectionWorkTimelineTest {
         }
     }
 
+    @Test fun aGapBeforeTheCorrectionStillPrecludesAQuote() {
+        val call = call()
+        call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+        call.at(3_500) { CallEvent.Run(it, RunEvent.ReplayGap("otto")) }
+        call.says("scratch that", 4_000)
+        call.run(untilMs = 30_000)
+        assertEquals(listOf(uncertain), call.spoken())
+        assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+        assertEquals(listOf(originalEmail), call.sent())
+    }
+
     @Test fun resultBeforeAlreadyFinished() {
         // The complete message at 5.30 s beats the stop answer, which beats the 5.32 s stream event.
         for (result in listOf("I didn't send it.", "x".repeat(161), "")) {

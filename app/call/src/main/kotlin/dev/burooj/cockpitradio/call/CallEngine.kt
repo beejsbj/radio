@@ -2134,6 +2134,7 @@ class CallEngine(private val callId: String) {
         }
         actions += cards.replaced(at, to.id, target, runId)
         val correction = corrections.start(target, to, !CorrectionRules.cancelOnly(turn.correctionText, botNames()), at)
+        correction.canQuote = sentTurns[target]?.evidence == Evidence.Intact
         proposal = if (protectDirect && guarded && correction.change && !offline && !cards.activePrompt &&
             to == bot && !turn.quiet && !verdicts.holding && !asides.holding) {
             Proposal(target, to, turn.text)
@@ -2143,7 +2144,7 @@ class CallEngine(private val callId: String) {
             return actions + finishCorrection(correction, report)
         }
         sentTurns[target]?.completion?.let {
-            return actions + finishCorrection(correction, Corrections.report(it.outcome, replies[target]?.latest?.text))
+            return actions + finishCorrection(correction, correction.report(it.outcome, replies[target]))
         }
         runId?.let { turnId ->
             correction.turnId = turnId
@@ -2173,6 +2174,9 @@ class CallEngine(private val callId: String) {
         }
         return emptyList()
     }
+
+    private fun Corrections.Pending.report(outcome: String, reply: CompleteReply?): String =
+        Corrections.report(outcome, reply?.takeIf { canQuote && !it.ambiguous }?.latest?.text)
 
     private fun finishCorrection(correction: Corrections.Pending, report: String): List<CallAction> {
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
@@ -2496,6 +2500,14 @@ class CallEngine(private val callId: String) {
         return listOf(CallAction.StopPlayback())
     }
 
+    // A missed withdrawal can invalidate words even when the finish is confirmed.
+    // Cover both sides of correction admission. Ordinary Direct conversation is unchanged.
+    private fun replayGap(botId: String): List<CallAction> {
+        for (turn in sentTurns.values) if (turn.bot.id == botId) turn.evidence = Evidence.Incomplete
+        corrections.replayGap(botId)
+        return revokeReadings { it?.botId == botId }
+    }
+
     private fun run(event: CallEvent.Run): List<CallAction> {
         return when (val run = event.event) {
             is RunEvent.HandOffAccepted -> {
@@ -2600,27 +2612,18 @@ class CallEngine(private val callId: String) {
                 val revoked = checkFinish(run)
                 revoked + turnCompleted(event.at, run)
             }
-            is RunEvent.ReplayGap -> {
-                // A lost message, replacement or deletion could reverse the apparent outcome.
-                // Keep the bot busy until its run ends. New jobs get a clean evidence window.
-                sentTurns.values.forEach { turn ->
-                    if (turn.handOff && !turn.parked && turn.bot.id == run.botId) turn.evidence = Evidence.Incomplete
-                }
-                revokeReadings { it?.botId == run.botId }
-            }
+            is RunEvent.ReplayGap -> replayGap(run.botId)
             is RunEvent.BackendRestarted -> {
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
-                // Ordinary Direct replies survive a restart. A replay gap can
-                // conceal a withdrawal of a marked hand-off on this bot only.
-                val revoked = if (run.replayGap) revokeReadings { it?.botId == run.botId } else emptyList()
+                val revoked = if (run.replayGap) replayGap(run.botId) else emptyList()
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
                     .flatMap { (client, turn) ->
                         // A known run ended with that backend. A request still in flight might reach the new one.
                         if (turn.handOff && turn.backendId != null) return@flatMap noAnswer(event.at, client, MissingResult.Unconfirmed)
                         if (turn.handOff && turn.evidence != Evidence.Incomplete) {
-                            turn.evidence = if (run.replayGap) Evidence.Incomplete else Evidence.NeedsFreshStart
+                            turn.evidence = Evidence.NeedsFreshStart
                         }
                         unansweredRun(event.at, client, turn)
                     }
@@ -2735,7 +2738,7 @@ class CallEngine(private val callId: String) {
         // The same result settles the correction whether it beats or follows the stop response.
         // Completion can identify the job before turn.started. Release only the other jobs' cards.
         val ready = if (correction.turnId == null) cards.replaced(at, run.botId, client, run.turnId) else emptyList()
-        return ready + finishCorrection(correction, Corrections.report(run.outcome, (replies[client] ?: early)?.latest?.text))
+        return ready + finishCorrection(correction, correction.report(run.outcome, replies[client] ?: early))
     }
 
     private fun completed(at: Long, run: RunEvent.TurnCompleted, client: String): List<CallAction> {

@@ -24,6 +24,8 @@ internal class Corrections {
         var answered = false
         // The stop route can retire the run without identifying its cached words.
         var finishDeadline: Long? = null
+        // The correction may outlive its original turn after a timeout or restart.
+        var canQuote = true
         var warned = false
         var released = false
     }
@@ -44,6 +46,10 @@ internal class Corrections {
 
     /** Corrections whose stop has had no answer for [waitMs]. */
     fun overdue(at: Long, waitMs: Long): List<Pending> = pending.filter { !it.answered && !it.timedOut && at - it.since >= waitMs }
+
+    fun replayGap(botId: String) {
+        for (job in pending) if (job.bot.id == botId) job.canQuote = false
+    }
 
     fun done(correction: Pending) {
         pending.remove(correction)

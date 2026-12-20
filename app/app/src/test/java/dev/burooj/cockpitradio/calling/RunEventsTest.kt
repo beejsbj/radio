@@ -118,8 +118,17 @@ class RunEventsTest {
 
     @Test fun aStopWithoutAStreamFinishCannotQuoteTheWake() = correction(false, stopFirst = true, lost = true)
 
+    @Test fun aReplayGapCanHideAWithdrawalWhileTheStopWaitsForAttribution() {
+        correction(true, stopFirst = true)
+        correction(true, stopFirst = true, gap = "rose")
+        correction(true, stopFirst = true, gap = "otto")
+        correction(true, stopFirst = true, gap = "otto", restart = true)
+        correction(true, gap = "otto") // the reply is still waiting for a start
+    }
+
     private fun correction(
         confirmed: Boolean?, outcome: String = "success", stopFirst: Boolean? = null, lost: Boolean = false,
+        gap: String? = null, restart: Boolean = false,
     ) = runTest {
         val engine = CallEngine("wire")
         val otto = CallBot("otto", "Otto")
@@ -162,7 +171,7 @@ class RunEventsTest {
         suspend fun timer(at: Long) = wire(at, "approval.requested",
             """{"turn_id":"timer","approval_id":"keep","command":"set timer","choices":$choices}""")
         if (!started) timer(6_200)
-        val words = if (started) "Unrelated notice." else "Sent to Sam."
+        val words = if (started && confirmed != true) "Unrelated notice." else "Sent to Sam."
         wire(6_300, "message.completed", """{"turn_id":"email","message_id":"result","text":"$words"}""")
         // Matching ids on another bot cannot settle Otto's run.
         wire(6_400, "turn.completed", """{"turn_id":"email","client_message_id":"$email","outcome":"failure"}""", bot = "rose")
@@ -175,6 +184,10 @@ class RunEventsTest {
             finished(6_450)
             assertTrue(actions.none { it is CallAction.Speak })
         }
+        if (gap != null) {
+            val opened = ConversationEvent.StreamOpened(6_475, gap, "e2", restarted = restart, replayGap = true)
+            post(CallEvent.Run(6_475, checkNotNull(opened.toRunEvent())))
+        }
         if (!lost) wire(6_500, "turn.completed",
             """{"turn_id":"email","client_message_id":"$email","outcome":"$outcome"$evidence}""")
         if (stopFirst == false) finished(6_550)
@@ -186,14 +199,14 @@ class RunEventsTest {
         }
         val result = actions.filterIsInstance<CallAction.Speak>().single()
         val expected = when {
-            lost -> "The original run finished. I can't tell which changes took effect."
+            lost || gap == "otto" -> "The original run finished. I can't tell which changes took effect."
             confirmed != true -> "I can't confirm what happened to the original job."
             outcome == "success" -> "The original run finished. It reported, Sent to Sam."
             outcome == "failure" -> "That run failed. I can't tell what it already did."
             else -> "Stopped that one. Anything already done stays done."
         }
         assertTrue(result.text, result.text.startsWith(expected))
-        if (confirmed != true || outcome != "success") assertTrue(words !in result.text)
+        if (confirmed != true || outcome != "success" || gap == "otto") assertTrue(words !in result.text)
         val delay = if (lost) 3_000L else 0L
         if (started) timer(6_600 + delay)
         play(6_800 + delay, result)
