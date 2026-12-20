@@ -186,10 +186,12 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun `start timeout during admission cannot release a second job or lose the target`() {
-        for (delay in listOf(21_000L, 24_000L)) {
+        // The backend ends the stopped job as interrupted. A later success
+        // disputes that outcome before Radio has begun the correction report.
+        for (delay in listOf(21_000L, 24_000L)) for (outcome in listOf("interrupted", "success")) {
             val call = deadline(start = delay)
             call.at(26_400) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", first)) }
-            call.at(27_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, "success")) }
+            call.at(27_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, outcome)) }
             call.at(27_100) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.Stopping) }
             call.run(untilMs = 45_000)
             val stopAt = maxOf(25_150L, 2_350L + delay)
@@ -197,7 +199,9 @@ class CorrectionAdmissionTest {
             call.checkDispatch(original, timer)
             assertEquals(listOf(original, timer, changed), call.localWords())
             assertEquals(mapOf("timer" to 1), call.backend.effects)
-            assertEquals(1, call.speaker.spoken.count { it.text.startsWith("Stopped that one.") })
+            val expected = if (outcome == "interrupted") Corrections.STOPPED else Corrections.finished(null)
+            val reports = call.speaker.spoken.map { it.text }.filter { it.endsWith(Corrections.askAgain(otto)) }
+            assertEquals(listOf(expected + " " + Corrections.askAgain(otto)), reports)
             assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
         }
     }

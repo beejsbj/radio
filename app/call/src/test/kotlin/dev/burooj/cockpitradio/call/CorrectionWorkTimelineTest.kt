@@ -589,11 +589,18 @@ class CorrectionWorkTimelineTest {
     }
 
     @Test fun `a replayed stop and completion cannot start a second replacement`() {
+        // The scripted stop emits interrupted at 5.40 s. Exercise both a
+        // matching replay and a different terminal outcome for the same job.
+        replayStop("interrupted", stopped)
+        replayStop("cancelled", uncertain)
+    }
+
+    private fun replayStop(outcome: String, expected: String) {
         val call = call()
         call.emailSam()
         call.says("actually, send it to Alex instead", pressAt = 4_000)
         call.at(5_500) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.Stopping) }
-        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", "cancelled")) }
+        call.at(5_600) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", "call-1-turn-1", outcome)) }
         call.says(freshEmail, 25_000)
         call.run(untilMs = 24_999)
         call.onlySent(originalEmail)
@@ -602,7 +609,8 @@ class CorrectionWorkTimelineTest {
         call.onlySent(originalEmail, freshEmail)
         assertEquals(listOf("call-1-turn-1"), call.stoppedTurns())
         assertEquals(1, call.spoken().count { it == signalled })
-        call.changeReport(stopped, 5_400)
+        call.changeReport(expected, 5_400)
+        assertEquals(1, call.spoken().count { it.endsWith(Corrections.askAgain(otto)) })
     }
 
     @Test fun `correcting one job keeps the other job's pending approval with the same bot`() {
