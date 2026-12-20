@@ -157,11 +157,13 @@ object AskOrChangeRules {
         }
     }
 
-    // Don't try to guess the verb in a future decision ("once I ... sign it off").
-    // A possessive can be separated from the permission by qualifiers too.
+    // The caller can reserve approval without naming the person who grants
+    // it ("after getting clearance"), or put the condition before the request.
     private val RESERVED_APPROVAL = Regex(
         """\b(?:only (?:after|once|when|if)|(?:after|before|until|when|once|if|unless) (?:i|we|my|our)|""" +
-            """(?:my|our) (?:ok|okay|(?:.* )?(?:approval|permission|consent|authorization|confirmation|go ahead|sign off)))\b"""
+            """subject to|""" +
+            """(?:after|before|until|when|once|unless|if|upon|with|without|following|pending|my|our) (?:.* )?""" +
+            """(?:ok|okay|clearance|approval|approves?|approved|permission|consent|authorization|confirmation|go ahead|sign(?:s|ed)? (?:it )?off))\b"""
     )
 
     // A name chooses the bot, not the object. Check before admitting a job
