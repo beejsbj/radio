@@ -1642,7 +1642,7 @@ class LiveHandOffTimelineTest {
         call.pressAndSay(other, 8_000)
         call.run(10_200)
         assertTrue(call.liveVoice.contexts.any { it.third && it.first < 4_000 && "Sent the draft to Sam." in it.second })
-        if (loss) assertTrue(call.actions.any { it.at == 4_500L && it.value is CallAction.StopPlayback() })
+        if (loss) assertTrue(call.actions.any { it.at == 4_500L && it.value is CallAction.StopPlayback })
         assertEquals(listOf(job, other), call.backend.received.map { it.text })
     }
 
