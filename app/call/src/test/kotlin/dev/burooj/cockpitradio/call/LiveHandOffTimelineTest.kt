@@ -1306,7 +1306,8 @@ class LiveHandOffTimelineTest {
         for ((line, recipient) in listOf("Otto, invite Sam" to otto, "Invite Sam, Rose" to rose,
                 "Delete the draft, Otto" to otto, "Otto, delete the draft please" to otto,
                 "Otto, turn off the lights" to otto, "Ask Otto if the invoice came in" to otto,
-                "Ask Otto if the folder is available" to otto,
+                "Ask Otto if the folder is available" to otto, "Ask Otto if the book is available" to otto,
+                "Ask Otto whether the draft is available" to otto,
                 "Otto, don't forget the bins" to otto, "Otto, don’t let me forget the bins" to otto,
                 "Otto, delete the draft" to otto, "Otto, send my draft to Sam" to otto,
                 "Send my draft to Sam, Otto" to otto, "Send my draft to Sam please, Otto" to otto,
@@ -1825,8 +1826,24 @@ class LiveHandOffTimelineTest {
         assertTrue(call.handOffs().single().at > 6_000)
     }
 
-    @Test fun aBookingPolicyQuestionCanStillBePassedWithConsent() =
-        checkConsent(null, listOf("Otto, could you cancel a booking before departure?"))
+    @Test fun aBookingPolicyQuestionCanStillBePassedWithConsent() {
+        for (loss in listOf(null, 2_100L, 2_800L)) checkConsent(loss, listOf(
+            "Otto, is it possible to cancel a booking before departure?",
+            "Otto would it be possible to cancel a hotel reservation after check-in",
+        ))
+    }
+
+    @Test fun aTimedCancellationNeedsANewInstruction() = needsSelection(
+        "Otto, would you cancel a booking before departure?",
+        "Otto, would you please cancel a booking before departure?",
+        "Otto, could you cancel a booking before departure?",
+        "Otto, can you cancel a hotel reservation after check-in?",
+        "Otto can you cancel a hotel reservation after check-in",
+        "Otto, will you cancel a booking after the deadline",
+        "Otto, could you cancel a booking before check-in?",
+        "Otto can you cancel a booking before the deadline",
+        "Otto, can we cancel a booking before departure?",
+    )
 
     @Test fun feasibilityIsNotPermissionToCancelEvenOnFallback() = bookingQuestion(ask = false)
 
@@ -1834,12 +1851,7 @@ class LiveHandOffTimelineTest {
 
     private fun bookingQuestion(ask: Boolean) {
         val texts = if (ask) listOf("Otto, cancel my hotel reservation", "Otto, can you please cancel my reservation") else listOf(
-            "Otto, can you cancel a hotel reservation after check-in?",
-            "Otto can you cancel a hotel reservation after check-in",
             "Otto, could you cancel tomorrow's run", "Would you cancel my reservation, Otto?",
-            "Otto, will you cancel a booking after the deadline",
-            "Otto, could you cancel a booking before check-in?",
-            "Otto can you cancel a booking before the deadline",
             "Otto, is it possible to cancel my hotel reservation without a fee?",
             "Otto would it be possible to cancel my hotel reservation",
             "Otto, maybe cancel my hotel reservation", "Otto, can we cancel my hotel reservation?",
@@ -2109,6 +2121,8 @@ class LiveHandOffTimelineTest {
 
     @Test fun anAvailabilityCheckCannotAuthorizeAConditionalAction() = needsSelection(
         "Otto, send my draft to Sam if the folder is available",
+        "Otto, send my draft to Sam if the book is available",
+        "Ask Otto if the book is available and send my draft to Sam",
         "Otto, could you send my draft to Sam if the folder is available?",
         "Otto, add milk but only if the shop is open",
         "If the office is closed, cancel my appointment, Otto",
