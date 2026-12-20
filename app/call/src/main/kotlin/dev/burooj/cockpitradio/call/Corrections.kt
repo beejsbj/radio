@@ -6,8 +6,8 @@ package dev.burooj.cockpitradio.call
  *
  * A signal ([SIGNALLED]) or missing stop answer ([UNKNOWN]) blocks new requests. Only a matching end
  * or an explicit local reset after the recovery warning lets that bot take another request.
- * On completion or an already-finished response, identify the original result ([report]) before the next
- * answer. A result played to the end while waiting for a name gets only an acknowledgement.
+ * Only a matching, confirmed completion can attribute cached words to the original run ([report]).
+ * A result played to the end while waiting for a name gets only an acknowledgement.
  * No automatic replacement. Only a fresh, admitted instruction can request that work.
  *
  * The replaced run's cards leave voice at once ([SpokenApprovals.replaced]). Only the matching request's run is
@@ -22,6 +22,8 @@ internal class Corrections {
         // A local warning is not an answer. The first response can arrive after it.
         var timedOut = false
         var answered = false
+        // The stop route can retire the run without identifying its cached words.
+        var finishDeadline: Long? = null
         var warned = false
         var released = false
     }
@@ -37,7 +39,8 @@ internal class Corrections {
     fun byTurn(botId: String, turnId: String): Pending? = pending.firstOrNull { it.bot.id == botId && it.turnId == turnId }
 
     fun waiting(botId: String) = pending.firstOrNull { it.bot.id == botId && !it.released }
-    fun missing(at: Long) = pending.filter { !it.warned && at - it.since >= RECOVERY_MS }
+    fun expiredFinishes(at: Long) = pending.filter { it.finishDeadline?.let { end -> at >= end } == true }
+    fun missing(at: Long) = pending.filter { it.finishDeadline == null && !it.warned && at - it.since >= RECOVERY_MS }
 
     /** Corrections whose stop has had no answer for [waitMs]. */
     fun overdue(at: Long, waitMs: Long): List<Pending> = pending.filter { !it.answered && !it.timedOut && at - it.since >= waitMs }

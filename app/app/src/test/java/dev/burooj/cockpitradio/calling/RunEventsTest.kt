@@ -15,6 +15,7 @@ import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.OwnVoice
 import dev.burooj.cockpitradio.call.PlaybackState
 import dev.burooj.cockpitradio.call.RunEvent
+import dev.burooj.cockpitradio.call.TurnStopOutcome
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -102,10 +103,24 @@ class RunEventsTest {
         assertEquals(started.turnId to "success", completed.turnId to completed.outcome)
     }
 
-    @Test fun completionBeforeStartReportsOnlyItsResultAndReleasesTheOtherCard() = beforeStart(confirmed = true)
-    @Test fun aProvisionalCompletionCannotCertifyTheCorrectedJob() = beforeStart(confirmed = false)
+    @Test fun completionBeforeStartReportsOnlyItsResultAndReleasesTheOtherCard() = correction(confirmed = true)
+    @Test fun aProvisionalCompletionCannotCertifyTheCorrectedJob() = correction(confirmed = null)
 
-    private fun beforeStart(confirmed: Boolean) = runTest {
+    @Test fun onlyConfirmedFailuresAndStopsAreDefinitive() {
+        for (outcome in listOf("cancelled", "interrupted", "failure"))
+            for (confirmed in listOf(true, false, null)) correction(confirmed, outcome)
+    }
+
+    @Test fun anUnrelatedWakeCannotBecomeTheResultInEitherOrder() {
+        correction(false, stopFirst = true)
+        correction(false, stopFirst = false)
+    }
+
+    @Test fun aStopWithoutAStreamFinishCannotQuoteTheWake() = correction(false, stopFirst = true, lost = true)
+
+    private fun correction(
+        confirmed: Boolean?, outcome: String = "success", stopFirst: Boolean? = null, lost: Boolean = false,
+    ) = runTest {
         val engine = CallEngine("wire")
         val otto = CallBot("otto", "Otto")
         val judge = FallbackJudge(null)
@@ -139,34 +154,59 @@ class RunEventsTest {
         assertEquals(2, sent.size)
         val email = sent.first().clientTurnId
         wire(4_500, "turn.started", """{"turn_id":"timer","client_message_id":"${sent.last().clientTurnId}"}""")
+        val started = stopFirst != null
+        if (started) wire(4_600, "turn.started", """{"turn_id":"email","client_message_id":"$email"}""")
         say(5_000, "Otto, actually, email Alex the report instead")
         val choices = """[{"choice":"once"},{"choice":"deny"}]"""
         wire(6_100, "approval.requested", """{"turn_id":"email","approval_id":"old","command":"mail Sam","choices":$choices}""")
-        wire(6_200, "approval.requested", """{"turn_id":"timer","approval_id":"keep","command":"set timer","choices":$choices}""")
-        wire(6_300, "message.completed", """{"turn_id":"email","message_id":"result","text":"Sent to Sam."}""")
+        suspend fun timer(at: Long) = wire(at, "approval.requested",
+            """{"turn_id":"timer","approval_id":"keep","command":"set timer","choices":$choices}""")
+        if (!started) timer(6_200)
+        val words = if (started) "Unrelated notice." else "Sent to Sam."
+        wire(6_300, "message.completed", """{"turn_id":"email","message_id":"result","text":"$words"}""")
         // Matching ids on another bot cannot settle Otto's run.
         wire(6_400, "turn.completed", """{"turn_id":"email","client_message_id":"$email","outcome":"failure"}""", bot = "rose")
         assertTrue(actions.none { it is CallAction.Speak })
 
         // A v0 reply boundary can end the wait without proving that the work succeeded.
-        val evidence = if (confirmed) ""","outcome_confirmed":true""" else ""
-        wire(6_500, "turn.completed", """{"turn_id":"email","client_message_id":"$email","outcome":"success"$evidence}""")
-        val result = actions.filterIsInstance<CallAction.Speak>().single()
-        if (confirmed) {
-            assertTrue(result.text, result.text.startsWith("The original run finished. It reported, Sent to Sam."))
-        } else {
-            assertTrue(result.text, result.text.startsWith("I can't confirm what happened to the original job."))
-            assertTrue("Sent to Sam." !in result.text)
+        val evidence = if (confirmed == null) "" else ""","outcome_confirmed":$confirmed"""
+        suspend fun finished(at: Long) = post(CallEvent.TurnStopped(at, "otto", "email", TurnStopOutcome.AlreadyFinished))
+        if (stopFirst == true) {
+            finished(6_450)
+            assertTrue(actions.none { it is CallAction.Speak })
         }
-        play(6_800, result)
-        wire(11_900, "turn.started", """{"turn_id":"email","client_message_id":"$email"}""")
+        if (!lost) wire(6_500, "turn.completed",
+            """{"turn_id":"email","client_message_id":"$email","outcome":"$outcome"$evidence}""")
+        if (stopFirst == false) finished(6_550)
+        if (lost) {
+            assertTrue(CallAction.ScheduleTick(9_450) in actions)
+            post(CallEvent.Tick(9_449))
+            assertTrue(actions.none { it is CallAction.Speak })
+            post(CallEvent.Tick(9_450))
+        }
+        val result = actions.filterIsInstance<CallAction.Speak>().single()
+        val expected = when {
+            lost -> "The original run finished. I can't tell which changes took effect."
+            confirmed != true -> "I can't confirm what happened to the original job."
+            outcome == "success" -> "The original run finished. It reported, Sent to Sam."
+            outcome == "failure" -> "That run failed. I can't tell what it already did."
+            else -> "Stopped that one. Anything already done stays done."
+        }
+        assertTrue(result.text, result.text.startsWith(expected))
+        if (confirmed != true || outcome != "success") assertTrue(words !in result.text)
+        val delay = if (lost) 3_000L else 0L
+        if (started) timer(6_600 + delay)
+        play(6_800 + delay, result)
+        if (!started) wire(11_900, "turn.started", """{"turn_id":"email","client_message_id":"$email"}""")
         val card = actions.filterIsInstance<CallAction.Speak>().last()
         assertEquals("Otto wants to run set timer. Yes or no?", card.text)
-        play(12_100, card)
-        say(18_000, "yes")
+        play(12_100 + delay, card)
+        say(18_000 + delay, "yes")
         assertEquals(listOf(CallAction.AnswerApproval("otto", "keep", true)), actions.filterIsInstance<CallAction.AnswerApproval>())
         assertEquals(sent, actions.filterIsInstance<CallAction.SendVoiceTurn>())
-        assertTrue(actions.none { it is CallAction.StopBotTurn })
+        val stops = actions.filterIsInstance<CallAction.StopBotTurn>().map { it.turnId }
+        assertEquals(if (started) listOf("email") else emptyList<String>(), stops)
+        assertTrue(actions.filterIsInstance<CallAction.Speak>().none { "Unrelated notice." in it.text })
     }
 
     @Test fun `a stream that reopens after a backend restart tells the engine the turn was lost`() {

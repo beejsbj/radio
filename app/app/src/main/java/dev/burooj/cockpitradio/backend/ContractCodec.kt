@@ -231,11 +231,11 @@ object ContractCodec {
             )
             "status" -> ConversationEvent.Working(seq, bot, d.string("state") == "working", at)
             "turn.completed" -> ConversationEvent.TurnCompleted(
-                seq, bot, turnId, when (val outcome = d.string("outcome")) {
-                    null -> "unknown"
+                seq, bot, turnId, when {
+                    d["outcome_confirmed"] == JsonPrimitive(true) -> d.string("outcome") ?: "unknown"
                     // Older v0 plugins also use success to close a reply before the run's hook.
-                    "success" -> if (d["outcome_confirmed"] == JsonPrimitive(true)) outcome else "provisional"
-                    else -> outcome
+                    d.string("outcome") == "success" -> "provisional"
+                    else -> "unknown"
                 }, at, id("client_message_id"),
                 verifiedResultSeq = number(d["verified_result_seq"])?.takeIf { it > 0 && it < seq },
             )

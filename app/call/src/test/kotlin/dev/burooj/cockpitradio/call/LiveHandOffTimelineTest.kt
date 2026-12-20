@@ -1721,6 +1721,35 @@ class LiveHandOffTimelineTest {
         }
     }
 
+    @Test fun cancellingDuringARecoveredReportNeedsToIdentifyTheOtherJob() {
+        for (specific in listOf(false, true)) {
+            val draft = "Otto, send my draft to Sam"
+            val timer = "Otto, set a timer"
+            val call = CallTimeline(CallEngine("two-jobs")).apply {
+                judge = FallbackJudge(null)
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                at(0) { CallEvent.CallStarted(it, otto, CallMode.Live, CallSettings(handsFree = true, cues = false),
+                    roster = listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
+                liveVoice.ignores()
+                liveVoice.ignores()
+                backend.answers("otto", "Sent the draft to Sam with the requested changes.", afterMs = 800)
+                backend.works("otto", "timer", effectAfterMs = 20_000)
+                burooj.says(draft, 1_000, 2_000)
+                at(4_500) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                burooj.says(timer, 4_600, 5_400)
+                burooj.says(if (specific) "Otto, cancel the timer" else "Otto, scratch that", 7_000, 7_500)
+                ticks(untilMs = 15_000)
+            }.run(15_000)
+            assertEquals(listOf(draft, timer), call.backend.received.map { it.text })
+            assertTrue(call.actions.any { it.at == 4_600L && it.value == CallAction.StopPlayback() })
+            assertTrue(call.actions.any { it.at == 7_000L && it.value == CallAction.DuckPlayback })
+            val stops = call.actions.mapNotNull { (it.value as? CallAction.StopBotTurn)?.turnId }
+            assertEquals(if (specific) listOf("t_2") else emptyList<String>(), stops)
+            if (!specific) assertTrue(call.speaker.spoken.any { it.text.startsWith("I didn't stop or send anything.") })
+        }
+    }
+
     @Test fun aLateStopCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(5_400, "Sam")
 
     @Test fun aLateTranscriptCannotRepeatTheJobWhoseResultWasPlaying() = interruptRecovery(6_800, "Sam")

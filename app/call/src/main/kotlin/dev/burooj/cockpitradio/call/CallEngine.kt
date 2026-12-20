@@ -703,8 +703,9 @@ class CallEngine(private val callId: String) {
                 val due = tick(event.at).let {
                     if (ended) return@let it
                     val actions = it + judgeTimedOut(event.at) + liveTimedOut(event.at) + cards.tick(event.at) + duckWatchdog(event.at)
+                    val settled = corrections.expiredFinishes(event.at).flatMap { finishCorrection(it, Corrections.finished(null)) }
                     stopsUnanswered(event.at)
-                    actions + nextReply(event.at)
+                    actions + settled + nextReply(event.at)
                 }.let { if (!ended && listening) it + apply(event.at, handsFree.tick(event.at)) else it }
                 due + if (ended) emptyList() else idleEnd(event.at)
             }
@@ -733,7 +734,7 @@ class CallEngine(private val callId: String) {
             }
             is CallEvent.JudgeAnswered -> judgeAnswered(event)
             is CallEvent.TurnStopped ->
-                corrections.byTurn(event.botId, event.turnId)?.takeUnless { it.answered }?.let { resolve(it, event.outcome) }.orEmpty()
+                corrections.byTurn(event.botId, event.turnId)?.takeUnless { it.answered }?.let { resolve(it, event.outcome, event.at) }.orEmpty()
             is CallEvent.LiveVoice -> liveVoice(event)
         }
         if (!bargeIn.active && !decidingSpeech(event.at)) answeredDuringSpeech.clear()
@@ -2153,13 +2154,19 @@ class CallEngine(private val callId: String) {
 
     /** Only the service's record that the run is over can settle a correction here.
      * A signal can arrive while a tool is still acting. Keep tracking the original and exclude its cards. */
-    private fun resolve(correction: Corrections.Pending, outcome: TurnStopOutcome): List<CallAction> {
+    private fun resolve(correction: Corrections.Pending, outcome: TurnStopOutcome, at: Long): List<CallAction> {
         correction.answered = true
         if (correction.timedOut && outcome != TurnStopOutcome.AlreadyFinished) return emptyList()
         when (outcome) {
             TurnStopOutcome.AlreadyFinished -> {
-                val early = correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
-                return finishCorrection(correction, Corrections.finished((replies[correction.target] ?: early)?.latest?.text))
+                // An unrelated notification can share the retired run's ID. Give the stream
+                // one stop interval to attribute cached words before reporting without them.
+                val early = correction.turnId?.let { earlyMessages[correction.bot.id to it] }
+                if ((replies[correction.target] ?: early)?.latest?.text.isNullOrBlank())
+                    return finishCorrection(correction, Corrections.finished(null))
+                val deadline = at + STOP_WAIT_MS
+                correction.finishDeadline = deadline
+                return listOf(CallAction.ScheduleTick(deadline))
             }
             TurnStopOutcome.Stopping -> cards.tell(correction.bot, Corrections.SIGNALLED)
             TurnStopOutcome.Unknown -> cards.tell(correction.bot, Corrections.UNKNOWN)
@@ -2172,6 +2179,7 @@ class CallEngine(private val callId: String) {
         if (correction.released || !correction.change) cards.tell(correction.bot, report)
         else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target)
         // Its run's later words, its reply included, are never spoken.
+        correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
         val timing = sentTurns[correction.target]?.timing
         forget(correction.target)
         readyReplies.remove(correction.target)
