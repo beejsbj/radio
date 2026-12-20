@@ -277,6 +277,8 @@ class AskOrChangeRulesTest {
             "get Otto to add milk", "have Otto add milk", "let Otto know I'm late", "it's late. Otto, add milk to the list")) {
             assertEquals(line, AskVerdict.Ask, decide(line))
         }
+        assertEquals(AskVerdict.Ask, decide("Otto, send the draft as soon as possible"))
+        assertEquals(AskVerdict.Choice, decide("Otto, send the draft as soon as possible after Legal clears it"))
         assertEquals(AskVerdict.Unsure, decide("Otto, it's late. add milk to the list"))
     }
 

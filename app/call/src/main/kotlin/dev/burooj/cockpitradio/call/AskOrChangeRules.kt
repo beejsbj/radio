@@ -111,12 +111,13 @@ object AskOrChangeRules {
             // A quote can withhold authority ("written 'OK' from Legal"), never grant it.
             val words = WORD.findAll(pauses(transcript.lowercase())).map { it.value.trim('\'') }
                 .filter { it.isNotEmpty() && it != "," }.toList()
-            if (sentences.any { "or" in it } || RESERVED_APPROVAL.containsMatchIn(words.joinToString(" "))) {
+            val line = words.joinToString(" ")
+            if (sentences.any { "or" in it } || RESERVED_APPROVAL.containsMatchIn(line)) {
                 return AskVerdict.Choice
             }
             // Check the whole turn before an opener or tag can turn the instruction
             // into an offer. A yes to passing it on cannot satisfy a future condition.
-            if (words.any { it in DEFERRED } && !timingQuestion(words, called)) return AskVerdict.Choice
+            if (DEFERRED.containsMatchIn(line) && !timingQuestion(words, called)) return AskVerdict.Choice
             // "Ask Otto if…" is a lookup. For a conditional action we need
             // a fresh request unless the condition is an ordinary availability check.
             if ("if" in words && words.any { it in ACTION_WORDS && it !in LOOKS && it != "ask" } &&
@@ -168,7 +169,11 @@ object AskOrChangeRules {
         }
     }
 
-    private val DEFERRED = setOf("after", "before", "once", "until", "when", "upon", "following", "unless")
+    // Match the condition even across a pause. A final "as soon as possible" is urgency.
+    private val DEFERRED = Regex(
+        """\b(?:after|before|once|until|when|whenever|upon|following|unless|as soon as(?! possible$)|""" +
+            """(?:as|so) long as|the (?:moment|minute|instant)|on condition that)\b"""
+    )
     private val AVAILABILITY = Regex("""if the \p{L}+ is (?:open|closed|available)""")
 
     // An eligibility question about an unspecified booking and a time boundary
@@ -179,7 +184,7 @@ object AskOrChangeRules {
     }
 
     private val BOOKING_TIME = Regex(
-        """cancel a (?:hotel )?(?:reservation|booking|ticket) after (?:check ?in|check ?out|the deadline|departure|arrival)"""
+        """cancel a (?:hotel )?(?:reservation|booking|ticket) (?:before|after) (?:check ?in|check ?out|the deadline|departure|arrival)"""
     )
 
     // Explicit permission language can occur on either side of the request,
