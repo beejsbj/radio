@@ -74,6 +74,17 @@ class CallTimeline(val engine: CallEngine) {
         queue += Pending(ms, order++, make)
     }
 
+    /** The backend's run events, each as it comes: one the backend no longer sends by then (a stopped job's, T-313)
+     *  never comes. */
+    private fun runs(events: List<Pair<Long, RunEvent>>) {
+        events.forEach { (time, run) -> maybeAt(time) { t -> backend.deliver(t, run)?.let { CallEvent.Run(t, it) } } }
+    }
+
+    init {
+        backend.schedule = { events -> runs(events) }
+        backend.report = { time, make -> at(time, make) }
+    }
+
     /** A [CallEvent.Tick] every [everyMs] up to [untilMs], as the app's runtime sends them. */
     fun ticks(everyMs: Long = 1_000, untilMs: Long = 120_000) {
         var t = everyMs
@@ -101,11 +112,9 @@ class CallTimeline(val engine: CallEngine) {
         when (action) {
             CallAction.OpenGate -> burooj.gateOpened(now).forEach { (time, make) -> at(time, make) }
             CallAction.CloseGate -> burooj.gateClosed(now).forEach { (time, make) -> at(time, make) }
-            is CallAction.SendVoiceTurn -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice)
-                .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.SendVoiceTurn -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.Voice))
             is CallAction.StopBotTurn -> backend.stop(now, action.turnId)
-            is CallAction.StartHandOff -> backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff)
-                .forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.StartHandOff -> runs(backend.receive(now, action.bot.id, action.text, action.clientTurnId, TurnKind.HandOff))
             is CallAction.PassContextToLiveVoice -> liveVoice.context(now, action.text, action.spoken, action.pendingResult).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.Speak -> speaker.speak(now, action).forEach { (time, make) -> maybeAt(time, make) }
             is CallAction.SendToLiveVoice -> liveVoice.receive(now, action.text, action.note, action.route).forEach { (time, make) -> at(time, make) }
@@ -121,8 +130,7 @@ class CallTimeline(val engine: CallEngine) {
             }
             is CallAction.ScheduleTick -> at(action.at) { CallEvent.Tick(it) }
             // T-218: the answer goes to the card's route; the stream then says the card closed (or it was refused).
-            is CallAction.AnswerApproval, is CallAction.AnswerQuestion ->
-                backend.answerCard(now, action).forEach { (time, run) -> at(time) { t -> CallEvent.Run(t, run) } }
+            is CallAction.AnswerApproval, is CallAction.AnswerQuestion -> runs(backend.answerCard(now, action))
             // The cue player starts about 40 ms after the event and reports when it starts and stops.
             is CallAction.PlayCue -> if (now >= skipCuesBeforeMs) {
                 val phrase = action.cue.phrase(action.bot?.name)
@@ -160,6 +168,12 @@ const val TOOL_MS = 100L
 
 /** How long an answer to a card takes to come back closed on the stream. */
 const val CARD_ANSWER_MS = 150L
+
+/** How long the stop route takes to answer (T-313). */
+const val STOP_ANSWER_MS = 100L
+
+/** The tool event a job's effect is, inside the scripted backend. */
+private const val EFFECT = "effect"
 
 data class Timed<T>(val at: Long, val value: T)
 
@@ -286,6 +300,52 @@ class ScriptedBackend {
         data object Silent : Answer
         /** The send itself fails, as the app's runtime reports it: the turn completes as a failure. */
         data object Refuses : Answer
+        /** The turn runs a job (T-313): see [works]. */
+        data class Job(
+            val name: String, val asks: String?, val effectAfterMs: Long, val reply: String, val replyAfterMs: Long,
+            val streamLagMs: Long, val finishesAnyway: Boolean, val startAfterMs: Long,
+        ) : Answer
+    }
+
+    /** A job's run, as the backend sees it (T-313). */
+    private class Running(val botId: String, val turnId: String, val job: Answer.Job, val resultSeq: Long?) {
+        /** Stopped before it ended: nothing more of it happens, but its end. */
+        var stopped = false
+        /** When the run itself ended; the stream may say so later ([Answer.Job.streamLagMs]). */
+        var endedAt: Long? = null
+        var cardId: String? = null
+    }
+
+    private val running = mutableMapOf<String, Running>()
+    private val botOf = mutableMapOf<String, String>()
+    /** Turn ids whose completion the stream has carried. */
+    private val completed = mutableSetOf<String>()
+
+    /** Each job's synthetic effect, by name, as many times as it happened: counted here, whatever the call says. */
+    val effects = mutableMapOf<String, Int>()
+
+    /** The stop route signals nothing (a 503, or no network): the run carries on, and the call hears Unknown. */
+    var stopUnavailable = false
+
+    /** The stop route's answer never reaches the call. */
+    var stopAnswerLost = false
+
+    /** How the timeline schedules more of a run's events, and an event for the call itself. */
+    internal var schedule: (List<Pair<Long, RunEvent>>) -> Unit = {}
+    internal var report: (Long, (Long) -> CallEvent) -> Unit = { _, _ -> }
+
+    /**
+     * [botId]'s next turn runs job [name] (T-313). It asks for approval of [asks] first, if given, half a second in;
+     * its effect happens [effectAfterMs] after the turn was sent (or [CARD_ANSWER_MS] after an approval), unless it was
+     * stopped first. [replyAfterMs] after the effect the run ends with [reply], which the stream carries [streamLagMs]
+     * later. A denied approval ends it with no effect. With [finishesAnyway], a stop answered "stopping" comes too late:
+     * the run ends as it would have.
+     */
+    fun works(
+        botId: String, name: String, reply: String = "Done.", effectAfterMs: Long = 6_000, replyAfterMs: Long = 1_000,
+        asks: String? = null, streamLagMs: Long = 0, finishesAnyway: Boolean = false, startAfterMs: Long = 80,
+    ) {
+        queue(botId) += Answer.Job(name, asks, effectAfterMs, reply, replyAfterMs, streamLagMs, finishesAnyway, startAfterMs)
     }
 
     private val answers = mutableMapOf<String, ArrayDeque<Answer>>()
@@ -312,8 +372,61 @@ class ScriptedBackend {
 
     internal fun stop(now: Long, turnId: String) {
         stopped += now to (clientOf[turnId] ?: error("the call stopped $turnId, a turn the backend never ran"))
-        // A tool call still to come in a stopped run never happens; one already made stays made (T-312).
-        toolPlans.removeAll { it.turnId == turnId && it.at > now }
+        val run = running[turnId]
+        val outcome = when {
+            stopUnavailable -> TurnStopOutcome.Unknown
+            turnId in completed || run?.endedAt?.let { it <= now } == true -> TurnStopOutcome.AlreadyFinished
+            run == null || run.job.finishesAnyway -> TurnStopOutcome.Stopping
+            else -> {
+                // Hermes Agent's interrupt: a wait on a card ends (the card closes unanswered), and the run ends.
+                run.stopped = true
+                run.endedAt = now + 150
+                schedule(listOfNotNull(
+                    run.cardId?.let { now + 120 to RunEvent.CardClosed(run.botId, it, null) },
+                    now + 150 to RunEvent.TurnCompleted(run.botId, turnId, null, "interrupted"),
+                ))
+                TurnStopOutcome.Stopping
+            }
+        }
+        // A refused stop leaves scheduled tools alone. Completed effects are never reversed.
+        if (outcome == TurnStopOutcome.Stopping) toolPlans.removeAll { it.turnId == turnId && it.at > now }
+        val botId = botOf.getValue(turnId)
+        if (!stopAnswerLost) report(now + STOP_ANSWER_MS) { t -> CallEvent.TurnStopped(t, botId, turnId, outcome) }
+    }
+
+    /** [run] as the stream carries it at [now], or null if the backend sends nothing then: a stopped job's work and
+     *  late words. A job's effect is the backend's own: it is counted here and never reaches the call. */
+    internal fun deliver(now: Long, run: RunEvent): RunEvent? {
+        val turnId = when (run) {
+            is RunEvent.Tool -> run.turnId
+            is RunEvent.BotMessage -> run.turnId
+            is RunEvent.TurnCompleted -> run.turnId
+            is RunEvent.TurnStarted -> run.turnId
+            else -> null
+        }
+        val job = turnId?.let { running[it] } ?: running.values.firstOrNull { run is RunEvent.ApprovalRequested && it.cardId == run.requestId }
+        if (job != null) {
+            val late = run is RunEvent.ApprovalRequested || run is RunEvent.Tool ||
+                run is RunEvent.BotMessage || (run as? RunEvent.TurnCompleted)?.outcome == "success"
+            if (job.stopped && late) return null
+            if (run is RunEvent.Tool && run.name == EFFECT) {
+                effects.merge(job.job.name, 1, Int::plus)
+                end(job, now + job.job.replyAfterMs, job.job.reply)
+                return null
+            }
+        }
+        if (run is RunEvent.TurnCompleted) run.turnId?.let { completed += it }
+        return run
+    }
+
+    /** [job]'s run ends at [at] with [reply], carried [Answer.Job.streamLagMs] later. */
+    private fun end(job: Running, at: Long, reply: String) {
+        job.endedAt = at
+        val on = at + job.job.streamLagMs
+        schedule(listOf(
+            on to RunEvent.BotMessage(job.botId, job.turnId, "m_${job.turnId}", reply, complete = true, seq = job.resultSeq),
+            on + 20 to RunEvent.TurnCompleted(job.botId, job.turnId, null, "success", verifiedResultSeq = job.resultSeq),
+        ))
     }
 
     /** Every answer the call sent to an approval or a question (T-218), in order. */
@@ -332,6 +445,11 @@ class ScriptedBackend {
             is CallAction.AnswerApproval -> Triple(action.botId, action.requestId, if (action.approved) "once" else "deny")
             is CallAction.AnswerQuestion -> Triple(action.botId, action.requestId, action.text)
             else -> return emptyList()
+        }
+        // A job waiting on this card goes on: its effect once approved, its end if denied (T-313).
+        running.values.firstOrNull { it.cardId == requestId && !it.stopped }?.takeIf { !phoneLockedAtAnswer && !refusesAnswers }?.let { job ->
+            if (answer == "once") schedule(listOf(now + CARD_ANSWER_MS + 100 to RunEvent.Tool(job.botId, job.turnId, EFFECT, finished = true)))
+            else end(job, now + CARD_ANSWER_MS + 300, "Okay, I won't.")
         }
         return listOf(now + CARD_ANSWER_MS to when {
             phoneLockedAtAnswer -> RunEvent.AnswerNotTaken(botId, requestId, locked = true)
@@ -370,8 +488,9 @@ class ScriptedBackend {
         clientOf[turnId] = clientTurnId
         tools.filterKeys { text.contains(it, ignoreCase = true) }.values
             .forEach { toolPlans += ToolPlan(turnId, Triple(now + TOOL_MS, it, text)) }
+        botOf[turnId] = botId
         val messageId = "m_$turns"
-        val started = now + 80 to RunEvent.TurnStarted(botId, turnId, clientTurnId)
+        val started = now + ((answer as? Answer.Job)?.startAfterMs ?: 80L) to RunEvent.TurnStarted(botId, turnId, clientTurnId)
         val receipt = if (kind == TurnKind.HandOff) listOf(now to RunEvent.HandOffAccepted(botId, clientTurnId)) else emptyList()
         return receipt + when (answer) {
             is Answer.Reply -> {
@@ -392,6 +511,15 @@ class ScriptedBackend {
                 (ordered + tools).sortedBy { it.first } + (now + answer.afterMs + 20 to RunEvent.TurnCompleted(botId, turnId, null, "success", verifiedResultSeq = whole.seq))
             }
             is Answer.Fails -> listOf(started, now + answer.afterMs to RunEvent.TurnCompleted(botId, turnId, null, answer.outcome))
+            is Answer.Job -> {
+                val job = Running(botId, turnId, answer, turns.toLong().takeIf { kind == TurnKind.HandOff }).also { running[turnId] = it }
+                listOf(started) + if (answer.asks != null) {
+                    job.cardId = "a_$turnId"
+                    listOf(now + 500 to RunEvent.ApprovalRequested(botId, "a_$turnId", answer.asks, turnId = turnId))
+                } else {
+                    listOf(now + answer.effectAfterMs to RunEvent.Tool(botId, turnId, EFFECT, finished = true))
+                }
+            }
             Answer.Silent, Answer.Refuses -> emptyList()
         }
     }

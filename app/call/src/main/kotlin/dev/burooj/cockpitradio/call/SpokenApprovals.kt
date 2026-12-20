@@ -37,7 +37,11 @@ package dev.burooj.cockpitradio.call
  *
  * The engine owns the call; this class owns only the cards. [mouth] is how it speaks and cues.
  */
-class SpokenApprovals internal constructor(private val callId: String, private val mouth: Mouth) {
+class SpokenApprovals internal constructor(
+    private val callId: String,
+    private val mouth: Mouth,
+    private val currentRun: (String, String) -> Boolean = { _, _ -> false },
+) {
     /** How the cards are heard: [say] speaks as [CallBot], into the transcript; [cue] plays a cue (if the switch is on). */
     internal interface Mouth {
         fun say(at: Long, bot: CallBot, text: String, reading: Boolean = false): List<CallAction>
@@ -74,7 +78,10 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     private class Judging(val questionId: String, val transcript: String, val askedAt: Long)
 
     /** A line waiting for quiet. [reading] is the card it reads out, if it is a reading; [cardId] ties it to a card. */
-    private class Line(val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null, val cardId: String? = null)
+    private class Line(
+        val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
+        val cardId: String? = null, val report: Report? = null, val stopNotice: Boolean = false,
+    )
 
     /** An answer sent, waiting for the stream to say its card closed. */
     private data class Sent(val card: Card, val at: Long)
@@ -93,6 +100,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** Every card already announced, so a replayed event isn't read out twice. */
     private val announced = mutableSetOf<String>()
+    // A request event may arrive after the stop, even after a fresh request has its own card. Keep the
+    // old run's identity for the call, independently of the short window for holding a spoken yes.
+    private val cardTurns = mutableMapOf<String, String>()
+    private val superseded = mutableSetOf<Pair<String, String>>()
+    private val awaitingRunId = mutableMapOf<String, MutableSet<String>>()
 
     /** Cards announced and not yet closed, by id: the bot each one's run waits on, and since when. */
     private val open = mutableMapOf<String, Pair<String, Long>>()
@@ -103,8 +115,8 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** Cards answered by voice, waiting for the stream to say they closed: what the call answered. */
     private val sent = mutableMapOf<String, Sent>()
 
-    /** Bots whose cards wait unread and unanswered ([hold]). */
-    private val heldBots = mutableSetOf<String>()
+    /** Bots awaiting correction admission and the card last asked, even if it closes meanwhile. */
+    private val heldBots = mutableMapOf<String, Card?>()
     private var judgeCount = 0
 
     /** [bot] asks for an approval or asks a question ([run]). */
@@ -115,6 +127,18 @@ class SpokenApprovals internal constructor(private val callId: String, private v
             else -> return emptyList()
         }
         if (!announced.add(card.id)) return emptyList()
+        val turnId = when (run) {
+            is RunEvent.ApprovalRequested -> run.turnId
+            is RunEvent.QuestionAsked -> run.turnId
+            else -> null
+        }
+        if (turnId == null) {
+            // A card we cannot tie to either version stays on the phone after a correction.
+            if (bot.id in awaitingRunId || bot.id in replaced || superseded.any { it.first == bot.id }) return emptyList()
+        } else {
+            if (bot.id to turnId in superseded) return emptyList()
+            cardTurns[card.id] = turnId
+        }
         open[card.id] = bot.id to at
         waiting.addLast(card)
         return next(at)
@@ -287,11 +311,19 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         return emptyList()
     }
 
+    // A reset leaves the original ID unresolved. Only the engine can establish
+    // that this card belongs to a different active run of the same bot.
+    private fun identified(bot: String, card: String): Boolean =
+        bot !in awaitingRunId || cardTurns[card]?.let { currentRun(bot, it) } == true
+
+    internal fun runIdentified(at: Long, bot: String): List<CallAction> =
+        if (bot in awaitingRunId) next(at) else emptyList()
+
     /** The next card waiting, if none is being asked and no answer waits to be confirmed. */
     private fun next(at: Long): List<CallAction> {
         if (hold.holds(at)) return emptyList()
         if (asking != null || sent.values.any { at - it.at < CLOSE_WAIT_MS }) return emptyList()
-        val card = waiting.firstOrNull { it.bot.id !in heldBots } ?: return emptyList()
+        val card = waiting.firstOrNull { it.bot.id !in heldBots && identified(it.bot.id, it.id) } ?: return emptyList()
         waiting.remove(card)
         return ask(at, card)
     }
@@ -314,12 +346,16 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         }
         val again = cutReading?.let { askAgain(at, it, it.question) }.orEmpty()
         // A card's line waits out a stop's hold, even one queued before it (T-355); the call is woken at its end.
-        if (lines.firstOrNull()?.cardId != null && hold.holds(at)) {
+        // A phone-only notice can already be queued when the correction starts.
+        // A held card cannot bury a correction report. Keep earlier notices in order.
+        val reportDue = lines.any { it.report != null }
+        val line = lines.firstOrNull { it.cardId == null || (!reportDue && identified(it.bot.id, it.cardId)) } ?: return again
+        if (line.cardId != null && hold.holds(at)) {
             if (holdTickFor == hold.until) return again
             holdTickFor = hold.until
             return again + CallAction.ScheduleTick(hold.until)
         }
-        val line = lines.removeFirstOrNull() ?: return again
+        lines.remove(line)
         val reading = line.reading?.takeIf { it === asking }
         val noOnly = reading?.noOnly?.takeIf { lockedNow }
         if (reading != null && lockedNow && noOnly == null) {
@@ -332,10 +368,13 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         }
         // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
         val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.text, reading = reading != null)
-        if (line.cardId != null) cardLine = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+        val id = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+        if (line.stopNotice) stopNoticeId = id
+        line.report?.utterance = id
+        if (line.cardId != null) cardLine = id
         reading?.let { a ->
             a.readAt = at
-            a.readId = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
+            a.readId = id
             a.readLocked = noOnly != null
         }
         return again + actions
@@ -350,7 +389,11 @@ class SpokenApprovals internal constructor(private val callId: String, private v
         val a = asking?.takeIf { it.readId == utteranceId } ?: return
         when {
             state == PlaybackState.Started -> a.started = true
-            state == PlaybackState.Finished && a.started -> a.heardAt = at
+            state == PlaybackState.Finished && a.started -> {
+                a.heardAt = at
+                // A card of the bot heard whole: what he says next answers it, not the request a correction replaced.
+                replaced.remove(a.card.bot.id)
+            }
             else -> {
                 a.readId = null
                 a.cut = true
@@ -393,11 +436,15 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     /** The hold's end the call has been asked to wake for. */
     private var holdTickFor: Long? = null
 
+    // These fixed stop notices invite no yes/no. A result quoted by a correction report
+    // can contain a question, so it must still invalidate an older card.
+    private var stopNoticeId: String? = null
+
     /** The next answer could be for another speaker. Require a fresh reading before
      *  accepting it. Keep the card open so the first attempted answer requests that reading. */
     internal fun interveningReply(utteranceId: String? = null) {
         val a = asking ?: return
-        if (utteranceId != null && a.readId == utteranceId) return
+        if (utteranceId != null && (a.readId == utteranceId || stopNoticeId == utteranceId)) return
         a.heardAt = null
         // An overlapped reading may still report Started or Finished later.
         // Neither can count toward a new reading.
@@ -411,6 +458,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     internal fun closed(at: Long, botId: String, requestId: String, answer: String?): List<CallAction> {
         announced += requestId // closed before it was ever read out: a late request event mustn't ask it
         open.remove(requestId)
+        cardTurns.remove(requestId)
         if (stoppedCard?.card?.let { it.id == requestId && it.bot.id == botId } == true) stoppedCard = null
         waiting.removeAll { it.id == requestId && it.bot.id == botId }
         lines.removeAll { it.cardId == requestId }
@@ -444,6 +492,7 @@ class SpokenApprovals internal constructor(private val callId: String, private v
 
     /** [botId]'s backend restarted: its cards went with it. */
     internal fun restarted(at: Long, botId: String): List<CallAction> {
+        // A restart cannot turn a stale answer into a fresh request.
         open.values.removeAll { it.first == botId }
         if (stoppedCard?.card?.bot?.id == botId) stoppedCard = null
         waiting.removeAll { it.bot.id == botId }
@@ -454,13 +503,161 @@ class SpokenApprovals internal constructor(private val callId: String, private v
     }
 
     /**
-     * Hold [botId]'s cards: none is read out or answered until [release]. For T-298, whose judge may still be deciding
-     * the turn the card's run belongs to: a card from a turn that may yet be withdrawn waits for its verdict.
-     * Nothing calls this yet; T-298 does once it lands.
+     * Bots whose request a correction replaced (T-313), with when. Until a card of the bot's is heard whole, or
+     * [REPLACED_MS] pass, a clear yes or no is an answer to a card that
+     * is gone: it answers nothing and never reaches the bot ([lateAnswer]).
      */
-    internal fun hold(botId: String) {
-        heldBots += botId
+    private val replaced = mutableMapOf<String, Long>()
+
+    /**
+     * A correction replaced [botId]'s request (T-313): the cards its run asked for leave voice. Not read out, read
+     * again or answered by voice; each stays on the phone until its run's stop closes it.
+     */
+    internal fun replaced(at: Long, botId: String, client: String, turnId: String?): List<CallAction> {
+        replaced[botId] = at
+        if (turnId == null) {
+            // Hold tagged cards until a start or completion identifies this job.
+            awaitingRunId.getOrPut(botId) { mutableSetOf() }.add(client)
+        } else {
+            awaitingRunId[botId]?.let { ids ->
+                ids.remove(client)
+                if (ids.isEmpty()) awaitingRunId.remove(botId)
+            }
+            superseded += botId to turnId
+        }
+        fun obsolete(id: String) = cardTurns[id] == null || cardTurns[id] == turnId
+        waiting.removeAll { it.bot.id == botId && obsolete(it.id) }
+        lines.removeAll { it.bot.id == botId && it.cardId != null && obsolete(it.cardId) }
+        if (stoppedCard?.card?.let { it.bot.id == botId && obsolete(it.id) } == true) stoppedCard = null
+        asking?.takeIf { it.card.bot.id == botId }?.let { a ->
+            asking = null
+            lines.removeAll { it.reading === a }
+            // A different job of the same bot still needs its answer. Read it again so a late
+            // yes to the changed request cannot authorise that job either.
+            if (!obsolete(a.card.id)) waiting.addFirst(a.card)
+        }
+        return next(at)
     }
+
+    internal val hasReplacements get() = replaced.isNotEmpty()
+
+    internal fun staleAnswer(at: Long, bot: CallBot, text: String): Boolean {
+        val since = replaced[bot.id] ?: return false
+        return at - since <= REPLACED_MS && CorrectionRules.answerAfterCorrection(text, bot)
+    }
+
+    /** [text], said to [bot] after a correction replaced its request: kept, with word that nothing was approved, if it
+     *  is a clear yes or no meant for the card that went (T-313: a late yes authorises neither version). Else null. */
+    internal fun lateAnswer(at: Long, bot: CallBot, text: String, spokenFrom: Long?): List<CallAction>? {
+        if (!staleAnswer(spokenFrom ?: at, bot, text)) return null
+        // A correction may have switched bots while another bot's card was waiting.
+        // Let heard() check that answer against the actual reading and the lock.
+        val a = asking
+        if (a != null && a.card.bot.id != bot.id && YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear &&
+            a.card.bot.id !in heldBots && a.judging == null &&
+            !a.cut && spokenFrom != null && a.heardAt?.let { spokenFrom >= it } == true && readsAsAnswer(a.card, text)) return null
+        lines.addLast(Line(bot, CHANGED))
+        return emptyList()
+    }
+
+    /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
+    internal fun tell(bot: CallBot, text: String) {
+        lines.addLast(Line(bot, text, stopNotice = text == Corrections.SIGNALLED || text == Corrections.STOPPED))
+    }
+
+    private class Report(val target: String?, val recovery: Boolean) {
+        var utterance: String? = null
+        var started = false
+        var heardAt: Long? = null
+        var needsName = true
+    }
+    private val reports = mutableMapOf<String, Report>()
+
+    internal fun reportChange(bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false) {
+        val recovery = outcome == Corrections.RECOVERY
+        val guidance = when {
+            recovery -> Corrections.guide(CorrectionRules.FollowUp.Reset)
+            offer -> "I didn't send the change. " + Corrections.guide(CorrectionRules.FollowUp.Use)
+            else -> Corrections.askAgain(bot)
+        }
+        val text = "$outcome $guidance"
+        val report = Report(target, recovery)
+        reports[bot.id] = report
+        lines.addLast(Line(bot, text, report = report, stopNotice = outcome == Corrections.STOPPED))
+    }
+
+    internal fun heardReport(botId: String, target: String): Long? =
+        reports[botId]?.takeIf { it.target == target && it.needsName }?.heardAt
+
+    /** A reset sends nothing. The next request must name the bot and start after the reset. */
+    internal fun resetAfterWarning(bot: String, target: String, from: Long?, at: Long): Boolean {
+        val report = reports[bot] ?: return false
+        if (!report.recovery || target != report.target || from == null || from <= (report.heardAt ?: return false)) return false
+        report.heardAt = at
+        return true
+    }
+
+    internal fun repeatWarning(bot: CallBot, from: Long?) {
+        val report = reports[bot.id] ?: return
+        if (!report.recovery || reportPending(bot.id)) return
+        val heard = report.heardAt
+        if (heard == null) reportChange(bot, Corrections.RECOVERY, report.target)
+        else if (from != null && from > heard) tell(bot, "Still waiting. I didn't send that.")
+    }
+
+    internal val activePrompt: Boolean get() = asking != null || waiting.isNotEmpty()
+
+    internal fun reportPlayback(event: CallEvent.Playback) {
+        val report = reports.values.firstOrNull { it.utterance == event.utteranceId } ?: return
+        if (event.state == PlaybackState.Started) report.started = true
+        if (event.state == PlaybackState.Finished && report.started) report.heardAt = event.at
+    }
+
+    /** Keep the speech cutoff even after a fresh request. A delayed line must never cross it. */
+    internal fun freshAfterReport(bot: CallBot, turn: JudgeQueue.Line, bots: List<CallBot>): Boolean {
+        val report = reports[bot.id] ?: return true
+        val heard = report.heardAt
+        if (heard == null) {
+            // A cut, unheard or missing report cannot invite a turn. Retry only on user speech.
+            if (!reportPending(bot.id)) reportChange(bot, if (report.recovery)
+                Corrections.RECOVERY else "The old request may have acted.", report.target)
+            return false
+        }
+        if ((turn.spokenFrom ?: Long.MIN_VALUE) <= heard) return false
+        if (!report.needsName) return true
+        if (!CorrectionRules.freshRequest(turn, bot, bots)) return false
+        report.needsName = false
+        return true
+    }
+
+    internal fun reportPending(botId: String) = lines.any { it.report != null && it.bot.id == botId }
+
+    /** Retire the reading and any answer still with the judge. On rejection only a fresh
+     *  reading of a still-open card can take an answer. On acceptance [replaced] removes it. */
+    internal fun hold(botId: String) {
+        if (botId in heldBots) return
+        val prior = asking?.takeIf { it.card.bot.id == botId }
+        heldBots[botId] = prior?.card
+        if (prior != null) {
+            asking = null
+            lines.removeAll { it.reading === prior }
+            waiting.addFirst(prior.card)
+        }
+    }
+
+    /** A stale answer is neither a card action nor a new turn. An open question accepts
+     *  arbitrary words, so only an explicit address distinguishes a new request there. */
+    internal fun suspendedAnswer(text: String, named: String?): Boolean {
+        if (heldBots.isEmpty() || (named != null && named !in heldBots)) return false
+        if (asking != null && named == null) return false // another bot's active card
+        if (YesOrNoRules.judge(text) != JudgeAnswer.YesOrNo.Unclear) return true
+        return heldBots.values.filterNotNull().any { card ->
+            readsAsAnswer(card, text) || (card is Question && card.choices.isEmpty() && named == null)
+        }
+    }
+
+    internal fun resumeSettled(at: Long, pending: (String) -> Boolean): List<CallAction> =
+        heldBots.keys.filterNot(pending).flatMap { release(at, it) }
 
     internal fun release(at: Long, botId: String): List<CallAction> {
         heldBots -= botId
@@ -489,6 +686,12 @@ class SpokenApprovals internal constructor(private val callId: String, private v
          * nothing plays); a slower one may follow the card.
          */
         const val STOP_HOLD_MS = StopHold.HOLD_MS
+
+        /** How long after a correction a clear yes or no is still taken as meant for the card it replaced (T-313). */
+        const val REPLACED_MS = 60_000L
+
+        /** Said when a late yes or no is kept from the bot (T-313). */
+        const val CHANGED = "That request changed, so I didn't approve anything."
 
         /** How long a reading that wasn't heard waits before it is read again. */
         const val REREAD_PAUSE_MS = 4_000L
@@ -612,6 +815,14 @@ object YesOrNoRules {
     private val NO_PHRASES = listOf(listOf("don't", "do", "that"), listOf("don't", "do", "it"), listOf("do", "not"), listOf("not", "now"))
     private const val MAX_WORDS = 6
     private val WORD = Regex("[\\p{L}\\p{N}']+")
+
+    // A reason to withhold a late turn only. Never use a prefix to answer
+    // a card. “Stop the timer” and “cancel the timer” can be new commands.
+    internal fun beginsAnswer(words: List<String>): Boolean {
+        val first = words.firstOrNull() ?: return false
+        return first in YES || (first in NO && first != "stop" && first != "cancel") ||
+            YES_PHRASES.any { words.take(it.size) == it } || NO_PHRASES.any { words.take(it.size) == it }
+    }
 
     /** Check the original words before a judge or the phone can reduce “Yes?” to “yes”. */
     internal fun questionOrQuote(text: String) =

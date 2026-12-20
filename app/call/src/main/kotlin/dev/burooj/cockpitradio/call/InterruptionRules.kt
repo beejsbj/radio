@@ -5,9 +5,9 @@ package dev.burooj.cockpitradio.call
  * Used when the plugin's judge chain can't answer (it is off by default, and today it answers only who a line was
  * for) and when the judge takes too long.
  *
- * Provisional (noted on T-217): only a stretch that begins with a stop phrase cuts the reply. Anything else restores
- * it, as speech over a reply was ignored before T-217: a sentence of his that starts some other way is lost, as
- * before, rather than a radio or a TV in the room cutting every reply. The judge chain is where that gets better.
+ * With a voice enrolled, the own-voice check must first recognise Burooj. His corrections can
+ * begin without a stop phrase. With no enrolment only a stop phrase cuts a reply, since Radio
+ * cannot tell him from a TV or a passenger.
  *
  * The stop phrases, the one list the docs and T-217 give: stop, wait, hold on, hang on, hold up, pause, never mind.
  * Words said to someone in the room ("quiet", "enough", "shush", "cancel that") are not on it (PR #42 round 2).
@@ -78,13 +78,41 @@ object InterruptionRules {
         )
     }
 
-    /** The stop phrase a stretch begins with, after any lead-ins: its first group. */
-    private fun leadingStop(names: List<String>): Regex =
-        Regex("""^$SEP*(?:(?:${leads(names)})$END$SEP+){0,5}($STOP_PHRASE)""", RegexOption.IGNORE_CASE)
+    private fun leadingStop(leadIns: String): Regex =
+        Regex("""^$SEP*(?:(?:$leadIns)$END$SEP+){0,5}($STOP_PHRASE)""", RegexOption.IGNORE_CASE)
 
-    /** "Stop" if [transcript] begins with a stop phrase (after any of the lead-ins, or a bot's name in [names]). */
-    fun interruption(transcript: String, names: List<String> = emptyList()): JudgeAnswer.Interruption =
-        if (stop(names).containsMatchIn(transcript)) JudgeAnswer.Interruption.Stop else JudgeAnswer.Interruption.PlaysOn
+    /** The last bot explicitly named before the stop, even if filler follows its name. */
+    internal fun namedBeforeStop(transcript: String, names: List<String>): String? {
+        val bots = names.distinct().sortedByDescending(String::length)
+            .joinToString("|", transform = Regex::escape).ifEmpty { "(?!)" }
+        return leadingStop("(?<bot>$bots)|${leads(emptyList())}").find(transcript)?.groups?.get("bot")?.value
+    }
+
+    /** A spoken stop, distinct from other verified speech that also cuts playback. */
+    internal fun beginsWithStop(transcript: String, names: List<String>): Boolean = stop(names).containsMatchIn(transcript)
+
+    /**
+     * "Stop" if [transcript] begins with a stop phrase (after any of the lead-ins, or a bot's name in [names]). With
+     * [verified] (the own-voice gate heard Burooj's voice), anything of his but a backchannel ("mm-hm", "yeah", "I
+     * see") is a stop too (T-313): no TV or passenger gets past the gate, so a correction needn't start with a stop
+     * phrase ("don't do that, use the other one"). Provisional: a line of his meant for someone in the room cuts the
+     * reply too, and is then judged like any line, so it may still not reach the bot.
+     */
+    fun interruption(transcript: String, names: List<String> = emptyList(), verified: Boolean = false): JudgeAnswer.Interruption =
+        when {
+            beginsWithStop(transcript, names) -> JudgeAnswer.Interruption.Stop
+            verified && !backchannel(transcript) -> JudgeAnswer.Interruption.Stop
+            else -> JudgeAnswer.Interruption.PlaysOn
+        }
+
+    /** Words said to show he is listening, not to change anything: only these, and a few of them ("mm-hm", "yeah, I see"). */
+    private val BACKCHANNEL = setOf("mm", "mhm", "mmhm", "hm", "hmm", "uh", "huh", "uhhuh", "um", "ah", "oh", "wow", "yeah", "yep",
+        "yes", "ok", "okay", "alright", "right", "sure", "cool", "nice", "great", "good", "fine", "true", "exactly", "i", "see",
+        "got", "it", "thanks", "thank", "you", "ha", "haha")
+    private const val MAX_BACKCHANNEL_WORDS = 4
+
+    /** Whether [transcript] is only a backchannel: nothing in it to act on. An empty one is too. */
+    fun backchannel(transcript: String): Boolean = words(transcript).let { it.size <= MAX_BACKCHANNEL_WORDS && it.all { w -> w in BACKCHANNEL } }
 
     /**
      * What Burooj asked for in [transcript], to send as his turn once it has cut a reply: without the stop phrase it
@@ -117,7 +145,7 @@ object InterruptionRules {
         val h = words(heard)
         val r = words(reply)
         if (h.isEmpty() || r.isEmpty()) return false
-        val stop = leadingStop(names).find(heard)
+        val stop = leadingStop(leads(names)).find(heard)
         if (stop != null) {
             if (withoutStop(heard, names).isEmpty()) return false
             val phrase = words(stop.groupValues[1])

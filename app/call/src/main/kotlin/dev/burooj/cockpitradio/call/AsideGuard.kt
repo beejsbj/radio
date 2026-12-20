@@ -38,6 +38,27 @@ internal class AsideGuard {
     /** Lines held back, waiting for a name. */
     val holding: Boolean get() = waiting.isNotEmpty()
 
+    /** A correction can still be claimed after its card closes. A late answer must not join it. */
+    fun holdingCorrection(botId: String): Boolean = waiting.any { it.line.correctionBotId == botId }
+
+    /** A claim can still require this exact job even as its start or quiet deadline passes. */
+    fun holdingTarget(client: String): Boolean = waiting.any { it.line.correction == client }
+
+    /** A reply may play while we wait for a name. Remember the result, never the reply text. */
+    fun finished(client: String, result: JudgeQueue.FinishedTarget) {
+        for (held in waiting) if (held.line.correction == client) held.line.finishedTarget = result
+    }
+
+    /** The phone can finish without playing any audio, or lose its output partway through. */
+    fun playback(event: CallEvent.Playback) {
+        for (held in waiting) {
+            val result = held.line.finishedTarget ?: continue
+            if (result.utteranceId != event.utteranceId) continue
+            if (event.state == PlaybackState.Started) result.started = true
+            if (event.state == PlaybackState.Finished && result.started) result.announced = true
+        }
+    }
+
     /** Hold [line] at [at]; true when it is the first of a run, so Radio asks once. */
     fun held(line: JudgeQueue.Line, at: Long): Boolean {
         if (retired(line.spokenAt, line.endedAt)) return false

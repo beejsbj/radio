@@ -192,9 +192,9 @@ object FeelPage {
                 FeelChoice(
                     key = "barge_in",
                     title = "Talking over a reply",
-                    help = "Duck and decide turns the reply down as you speak, then cuts it for \"stop\", \"wait\" or \"hold on\" " +
-                        "and plays on for anything else. Stop at once turns it down as you speak and cuts it once your words are in, " +
-                        "whatever they are, a TV's too. Let it finish plays the reply to the end, as before: saying \"stop\" does nothing.",
+                    help = "Duck and decide turns the reply down while you speak. Say “stop”, “wait” or “hold on” to cut it. " +
+                        "With a voice print, a correction or even an aside can cut it too. A short “mm-hm” usually lets it play on. " +
+                        "Stop at once cuts when your words come in. Without a voice print, even a TV can cut in. Let it finish ignores “stop”.",
                     options = listOf(
                         BargeInStyle.DuckThenJudge to "Duck and decide",
                         BargeInStyle.StopAtOnce to "Stop at once",

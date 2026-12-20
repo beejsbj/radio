@@ -24,6 +24,7 @@ import dev.burooj.cockpitradio.call.Cue
 import dev.burooj.cockpitradio.call.CallStatus
 import dev.burooj.cockpitradio.call.Judge
 import dev.burooj.cockpitradio.call.Keyword
+import dev.burooj.cockpitradio.call.TurnStopOutcome
 import dev.burooj.cockpitradio.call.LiveRefusal
 import dev.burooj.cockpitradio.call.LiveVoiceEvent
 import dev.burooj.cockpitradio.call.LiveTurnRoute
@@ -710,7 +711,10 @@ class CallRuntime(
                 _state.update { takenBack(it, action) }
             }
             // T-301's route stops only that turn. Asked once: a 404, 503 or 501 is logged, never retried.
-            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action) { Log.i(TAG, it) }
+            // What the stop did goes back to the engine: a correction says so, and waits on it (T-313).
+            is CallAction.StopBotTurn -> if (!dryRun) stopOutlivingTheCall(sends, backend, action, { Log.i(TAG, it) }) { outcome ->
+                post { CallEvent.TurnStopped(now(), action.bot.id, action.turnId, outcome) }
+            }
             is CallAction.MarkFeltOff -> {
                 Log.i(TAG, "Feel mark at ${action.mark.at} ms")
                 if (sendsFeedback && feedback != null) {
@@ -1053,23 +1057,32 @@ class CallRuntime(
          * batch ("Otto, bye" said within the room line's verdict), and the call's own scope is cancelled at the end
          * before a stop launched on it leaves the phone (PR #34 round 5, Opus N1).
          */
-        fun stopOutlivingTheCall(sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit): Job =
-            sends.launch { log(stopTakenBack(backend, action)) }
+        fun stopOutlivingTheCall(
+            sends: CoroutineScope, backend: Backend, action: CallAction.StopBotTurn, log: (String) -> Unit,
+            answered: (TurnStopOutcome) -> Unit = {},
+        ): Job = sends.launch {
+            val (outcome, line) = stopRun(backend, action)
+            log(line)
+            answered(outcome)
+        }
 
-        /** Stop a taken-back turn's run, once (T-298 with T-301's route), and say how it went: ids only, never retried. */
-        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String {
+        suspend fun stopTakenBack(backend: Backend, action: CallAction.StopBotTurn): String = stopRun(backend, action).second
+
+        /** Stop [action]'s run, once: what it did, for the engine (T-313; anything but the route's two answers is
+         *  [TurnStopOutcome.Unknown]), and the log's line. */
+        suspend fun stopRun(backend: Backend, action: CallAction.StopBotTurn): Pair<TurnStopOutcome, String> {
             val which = "taken back: run ${action.turnId} of ${action.bot.id}"
             return try {
                 when (backend.stopTurn(action.bot.id, action.turnId)) {
-                    TurnStop.Stopping -> "$which stopping"
-                    TurnStop.AlreadyFinished -> "$which already finished"
+                    TurnStop.Stopping -> TurnStopOutcome.Stopping to "$which stopping"
+                    TurnStop.AlreadyFinished -> TurnStopOutcome.AlreadyFinished to "$which already finished"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackendException.Http) {
-                "$which not stopped (${e.status})"
+                TurnStopOutcome.Unknown to "$which not stopped (${e.status})"
             } catch (e: Exception) {
-                "$which not stopped (${e::class.simpleName})"
+                TurnStopOutcome.Unknown to "$which not stopped (${e::class.simpleName})"
             }
         }
 
