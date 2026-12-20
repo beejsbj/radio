@@ -442,6 +442,9 @@ class CallEngine(private val callId: String) {
     // Starts and explicit finishes both identify a run. A disputed or unidentified
     // owner stays unknown for this bot's epoch, even on replay.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
+    // Losing a disputed run can leave a single stop target again. It cannot
+    // prove that the other run did no work while a change waited for a name.
+    private val disputedClients = mutableSetOf<Pair<String, String>>()
 
     // Keep the overlap through NoAnswer. A run known before the second
     // send separates the jobs only while its ownership remains intact.
@@ -481,7 +484,7 @@ class CallEngine(private val callId: String) {
             cards.disputeOwners(key.first, key.second, client, ::disputeStop)
         }
         if (runOwners[key] == client) return true
-        disputeRun(key)
+        disputeRun(key, client)
         return false
     }
 
@@ -490,7 +493,9 @@ class CallEngine(private val callId: String) {
         if (proposal?.target == target) proposal = null
     }
 
-    private fun disputeRun(key: Pair<String, String>) {
+    private fun disputeRun(key: Pair<String, String>, claimant: String? = null) {
+        runOwners[key]?.let { disputedClients.add(key.first to it) }
+        if (claimant != null) disputedClients.add(key.first to claimant)
         runOwners[key] = null
         cards.excludeRun(key.first, key.second)
         runEnds[key]?.dispute()
@@ -2360,7 +2365,7 @@ class CallEngine(private val callId: String) {
         }
         // A reply may already have played while the correction waited for a name.
         // Its cached end must still belong to this request in this stream epoch.
-        val disputed = finished != null && (current != finished.run.turnId ||
+        val disputed = finished != null && (current != finished.run.turnId || to.id to target in disputedClients ||
             runEnds[to.id to finished.run.turnId] !== finished.run)
         if (disputed) {
             for ((key, owner) in runOwners) {
@@ -2882,6 +2887,7 @@ class CallEngine(private val callId: String) {
                 }
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
+                disputedClients.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
                 runEnds.keys.removeAll { it.first == run.botId }
                 overlaps.remove(run.botId)

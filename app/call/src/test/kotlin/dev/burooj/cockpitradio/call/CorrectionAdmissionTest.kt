@@ -1267,14 +1267,19 @@ class CorrectionAdmissionTest {
 
     @Test fun aHeldChangeNeedsTheSameRunWhenTheCallerNamesTheBot() {
         val client = "finished-turn-1"
-        val claims = listOf(null, RunEvent.BackendRestarted("otto"),
-            RunEvent.TurnStarted("otto", "other", client),
-            RunEvent.TurnStarted("otto", "t_1", "other"),
-            RunEvent.TurnCompleted("otto", "other", client, "success"),
-            RunEvent.TurnCompleted("otto", "t_1", "other", "success"))
-        for (fallback in listOf(false, true)) for (claim in claims) {
+        val rival = RunEvent.TurnStarted("otto", "other", client)
+        val other = RunEvent.TurnStarted("otto", "other", "another")
+        val finish = RunEvent.TurnCompleted("otto", "other", client, "success")
+        val claims = listOf(
+            emptyList(), listOf(RunEvent.BackendRestarted("otto")),
+            listOf(rival), listOf(RunEvent.TurnStarted("otto", "t_1", "other")),
+            listOf(finish), listOf(RunEvent.TurnCompleted("otto", "t_1", "other", "success")),
+            listOf(rival, other), listOf(other, rival), listOf(finish, other), listOf(other, finish),
+            listOf(rival, other, RunEvent.TurnStarted("otto", "t_1", client)),
+        )
+        for (fallback in listOf(false, true)) for (sequence in claims) {
             val call = heldUntilName(correction, "Sent.", fallback = fallback)
-            if (claim != null) call.at(10_000) { CallEvent.Run(it, claim) }
+            sequence.forEachIndexed { index, claim -> call.at(10_000L + index * 100) { CallEvent.Run(it, claim) } }
             call.burooj.says("Otto, I checked, use my correction", 24_000, 24_800)
             call.run(untilMs = 45_000)
             assertEquals(fallback, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
@@ -1282,7 +1287,7 @@ class CorrectionAdmissionTest {
             assertEquals(1, call.speaker.spoken.count { it.at < 10_000 && it.text == "Sent." })
             assertTrue(call.backend.stopped.isEmpty())
             val reports = call.speaker.spoken.filter { it.at > 11_500 }.map { it.text }
-            if (claim == null) {
+            if (sequence.isEmpty()) {
                 assertTrue(reports.any { it.startsWith(Corrections.FINISHED) && "use my correction" in it })
                 call.checkDispatch(original, correction)
                 assertEquals(mapOf("original" to 1, "new" to 1), call.backend.effects)
