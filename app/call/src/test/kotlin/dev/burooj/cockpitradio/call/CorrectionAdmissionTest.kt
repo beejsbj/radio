@@ -453,22 +453,28 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun anUnassignedFinishCannotRedirectAnEmailCorrectionToTheTimer() {
-        // A timer claims the email at 23.80 s. Only the email's clientless
-        // finish (24.17 s) precedes the verdict (25.15 s). Its real start
-        // follows at 25.85 s and the timer's own start at 27.85 s.
+        // A timer claims the email at 23.80 s and times out at 25 s on the phone.
+        // The email finishes on either side of that timeout, before admission at
+        // 25.15 s. Its own start can even trail the timer's reply at 34.85 s.
+        for (effect in listOf(21_500L, 22_400L)) for (start in listOf(23_500L, 35_000L))
+            checkTimerOverlap(effect, start)
+    }
+
+    private fun checkTimerOverlap(effect: Long, start: Long) {
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (withdraw in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val emailId = if (fallback) "t_2" else "t_1"
             val timerId = if (fallback) "t_3" else "t_2"
-            val call = deadline(start = 23_500, effect = 21_500, reject = reject, reply = "Sent to Sam.",
+            val call = deadline(start = start, effect = effect, reject = reject, reply = "Sent to Sam.",
                 afterFallback = fallback, timerStart = 23_000)
             call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
-            if (withdraw) call.at(offset + 24_250) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$emailId")) }
+            if (withdraw) call.at(offset + effect + 2_700) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$emailId")) }
             call.run(untilMs = offset + 45_000)
             assertTrue(call.backend.stopped.isEmpty())
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
             assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
             val replies = call.transcript.filter { it.speaker == Speaker.Bot("otto") && it.turnId == first }
+            assertTrue(call.speaker.spoken.none { it.at >= offset && "Done." in it.text })
             val expected = if (reject && !withdraw) listOf("Sent to Sam.") else emptyList()
             assertEquals(expected, replies.map { it.text })
             assertEquals(expected, call.speaker.spoken.map { it.text }.filter { it == "Sent to Sam." })
