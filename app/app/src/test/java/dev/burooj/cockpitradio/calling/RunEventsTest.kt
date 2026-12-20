@@ -130,9 +130,15 @@ class RunEventsTest {
         for (stopFirst in listOf(true, false, null)) correction(true, stopFirst = stopFirst, conflict = true)
     }
 
+    @Test fun aWithdrawalDuringHoldDropsOnlyTheQuoteAndKeepsTheTimerSeparate() {
+        correction(true, stopFirst = true, held = true)
+        correction(true, stopFirst = true, held = true, gap = "otto")
+        correction(true, stopFirst = true, held = true, gap = "rose")
+    }
+
     private fun correction(
         confirmed: Boolean?, outcome: String = "success", stopFirst: Boolean? = null, lost: Boolean = false,
-        gap: String? = null, restart: Boolean = false, conflict: Boolean = false,
+        gap: String? = null, restart: Boolean = false, conflict: Boolean = false, held: Boolean = false,
     ) = runTest {
         val engine = CallEngine("wire")
         val otto = CallBot("otto", "Otto")
@@ -191,12 +197,21 @@ class RunEventsTest {
             finished(6_450)
             assertTrue(actions.none { it is CallAction.Speak })
         }
-        if (gap != null) {
-            val opened = ConversationEvent.StreamOpened(6_475, gap, "e2", restarted = restart, replayGap = true)
-            post(CallEvent.Run(6_475, checkNotNull(opened.toRunEvent())))
+        suspend fun replayGap(at: Long, bot: String) {
+            val opened = ConversationEvent.StreamOpened(at, bot, "e2", restarted = restart, replayGap = true)
+            post(CallEvent.Run(at, checkNotNull(opened.toRunEvent())))
         }
+        if (held) post(CallEvent.PhoneHold(6_475, true))
+        else if (gap != null) replayGap(6_475, gap)
         if (!lost) wire(6_500, "turn.completed",
             """{"turn_id":"email","client_message_id":"$email","outcome":"$outcome"$evidence}""")
+        val deleted = held && gap == null
+        if (held) {
+            if (gap != null) replayGap(6_525, gap)
+            else wire(6_525, "message.deleted", """{"turn_id":"email","message_id":"result"}""")
+            assertTrue(actions.none { it is CallAction.Speak })
+            post(CallEvent.PhoneHold(6_550, false))
+        }
         if (stopFirst == false) finished(6_550)
         if (lost) {
             assertTrue(CallAction.ScheduleTick(9_450) in actions)
@@ -206,14 +221,15 @@ class RunEventsTest {
         }
         val result = actions.filterIsInstance<CallAction.Speak>().single()
         val expected = when {
-            lost || gap == "otto" || conflict -> "The original run finished. I can't tell which changes took effect."
+            lost || deleted || gap == "otto" || conflict -> "The original run finished. I can't tell which changes took effect."
             confirmed != true -> "I can't confirm what happened to the original job."
             outcome == "success" -> "The original run finished. It reported, Sent to Sam."
             outcome == "failure" -> "That run failed. I can't tell what it already did."
             else -> "Stopped that one. Anything already done stays done."
         }
         assertTrue(result.text, result.text.startsWith(expected))
-        if (confirmed != true || outcome != "success" || gap == "otto" || conflict) assertTrue(words !in result.text)
+        if (held) assertTrue("I didn't send the change." in result.text)
+        if (confirmed != true || outcome != "success" || deleted || gap == "otto" || conflict) assertTrue(words !in result.text)
         assertTrue("I didn't send it." !in result.text)
         val delay = if (lost) 3_000L else 0L
         if (started) timer(6_600 + delay)
@@ -222,6 +238,7 @@ class RunEventsTest {
         val card = actions.filterIsInstance<CallAction.Speak>().last()
         assertEquals("Otto wants to run set timer. Yes or no?", card.text)
         play(12_100 + delay, card)
+        assertTrue(actions.none { it is CallAction.AnswerApproval })
         say(18_000 + delay, "yes")
         assertEquals(listOf(CallAction.AnswerApproval("otto", "keep", true)), actions.filterIsInstance<CallAction.AnswerApproval>())
         assertEquals(sent, actions.filterIsInstance<CallAction.SendVoiceTurn>())
