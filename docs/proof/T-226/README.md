@@ -15,9 +15,11 @@ On December 18 Burooj chose natural streaming, including the risk of a false spo
 
 ## Incomplete playback and incomplete replay
 
-- Compare “Otto, send the draft” with “Otto, send the draft only after I approve it.” The first starts one run. The second needs a new instruction even after a yes or a switch to Direct during recognition.
+- Compare “Otto, send the draft” with “Otto, send the draft only after I approve it.” Also try “after my explicit approval” and “once I have had a chance to sign it off”. Only the unconditional instruction should start a run. The others must produce no offer or send, even after a yes or a switch to Direct during recognition. A fresh unconditional request can still start.
 - Drain a nonzero prefix without the renderer’s final callback. A card and a recovered result must stop. Repeat with a complete first sentence and a partial second one. In Live, buffer the local reading until synthesis finishes. Never play the prefix as a complete question.
 - After a lost receipt, deliver a start for another client and a finish for this client on the same run. Expect no marked reading or queued send. Repeat in Direct. A genuinely missing start still permits recovery. Change the owner while a report waits for Talk or for the player to claim it. The report must not play.
+- Pause synthesis before the first report frame, change the run owner, then finish rendering. Expect no new audio and the next answer paired with its own question. Transfer to Direct first and dispute before Started, or withdraw between Started and Finished. A late Finished cannot clear repeat protection. An undisputed reading can.
+- Send a start or finish with a numeric, Boolean, blank, null or absent run ID before a valid matching finish. Change the JSON type of a named withdrawal to a Boolean or an unrelated event. Expect a warning without the notes. An unknown future event with matching labels should not damage a complete replay.
 - Corrupt a withdrawal or correction and give it a nonnumeric stream ID. The phone retains its cursor but cannot certify the surviving draft. After fallback, let a tool run and the destination reject the change. Expect the two notes and the verified rejection without a preceding “Done.”
 
 - Let a card play one chunk, then write only two bytes of the next. Repeat with the playback head one frame short until the deadline. Both end as stopped. Say “yes” after the cut. Expect no bot send or approval and a new card reading. A complete card plays without the result sound.
