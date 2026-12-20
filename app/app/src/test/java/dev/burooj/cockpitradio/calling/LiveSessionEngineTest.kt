@@ -741,7 +741,7 @@ class LiveSessionEngineTest {
             session.close() // CallRuntime closes Live on SwitchMode, releasing the stalled write.
             check(player.closed.await(5, TimeUnit.SECONDS))
             assertEquals(before, player.writes)
-            assertTrue(heard.isEmpty())
+            assertTrue(heard.all { it == LiveVoiceEvent.Speaking(false) })
             assertEquals(listOf("Checking."), answers)
             assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
         } else if (providerFails) {

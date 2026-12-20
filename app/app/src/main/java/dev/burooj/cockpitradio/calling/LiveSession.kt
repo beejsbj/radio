@@ -481,9 +481,17 @@ class LiveSession(
                 fun current() = op.generation == generation.get() && op.result?.withdrawn != true
                 // A report can already be audible while the first write blocks. Give it
                 // the feedback and stop target now. Only a successful drain earns its words.
-                if (current()) player.write(op.pcm16, beforeWrite = {
-                    if (op.result != null) startSpeaking(op.playback)
-                }, current = ::current)
+                val first = op.result?.takeUnless { speaking }
+                try {
+                    if (current()) player.write(op.pcm16, beforeWrite = {
+                        if (first != null) {
+                            first.beginFirstWrite()
+                            startSpeaking(op.playback)
+                        }
+                    }, current = ::current)
+                } finally {
+                    first?.endFirstWrite()
+                }
                 if (op.result?.withdrawn == true) {
                     stop(expectedPlayback = op.playback)
                     return

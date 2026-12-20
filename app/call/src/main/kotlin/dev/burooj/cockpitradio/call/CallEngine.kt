@@ -967,12 +967,19 @@ class CallEngine(private val callId: String) {
     /** A local reading can spend longer producing the first audio buffer than a streamed reply. */
     private fun liveTimedOut(at: Long): List<CallAction> {
         if (!livePlaybackAllowed || heldSince != null) return emptyList()
-        val waiting = liveTurns.firstOrNull { !it.heard } ?: return emptyList()
+        val waiting = liveTurns.firstOrNull() ?: return emptyList()
         // Counted from when the live voice was free to answer it: a turn queued behind a long reply isn't late.
         val since = maxOf(waiting.sentAt, liveQuietSince)
         val local = waiting.route.rendering || waiting.relay?.pending?.claimed == true
         val timeout = if (local) LOCAL_SPEECH_TIMEOUT_MS else LIVE_REPLY_TIMEOUT_MS
-        return if (!liveSpeaking && at - since >= timeout) liveLost(at) else emptyList()
+        if (at - since < timeout) return emptyList()
+        if (liveSpeaking || waiting.heard) {
+            // A report owns feedback during the first write. If the device is still
+            // blocked, SwitchMode closes the player before Direct reads the result.
+            if (!waiting.heard || waiting.relay?.pending?.expireFirstWrite() != true) return emptyList()
+            liveSpeaking = false
+        }
+        return liveLost(at)
     }
 
     /**

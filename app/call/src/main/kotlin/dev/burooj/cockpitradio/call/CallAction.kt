@@ -35,6 +35,17 @@ class PendingLiveResult internal constructor(val reading: String, val verifiedRe
     fun beginReading() = state.compareAndSet(State.Queued, State.Rendering)
     internal val claimed get() = state.get() != State.Queued
     val withdrawn get() = state.get() == State.Withdrawn
+
+    // Feedback can target the reading before the device accepts the first frame.
+    // Race only that write against the deadline, never the rest of playback.
+    private val writingFirstFrame = AtomicBoolean()
+    fun beginFirstWrite() { writingFirstFrame.set(true) }
+    fun endFirstWrite() { writingFirstFrame.set(false) }
+    internal fun expireFirstWrite(): Boolean {
+        if (!writingFirstFrame.compareAndSet(true, false)) return false
+        withdraw()
+        return true
+    }
 }
 
 /**
