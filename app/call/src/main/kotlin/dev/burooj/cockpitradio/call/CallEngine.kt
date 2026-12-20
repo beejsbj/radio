@@ -332,7 +332,13 @@ class CallEngine(private val callId: String) {
     // A null value means the starts disagree or do not identify their owner.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
 
+    // Keep the message identity until Direct playback ends, including after transfer.
+    private var playingReport: RunEvent.BotMessage? = null
     private var playing: String? = null
+        set(value) {
+            playingReport = null
+            field = value
+        }
 
     /** Live turns awaiting playback, oldest first. A [relay] is a local reading with no [timing].
      *  [handedOff] prevents another send, including while a job waits for its bot. */
@@ -1084,7 +1090,7 @@ class CallEngine(private val callId: String) {
 
     private fun readResult(at: Long, result: LostResult): List<CallAction> {
         val reading = speakReply(at, result.bot, result.text, timing = null, worked = false,
-            inTranscript = false, verifiedResult = result.readingId != null)
+            inTranscript = false, report = result.reply)
         result.readingId?.let { unreadJobs.remove(it) }?.let { unreadJobs[checkNotNull(playing)] = it }
         val id = result.refusal ?: return reading
         unanswered = result.bot
@@ -1885,18 +1891,18 @@ class CallEngine(private val callId: String) {
         fun conflicts(m: RunEvent.BotMessage?) = m != null && m.botId == edit.botId &&
             m.messageId == edit.messageId && m.turnId != edit.turnId
         return replies.values.any { conflicts(it.latest) } || earlyMessages.values.any { conflicts(it.latest) } ||
-            liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) }
+            liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) } || conflicts(playingReport)
     }
 
-    private fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean = false) {
+    private fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean = false): List<CallAction> {
         withdrawn += deletion.botId to deletion.messageId
         fun matches(m: RunEvent.BotMessage?) = m?.botId == deletion.botId && m.messageId == deletion.messageId
         earlyMessages.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
         replies.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
-        revokeReadings(::matches)
+        return revokeReadings(::matches)
     }
 
-    private fun revokeReadings(matches: (RunEvent.BotMessage?) -> Boolean) {
+    private fun revokeReadings(matches: (RunEvent.BotMessage?) -> Boolean): List<CallAction> {
         // A claimed reading keeps its callback slot. It cannot clear repeat protection
         // or create a second reading if Live fails while synthesizing the first.
         liveTurns.removeAll { turn ->
@@ -1906,6 +1912,11 @@ class CallEngine(private val callId: String) {
             relay.pending.withdraw()
         }
         lostResults.removeAll { matches(it.reply) }
+        if (!matches(playingReport)) return emptyList()
+        // A late Finished for this utterance must never release its retry key.
+        playing = null
+        startedReading = null
+        return listOf(CallAction.StopPlayback)
     }
 
     private fun run(event: CallEvent.Run): List<CallAction> {
@@ -1930,8 +1941,7 @@ class CallEngine(private val callId: String) {
                             if (sentTurns[bound]?.handOff == true) replies.remove(bound)
                         }
                         fun belongs(m: RunEvent.BotMessage?) = m?.botId == run.botId && m.turnId == run.turnId
-                        revokeReadings(::belongs)
-                        return emptyList()
+                        return revokeReadings(::belongs)
                     }
                 }
                 // A turn taken back before it started: stop it now that it has an id (T-301).
@@ -1953,17 +1963,13 @@ class CallEngine(private val callId: String) {
                 }
                 emptyList()
             }
-            is RunEvent.MessageDeleted -> {
-                withdraw(run)
-                emptyList()
-            }
+            is RunEvent.MessageDeleted -> withdraw(run)
             is RunEvent.BotMessage -> {
                 if (run.botId to run.messageId in withdrawn) return emptyList()
                 // Chat replaces a completed message by bot and message ID. A change
                 // of run (including loss of the ID) disqualifies both versions.
                 if (run.complete && conflictingOwner(run)) {
-                    withdraw(RunEvent.MessageDeleted(run.botId, run.messageId), disputed = true)
-                    return emptyList()
+                    return withdraw(RunEvent.MessageDeleted(run.botId, run.messageId), disputed = true)
                 }
                 val turnId = run.turnId?.takeIf { it.isNotBlank() } ?: return emptyList()
                 val client = clientFor(run.botId, turnId)
@@ -2143,7 +2149,7 @@ class CallEngine(private val callId: String) {
             turn.job?.let { unreadJobs[liveTurns.last().id] = jobKey(turn.bot, it) }
             return listOf(append(TranscriptLine(at, Speaker.Bot(to.id), reply))) + reading + nextHandOff(at, to)
         }
-        val reading = speakReply(at, to, reply, turn.timing, turn.working, verifiedResult = turn.handOff)
+        val reading = speakReply(at, to, reply, turn.timing, turn.working, report = message.takeIf { turn.handOff })
         turn.job?.let { unreadJobs[checkNotNull(playing)] = jobKey(turn.bot, it) }
         return reading + nextHandOff(at, to)
     }
@@ -2151,10 +2157,12 @@ class CallEngine(private val callId: String) {
     /** Say [reply] in [to]'s voice, and put it in the transcript under its name unless it is there ([inTranscript]). */
     private fun speakReply(
         at: Long, to: CallBot, reply: String, timing: TurnTiming?, worked: Boolean, inTranscript: Boolean = true,
-        verifiedResult: Boolean = false,
+        report: RunEvent.BotMessage? = null,
     ): List<CallAction> {
         val utteranceId = "$callId-say-${++utteranceCount}"
         playing = utteranceId
+        playingReport = report
+        val verifiedResult = report != null
         unanswered = null
         lastActiveAt = at
         val line = TranscriptLine(at, Speaker.Bot(to.id), reply)

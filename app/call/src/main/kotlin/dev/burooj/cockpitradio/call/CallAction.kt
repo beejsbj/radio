@@ -1,6 +1,5 @@
 package dev.burooj.cockpitradio.call
 
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** Shared by the engine and the socket for one unanswered turn. A read can race
@@ -26,14 +25,15 @@ class LiveTurnRoute internal constructor() {
     internal fun beginTransfer() = owner.compareAndSet(null, CallMode.Direct)
 }
 
-/** Shared by one relay and its queued local reading. Withdrawal and
- *  playback can race on different threads. Only one may take the pending result. */
+/** A queued withdrawal skips the whole reading. Once claimed, keep its callback
+ *  slot but let the player see revocation through admission of each audio write. */
 class PendingLiveResult internal constructor(val reading: String, val verifiedResult: Boolean) {
-    private val pending = AtomicBoolean(true)
-    internal fun withdraw() = pending.getAndSet(false)
-    fun beginReading() = pending.getAndSet(false)
-    // A withdrawn result leaves the engine queue. The remaining claimed one is rendering.
-    internal val claimed get() = !pending.get()
+    private enum class State { Queued, Rendering, Withdrawn }
+    private val state = AtomicReference(State.Queued)
+    internal fun withdraw() = state.getAndSet(State.Withdrawn) == State.Queued
+    fun beginReading() = state.compareAndSet(State.Queued, State.Rendering)
+    internal val claimed get() = state.get() != State.Queued
+    val withdrawn get() = state.get() == State.Withdrawn
 }
 
 /**

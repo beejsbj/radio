@@ -149,7 +149,9 @@ class LiveSession(
 
     private sealed interface Op {
         val generation: Int
-        class Play(override val generation: Int, val pcm16: ByteArray, val playback: Long) : Op
+        class Play(
+            override val generation: Int, val pcm16: ByteArray, val playback: Long, val result: PendingLiveResult? = null,
+        ) : Op
         class Reading(
             override val generation: Int, val text: String, val question: LiveTurnRoute?,
             val playback: Long, val result: PendingLiveResult?,
@@ -436,7 +438,7 @@ class LiveSession(
                 val chunk = LiveProtocol.SAMPLE_RATE / 5 // 100 ms of PCM16
                 for (i in audio.indices step chunk) {
                     if (op.generation != generation.get()) return
-                    play(Op.Play(op.generation, audio.copyOfRange(i, minOf(i + chunk, audio.size)), op.playback))
+                    play(Op.Play(op.generation, audio.copyOfRange(i, minOf(i + chunk, audio.size)), op.playback, op.result))
                 }
                 play(Op.End(op.generation, local = op))
             }
@@ -455,7 +457,14 @@ class LiveSession(
                     phoneHeld.first { !it }
                     playbackAllowed.first { allowed -> allowed || synchronized(lock) { playing == op.playback } }
                 }
-                player.write(op.pcm16) { op.generation == generation.get() }
+                // Ownership can change during synthesis or while the phone holds an
+                // admitted frame. Stop this playback only, preserving the next reply.
+                fun current() = op.generation == generation.get() && op.result?.withdrawn != true
+                if (current()) player.write(op.pcm16, ::current)
+                if (op.result?.withdrawn == true) {
+                    stop(expectedPlayback = op.playback)
+                    return
+                }
                 // Stop can also race a blocking write. Flush any remainder before the
                 // player thread is allowed to start the following reply.
                 if (op.generation != generation.get()) {
