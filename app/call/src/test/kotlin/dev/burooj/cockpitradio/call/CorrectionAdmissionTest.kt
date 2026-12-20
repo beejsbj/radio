@@ -354,6 +354,37 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun aLateDraftCannotReplaceTheReplyWhileOwnershipIsUnclear() {
+        for (fallback in listOf(false, true)) for (bound in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val email = if (fallback) "t_2" else "t_1"
+            for (reject in listOf(false, true)) for (draft in listOf("draft", "m_$email", null)) {
+                val call = deadline(start = 21_000, effect = 21_500, reject = reject, reply = "Sent to Sam.", afterFallback = fallback)
+                // The email starts at 23.35 s and finishes at 24.17 s. Exercise
+                // both the bound reply and one waiting under only its run ID.
+                if (bound) call.at(offset + 23_800) {
+                    CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "failure"))
+                } else call.at(offset + 23_200) {
+                    CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", first))
+                }
+                if (draft == null) call.at(offset + 24_250) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$email")) }
+                call.at(offset + 24_300) {
+                    CallEvent.Run(it, RunEvent.BotMessage("otto", email, draft ?: "older", "I didn't send it.", true))
+                }
+                call.at(offset + 24_900) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
+                call.run(untilMs = offset + 45_000)
+                val words = call.speaker.spoken.map { it.text }
+                assertTrue(words.none { "I didn't send it." in it })
+                if (reject && draft != null) assertEquals(1, words.count { it == "Sent to Sam." })
+                else assertTrue(words.none { "Sent to Sam." in it })
+                if (!reject) assertEquals(1, words.count { it.startsWith(Corrections.finished(null)) })
+                assertTrue(call.backend.stopped.isEmpty())
+                assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+                assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            }
+        }
+    }
+
     @Test fun aFinishedEmailCannotRedirectItsStopToTheTimer() {
         val fresh = "Otto, send the new report to Alex"
         // The timer's true start arrives after the email finishes. Cover the finish on

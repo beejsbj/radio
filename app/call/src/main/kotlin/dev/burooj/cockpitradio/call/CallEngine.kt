@@ -389,6 +389,13 @@ class CallEngine(private val callId: String) {
                 (prior.seq != null && next.seq != null && next.seq < prior.seq)
         }
 
+        // A finish fixes the reply for ordinary playback. A conflicting draft
+        // prevents quoting it as an outcome, even when it reuses the same ID.
+        fun checkLateDraft(next: RunEvent.BotMessage) {
+            val prior = latest ?: return
+            if (prior.messageId != next.messageId || prior.text != next.text.trim()) ambiguous = true
+        }
+
         // Discard withdrawn words, but don't forget that a different answer also existed.
         // We cannot recover the order of competing drafts from their finalization order.
         fun removeIfWithdrawn(deletion: RunEvent.MessageDeleted, disputed: Boolean): Boolean {
@@ -2581,8 +2588,15 @@ class CallEngine(private val callId: String) {
     private fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean = false): List<CallAction> {
         withdrawn += deletion.botId to deletion.messageId
         fun matches(m: RunEvent.BotMessage?) = m?.botId == deletion.botId && m.messageId == deletion.messageId
-        earlyMessages.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
-        replies.values.removeAll { it.removeIfWithdrawn(deletion, disputed) }
+        fun remove(reply: CompleteReply): Boolean {
+            // Leave an empty slot after a finish so a late draft cannot take
+            // the place of withdrawn words while ownership is still unclear.
+            val message = reply.latest ?: return false
+            val finished = message.turnId?.let { (message.botId to it) in runEnds } == true
+            return reply.removeIfWithdrawn(deletion, disputed || finished)
+        }
+        earlyMessages.values.removeAll(::remove)
+        replies.values.removeAll(::remove)
         return revokeReadings(::matches)
     }
 
@@ -2689,29 +2703,28 @@ class CallEngine(private val callId: String) {
                         (prior.messageId != run.messageId || run.seq == null || run.seq <= 0 ||
                             prior.seq == null || run.seq > prior.seq || prior.disputedBy(run))
                 } else emptyList()
+                val key = run.botId to turnId
+                val previous = if (client != null) replies[client] else earlyMessages[key]
+                // A run can finish before we know which request it answers.
+                // Protect the reply in either cache, even before it is parked.
+                if (previous != null && key in runEnds) {
+                    if (run.complete) previous.checkLateDraft(run)
+                    return revoked
+                }
                 if (client != null) {
                     val turn = sentTurns.getValue(client)
                     if (turn.parked) {
-                        // A parked Direct reply still belongs to a possible correction. An
-                        // incompatible late draft can disqualify it, never choose the winner.
-                        if (!turn.handOff && run.complete) {
-                            val prior = replies[client]?.latest
-                            if (prior != null && (prior.messageId != run.messageId || prior.text != run.text.trim())) {
-                                turn.evidence = Evidence.Incomplete
-                            } else if (turn.silentOutcome == "success" && awaitingAdmission(client) &&
-                                run.text.isNotBlank() && client !in replies
-                            ) {
-                                replies[client] = CompleteReply(run.copy(text = run.text.trim()))
-                                turn.silentOutcome = null
-                            }
+                        if (!turn.handOff && run.complete && turn.silentOutcome == "success" &&
+                            awaitingAdmission(client) && run.text.isNotBlank() && previous == null
+                        ) {
+                            replies[client] = CompleteReply(run.copy(text = run.text.trim()))
+                            turn.silentOutcome = null
                         }
                         return revoked
                     }
                     progress(client, turn, event.at)
                 }
                 if (run.complete) {
-                    val key = run.botId to turnId
-                    val previous = if (client != null) replies[client] else earlyMessages[key]
                     // Even an empty first revision occupies its position. A later replay
                     // cannot fill that position with an independently unobserved claim.
                     if (previous == null || run.text.isNotBlank() || previous.latest?.messageId == run.messageId) {
