@@ -430,8 +430,14 @@ class CallEngine(private val callId: String) {
     // owner stays unknown for this bot's epoch, even on replay.
     private val runOwners = mutableMapOf<Pair<String, String>, String?>()
 
+    // A finish before its start can belong to either of two outstanding
+    // requests. A timeout or rejected correction cannot resolve that choice.
+    // Keep only their IDs, so later requests never inherit the ambiguity.
+    private val unassignedEnds = mutableMapOf<Pair<String, String>, Set<String>>()
+
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
         if (key !in runOwners) runOwners[key] = client
+        if (client != null && runOwners[key] == client) unassignedEnds.remove(key)
         if (runOwners[key] == client) return true
         disputeRun(key)
         return false
@@ -454,8 +460,10 @@ class CallEngine(private val callId: String) {
     // Resolve ownership before testing liveness. An end does not disqualify its
     // run in favour of some other start. The epoch's ownership record survives
     // NoAnswer without retaining the request or its reply for the stop.
-    private fun uniqueRun(botId: String, client: String): String? =
-        runOwners.entries.singleOrNull { it.key.first == botId && it.value == client }?.key?.second
+    private fun uniqueRun(botId: String, client: String): String? {
+        if (unassignedEnds.any { (key, candidates) -> key.first == botId && client in candidates }) return null
+        return runOwners.entries.singleOrNull { it.key.first == botId && it.value == client }?.key?.second
+    }
 
     private fun bindDirectRun(client: String, id: String?) {
         val turn = sentTurns[client] ?: return
@@ -2749,6 +2757,7 @@ class CallEngine(private val callId: String) {
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
                 runEnds.keys.removeAll { it.first == run.botId }
+                unassignedEnds.keys.removeAll { it.first == run.botId }
                 for (turn in sentTurns.values) if (turn.bot.id == run.botId) turn.awaitingOwner = false
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
@@ -2828,7 +2837,18 @@ class CallEngine(private val callId: String) {
         }
         // Observe both orders before routing can discard a second end for a parked
         // or retired turn. Direct playback on rejection still uses its original reply.
-        val end = runEnds.getOrPut(key) { Corrections.End(run.botId, id, run.outcome) }
+        val end = runEnds.getOrPut(key) {
+            if (key !in runOwners) {
+                // A lone claimant might be the other job's delayed start.
+                // Capture the overlap now, before either request times out.
+                val candidates = sentTurns.filterValues { it.bot.id == run.botId && !it.parked }
+                val missingStart = candidates.any { (client, turn) ->
+                    turn.backendId?.let { runOwners[run.botId to it] } != client
+                }
+                if (candidates.size > 1 && missingStart) unassignedEnds[key] = candidates.keys.toSet()
+            }
+            Corrections.End(run.botId, id, run.outcome)
+        }
         if (end.outcome != run.outcome || (key in runOwners && runOwners[key] == null)) end.dispute()
         cards.withdrawQuotes(::invalidates)
         if (mode != CallMode.Live && handOffCount == 0) return emptyList()

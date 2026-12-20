@@ -430,6 +430,42 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun anUnassignedFinishCannotRedirectAnEmailCorrectionToTheTimer() {
+        // A timer claims the email at 23.80 s. Only the email's clientless
+        // finish (24.17 s) precedes the verdict (25.15 s). Its real start
+        // follows at 25.85 s and the timer's own start at 27.85 s.
+        for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (withdraw in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val emailId = if (fallback) "t_2" else "t_1"
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 23_500, effect = 21_500, reject = reject, reply = "Sent to Sam.",
+                afterFallback = fallback, timerStart = 23_000)
+            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            if (withdraw) call.at(offset + 24_250) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$emailId")) }
+            call.run(untilMs = offset + 45_000)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            val replies = call.transcript.filter { it.speaker == Speaker.Bot("otto") && it.turnId == first }
+            val expected = if (reject && !withdraw) listOf("Sent to Sam.") else emptyList()
+            assertEquals(expected, replies.map { it.text })
+            assertEquals(expected, call.speaker.spoken.map { it.text }.filter { it == "Sent to Sam." })
+            assertEquals(if (reject && withdraw) 1 else 0, call.actions.count { it.value == CallAction.NoAnswer(otto, first) })
+            if (!reject) assertEquals(1, call.speaker.spoken.count { it.text.startsWith("The original run finished.") })
+        }
+    }
+
+    @Test fun aTimeoutCannotChooseBetweenAnUnassignedFinishAndAnotherJobsStart() {
+        val call = deadline(start = 90_000, effect = 21_500, reply = "Sent to Sam.", timerStart = 90_000)
+        call.at(23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", first)) }
+        call.run(untilMs = 65_000)
+        call.checkDispatch(original, timer)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        assertTrue(call.speaker.spoken.any { it.text.startsWith(Corrections.RECOVERY) })
+        assertTrue(call.speaker.spoken.none { it.text.startsWith(Corrections.STOPPED) || "Sent to Sam." in it.text })
+    }
+
     @Test fun aFinishedEmailCannotRedirectItsStopToTheTimer() {
         val fresh = "Otto, send the new report to Alex"
         // The timer's true start arrives after the email finishes. Cover the finish on
