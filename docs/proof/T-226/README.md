@@ -15,6 +15,11 @@ On December 18 Burooj chose natural streaming, including the risk of a false spo
 
 ## Incomplete playback and incomplete replay
 
+- Compare “Otto, send the draft” with “Otto, send the draft only after I approve it.” The first starts one run. The second needs a new instruction even after a yes or a switch to Direct during recognition.
+- Drain a nonzero prefix without the renderer’s final callback. A card and a recovered result must stop. Repeat with a complete first sentence and a partial second one. In Live, buffer the local reading until synthesis finishes. Never play the prefix as a complete question.
+- After a lost receipt, deliver a start for another client and a finish for this client on the same run. Expect no marked reading or queued send. Repeat in Direct. A genuinely missing start still permits recovery. Change the owner while a report waits for Talk or for the player to claim it. The report must not play.
+- Corrupt a withdrawal or correction and give it a nonnumeric stream ID. The phone retains its cursor but cannot certify the surviving draft. After fallback, let a tool run and the destination reject the change. Expect the two notes and the verified rejection without a preceding “Done.”
+
 - Let a card play one chunk, then write only two bytes of the next. Repeat with the playback head one frame short until the deadline. Both end as stopped. Say “yes” after the cut. Expect no bot send or approval and a new card reading. A complete card plays without the result sound.
 - In a two-event buffer, lose a conflicting message before the older draft and the success boundary. Resume from zero, then from just after the start. The server reports a gap. In Live and after fallback, expect a warning with no marked report. A complete replay with one answer still earns one report. Check a second job after the gap independently.
 - In `HandOffSendTest`, lose the POST receipt before the start and reconnect from position seven in an old epoch. The first response says complete. Replay from zero with a gap, no header, a different epoch, or no matching start. Expect one send, one warning and no marked reading. Repeat the gap after falling back to Direct. With a matching start and an intact new stream, expect one marked report after the warning.
