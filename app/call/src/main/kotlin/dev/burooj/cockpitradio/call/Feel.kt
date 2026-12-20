@@ -63,13 +63,10 @@ object FeltOff {
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
-    fun introducesQuote(text: String): Boolean {
-        val cues = QUOTING.findAll(text)
-        if (cues.any { it.value.length == 1 }) return true
-        val cue = cues.lastOrNull() ?: return false
-        return WORD.findAll(text, cue.range.last + 1).all {
-            it.value.lowercase() in LEAD_INS || it.value.equals(OWN_NAME, ignoreCase = true)
-        }
+    // Only a completed report or request can separate a cue from a following marker.
+    private val REPORT = Regex("""\b(?:heard|repeat)\s+(?!after\b|to\b|the following\b)[^:!?…]+[.!?]\s*$""", RegexOption.IGNORE_CASE)
+    fun introducesQuote(text: String) = QUOTING.findAll(text).any {
+        it.value.length == 1 || !REPORT.matches(text.substring(it.range.first))
     }
     // Only clear attribution can restore a spoken example. A fragment can only veto the mark.
     private const val VERB = "(?:is|was|were|are|as)"

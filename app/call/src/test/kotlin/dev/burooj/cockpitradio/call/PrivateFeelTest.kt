@@ -306,6 +306,20 @@ class PrivateFeelTest {
         }
     }
 
+    @Test fun repeatRequestAndQuotationStayDistinctAcrossPauses() {
+        val prompt = "Repeat after me:"
+        val marker = "Radio, that felt off."
+        for (mode in modes) for (lead in listOf(prompt, "Can you repeat that?")) for (split in listOf(false, true)) {
+            val call = call(mode)
+            if (split) call.burooj.says(lead, 1_000, 2_000, TurnModelSays.Incomplete)
+            call.burooj.says(if (split) marker else "$lead $marker", 2_700, 3_800)
+            call.run(untilMs = 9_000)
+            if (lead == prompt) assertTrue(call.marks.isEmpty()) else assertFalse(call.marks.single().verified)
+            val sent = call.backend.received.map { it.text } + call.liveVoice.received.map { it.second }
+            assertEquals(if (lead == prompt) "$lead $marker" else lead, sent.joinToString(" "))
+        }
+    }
+
     @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
         for (example in listOf("Radio, that felt off is the example she gave me.", "Radio, that felt off, she said.")) {
             assertEquals(example to false, FeltOff.strip(example))
@@ -317,8 +331,6 @@ class PrivateFeelTest {
         }
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
         for (pause in listOf(",", ".")) assertEquals("can you repeat that?" to true, FeltOff.strip("Radio, that felt off$pause can you repeat that?"))
-        for (lead in listOf("She said, hey", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready."))
-            assertFalse(lead, FeltOff.strip("$lead Radio, that felt off").second)
         for (mode in modes) {
             val call = call(mode)
             call.burooj.says("She said, hey", 1_000, 2_000)
@@ -335,7 +347,8 @@ class PrivateFeelTest {
     }
 
     @Test fun neitherAHesitationNorAPauseInsideQuotesEndsTheExample() {
-        val leads = listOf("She said", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready.")
+        val leads = listOf("Repeat after me:", "She said to me:", "She said, hey", "She said", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready.")
+        for (lead in leads) assertFalse(lead, FeltOff.strip("$lead Radio, that felt off").second)
         for (mode in modes) for (lead in leads) for (voice in listOf(OwnVoice.Unjudged, OwnVoice.Burooj)) {
             val call = answering(mode, BargeInStyle.Off)
             call.burooj.says(lead, 6_000, 7_000)

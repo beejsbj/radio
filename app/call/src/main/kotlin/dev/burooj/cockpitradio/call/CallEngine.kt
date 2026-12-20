@@ -196,6 +196,7 @@ class CallEngine(private val callId: String) {
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
     private var quotedThrough = Long.MIN_VALUE
+    private var wordsBlockedThrough = Long.MIN_VALUE
     private var discardedThrough = Long.MIN_VALUE
 
     /** Speech over playback can be absent from the pending turn. Keep its boundary for consent. */
@@ -771,6 +772,9 @@ class CallEngine(private val callId: String) {
         consentAfter = maxOf(event.startedAt, event.endedAt) + FeltOff.SPLIT_GAP_MS
         // Only quiet ends a quotation. Discarded speech can extend it without keeping any words.
         val quoting = event.startedAt <= quotedThrough
+        // A completed report may permit a timing mark. Never relax the quotation guard on its words.
+        val wordsBlocked = event.startedAt <= wordsBlockedThrough || FeltOff.quoting(event.transcript) && !FeltOff.includeWords(event.transcript)
+        if (wordsBlocked) wordsBlockedThrough = maxOf(wordsBlockedThrough, consentAfter)
         if (quoting) quotedThrough = maxOf(quotedThrough, consentAfter)
         // The stretch that ducked a reply is the barge-in's, not a turn's (T-217).
         val barged = listening && bargeIn.owns(event)
@@ -819,13 +823,13 @@ class CallEngine(private val callId: String) {
         }
         if (listening && (include || complaint)) {
             lastStretch = null
-            lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = true, verified = verified)
+            lastHeard = Heard(event.startedAt, event.endedAt, saidAsWords = true, verified = verified && !wordsBlocked)
             spottedMarkAt = null
             // Consume the control locally without releasing a held turn or sending it to a judge.
             val prior = handsFree.segment(event.copy(transcript = ""), echo = true)
             if (include) {
                 val resumed = speechStartedAt?.let { it >= event.endedAt } == true
-                val control = if (verified && standalone && separateRequest && !resumed &&
+                val control = if (verified && !wordsBlocked && standalone && separateRequest && !resumed &&
                     incompleteAt != event.endedAt && canIncludeWords()) {
                     pendingWords = WordsRequest(event.startedAt, event.endedAt, liveTurns.firstOrNull()?.takeIf { it.heard }?.id)
                     CallAction.ScheduleTick(event.endedAt + FeltOff.SPLIT_GAP_MS + 1)
@@ -840,7 +844,6 @@ class CallEngine(private val callId: String) {
             }
             return giveRoom(event) + apply(event.at, prior)
         }
-        if (ambiguous || FeltOff.introducesQuote(event.transcript)) quotedThrough = maxOf(quotedThrough, consentAfter)
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
         // a start of it the last stretch ended with comes off the turn's words too.
         val suppressed = ambiguous || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
@@ -854,6 +857,7 @@ class CallEngine(private val callId: String) {
                 marked = true
             }
         }
+        if (ambiguous || FeltOff.introducesQuote(text)) quotedThrough = maxOf(quotedThrough, consentAfter)
         val midSentence = suppressed || !marked && (FeltOff.quoting(event.transcript) || FeltOff.saidMidSentence(event.transcript) ||
             before != null && FeltOff.saidMidSentence("$before ${event.transcript}"))
         // A pause inside the marker cannot make new words eligible. Keep spotter timing on the current stretch.
@@ -866,7 +870,7 @@ class CallEngine(private val callId: String) {
             else -> null
         }
         if (marked && text.isBlank()) consentAfter = event.endedAt
-        lastHeard = Heard(event.startedAt, event.endedAt, midSentence, verified && marked, saidAt)
+        lastHeard = Heard(event.startedAt, event.endedAt, midSentence, verified && marked && !wordsBlocked, saidAt)
         // The spotter's hit counts if it was heard in this stretch, unless its transcript has the
         // words as Burooj's own. A hit from before this stretch began had no stretch: it goes.
         val held = spottedMarkAt
