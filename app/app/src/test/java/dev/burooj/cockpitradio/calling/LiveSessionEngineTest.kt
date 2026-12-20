@@ -16,6 +16,9 @@ import dev.burooj.cockpitradio.call.PendingLiveResult
 import dev.burooj.cockpitradio.voice.ResultChime
 import dev.burooj.cockpitradio.call.JudgeAnswer
 import dev.burooj.cockpitradio.call.OwnVoice
+import dev.burooj.cockpitradio.call.PlaybackState
+import dev.burooj.cockpitradio.call.MarkMoment
+import dev.burooj.cockpitradio.voice.VoiceEngine
 import dev.burooj.cockpitradio.feel.FeelSettings
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -57,7 +60,6 @@ class LiveSessionEngineTest {
     private var locallyRendered: ByteArray? = byteArrayOf(4, 5)
     private val prompts = LinkedBlockingQueue<String>()
     private var beforeAudio: CountDownLatch? = null
-    private var betweenFrames: CountDownLatch? = null
     private lateinit var readId: String
     private val tool = CountDownLatch(1)
     private val cues = mutableListOf<Cue>()
@@ -84,10 +86,7 @@ class LiveSessionEngineTest {
             override fun onSpeaking(stop: (() -> Unit)?) {
                 if (stop != null) starts.put(stop)
                 heard.put(LiveVoiceEvent.Speaking(stop != null))
-                if (stop != null) {
-                    started.countDown()
-                    betweenFrames?.let { check(it.await(5, TimeUnit.SECONDS)) }
-                }
+                if (stop != null) started.countDown()
             }
             override fun onInterruptedBeforeStart() = heard.put(LiveVoiceEvent.InterruptedBeforeStart)
             override fun onSaid(text: String) = heard.put(LiveVoiceEvent.Said(text))
@@ -672,7 +671,7 @@ class LiveSessionEngineTest {
         if (first) beforeAudio = CountDownLatch(1)
         if (hold == Hold.BetweenFrames) {
             locallyRendered = ByteArray(LiveProtocol.SAMPLE_RATE / 5 + 2) { 1 }
-            betweenFrames = CountDownLatch(1)
+            player.blockWrite = true
         }
         player.block = hold == Hold.DuringDrain
         player.failWrite = outcome == "write"
@@ -690,11 +689,11 @@ class LiveSessionEngineTest {
                 else {
                     relay(1)
                     if (player.block) check(player.draining.await(5, TimeUnit.SECONDS))
+                    if (player.blockWrite) check(player.writing.await(5, TimeUnit.SECONDS))
                 }
                 handle(CallEvent.PhoneHold(++now, held = true))
                 val before = player.writes
                 beforeAudio?.countDown()
-                betweenFrames?.countDown()
                 player.release.countDown()
                 session.checkProgress(System.nanoTime() + TimeUnit.SECONDS.toNanos(10))
                 assertEquals("event during $hold", null, heard.poll(300, TimeUnit.MILLISECONDS))
@@ -730,7 +729,8 @@ class LiveSessionEngineTest {
             assertTrue(answers.isEmpty() && exchanges.isEmpty() && prompts.isEmpty())
             if (transcriptJson != null) assertTrue(transcriptJson !in transcript)
         } else {
-            relay(if (outcome == "drain") 3 else 1)
+            // A reading owns the first write even if it fails. Only a drain earns its words.
+            relay(if (outcome == "synthesis") 1 else 3)
             assertEquals(listOf("Checking."), answers)
             assertEquals(listOf(listOf("Otto, add milk to my list", "Checking.")), exchanges)
         }
@@ -938,6 +938,106 @@ class LiveSessionEngineTest {
         assertEquals(0, jobs.size)
         says("What time is it?")
         assertEquals(listOf("What time is it?"), sentToBot)
+    }
+
+    @Test fun optInDuringFirstLiveWriteCannotSelectPreviousWords() = readingFeedback(fallback = false)
+    @Test fun complaintDuringFirstLiveWriteStopsOnlyTheWarning() = readingFeedback(fallback = false, complaint = true)
+    @Test fun directRepeatWarningCannotSelectPreviousWords() = readingFeedback(fallback = true)
+
+    private fun readingFeedback(fallback: Boolean, complaint: Boolean = false) {
+        val call = CallEngine("synthetic")
+        val actions = mutableListOf<CallAction>()
+        fun event(e: CallEvent) { actions += call.handle(e) }
+        fun say(at: Long, text: String) {
+            val before = actions.size
+            event(CallEvent.SpeechStarted(at))
+            event(CallEvent.SpeechSegment(at + 600, at, at + 500, text, OwnVoice.Burooj))
+            event(CallEvent.TurnModelVerdict(at + 600, at + 500, complete = true))
+            actions.drop(before).filterIsInstance<CallAction.AskJudge>().forEach {
+                event(CallEvent.JudgeAnswered(at + 700, it.questionId, JudgeAnswer.Addressed("otto")))
+            }
+        }
+        fun answered(at: Long, text: String) {
+            val turn = actions.filterIsInstance<CallAction.SendToLiveVoice>().last()
+            event(CallEvent.LiveVoice(at, LiveVoiceEvent.Speaking(true)))
+            event(CallEvent.LiveVoice(at + 100, LiveVoiceEvent.Said(text, at, turn.clientTurnId)))
+            event(CallEvent.LiveVoice(at + 200, LiveVoiceEvent.Speaking(false)))
+        }
+        event(CallRuntime.callStarted(0, otto, CallMode.Live, CallSettings(handsFree = true, cues = false), true, true))
+        val job = "Otto, add milk to my list"
+        say(1_000, job)
+        val client = actions.filterIsInstance<CallAction.StartHandOff>().single().clientTurnId
+        event(CallEvent.Run(1_750, RunEvent.TurnStarted("otto", "job", client)))
+        answered(1_800, "Checking.")
+        val failure = RunEvent.TurnCompleted("otto", "job", client, "failure")
+        val question = "Otto, how are you?"
+        val id: String
+        if (fallback) {
+            event(CallEvent.LiveVoice(2_100, LiveVoiceEvent.Refused(LiveRefusal.Network)))
+            event(CallEvent.Run(2_200, failure))
+            fun play(at: Long): String {
+                val utterance = actions.filterIsInstance<CallAction.Speak>().last().utteranceId
+                event(CallEvent.Playback(at, utterance, PlaybackState.Started))
+                event(CallEvent.Playback(at + 500, utterance, PlaybackState.Finished))
+                return utterance
+            }
+            play(2_300)
+            say(4_000, question)
+            val direct = actions.filterIsInstance<CallAction.SendVoiceTurn>().single().clientTurnId
+            event(CallEvent.Run(4_800, RunEvent.TurnStarted("otto", "chat", direct)))
+            event(CallEvent.Run(4_900, RunEvent.BotMessage("otto", "chat", "m", "Fine.", true)))
+            event(CallEvent.Run(5_000, RunEvent.TurnCompleted("otto", "chat", direct, "success")))
+            play(5_100)
+            say(7_000, job)
+            val warning = actions.filterIsInstance<CallAction.Speak>().last()
+            assertTrue("check before repeating" in warning.text)
+            id = warning.utteranceId
+            event(CallEvent.Playback(8_000, id, PlaybackState.Started))
+        } else {
+            say(4_000, question)
+            answered(4_800, "Fine.")
+            event(CallEvent.Run(7_000, failure))
+            val warning = actions.filterIsInstance<CallAction.PassContextToLiveVoice>().single { it.spoken }
+            id = requireNotNull(warning.relayTurnId)
+            player.blockWrite = true
+            session.context(warning.text, true, id, warning.pendingResult)
+            check(player.writing.await(5, TimeUnit.SECONDS))
+            assertEquals(LiveVoiceEvent.Speaking(true), heard.poll())
+            event(CallEvent.LiveVoice(8_000, LiveVoiceEvent.Speaking(true)))
+        }
+        try {
+            say(10_000, if (complaint) "You keep cutting me off" else "Radio, that felt off")
+            if (complaint) {
+                assertEquals(id, actions.filterIsInstance<CallAction.StopPlayback>().single().liveTurnId)
+                session.stop(id)
+            }
+        } finally {
+            player.release.countDown()
+        }
+        if (fallback) event(CallEvent.Playback(11_000, id, PlaybackState.Finished))
+        else repeat(if (complaint) 1 else 2) {
+            event(CallEvent.LiveVoice(11_000L + it, checkNotNull(heard.poll(5, TimeUnit.SECONDS))))
+        }
+        event(CallEvent.Tick(13_000))
+        val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark
+        assertEquals(id, mark.turnId)
+        assertEquals(MarkMoment.Playing, mark.during)
+        assertEquals(1, actions.filterIsInstance<CallAction.StartHandOff>().size)
+        assertEquals(if (fallback) listOf(question) else emptyList(), actions.filterIsInstance<CallAction.SendVoiceTurn>().map { it.text })
+        if (complaint) return
+        say(14_000, "Include what we just said")
+        event(CallEvent.Tick(17_000))
+        val optIn = actions.filterIsInstance<CallAction.IncludeFeedbackWords>().single()
+        val lines = actions.filterIsInstance<CallAction.AppendTranscript>().map { it.line }
+        val earlier = requireNotNull(lines.single { it.text == question }.turnId)
+        assertEquals(listOf(question, "Fine."), lines.filter { it.turnId == earlier }.map { it.text })
+        val feel = CallFeedback("synthetic", VoiceEngine.Kokoro, 1_797_800_000_000L)
+        fun attachment(turn: String) = FeedbackWords(feel) { mark.mode }.run {
+            marked(feel.marker(mark.copy(turnId = turn)), mark.saidAt, mark.verified)
+            request(optIn, 17_000, "otto", lines)
+        }
+        assertTrue(attachment(earlier) != null)
+        assertTrue(attachment(id) == null)
     }
 
     @Test fun delayedComplaintCannotStopTheFollowingLiveTurn() {
