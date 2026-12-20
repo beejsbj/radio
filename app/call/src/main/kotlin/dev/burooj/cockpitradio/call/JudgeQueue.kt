@@ -15,6 +15,12 @@ package dev.burooj.cockpitradio.call
  * of held ones: a line is sent at once only when nothing is held.
  */
 internal class JudgeQueue {
+    /** Track only the matching playback while a correction waits for a name. Never retain the reply text. */
+    class FinishedTarget(val run: RunEvent.TurnCompleted, val utteranceId: String?) {
+        var started = false
+        var announced = false
+    }
+
     class Line(
         val text: String,
         val endedAt: Long,
@@ -22,7 +28,22 @@ internal class JudgeQueue {
         val quiet: Boolean = false,
         /** A "bye": with the own-voice gate it waits for the gate like any turn, then ends the call (T-220). */
         val farewell: Boolean = false,
+        /** The spoken address for the judge, with any bot name stripped along with a stop phrase restored. */
+        val addressingText: String = text,
+        /** The request this line would change, fixed when spoken, before a later reply can move it. */
+        val correction: String? = null,
+        /** A possible reference is only for a stale warning. It is never a stop target. */
+        val mentioned: String? = null,
+        /** Keep the owner through admission. An owner with no target means ask, even if only one job remains. */
+        val correctionBotId: String? = null,
+        /** Includes "no wait" when playback consumed it. Only for matching a job. */
+        val correctionText: String = text,
+        /** Speech and recognition can straddle a correction report. */
+        val spokenFrom: Long? = null,
     ) {
+        /** A proven result outlives the reply only while a name can still claim its correction. */
+        var finishedTarget: FinishedTarget? = null
+
         /** The last spoken word, before recognition and the end-of-turn wait. */
         val spokenAt: Long get() = speechEndedAt ?: endedAt
 
@@ -30,6 +51,9 @@ internal class JudgeQueue {
         var questionId: String? = null
         var askedAt: Long = 0
         var answer: JudgeAnswer.Addressed? = null
+
+        /** An earlier admitted change took this line's target. Remember only while the line waits. */
+        var correctionSuperseded = false
 
         /** Set once it was sent while still judged: a watched line (T-298). */
         var sent: Sent? = null

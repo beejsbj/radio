@@ -124,6 +124,11 @@ class EnrolledDirectTest {
         assertTrue(actions.any { it is CallAction.PlayCue && it.cue == Cue.RepeatRequest })
     }
 
+    @Test fun duckAndDecideWarnsAboutAnAsideDuringPlayback() {
+        val help = FeelPage.sections.flatMap { it.switches }.single { it.key == "barge_in" }.help
+        assertTrue("an aside can cut" in help)
+    }
+
     @Test fun talkingHelpExplainsThePrintAndTheCostOfAWait() {
         fun help(key: String) = FeelPage.sections.flatMap { it.switches }.single { it.key == key }.help
         listOf("Direct", "voice print", "4 s per judge check", "10 s", "repeat").forEach { assertTrue(it, it in help("hands_free")) }

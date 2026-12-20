@@ -1,0 +1,448 @@
+package dev.burooj.cockpitradio.call
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A card already heard before a correction must not accept answers during its addressing decision. */
+class CorrectionAdmissionTest {
+    private val otto = CallBot("otto", "Otto", voice = "synthetic")
+    private val rose = CallBot("rose", "Rose", voice = "synthetic")
+    private val original = "Otto, email the report"
+    private val correction = "actually, send the email tomorrow instead"
+
+    private fun CallTimeline.checkDispatch(vararg sent: String) {
+        assertEquals(sent.toList(), actions.mapNotNull { (it.value as? CallAction.SendVoiceTurn)?.text })
+        assertEquals(sent.toList(), backend.received.map { it.text })
+    }
+
+    private fun CallTimeline.localWords() = transcript.filter { it.speaker == Speaker.Burooj }.map { it.text }
+
+    private fun call(
+        reject: Boolean = false, choices: List<String> = listOf("Sam", "Alex"),
+        locked: Boolean = false, approval: Boolean = false, admission: Admission = Admission.Isolated,
+    ) = CallTimeline(CallEngine("admission")).apply {
+        judge = FallbackJudge(Judge { question ->
+            if (question is JudgeQuestion.Addressed && question.transcript == correction && reject)
+                JudgeAnswer.Addressed(null, toABot = false)
+            else throw IllegalStateException("no_judge")
+        })
+        judgeLatencyMs = 100
+        judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == correction) 3_800L else null }
+        burooj.handsFree = true
+        burooj.checksVoice = true
+        at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, admission = admission),
+            roster = listOf(otto, rose), ownVoice = true, startedLocked = locked) }
+        ticks(untilMs = 40_000)
+        backend.works("otto", "original", effectAfterMs = 30_000)
+        backend.answers("otto", "Rescheduled.")
+        burooj.says(original, 1_000, 1_800)
+        at(3_000) {
+            CallEvent.Run(it, if (approval) RunEvent.ApprovalRequested(otto.id, "old", "send the email", turnId = "t_1")
+                else RunEvent.QuestionAsked(otto.id, "old", "Which recipient?", choices, turnId = "t_1"))
+        }
+        burooj.says(correction, 9_000, 9_800)
+    }
+
+    @Test fun `choice and free text during admission reach neither the card nor the bot`() {
+        for (choices in listOf(listOf("Sam", "Alex"), emptyList())) {
+            val call = call(choices = choices)
+            call.burooj.says("Sam", 11_000, 11_800)
+            call.run(untilMs = 30_000)
+            assertEquals(emptyList<CallAction>(), call.backend.cardAnswers)
+            call.checkDispatch(original)
+            assertEquals(listOf(original, correction), call.localWords())
+            assertTrue(call.transcript.none { it.speaker == Speaker.Burooj && it.text == "Sam" })
+            assertEquals(listOf("admission-turn-1"), call.backend.stopped.map { it.second })
+            assertTrue(call.backend.effects.isEmpty())
+        }
+    }
+
+    @Test fun `an old answer started before admission cannot become a turn when its transcript is late`() {
+        for (choices in listOf(listOf("Sam", "Alex"), emptyList())) {
+            val call = call(choices = choices)
+            // The verdict arrives at 14.15 s, between the start and the transcript of this answer.
+            call.burooj.says("Sam", 13_500, 14_300)
+            call.run(untilMs = 30_000)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+            call.checkDispatch(original)
+            assertEquals(listOf(original, correction), call.localWords())
+            assertTrue(call.transcript.none { it.speaker == Speaker.Burooj && it.text == "Sam" })
+        }
+    }
+
+    @Test fun `a rejected correction needs a fresh reading and a fresh answer`() {
+        for (approval in listOf(false, true)) {
+            // Exercise the earlier card policy as a control. Isolated also closes the gate below.
+            val call = call(reject = true, approval = approval, admission = Admission.Fast)
+            call.burooj.says(if (approval) "yes" else "Sam", 11_000, 11_800)
+            call.burooj.says(if (approval) "no" else "Alex", 23_000, 23_800)
+            call.run(untilMs = 30_000)
+            val readings = call.speaker.spoken.filter { if (approval) "wants to" in it.text else "Which recipient" in it.text }
+            assertEquals(2, readings.size)
+            assertTrue(readings.last().at >= 14_150)
+            val expected = if (approval) CallAction.AnswerApproval("otto", "old", false)
+                else CallAction.AnswerQuestion("otto", "old", "Alex")
+            assertEquals(listOf(expected), call.backend.cardAnswers)
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test fun `rereading after rejection cannot itself open an isolated gate`() {
+        for (approval in listOf(false, true)) {
+            val call = call(reject = true, approval = approval)
+            call.burooj.says(if (approval) "yes" else "Sam", 11_000, 11_800)
+            call.burooj.says(if (approval) "no" else "Alex", 23_000, 23_800)
+            call.run(untilMs = 30_000)
+            val readings = call.speaker.spoken.filter { if (approval) "wants to" in it.text else "Which recipient" in it.text }
+            assertEquals(2, readings.size)
+            assertTrue(readings.last().at >= 14_150)
+            assertTrue(call.backend.cardAnswers.isEmpty())
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original), call.backend.received.map { it.text })
+        }
+    }
+
+    @Test fun `a closed question cannot revive on rejection`() {
+        val call = call(reject = true)
+        call.at(12_000) { CallEvent.Run(it, RunEvent.CardClosed("otto", "old")) }
+        call.run(untilMs = 30_000)
+        assertEquals(1, call.speaker.spoken.count { "Which recipient" in it.text })
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun `a different bot keeps its answer while Otto waits for a verdict`() {
+        val call = CallTimeline(CallEngine("different")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript.endsWith(correction)) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto, rose), ownVoice = true, startedLocked = false) }
+            ticks(untilMs = 30_000)
+            backend.works("otto", "email", effectAfterMs = 25_000)
+            backend.works("rose", "timer", asks = "set a timer")
+            backend.answers("otto", "Rescheduled.")
+            burooj.says(original, 1_000, 1_800)
+            burooj.says("Rose, set a timer", 3_000, 3_800)
+            burooj.says("Otto, $correction", 9_000, 9_800)
+        }
+        call.burooj.says("yes", 11_000, 11_800)
+        call.run(untilMs = 30_000)
+        assertEquals(listOf(CallAction.AnswerApproval("rose", "a_t_2", true)), call.backend.cardAnswers)
+        call.checkDispatch(original, "Rose, set a timer")
+        assertEquals(changed, call.localWords().last())
+        assertEquals(listOf("different-turn-1"), call.backend.stopped.map { it.second })
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+    }
+
+    @Test fun `a rejected correction never enables a locked start question`() {
+        val call = call(reject = true, locked = true)
+        call.at(17_000) { CallEvent.PhoneLocked(it, locked = false) }
+        call.burooj.says("Alex", 23_000, 23_800)
+        call.run(untilMs = 30_000)
+        assertTrue(call.speaker.spoken.any { "Answer it on the phone" in it.text })
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    private val changed = "Otto, $correction"
+    private val timer = "Otto, set a timer"
+    private val first = "deadline-turn-1"
+
+    /** Sent at 2.35 s, no start by 22.35 s. Correction waits from 21.35 to 25.15 s. */
+    private fun deadline(start: Long = 24_000, effect: Long = 35_000, reject: Boolean = false, changeAt: Long = 20_000, reply: String = "Done.") =
+        CallTimeline(CallEngine("deadline")).apply {
+            judge = FallbackJudge(Judge { q ->
+                if (reject && q is JudgeQuestion.Addressed && q.transcript == changed) JudgeAnswer.Addressed(null, toABot = false)
+                else throw IllegalStateException("no_judge")
+            })
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto, rose), ownVoice = true, startedLocked = true) }
+            ticks(untilMs = 225_000)
+            backend.works("otto", "old", reply = reply, effectAfterMs = effect, startAfterMs = start, replyAfterMs = 300)
+            backend.works("otto", "timer", effectAfterMs = 29_000)
+            backend.works("otto", "replacement")
+            burooj.says(original, 1_000, 1_800)
+            burooj.says(timer, 3_500, 4_300)
+            burooj.says(changed, changeAt, changeAt + 800)
+        }
+
+    @Test fun `start timeout during admission cannot release a second job or lose the target`() {
+        for (delay in listOf(21_000L, 24_000L)) {
+            val call = deadline(start = delay)
+            call.at(26_400) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_1", first)) }
+            call.at(27_000) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, "success")) }
+            call.at(27_100) { CallEvent.TurnStopped(it, "otto", "t_1", TurnStopOutcome.Stopping) }
+            call.run(untilMs = 45_000)
+            val stopAt = maxOf(25_150L, 2_350L + delay)
+            assertEquals(listOf(stopAt to first), call.backend.stopped)
+            call.checkDispatch(original, timer)
+            assertEquals(listOf(original, timer, changed), call.localWords())
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+            assertEquals(1, call.speaker.spoken.count { it.text.startsWith("Stopped that one.") })
+            assertTrue(call.actions.none { it.value == CallAction.NoAnswer(otto, first) })
+        }
+    }
+
+    @Test fun `a real completion during admission reports finished before one replacement`() {
+        val call = deadline(start = 21_000, effect = 21_500, reply = "Sent to Sam.")
+        val fresh = "Otto, send the new report to Alex"
+        call.burooj.says(fresh, 50_000, 50_800)
+        call.run(untilMs = 45_000)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(1, call.speaker.spoken.count { it.text.startsWith("The original run finished. It reported, Sent to Sam.") })
+        assertTrue(call.speaker.spoken.none { it.text == "Sent to Sam." })
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+        call.run(untilMs = 65_000)
+        call.checkDispatch(original, timer, fresh)
+        assertTrue(call.backend.received.last().at > 50_800L)
+        assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
+    }
+
+    @Test fun `completion without a spoken reply is still proof the admitted target finished`() {
+        val call = deadline(start = 21_000, effect = 21_500, reply = "")
+        call.run(untilMs = 45_000)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertTrue(call.speaker.spoken.any { it.text.startsWith("The original run finished. I can't tell which changes took effect.") })
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+    }
+
+    @Test fun `wrong starts and a local failure cannot steal the run during admission`() {
+        val call = deadline()
+        call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_1", first)) }
+        call.at(21_700) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", first)) }
+        call.at(21_750) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_2", first, "success")) }
+        call.at(21_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
+        call.run(untilMs = 45_000)
+        assertEquals(listOf(26_350L to first), call.backend.stopped)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+    }
+
+    @Test fun `rejection releases the start timeout without stopping the late run`() {
+        val call = deadline(reject = true)
+        call.run(untilMs = 45_000)
+        val missed = call.actions.single { it.value == CallAction.NoAnswer(otto, first) }
+        assertTrue(missed.at in 25_150L..26_150L)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(listOf(original, timer), call.backend.received.map { it.text })
+        assertEquals(mapOf("timer" to 1, "old" to 1), call.backend.effects)
+    }
+
+    @Test fun `a restart during admission does not turn a correction into new work`() {
+        val call = deadline()
+        call.at(21_600) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+        call.run(untilMs = 45_000)
+        assertEquals(listOf(26_350L to first), call.backend.stopped)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+    }
+
+    @Test fun `an expired judge uses the named correction once and ignores a late rejection`() {
+        val call = deadline(reject = true)
+        call.judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == changed) 6_000L else null }
+        call.run(untilMs = 45_000)
+        assertEquals(listOf(26_350L to first), call.backend.stopped)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+    }
+
+    @Test fun `a rejected correction releases a silent completion once`() {
+        val call = deadline(start = 21_000, effect = 21_500, reply = "", reject = true)
+        call.run(untilMs = 45_000)
+        // The next tick after the rejection is the scheduled judge timeout.
+        assertEquals(25_350L, call.actions.single { it.value == CallAction.NoAnswer(otto, first) }.at)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(listOf(original, timer), call.backend.received.map { it.text })
+    }
+
+    @Test fun `quiet timeout during admission also preserves the original run`() {
+        val call = deadline(start = 80, effect = 210_000, changeAt = 180_000)
+        call.run(untilMs = 220_000)
+        assertEquals(listOf(185_150L to first), call.backend.stopped)
+        call.checkDispatch(original, timer)
+        assertEquals(listOf(original, timer, changed), call.localWords())
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+    }
+
+    private val revised = "Otto, actually, email Lee instead"
+    private val clarify = "I didn't stop or send anything. Say which request you want to change."
+    private val stale = "I didn't apply that second change to the earlier request. Please say what you want now."
+
+    /** Both changes are spoken before the first verdict at 11.15 s. The next verdict follows the stop. */
+    private fun queued(next: String, reject: String? = null, initial: String = changed, fourth: String = "email") =
+        CallTimeline(CallEngine("queue")).apply {
+            judge = FallbackJudge(Judge { q ->
+                if (q is JudgeQuestion.Addressed && q.transcript == reject) JudgeAnswer.Addressed(null, toABot = false)
+                else throw IllegalStateException("no_judge")
+            })
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript in listOf(initial, next)) 3_800L else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true),
+                roster = listOf(otto), ownVoice = true, startedLocked = true) }
+            ticks(untilMs = 75_000)
+            backend.works("otto", "timer", effectAfterMs = 30_000)
+            backend.works("otto", "original", effectAfterMs = 35_000)
+            backend.works("otto", "email", effectAfterMs = 16_000)
+            backend.works("otto", fourth, effectAfterMs = 10_000)
+            burooj.says(timer, 1_000, 1_800)
+            burooj.says(original, 3_500, 4_300)
+            burooj.says(initial, 6_000, 6_800)
+            burooj.says(next, 8_000, 8_800)
+        }
+
+    private fun checkQueued(next: String, notice: String = stale) {
+        val call = queued(next)
+        call.run(untilMs = 50_000)
+        assertEquals(listOf(7_350L, 11_150L), call.actions.filter {
+            val q = (it.value as? CallAction.AskJudge)?.question as? JudgeQuestion.Addressed
+            q?.transcript in listOf(changed, next)
+        }.map { it.at })
+        assertEquals(listOf(11_150L to "queue-turn-2"), call.backend.stopped)
+        call.checkDispatch(timer, original)
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+        assertEquals(listOf(timer, original, changed), call.localWords())
+        assertEquals(1, call.speaker.spoken.count { it.text == notice })
+        assertTrue(call.speaker.spoken.single { it.text == notice }.at >= 14_950L)
+    }
+
+    @Test fun queuedReferenceToAnAlreadyChangedReport() = checkQueued("Otto, actually, shred the report instead")
+    @Test fun `queued retry cannot repeat the email after the first stop settles`() = checkQueued(changed)
+    @Test fun `queued cancel cannot become a new job after the first stop settles`() = checkQueued("Otto, cancel that", clarify)
+    @Test fun `queued revision cannot switch to the replacement after the first stop settles`() = checkQueued(revised)
+
+    @Test fun `a queued change after a cancellation cannot revive the job or stop the timer`() {
+        val cancel = "Otto, cancel that"
+        val call = queued(revised, initial = cancel)
+        call.run(untilMs = 50_000)
+        assertEquals(listOf(timer, original), call.backend.received.map { it.text })
+        // The ambiguous cancel holds both jobs. Only the subsequent email correction can stop one.
+        assertEquals(listOf(14_950L to "queue-turn-2"), call.backend.stopped)
+        assertEquals(mapOf("timer" to 1), call.backend.effects)
+        assertEquals(1, call.speaker.spoken.count { it.text == clarify })
+    }
+
+    @Test fun `rejecting either correction leaves the other eligible without a stale warning`() {
+        for (rejected in listOf(changed, revised)) {
+            val call = queued(revised, reject = rejected)
+            call.run(untilMs = 50_000)
+            val accepted = if (rejected == changed) revised else changed
+            call.checkDispatch(timer, original)
+            assertEquals(listOf(timer, original, accepted), call.localWords())
+            assertEquals(listOf("queue-turn-2"), call.backend.stopped.map { it.second })
+            assertEquals(mapOf("timer" to 1), call.backend.effects)
+            assertTrue(call.speaker.spoken.none { it.text == stale })
+        }
+    }
+
+    @Test fun `a queued change to another job and a fresh change to the replacement still work`() {
+        checkSeparateJobs("Otto, actually, set the timer for fifteen")
+    }
+
+    @Test fun `instead shared by two replacements cannot make an email correction stop a timer`() {
+        checkSeparateJobs("Otto, actually, set the timer for fifteen instead")
+    }
+
+    private fun checkSeparateJobs(other: String) {
+        val call = queued(other, fourth = "new timer")
+        call.backend.works("otto", "revised")
+        val email = "Otto, email Alex tomorrow instead"
+        val newTimer = "Otto, set a timer for fifteen"
+        val fresh = "Otto, email Lee tomorrow"
+        call.burooj.says(email, 35_000, 35_800)
+        // Only the email is active. “Instead” cannot start a timer or stop the email.
+        call.burooj.says("$newTimer instead", 38_000, 38_800)
+        call.burooj.says(newTimer, 45_000, 45_800)
+        call.burooj.says(revised, 47_000, 47_800)
+        call.burooj.says(fresh, 60_000, 60_800)
+        call.run(untilMs = 34_000)
+        call.checkDispatch(timer, original)
+        assertEquals(listOf(timer, original, changed, other), call.localWords())
+        assertEquals(listOf("queue-turn-2", "queue-turn-1"), call.backend.stopped.map { it.second })
+        assertTrue(call.backend.effects.isEmpty())
+        call.run(untilMs = 44_999)
+        call.checkDispatch(timer, original, email)
+        assertEquals(1, call.speaker.spoken.count { it.text == clarify && it.at >= 38_000 })
+        assertEquals(listOf("queue-turn-2", "queue-turn-1"), call.backend.stopped.map { it.second })
+        assertTrue(call.backend.effects.isEmpty())
+        call.run(untilMs = 59_000)
+        call.checkDispatch(timer, original, email, newTimer)
+        assertEquals(revised, call.localWords().last())
+        assertEquals(listOf("queue-turn-2", "queue-turn-1", "queue-turn-3"), call.backend.stopped.map { it.second })
+        assertEquals(mapOf("new timer" to 1), call.backend.effects)
+        call.run(untilMs = 75_000)
+        call.checkDispatch(timer, original, email, newTimer, fresh)
+        assertEquals(mapOf("new timer" to 1, "revised" to 1), call.backend.effects)
+        assertTrue(call.speaker.spoken.none { it.text == stale })
+    }
+
+    // The original finishes before the name claim, either before or after the name prompt.
+    private fun claimAfterDone(
+        words: String, reply: String, ordinary: Boolean = false, delay: Long = 100, failure: ScriptedSpeaker.Failure? = null,
+    ) {
+        val call = CallTimeline(CallEngine("finished")).apply {
+            judge = FallbackJudge(null)
+            judgeLatencyMs = 100
+            judgeLatencyFor = { if (it is JudgeQuestion.Addressed && it.transcript == words) delay else null }
+            burooj.handsFree = true
+            burooj.checksVoice = true
+            at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct, CallSettings(handsFree = true, cues = true),
+                roster = listOf(otto), ownVoice = true, startedLocked = true, protectDirect = true) }
+            ticks(untilMs = 35_000)
+            if (failure != null) speaker.fails(failure) { it == reply }
+            backend.works("otto", "original", reply = reply, effectAfterMs = 4_500)
+            backend.works("otto", "new", effectAfterMs = 300)
+            burooj.says(original, 1_000, 1_800)
+            burooj.says(words, 4_000, 4_800)
+            burooj.says("Otto", 11_000, 11_500)
+            if (!ordinary) {
+                at(17_000) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "old", "send the email", turnId = "t_1")) }
+                at(17_500) { CallEvent.Run(it, RunEvent.ApprovalRequested("otto", "other", "set a timer", turnId = "timer")) }
+            }
+        }
+        call.run(untilMs = 10_900)
+        assertEquals(1, call.actions.count { it.value == CallAction.PlayCue(Cue.WhoFor) })
+        assertEquals(listOf(original), call.backend.received.map { it.text })
+        val acknowledgement = if (reply.isEmpty() || failure != null) "The original run finished. I can't tell which changes took effect."
+            else "That one had already finished before I could stop it."
+        assertTrue(call.speaker.spoken.none { it.text.startsWith(acknowledgement) })
+        val plays = if (failure == ScriptedSpeaker.Failure.FinishedUnheard) 0 else 1
+        if (reply.isNotEmpty()) assertEquals(plays, call.speaker.spoken.count { it.text == reply })
+        else assertTrue(call.actions.any { it.value is CallAction.NoAnswer })
+        call.run(untilMs = 35_000)
+        if (ordinary) call.checkDispatch(original, words) else call.checkDispatch(original)
+        assertEquals(listOf(original, words), call.localWords())
+        assertEquals(if (ordinary) mapOf("original" to 1, "new" to 1) else mapOf("original" to 1), call.backend.effects)
+        assertTrue(call.backend.stopped.isEmpty())
+        assertEquals(if (ordinary) 0 else 1, call.speaker.spoken.count { it.text.startsWith(acknowledgement) })
+        if (reply.isNotEmpty()) assertEquals(plays, call.speaker.spoken.count { reply in it.text })
+        if (!ordinary) assertEquals(listOf("Otto wants to set a timer. Approve it on the phone."),
+            call.speaker.spoken.map { it.text }.filter { "wants to" in it })
+        assertTrue(call.backend.cardAnswers.isEmpty())
+    }
+
+    @Test fun heldChangeAfterUnheardReply() = claimAfterDone(correction, "Sent.", failure = ScriptedSpeaker.Failure.FinishedUnheard)
+    @Test fun heldChangeAfterCutReply() = claimAfterDone(correction, "I sent the report to Sam.", failure = ScriptedSpeaker.Failure.CutOff)
+    @Test fun heldCancelAfterReply() = claimAfterDone("scratch that", "Sent.")
+    @Test fun heldCancelAfterSilentCompletion() = claimAfterDone("scratch that", "")
+    @Test fun heldChangeAfterReply() = claimAfterDone(correction, "Sent.")
+    @Test fun heldChangeAfterSilentCompletion() = claimAfterDone(correction, "")
+    @Test fun cancelCompletedBeforeHold() = claimAfterDone("scratch that", "Sent.", delay = 3_700)
+    @Test fun changeCompletedSilentlyBeforeHold() = claimAfterDone(correction, "", delay = 3_700)
+    @Test fun ordinaryClaimAfterReply() = claimAfterDone("what time is it", "Sent.", ordinary = true)
+}
