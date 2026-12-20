@@ -602,7 +602,10 @@ class HandOffSendTest {
         assertEquals(if (withdraw) 0 else 1, actions.count { it is CallAction.SendVoiceTurn })
     }
 
-    @Test fun twoRecoveredReadingsKeepTheirOrderThroughPostponementAndLateStop() {
+    @Test fun twoRecoveredReadingsKeepTheirOrderThroughPostponementAndLateStop() = recoveredReadings(true)
+    @Test fun stoppingTheSecondReadingReleasesOnlyTheFirstJob() = recoveredReadings(false)
+
+    private fun recoveredReadings(finishSecond: Boolean) {
         start()
         ask("eggs")
         message("Added milk.")
@@ -629,12 +632,14 @@ class HandOffSendTest {
             step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Started))
             step(CallEvent.Tick(++now))
             assertEquals(i + 2, reports().size)
-            step(CallEvent.Playback(++now, reading.utteranceId, PlaybackState.Finished))
+            val end = if (i == 0 || finishSecond) PlaybackState.Finished else PlaybackState.Stopped
+            step(CallEvent.Playback(++now, reading.utteranceId, end))
         }
         step(CallEvent.SettingsChanged(++now, CallSettings()))
         ask("milk")
         ask("eggs")
-        assertEquals(2, actions.count { it is CallAction.SendVoiceTurn })
+        val expected = if (finishSecond) listOf("milk", "eggs") else listOf("milk")
+        assertEquals(expected.map { "Otto, add $it to the list" }, actions.filterIsInstance<CallAction.SendVoiceTurn>().map { it.text })
     }
 
     @Test fun aGapRevokesAnUnclaimedReport() = revokeQueuedReport { report(RunEvent.ReplayGap("otto")) }

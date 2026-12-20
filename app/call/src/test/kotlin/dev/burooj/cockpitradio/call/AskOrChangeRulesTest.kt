@@ -205,6 +205,16 @@ class AskOrChangeRulesTest {
         assertTrue(key("Otto, don't forget to send the draft") != key("Otto, send the draft"))
     }
 
+    @Test fun anOpeningStopDoesNotChangeTheJobOrItsValues() {
+        fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
+        val job = "log -3.50 for Sam-Jo"
+        for (pause in listOf(", ", "…", " — ", "–", "...", " - ")) {
+            val prefix = "Okay${pause}stop${pause}Otto, "
+            assertEquals(prefix, key(job), key(prefix + job))
+            assertTrue(prefix, key(job) != key(prefix + "log +3.50 for Sam-Jo"))
+        }
+    }
+
     @Test fun pausesBetweenInstructionsDoNotChangeTheJobOrEraseData() {
         fun key(line: String) = AskOrChangeRules.jobKey("Otto", line)
         val first = "Otto, send Sam.Jo@example.org -3.50 at 5:30"
