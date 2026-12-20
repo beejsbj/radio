@@ -218,6 +218,7 @@ class AskOrChangeRulesTest {
         assertEquals(key(job), key("Hmm, Otto, $job"))
         assertTrue(key("Send Pat a note. Stop, Otto, $job") != key(job))
         assertTrue(key("Hmm, stop, Otto, send Hmm to Pat") != key("send to Pat"))
+        assertTrue(key("Hmm, stop, Otto, thank Sam") != key("Sam"))
         val retry = "Hmm, stop, Otto, $job"
         assertEquals(retry, InterruptionRules.withoutStop(retry, listOf("Otto")))
         for (pause in listOf(", ", "…", " — ", "–", "...", " - ")) {

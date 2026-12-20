@@ -49,7 +49,7 @@ object InterruptionRules {
     }
 
     /** Words that ask for nothing: what is left after the stop, if only these, is not a turn. */
-    private val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
+    internal val FILLER = setOf("um", "uh", "er", "erm", "hmm", "mm", "so", "well", "okay", "ok", "oh", "like", "yeah", "and")
 
     /** A stretch of at least this many words is the reply's echo when most of its words are the reply's, in order;
      *  a shorter one only when it is a run of the reply's words exactly. */

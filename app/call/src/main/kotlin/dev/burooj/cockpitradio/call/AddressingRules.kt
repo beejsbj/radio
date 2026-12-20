@@ -216,7 +216,7 @@ object AddressingRules {
 
     private val GREETINGS = setOf("hey", "hi", "hello", "yo", "oi")
 
-    private val FILLERS = GREETINGS + setOf("then", "okay", "ok", "oh", "so", "um", "uh", "er", "erm", "and", "right", "well", "alright", "actually", "now", "thanks", "thank", "you")
+    internal val FILLERS = GREETINGS + setOf("then", "okay", "ok", "oh", "so", "um", "uh", "er", "erm", "and", "right", "well", "alright", "actually", "now", "thanks", "thank", "you")
 
     /** Words that open a question, the only ask that may follow a verb-like name with no comma. */
     private val QUESTION_OPENERS = setOf(

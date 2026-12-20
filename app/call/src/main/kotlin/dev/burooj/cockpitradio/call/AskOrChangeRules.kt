@@ -520,14 +520,17 @@ object AskOrChangeRules {
         val scan = END.replace(pauses(line)) { ",".padEnd(it.value.length) }
         // A stop followed by the same job is a repeat even before playback
         // starts or after a Live offer. Only the comparison skips the stop.
-        val stop = InterruptionRules.stopPrefixLength(scan, names.toList(), JOB_OPENERS)
+        val parts = WORD.findAll(scan).toList()
+        // Match drawn-out hesitations as spoken, keeping offsets into the caller's line.
+        val openers = JOB_OPENERS + parts.mapNotNull { it.value.takeIf(HESITATION::matches) }
+        val stop = InterruptionRules.stopPrefixLength(scan, names.toList(), openers)
         // The stop rule accepts a trailing dash. Keep a minus attached to a value.
         val prefix = if (stop > 0 && scan[stop - 1] == '-' && scan.getOrNull(stop)?.isDigit() == true) stop - 1 else stop
-        val tokens = WORD.findAll(scan, prefix).toList()
+        val tokens = parts.dropWhile { it.range.first < prefix }
         val words = tokens.map { it.value }
         val pause = words.indexOf(",")
         val skip = if (pause > 0 && isPreface(words.take(pause))) pause + 1 else 0
-        val first = skip + open(words.drop(skip), names).payloadAt
+        val first = skip + open(words.drop(skip), names, comparingJobs = true).payloadAt
         val start = if (first in 1 until tokens.size) {
             val before = tokens[first - 1].range.last + 1
             before + scan.substring(before).takeWhile { it.isWhitespace() }.length
@@ -637,7 +640,7 @@ object AskOrChangeRules {
         return sentences(text).any { open(it, called).diverted }
     }
 
-    private fun open(said: List<String>, names: Set<String>): Opened {
+    private fun open(said: List<String>, names: Set<String>, comparingJobs: Boolean = false): Opened {
         var words = said
         var named: String? = null
         var tentative = false
@@ -663,6 +666,9 @@ object AskOrChangeRules {
                 }
                 first in names && named != null && first != named -> return Opened(emptyList(), null, diverted = true)
                 first in names -> words.drop(1).also { named = first }
+                // A hesitation can separate the stop from the address. Keep words
+                // such as "thank" that can start an instruction in their own right.
+                comparingJobs && first != null && (first.isFiller() || first in YesOrNoRules.FILLERS) -> words.drop(1)
                 // "tell Otto to add milk", "ask Rose to …", "get Otto to …": the ask is what follows "to".
                 first in setOf("tell", "ask", "get") && words.getOrNull(2) == "to" ->
                     words.drop(3).also {
@@ -805,7 +811,8 @@ object AskOrChangeRules {
         "then", "quickly", "actually", "yeah", "well",
     ).map { it.split(" ").toTypedArray() }.sortedByDescending { it.size }
 
-    // Recognize the same openings on both sides of "stop" for comparison.
+    // Before "stop" also accept fillers from addressing, interruptions and answers.
     // They grant no new permission to interrupt playback or start a job.
-    private val JOB_OPENERS = PREFACES + (LEADS + TENTATIVE).map { it.joinToString(" ") }
+    private val JOB_OPENERS = PREFACES + (LEADS + TENTATIVE).map { it.joinToString(" ") } +
+        FILLERS + YesOrNoRules.FILLERS + InterruptionRules.FILLER + AddressingRules.FILLERS
 }
