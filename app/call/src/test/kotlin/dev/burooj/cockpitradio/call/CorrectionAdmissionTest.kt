@@ -472,24 +472,23 @@ class CorrectionAdmissionTest {
                     CallEvent.Run(it, RunEvent.TurnCompleted("otto", timerId, client, "success"))
                 }
             }
-            call.run(untilMs = offset + 50_000)
-            val replies = call.transcript.filter { it.at >= offset && it.speaker == Speaker.Bot("otto") }
-            assertEquals(listOf(first to "Sent to Sam."), replies.map { it.turnId to it.text })
-            assertEquals(listOf("Sent to Sam."), call.speaker.spoken.filter { it.at >= offset }.map { it.text })
-            assertTrue(call.backend.stopped.isEmpty())
-            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
-            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            // Neither request has an independent peer. The later start
+            // on the disputed timer cannot make the email attributable.
+            call.checkUnresolved(offset, reject = true)
         }
     }
 
     @Test fun twoLocalFinishesOnTheEmailCannotStopTheTimer() {
-        for (fallback in listOf(false, true)) for (timerFirst in listOf(false, true)) {
+        for (late in listOf(false, true)) for (fallback in listOf(false, true)) for (timerFirst in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val emailId = if (fallback) "t_2" else "t_1"
             val timerId = if (fallback) "t_3" else "t_2"
             val call = deadline(start = 35_000, effect = 21_500, timerStart = 23_000,
                 reply = "Sent to Sam.", afterFallback = fallback)
-            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            if (late) call.at(offset + 24_180) {
+                CallEvent.Run(it, RunEvent.TurnStarted("otto", emailId, "deadline-turn-2"))
+            }
+            call.at(offset + if (late) 24_300 else 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
             // Both claims land between the email reply and its clientless end.
             val owners = listOf("deadline-turn-2", first)
             for ((i, client) in (if (timerFirst) owners else owners.reversed()).withIndex()) {
@@ -508,6 +507,21 @@ class CorrectionAdmissionTest {
             assertTrue(call.speaker.spoken.none { it.at >= offset && (it.text.startsWith(Corrections.STOPPED) ||
                 it.text.startsWith("The original run finished.") || "Sent to Sam." in it.text || "Done." in it.text) })
         }
+    }
+
+    private fun CallTimeline.checkUnresolved(offset: Long, reject: Boolean) {
+        // Include the quiet timeout even in the longer fallback timeline.
+        at(offset + 222_000) { CallEvent.Tick(it) }
+        run(untilMs = offset + 222_000)
+        assertTrue(backend.stopped.isEmpty())
+        assertEquals(listOf(original, timer), backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+        assertEquals(mapOf("old" to 1, "timer" to 1), backend.effects)
+        assertTrue(transcript.none { it.at >= offset && it.speaker == Speaker.Bot("otto") && it.turnId != null })
+        assertTrue(speaker.spoken.none { it.at >= offset && ("Done." in it.text || "Sent to Sam." in it.text ||
+            "Third reply." in it.text || it.text.startsWith(Corrections.STOPPED) ||
+            it.text.startsWith("The original run finished.")) })
+        assertEquals(if (reject) 0 else 1, speaker.spoken.count { it.text.startsWith(Corrections.RECOVERY) })
+        if (reject) assertEquals(1, actions.count { it.value == CallAction.NoAnswer(otto, first) })
     }
 
     @Test fun anUnassignedFinishCannotRedirectAnEmailCorrectionToTheTimer() {
@@ -562,7 +576,10 @@ class CorrectionAdmissionTest {
         }
     }
 
-    private enum class Stray { Unidentified, EarlierEmail, DisputedTimer, BothLocal, BothLocalReversed, Closed, ClosedEarly }
+    private enum class Stray {
+        Unidentified, EarlierEmail, DisputedTimer, BothLocal, BothLocalReversed, Closed, ClosedEarly,
+        RejectedFinish, WithReply,
+    }
 
     private fun CallTimeline.strayStart(offset: Long, stray: Stray) {
         val timerClient = "deadline-turn-2"
@@ -570,21 +587,25 @@ class CorrectionAdmissionTest {
         val owner = when (stray) {
             Stray.Unidentified -> null
             Stray.EarlierEmail -> first
-            Stray.DisputedTimer, Stray.BothLocal, Stray.Closed, Stray.ClosedEarly -> timerClient
             Stray.BothLocalReversed -> first
+            else -> timerClient
         }
         val rival = when (stray) {
             Stray.Unidentified, Stray.BothLocalReversed -> timerClient
-            Stray.BothLocal, Stray.Closed, Stray.ClosedEarly -> first
-            else -> "other"
+            Stray.EarlierEmail, Stray.DisputedTimer -> "other"
+            else -> first
         }
         // The earlier email binding is disputed just after the timer leaves.
         // The other disputes are just before the correction verdict.
-        val start = offset + if (stray == Stray.ClosedEarly) 23_000 else 24_000
+        val start = offset + if (stray == Stray.ClosedEarly || stray == Stray.RejectedFinish) 23_000 else 24_000
         at(if (earlier) offset + 3_000 else start) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", owner)) }
         at(if (earlier) offset + 5_100 else start + 100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", rival)) }
-        if (stray == Stray.Closed || stray == Stray.ClosedEarly) at(start + 200) {
-            CallEvent.Run(it, RunEvent.TurnCompleted("otto", "stray", null, "success"))
+        if (stray == Stray.WithReply) at(start + 150) {
+            CallEvent.Run(it, RunEvent.BotMessage("otto", "stray", "third", "Third reply.", true))
+        }
+        if (stray in listOf(Stray.Closed, Stray.ClosedEarly, Stray.RejectedFinish, Stray.WithReply)) at(start + 200) {
+            val client = first.takeIf { stray == Stray.RejectedFinish }
+            CallEvent.Run(it, RunEvent.TurnCompleted("otto", "stray", client, "success"))
         }
     }
 
@@ -595,7 +616,8 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun twoLocalClaimsOnASeparateRunCannotIdentifyTheTimer() {
-        for (stray in listOf(Stray.BothLocal, Stray.BothLocalReversed, Stray.Closed, Stray.ClosedEarly)) {
+        for (stray in listOf(Stray.BothLocal, Stray.BothLocalReversed, Stray.Closed, Stray.ClosedEarly,
+            Stray.RejectedFinish, Stray.WithReply)) {
             checkTimerOverlap(effect = 23_000, start = 35_000, stray = stray)
             checkEarlyTimerFinish(stray)
         }
@@ -615,16 +637,29 @@ class CorrectionAdmissionTest {
         }
     }
 
+    // Pair the ambiguous timeline with a control. In the control the
+    // wrong claim belongs to a third run, leaving a distinct timer start.
+    private fun CallTimeline.competingStart(offset: Long, timerId: String, ambiguous: Boolean) {
+        val id = if (ambiguous) timerId else "rival"
+        at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", id, first)) }
+        if (!ambiguous) at(offset + 25_200) { CallEvent.Run(it, RunEvent.TurnStarted("otto", id, "other")) }
+    }
+
     private fun checkTimerOverlap(effect: Long, start: Long, timerStart: Long = 23_000, stray: Stray? = null) {
+        for (ambiguous in if (stray == null) listOf(true, false) else listOf(true))
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (withdraw in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val emailId = if (fallback) "t_2" else "t_1"
             val timerId = if (fallback) "t_3" else "t_2"
             val call = deadline(start = start, effect = effect, reject = reject, reply = "Sent to Sam.",
                 afterFallback = fallback, timerStart = timerStart)
-            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            call.competingStart(offset, timerId, ambiguous)
             if (stray != null) call.strayStart(offset, stray)
             if (withdraw) call.at(offset + effect + 2_700) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_$emailId")) }
+            if (ambiguous) {
+                call.checkUnresolved(offset, reject)
+                continue
+            }
             call.run(untilMs = offset + 45_000)
             assertTrue(call.backend.stopped.isEmpty())
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
@@ -650,17 +685,22 @@ class CorrectionAdmissionTest {
     }.at
 
     private fun checkEarlyTimerFinish(stray: Stray?) {
+        for (ambiguous in if (stray == null) listOf(true, false) else listOf(true))
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (extra in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
             val timerId = if (fallback) "t_3" else "t_2"
-            // The timer replies under the wrong start. Its true start
-            // distinguishes it from the email after admission.
+            // The timer replies before its start. Only an undisputed
+            // start can distinguish it from the email after admission.
             val call = deadline(start = 23_500, effect = 35_000, reply = "Sent to Sam.", reject = reject,
                 afterFallback = fallback, timerStart = 23_000, timerEffect = 18_500)
-            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            call.competingStart(offset, timerId, ambiguous)
             if (stray != null) call.strayStart(offset, stray)
             if (extra) call.at(offset + 24_000) {
                 CallEvent.Run(it, RunEvent.TurnCompleted("otto", "other", null, "success"))
+            }
+            if (ambiguous) {
+                call.checkUnresolved(offset, reject)
+                continue
             }
             call.run(untilMs = offset + 50_000)
             assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
@@ -692,6 +732,7 @@ class CorrectionAdmissionTest {
         val fresh = "Otto, send the new report to Alex"
         // The timer's true start arrives after the email finishes. Cover the finish on
         // either side of admission and a dispute resolved before admission as well.
+        for (ambiguous in listOf(true, false))
         for (fallback in listOf(false, true)) for ((effect, timerDelay) in listOf(
             21_500L to 20_000L, 21_500L to 23_000L, 22_630L to 23_000L,
         )) {
@@ -704,7 +745,11 @@ class CorrectionAdmissionTest {
                 val email = if (fallback) "t_2" else "t_1"
                 CallEvent.Run(it, RunEvent.BotMessage("otto", email, "draft", "Sent to Sam.", true))
             }
-            call.at(offset + 23_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", timerId, first)) }
+            call.competingStart(offset, timerId, ambiguous)
+            if (ambiguous) {
+                call.checkUnresolved(offset, reject = false)
+                continue
+            }
             call.burooj.says(fresh, offset + 50_000, offset + 50_800)
             call.run(untilMs = offset + 45_000)
             assertTrue(call.backend.stopped.isEmpty())
@@ -794,16 +839,25 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun `wrong starts and a local failure cannot steal the run during admission`() {
-        val call = deadline()
-        call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_1", first)) }
-        call.at(21_700) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", first)) }
-        call.at(21_750) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_2", first, "success")) }
-        call.at(21_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
-        call.run(untilMs = 45_000)
-        assertEquals(listOf(26_350L to first), call.backend.stopped)
-        call.checkDispatch(original, timer)
-        assertEquals(listOf(original, timer, changed), call.localWords())
-        assertEquals(mapOf("timer" to 1), call.backend.effects)
+        for (id in listOf("t_2", "rival")) {
+            val call = deadline()
+            call.at(21_600) { CallEvent.Run(it, RunEvent.TurnStarted("rose", "t_1", first)) }
+            call.at(21_700) { CallEvent.Run(it, RunEvent.TurnStarted("otto", id, first)) }
+            call.at(21_750) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", id, first, "success")) }
+            call.at(21_800) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", null, first, "failure")) }
+            if (id == "t_2") {
+                // The timer's own ID was disputed. Its earlier start and
+                // the competing finish cannot authorize a stop by elimination.
+                call.checkUnresolved(0L, reject = false)
+            } else {
+                call.at(21_850) { CallEvent.Run(it, RunEvent.TurnStarted("otto", id, "other")) }
+                call.run(untilMs = 45_000)
+                assertEquals(listOf(26_350L to first), call.backend.stopped)
+                assertEquals(mapOf("timer" to 1), call.backend.effects)
+            }
+            call.checkDispatch(original, timer)
+            assertEquals(listOf(original, timer, changed), call.localWords())
+        }
     }
 
     @Test fun `rejection releases the start timeout without stopping the late run`() {
