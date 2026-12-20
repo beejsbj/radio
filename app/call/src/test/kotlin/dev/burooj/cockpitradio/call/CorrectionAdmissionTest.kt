@@ -282,13 +282,15 @@ class CorrectionAdmissionTest {
                 val report = call.speaker.spoken.single { it.at > at }.text
                 assertEquals(Corrections.finished(null) + " " + Corrections.askAgain(otto), report)
             }
-            val rival = stop.copy(clientTurnId = "other", seq = 81)
-            // Two clients dispute the run itself. Even an unquoted finish
-            // would prematurely release the hold on the original request.
-            val disputed = replay(stop, rival)
-            assertTrue(disputed.speaker.spoken.none { it.at > at })
-            disputed.checkUnresolved(if (fallback) 15_000L else 0L, reject = false)
-            for (other in listOf(stop.copy(seq = 81), success.copy(turnId = "another"), success.copy(botId = "rose"))) {
+            // Two clients claim one run, or two runs claim one client. At
+            // the stop deadline only the uncertainty warning is justified.
+            for (rival in listOf(stop.copy(clientTurnId = "other", seq = 81), success.copy(turnId = "another"))) {
+                val disputed = replay(stop, rival)
+                assertEquals(listOf(Corrections.UNKNOWN), disputed.speaker.spoken.filter { it.at > at }.map { it.text })
+                disputed.checkUnresolved(if (fallback) 15_000L else 0L, reject = false)
+            }
+            for (other in listOf(stop.copy(seq = 81), success.copy(turnId = "another", clientTurnId = "other"),
+                success.copy(botId = "rose"))) {
                 val report = replay(stop, other).speaker.spoken.single { it.at > at }.text
                 assertTrue(report.startsWith(Corrections.STOPPED))
             }

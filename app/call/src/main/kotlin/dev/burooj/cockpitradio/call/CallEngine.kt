@@ -352,6 +352,8 @@ class CallEngine(private val callId: String) {
         /** A real completion without speech, retained only until a correction is decided. */
         var silentOutcome: String? = null,
         var completion: Corrections.End? = null,
+        /** A completed Direct reply checked just before its backend epoch ended. */
+        var settledBeforeRestart: Boolean = false,
         /** Several runs claim the Direct request. Keep resolving them across the judge's verdict. */
         var awaitingOwner: Boolean = false,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
@@ -2317,8 +2319,10 @@ class CallEngine(private val callId: String) {
         lastActiveAt = at
         val actions = mutableListOf<CallAction>()
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
-        val finished = turn.finishedTarget
         val pending = sentTurns[target]
+        val finished = turn.finishedTarget ?: pending?.takeIf { it.settledBeforeRestart }?.completion?.let {
+            JudgeQueue.FinishedTarget(it, null)
+        }
         val runId = finished?.run?.turnId ?: directRun(to.id, target)
         if (finished == null) {
             if (runId == null) pending?.unpark(target)
@@ -2824,6 +2828,18 @@ class CallEngine(private val callId: String) {
             }
             is RunEvent.ReplayGap -> lostEvidence(run.botId)
             is RunEvent.BackendRestarted -> {
+                // A complete Direct reply may be waiting on the judge or the
+                // speaker. Check it before clearing the old ownership records.
+                // Detach its run ID so reuse cannot claim a new job or its words.
+                for ((client, turn) in sentTurns) {
+                    if (turn.bot.id != run.botId || turn.handOff || !turn.parked) continue
+                    if (!turn.settledBeforeRestart) {
+                        turn.settledBeforeRestart = !run.replayGap && turn.evidence == Evidence.Intact &&
+                            turn.completion?.disputed == false && replyForRelease(client) != null
+                        if (!turn.settledBeforeRestart) replies.remove(client)
+                    }
+                    turn.backendId = null
+                }
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
@@ -3037,7 +3053,7 @@ class CallEngine(private val callId: String) {
     private fun replyForRelease(client: String): RunEvent.BotMessage? {
         val turn = sentTurns[client] ?: return null
         val message = replies[client]?.latest ?: return null
-        if (turn.parked && !turn.handOff) {
+        if (turn.parked && !turn.handOff && !turn.settledBeforeRestart) {
             val id = message.turnId ?: return null
             if (runEnds[turn.bot.id to id] !== turn.completion || directRun(turn.bot.id, client) != id) return null
         }

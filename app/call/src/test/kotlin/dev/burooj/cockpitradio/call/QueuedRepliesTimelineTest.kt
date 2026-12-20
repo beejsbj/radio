@@ -89,6 +89,23 @@ class QueuedRepliesTimelineTest {
         assertEquals("both replies are spoken, in order", listOf(longReply, "Second."), call.speaker.spoken.map { it.text })
     }
 
+    @Test fun aRestartPreservesOnlyAnUndisputedDirectReply() {
+        for (dispute in listOf(false, true)) for (end in listOf(false, true)) {
+            val call = pushToTalkWithAReplyQueued()
+            if (dispute) call.at(5_800) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", "other")) }
+            call.at(6_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            call.at(6_100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "t_2", "new")) }
+            call.at(6_200) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_2", "new-msg", "Unrelated.", true)) }
+            if (end) call.at(6_300) { CallEvent.EndRequested(it) }
+            call.run()
+            assertEquals(if (dispute || end) 0 else 1, call.speaker.spoken.count { it.text == "Second." })
+            assertEquals(if (dispute) 0 else 1, call.transcript.count { it.text == "Second." })
+            assertTrue(call.transcript.none { it.text == "Unrelated." })
+            assertTrue(call.speaker.spoken.none { it.text == "Unrelated." })
+            assertTrue(call.backend.stopped.isEmpty())
+        }
+    }
+
     @Test
     fun `a restart still turns a turn whose reply is not in into no answer`() {
         val call = CallTimeline(CallEngine("call-1")).apply { at(0) { CallEvent.CallStarted(it, otto, CallMode.Direct) } }
