@@ -384,7 +384,7 @@ class CallEngine(private val callId: String) {
             private set
 
         private fun conflictsWith(next: RunEvent.BotMessage): Boolean {
-            val prior = latest ?: return true
+            val prior = latest ?: return ambiguous
             return ambiguous || prior.messageId != next.messageId || prior.disputedBy(next) ||
                 (prior.seq != null && next.seq != null && next.seq < prior.seq)
         }
@@ -396,14 +396,13 @@ class CallEngine(private val callId: String) {
             if (prior.messageId != next.messageId || prior.text != next.text.trim()) ambiguous = true
         }
 
-        // Discard withdrawn words, but don't forget that a different answer also existed.
-        // We cannot recover the order of competing drafts from their finalization order.
-        fun removeIfWithdrawn(deletion: RunEvent.MessageDeleted, disputed: Boolean): Boolean {
-            val reply = latest ?: return false
-            if (reply.botId != deletion.botId || reply.messageId != deletion.messageId) return false
+        // Keep the empty slot and any dispute, never the withdrawn words. A new
+        // reply can fill the slot before the finish, but not after it.
+        fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean) {
+            val reply = latest ?: return
+            if (reply.botId != deletion.botId || reply.messageId != deletion.messageId) return
             latest = null
             if (disputed) ambiguous = true
-            return !ambiguous
         }
     }
 
@@ -2588,15 +2587,8 @@ class CallEngine(private val callId: String) {
     private fun withdraw(deletion: RunEvent.MessageDeleted, disputed: Boolean = false): List<CallAction> {
         withdrawn += deletion.botId to deletion.messageId
         fun matches(m: RunEvent.BotMessage?) = m?.botId == deletion.botId && m.messageId == deletion.messageId
-        fun remove(reply: CompleteReply): Boolean {
-            // Leave an empty slot after a finish so a late draft cannot take
-            // the place of withdrawn words while ownership is still unclear.
-            val message = reply.latest ?: return false
-            val finished = message.turnId?.let { (message.botId to it) in runEnds } == true
-            return reply.removeIfWithdrawn(deletion, disputed || finished)
-        }
-        earlyMessages.values.removeAll(::remove)
-        replies.values.removeAll(::remove)
+        earlyMessages.values.forEach { it.withdraw(deletion, disputed) }
+        replies.values.forEach { it.withdraw(deletion, disputed) }
         return revokeReadings(::matches)
     }
 
@@ -2727,7 +2719,7 @@ class CallEngine(private val callId: String) {
                 if (run.complete) {
                     // Even an empty first revision occupies its position. A later replay
                     // cannot fill that position with an independently unobserved claim.
-                    if (previous == null || run.text.isNotBlank() || previous.latest?.messageId == run.messageId) {
+                    if (previous?.latest == null || run.text.isNotBlank() || previous.latest?.messageId == run.messageId) {
                         val reply = CompleteReply(run.copy(text = run.text.trim()), previous)
                         if (client != null) replies[client] = reply else earlyMessages[key] = reply
                     }
