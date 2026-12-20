@@ -204,6 +204,32 @@ class CorrectionWorkTimelineTest {
         assertEquals(listOf(originalEmail), call.sent())
     }
 
+    @Test fun queuedCorrectionKeepsItsGuidanceButDropsDisputedWords() {
+        val updates = listOf(
+            RunEvent.ReplayGap("rose"), RunEvent.ReplayGap("otto"),
+            RunEvent.BackendRestarted("otto", replayGap = true),
+            RunEvent.MessageDeleted("otto", "m_t_1"),
+            RunEvent.BotMessage("otto", "t_1", "older", "I didn't send it.", true),
+            RunEvent.BotMessage("otto", "t_1", "m_t_1", "I didn't send it.", true),
+            RunEvent.BotMessage("otto", "t_2", "m_t_1", "Unrelated.", true),
+        )
+        for (update in updates) for (change in listOf(false, true)) {
+            val call = call()
+            call.emailSam(effectAfterMs = 2_050, finishesAnyway = true)
+            call.says(if (change) "actually, email Alex instead" else "scratch that", 4_000)
+            // The success at 5.32 s settles the correction while speech is held.
+            call.at(5_290) { CallEvent.PhoneHold(it, true) }
+            call.at(5_500) { CallEvent.Run(it, update) }
+            call.at(6_000) { CallEvent.PhoneHold(it, false) }
+            call.run(untilMs = 30_000)
+            val expected = if (update.botId == "rose") reported else uncertain
+            if (change) call.changeReport(expected, 6_000) else assertEquals(listOf(expected), call.spoken())
+            assertTrue(call.speaker.spoken.all { it.at >= 6_000 })
+            call.onlySent(originalEmail)
+            assertEquals(mapOf("email Sam" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun resultBeforeAlreadyFinished() {
         // The complete message at 5.30 s beats the stop answer, which beats the 5.32 s stream event.
         for (result in listOf("I didn't send it.", "x".repeat(161), "")) {

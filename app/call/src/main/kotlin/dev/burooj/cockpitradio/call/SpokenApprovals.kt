@@ -81,7 +81,11 @@ class SpokenApprovals internal constructor(
     private class Line(
         val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
         val cardId: String? = null, val report: Report? = null, val stopNotice: Boolean = false,
-    )
+        var quote: RunEvent.BotMessage? = null, val guidance: String = "",
+    ) {
+        // Keep the fallback and the guidance independent of any revocable quotation.
+        fun words() = (quote?.let { Corrections.finished(it.text) } ?: text) + guidance
+    }
 
     /** An answer sent, waiting for the stream to say its card closed. */
     private data class Sent(val card: Card, val at: Long)
@@ -367,7 +371,7 @@ class SpokenApprovals internal constructor(
             return again + told + next(at)
         }
         // An approval read while locked or dark invites only a no, whatever this reading would have said (T-345 item 3).
-        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.text, reading = reading != null)
+        val actions = line.cue?.let { mouth.cue(it) }.orEmpty() + mouth.say(at, line.bot, noOnly ?: line.words(), reading = reading != null)
         val id = actions.filterIsInstance<CallAction.Speak>().lastOrNull()?.utteranceId
         if (line.stopNotice) stopNoticeId = id
         line.report?.utterance = id
@@ -561,8 +565,14 @@ class SpokenApprovals internal constructor(
     }
 
     /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
-    internal fun tell(bot: CallBot, text: String) {
-        lines.addLast(Line(bot, text, stopNotice = text == Corrections.SIGNALLED || text == Corrections.STOPPED))
+    internal fun tell(bot: CallBot, text: String, quote: RunEvent.BotMessage? = null) {
+        lines.addLast(Line(bot, text, stopNotice = text == Corrections.SIGNALLED || text == Corrections.STOPPED, quote = quote))
+    }
+
+    internal fun hasQuote(matches: (RunEvent.BotMessage) -> Boolean) = lines.any { it.quote?.let(matches) == true }
+
+    internal fun withdrawQuotes(matches: (RunEvent.BotMessage) -> Boolean) {
+        for (line in lines) if (line.quote?.let(matches) == true) line.quote = null
     }
 
     private class Report(val target: String?, val recovery: Boolean) {
@@ -573,17 +583,19 @@ class SpokenApprovals internal constructor(
     }
     private val reports = mutableMapOf<String, Report>()
 
-    internal fun reportChange(bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false) {
+    internal fun reportChange(
+        bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false, quote: RunEvent.BotMessage? = null,
+    ) {
         val recovery = outcome == Corrections.RECOVERY
         val guidance = when {
             recovery -> Corrections.guide(CorrectionRules.FollowUp.Reset)
             offer -> "I didn't send the change. " + Corrections.guide(CorrectionRules.FollowUp.Use)
             else -> Corrections.askAgain(bot)
         }
-        val text = "$outcome $guidance"
         val report = Report(target, recovery)
         reports[bot.id] = report
-        lines.addLast(Line(bot, text, report = report, stopNotice = outcome == Corrections.STOPPED))
+        lines.addLast(Line(bot, outcome, report = report, stopNotice = outcome == Corrections.STOPPED,
+            quote = quote, guidance = " $guidance"))
     }
 
     internal fun heardReport(botId: String, target: String): Long? =

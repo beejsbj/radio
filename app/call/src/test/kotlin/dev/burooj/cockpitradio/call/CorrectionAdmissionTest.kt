@@ -207,9 +207,22 @@ class CorrectionAdmissionTest {
         assertEquals(mapOf("old" to 1, "timer" to 1, "replacement" to 1), call.backend.effects)
     }
 
-    @Test fun aFinishDuringAdmissionCannotChooseBetweenDrafts() {
+    @Test fun aFinishDuringAdmissionCannotChooseBetweenDrafts() = disputedReply(24_100)
+
+    @Test fun conflictingWordsAfterParkingCannotBecomeTheCorrectionReport() {
+        disputedReply(24_300)
+        disputedReply(24_300, earlyFinish = true)
+        disputedReply(24_300, messageId = "m_t_1")
+    }
+
+    private fun disputedReply(atMs: Long, earlyFinish: Boolean = false, messageId: String = "other") {
         val call = deadline(start = 21_000, effect = 21_500, reply = "I didn't send it.")
-        call.at(24_100) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", "newer", "Sent to Sam.", true)) }
+        // The usual message arrives at 24.15 s, completion at 24.17 s and admission
+        // at 25.15 s. Also exercise a run parked before either message arrived.
+        if (earlyFinish) call.at(24_100) {
+            CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, "success"))
+        }
+        call.at(atMs) { CallEvent.Run(it, RunEvent.BotMessage("otto", "t_1", messageId, "Sent to Sam.", true)) }
         call.run(untilMs = 45_000)
         call.checkDispatch(original, timer)
         assertTrue(call.backend.stopped.isEmpty())

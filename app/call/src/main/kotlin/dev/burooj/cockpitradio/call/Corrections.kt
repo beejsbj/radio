@@ -68,9 +68,9 @@ internal class Corrections {
         const val SIGNALLED = "I asked that one to stop. It may still go through."
 
         // Identify the old result explicitly. Never resume its playback or read out a superseded long answer.
-        fun report(outcome: String, result: String?): String = when (outcome) {
+        fun report(outcome: String): String = when (outcome) {
             "cancelled", "interrupted" -> STOPPED
-            "success" -> finished(result)
+            "success" -> finished(null)
             "failure" -> FAILED
             else -> "I can't confirm what happened to the original job."
         }

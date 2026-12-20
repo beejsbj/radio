@@ -2148,11 +2148,11 @@ class CallEngine(private val callId: String) {
             Proposal(target, to, turn.text)
         } else null
         if (finished != null) {
-            val report = if (finished.announced && finished.run.outcome == "success") Corrections.FINISHED else Corrections.report(finished.run.outcome, null)
+            val report = if (finished.announced && finished.run.outcome == "success") Corrections.FINISHED else Corrections.report(finished.run.outcome)
             return actions + finishCorrection(correction, report)
         }
         sentTurns[target]?.completion?.let {
-            return actions + finishCorrection(correction, correction.report(it.outcome, replies[target]))
+            return actions + reportCompletion(correction, it.outcome, replies[target])
         }
         runId?.let { turnId ->
             correction.turnId = turnId
@@ -2183,13 +2183,17 @@ class CallEngine(private val callId: String) {
         return emptyList()
     }
 
-    private fun Corrections.Pending.report(outcome: String, reply: CompleteReply?): String =
-        Corrections.report(outcome, reply?.takeIf { canQuote && !it.ambiguous }?.latest?.text)
+    private fun reportCompletion(correction: Corrections.Pending, outcome: String, reply: CompleteReply?): List<CallAction> {
+        val quote = reply?.takeIf { outcome == "success" && correction.canQuote && !it.ambiguous }?.latest
+        return finishCorrection(correction, Corrections.report(outcome), quote)
+    }
 
-    private fun finishCorrection(correction: Corrections.Pending, report: String): List<CallAction> {
+    private fun finishCorrection(
+        correction: Corrections.Pending, report: String, quote: RunEvent.BotMessage? = null,
+    ): List<CallAction> {
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
-        if (correction.released || !correction.change) cards.tell(correction.bot, report)
-        else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target)
+        if (correction.released || !correction.change) cards.tell(correction.bot, report, quote)
+        else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target, quote = quote)
         // Its run's later words, its reply included, are never spoken.
         correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
         val timing = sentTurns[correction.target]?.timing
@@ -2474,7 +2478,8 @@ class CallEngine(private val callId: String) {
     private fun conflictingOwner(edit: RunEvent.BotMessage): Boolean {
         fun conflicts(m: RunEvent.BotMessage?) = m != null && m.botId == edit.botId &&
             m.messageId == edit.messageId && m.turnId != edit.turnId
-        return replies.values.any { conflicts(it.latest) } || earlyMessages.values.any { conflicts(it.latest) } ||
+        return cards.hasQuote(::conflicts) || replies.values.any { conflicts(it.latest) } ||
+            earlyMessages.values.any { conflicts(it.latest) } ||
             liveTurns.any { conflicts(it.relay?.reply) } || lostResults.any { conflicts(it.reply) } || conflicts(playingReport?.result?.reply)
     }
 
@@ -2487,6 +2492,7 @@ class CallEngine(private val callId: String) {
     }
 
     private fun revokeReadings(matches: (RunEvent.BotMessage?) -> Boolean): List<CallAction> {
+        cards.withdrawQuotes(matches)
         // Leave the parked turn in order. Without its words it will warn before a retry.
         replies.entries.removeAll { (client, reply) ->
             val turn = sentTurns[client]
@@ -2586,13 +2592,18 @@ class CallEngine(private val callId: String) {
                 if (client != null) {
                     val turn = sentTurns.getValue(client)
                     if (turn.parked) {
-                        // A Direct success can beat its own words while a correction waits for admission.
-                        // Fill that gap once. Neither playback nor the replacement may start here.
-                        if (!turn.handOff && turn.silentOutcome == "success" && awaitingAdmission(client) &&
-                            run.complete && run.text.isNotBlank() && client !in replies
-                        ) {
-                            replies[client] = CompleteReply(run.copy(text = run.text.trim()))
-                            turn.silentOutcome = null
+                        // A parked Direct reply still belongs to a possible correction. An
+                        // incompatible late draft can disqualify it, never choose the winner.
+                        if (!turn.handOff && run.complete) {
+                            val prior = replies[client]?.latest
+                            if (prior != null && (prior.messageId != run.messageId || prior.text != run.text.trim())) {
+                                turn.evidence = Evidence.Incomplete
+                            } else if (turn.silentOutcome == "success" && awaitingAdmission(client) &&
+                                run.text.isNotBlank() && client !in replies
+                            ) {
+                                replies[client] = CompleteReply(run.copy(text = run.text.trim()))
+                                turn.silentOutcome = null
+                            }
                         }
                         return revoked
                     }
@@ -2746,7 +2757,7 @@ class CallEngine(private val callId: String) {
         // The same result settles the correction whether it beats or follows the stop response.
         // Completion can identify the job before turn.started. Release only the other jobs' cards.
         val ready = if (correction.turnId == null) cards.replaced(at, run.botId, client, run.turnId) else emptyList()
-        return ready + finishCorrection(correction, correction.report(run.outcome, replies[client] ?: early))
+        return ready + reportCompletion(correction, run.outcome, replies[client] ?: early)
     }
 
     private fun completed(at: Long, run: RunEvent.TurnCompleted, client: String): List<CallAction> {
