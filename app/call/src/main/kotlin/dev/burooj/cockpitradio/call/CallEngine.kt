@@ -411,7 +411,8 @@ class CallEngine(private val callId: String) {
     private val withdrawn = mutableSetOf<Pair<String, String>>()
 
     /** Complete messages for backend turns not (yet) known to be this call's: the stream may carry
-     *  a turn's message before its TurnStarted. Dropped when such a turn completes. */
+     *  a turn's message before its TurnStarted. Keep it across a clientless finish while
+     *  a request can still claim it, including while a correction is being decided. */
     private val earlyMessages = mutableMapOf<Pair<String, String>, CompleteReply>()
 
     // Starts and explicit finishes both identify a run. A disputed or unidentified
@@ -2669,6 +2670,9 @@ class CallEngine(private val callId: String) {
                         awaitingCorrection(client, event.at)) turn.awaitingOwner = true
                     if (turn.backendId != null || clientFor(run.botId, run.turnId) != null) return emptyList()
                     turn.backendId = run.turnId
+                    // A clientless finish may have arrived before this start.
+                    // Resolve its saved reply even if the rival has already gone.
+                    if (!turn.handOff && key in runEnds) turn.awaitingOwner = true
                     if (turn.evidence == Evidence.NeedsFreshStart) turn.evidence = Evidence.Intact
                     progress(client, turn, event.at)
                     earlyMessages.remove(key)?.let { replies[client] = it }
@@ -2697,23 +2701,15 @@ class CallEngine(private val callId: String) {
                 } else emptyList()
                 val key = run.botId to turnId
                 val previous = if (client != null) replies[client] else earlyMessages[key]
-                // A run can finish before we know which request it answers.
-                // Protect the reply in either cache, even before it is parked.
-                if (previous != null && key in runEnds) {
-                    if (run.complete) previous.checkLateDraft(run)
+                // The finish fixes the reply, including silence, even when it
+                // precedes the start. Later drafts can only invalidate a quote.
+                if (key in runEnds) {
+                    if (run.complete) previous?.checkLateDraft(run)
                     return revoked
                 }
                 if (client != null) {
                     val turn = sentTurns.getValue(client)
-                    if (turn.parked) {
-                        if (!turn.handOff && run.complete && turn.silentOutcome == "success" &&
-                            awaitingAdmission(client) && run.text.isNotBlank() && previous == null
-                        ) {
-                            replies[client] = CompleteReply(run.copy(text = run.text.trim()))
-                            turn.silentOutcome = null
-                        }
-                        return revoked
-                    }
+                    if (turn.parked) return revoked
                     progress(client, turn, event.at)
                 }
                 if (run.complete) {
@@ -2848,8 +2844,12 @@ class CallEngine(private val callId: String) {
         val correction = client?.let { corrections.of(it) }
         val turn = client?.let { sentTurns[it] }
         if (client == null || (turn == null && correction == null)) {
-            // A conflicting completion can precede the start or the correct client ID.
-            val awaitingStart = sentTurns.values.any { it.bot.id == run.botId && it.backendId == null && !it.parked }
+            // A competing start can make every request appear bound while
+            // the real run's clientless finish is still waiting for its start.
+            val awaitingStart = sentTurns.any { (id, pending) ->
+                pending.bot.id == run.botId && !pending.parked && (pending.backendId == null ||
+                    pending.awaitingOwner || (!pending.handOff && awaitingCorrection(id, at)))
+            }
             if (!awaitingStart && corrections.waiting(run.botId) == null) run.turnId?.let { earlyMessages.remove(run.botId to it) }
             return emptyList()
         }

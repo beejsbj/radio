@@ -358,6 +358,19 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun aFirstDraftAfterTheFinishCannotFillASilentReply() {
+        for (reject in listOf(false, true)) {
+            val call = deadline(start = 21_000, effect = 21_500, reject = reject, reply = "Late draft.")
+            // This finish precedes even the first message at 24.15 s.
+            call.at(24_100) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", "t_1", first, "success")) }
+            call.run(untilMs = 45_000)
+            assertTrue(call.speaker.spoken.none { "Late draft." in it.text })
+            if (reject) assertEquals(1, call.actions.count { it.value == CallAction.NoAnswer(otto, first) })
+            else assertEquals(1, call.speaker.spoken.count { it.text.startsWith(Corrections.finished(null)) })
+            call.checkDispatch(original, timer)
+        }
+    }
+
     @Test fun aReplacementBeforeTheFinishCanStillSupplyTheReply() {
         val call = deadline(start = 21_000, effect = 21_500, reply = "Old draft.")
         call.at(24_160) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "m_t_1")) }
@@ -369,15 +382,19 @@ class CorrectionAdmissionTest {
     }
 
     @Test fun aLateDraftCannotReplaceTheReplyWhileOwnershipIsUnclear() {
-        for (fallback in listOf(false, true)) for (bound in listOf(false, true)) {
+        // The real start at 23.35 or 24.85 s can trail its own clientless
+        // finish. Clear the rival on either side of that delayed start.
+        for (fallback in listOf(false, true)) for ((bound, start, clearAt) in listOf(
+            Triple(true, 21_000L, 24_900L), Triple(false, 21_000L, 24_900L),
+            Triple(false, 22_500L, 24_500L), Triple(false, 22_500L, 24_900L),
+        )) {
             val offset = if (fallback) 15_000L else 0L
             val email = if (fallback) "t_2" else "t_1"
             for (reject in listOf(false, true)) for ((draft, deletedAt) in listOf(
                 "draft" to null, "m_$email" to null, "older" to 24_160L, "older" to 24_250L,
             )) {
-                val call = deadline(start = 21_000, effect = 21_500, reject = reject, reply = "Sent to Sam.", afterFallback = fallback)
-                // The email starts at 23.35 s and finishes at 24.17 s. Exercise
-                // both the bound reply and one waiting under only its run ID.
+                val call = deadline(start = start, effect = 21_500, reject = reject, reply = "Sent to Sam.", afterFallback = fallback)
+                // Exercise both the bound reply and one waiting under only its run ID.
                 if (bound) call.at(offset + 23_800) {
                     CallEvent.Run(it, RunEvent.TurnCompleted("otto", "disputed", first, "failure"))
                 } else call.at(offset + 23_200) {
@@ -388,7 +405,7 @@ class CorrectionAdmissionTest {
                 call.at(offset + 24_300) {
                     CallEvent.Run(it, RunEvent.BotMessage("otto", email, draft, "I didn't send it.", true))
                 }
-                call.at(offset + 24_900) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
+                call.at(offset + clearAt) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "disputed", "other")) }
                 call.run(untilMs = offset + 45_000)
                 val words = call.speaker.spoken.map { it.text }
                 assertTrue(words.none { "I didn't send it." in it })
