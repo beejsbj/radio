@@ -193,6 +193,11 @@ object ContractCodec {
         // Keep independent events such as withdrawal keyed by their own message ID.
         fun id(key: String) = (d[key] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
         val turnId = id("turn_id")
+        // A missing client can be recovered from a start. A damaged one cannot.
+        if ((type == "turn.started" || type == "turn.completed") &&
+            "client_message_id" in d && id("client_message_id") == null) {
+            return ConversationEvent.Unknown(seq, bot, "unreadable", at)
+        }
         if (type == "message.completed" && turnId == null && d["turn_id"]?.let { it !is JsonNull } == true) {
             return ConversationEvent.Unknown(seq, bot, type, at)
         }
@@ -203,7 +208,7 @@ object ContractCodec {
                 attachments = decodeAttachments(d["attachments"]),
             )
             "turn.started" -> ConversationEvent.TurnStarted(
-                seq, bot, turnId ?: "", d.string("client_message_id"), at,
+                seq, bot, turnId ?: "", id("client_message_id"), at,
             )
             "message.delta", "message.completed" -> {
                 // A malformed update must not replace an earlier answer in the call or chat.

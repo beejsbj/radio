@@ -15,7 +15,13 @@ class SseParser {
     /** Feed one line (without its line ending); returns a frame when the line completes one. */
     fun feed(line: String): Frame? {
         if (line.isEmpty()) {
-            val frame = if (hasData) Frame(id, event, data.toString()) else null
+            // Missing payload on a named result event is damaged evidence. Send the
+            // empty payload through the same decoder as broken JSON. Ignore heartbeats.
+            val evidence = when (event) {
+                "turn.started", "turn.completed", "message.completed", "message.deleted" -> true
+                else -> false
+            }
+            val frame = if (hasData || evidence) Frame(id, event, data.toString()) else null
             event = null
             data.clear()
             hasData = false
