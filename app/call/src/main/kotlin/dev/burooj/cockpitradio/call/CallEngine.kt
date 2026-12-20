@@ -145,7 +145,7 @@ class CallEngine(private val callId: String) {
 
     private fun currentRun(botId: String, turnId: String): Boolean {
         val client = clientFor(botId, turnId) ?: return false
-        return sentTurns[client]?.bot?.id == botId && corrections.of(client) == null && corrections.waiting(botId) == null
+        return uniqueRun(botId, client) == turnId && corrections.of(client) == null && corrections.waiting(botId) == null
     }
 
     private val handsFree = HandsFreeTurns(settings, ::separateCompletedTurn, ::continueCorrection) {
@@ -444,6 +444,11 @@ class CallEngine(private val callId: String) {
     private val overlaps = mutableMapOf<String, MutableList<Overlap>>()
 
     private fun trackOverlap(botId: String, client: String) {
+        // The old request can time out of sentTurns while its stop is still
+        // pending. Only the late stop waits. The new card can stand on its own.
+        for (stop in corrections.awaitingStart(botId)) {
+            if (stop.released) stop.freshRequests += client
+        }
         for ((other, turn) in sentTurns) {
             if (turn.bot.id != botId || turn.handOff || turn.parked || corrections.of(other)?.released == true) continue
             overlaps.getOrPut(botId) { mutableListOf() }.add(Overlap(other, client, turn.backendId))
@@ -466,10 +471,21 @@ class CallEngine(private val callId: String) {
         // arrive before the surviving start, even after a rejected correction.
         val client = clientFor(key.first, key.second) ?: return
         val turn = sentTurns.getValue(client)
-        if (!turn.handOff && !turn.parked && corrections.of(client) == null) {
+        if (!turn.handOff && corrections.of(client) == null) {
+            // An end for someone else's run cannot settle this request. Keep
+            // listening for its own start, even if a silent end was queued.
+            turn.unpark(client)
             turn.awaitingOwner = true
             turn.retireDisputedStart(client)
         }
+    }
+
+    private fun SentTurn.unpark(client: String) {
+        if (!parked) return
+        readyReplies.remove(client)
+        parked = false
+        completion = null
+        silentOutcome = null
     }
 
     // A valid successor can arrive before the judge admits a correction. Only
@@ -489,6 +505,7 @@ class CallEngine(private val callId: String) {
 
     private fun directRun(botId: String, client: String): String? {
         val id = uniqueRun(botId, client) ?: return null
+        if (corrections.of(client)?.freshRequests?.any { uniqueRun(botId, it) == null } == true) return null
         for (overlap in overlaps[botId].orEmpty()) {
             val peer = overlap.peer(client) ?: continue
             val prior = overlap.priorRun
@@ -2291,8 +2308,11 @@ class CallEngine(private val callId: String) {
         if (!inTranscript) actions += append(TranscriptLine(at, Speaker.Burooj, turn.text))
         val finished = turn.finishedTarget
         val pending = sentTurns[target]
-        val runId = finished?.run?.turnId ?: pending?.completion?.turnId ?: directRun(to.id, target)
-        if (finished == null) bindDirectRun(target, runId)
+        val runId = finished?.run?.turnId ?: directRun(to.id, target)
+        if (finished == null) {
+            if (runId == null) pending?.unpark(target)
+            bindDirectRun(target, runId)
+        }
         // Only admission takes the job. Later lines already waiting on this same job
         // must not become independent requests when its stop settles before their verdicts.
         for (line in verdicts.all) {
@@ -2308,9 +2328,6 @@ class CallEngine(private val callId: String) {
         if (finished != null) {
             val report = if (finished.announced && finished.run.outcome == "success") Corrections.FINISHED else Corrections.report(finished.run.outcome)
             return actions + finishCorrection(correction, report, end = finished.run)
-        }
-        pending?.completion?.let {
-            return actions + reportCompletion(correction, it, replies[target])
         }
         if (runId != null) {
             actions += stopOrReport(correction, runId)
@@ -3003,10 +3020,22 @@ class CallEngine(private val callId: String) {
         return if (heldBack(at, client)) listOf(CallAction.ScheduleTick(replyHold.releaseAt(at))) else emptyList()
     }
 
+    // Another start or finish can dispute the binding while the words
+    // wait behind another speaker. End and playback must agree on attribution.
+    private fun replyForRelease(client: String): RunEvent.BotMessage? {
+        val turn = sentTurns[client] ?: return null
+        val message = replies[client]?.latest ?: return null
+        if (turn.parked && !turn.handOff) {
+            val id = message.turnId ?: return null
+            if (runEnds[turn.bot.id to id] !== turn.completion || directRun(turn.bot.id, client) != id) return null
+        }
+        return message
+    }
+
     /** Speak [client]'s turn's reply, which is in; after the reply playing now, if one is (N1: never cut it). */
     private fun speakReply(at: Long, client: String): List<CallAction> {
         // A deletion between completion and the next pause leaves no answer to read.
-        val message = replies[client]?.latest ?: return noAnswer(at, client,
+        val message = replyForRelease(client) ?: return noAnswer(at, client,
             if (sentTurns[client]?.handOff == true) MissingResult.Unconfirmed else MissingResult.Failed)
         val reply = message.text
         val turn = sentTurns[client] ?: return emptyList()
@@ -3329,7 +3358,7 @@ class CallEngine(private val callId: String) {
         // the call's transcript, so the screen shows what was said to him (PR #56 round 1).
         readyReplies.forEach { client ->
             val bot = sentTurns[client]?.takeIf { it.parked && it.missingResult == null }?.bot ?: return@forEach
-            replies[client]?.latest?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it.text)) }
+            replyForRelease(client)?.let { actions += append(TranscriptLine(at, Speaker.Bot(bot.id), it.text)) }
         }
         // Turns whose reply hasn't begun to play keep their timings too (T-214).
         sentTurns.values.forEach { turn -> turn.timing?.let { actions += CallAction.RecordTiming(it.copy(outcome = TimingOutcome.CallEnded)) } }

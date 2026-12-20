@@ -56,6 +56,49 @@ class CorrectionRecoveryTest {
         assertTrue(call.backend.stopped.isEmpty())
     }
 
+    @Test fun aLateStopAfterResetMustNotCancelTheNewTimer() {
+        for (fallback in listOf(false, true)) for (timeout in listOf(false, true)) for (wrong in listOf(false, true)) {
+            val otto = CallBot("otto", "Otto")
+            val first = "Otto, email Sam the report"
+            val fresh = "Otto, set a timer"
+            val sendAt = if (timeout) 195_000L else 55_000L
+            val call = CallTimeline(CallEngine("reset")).apply {
+                judge = FallbackJudge(null)
+                judgeLatencyMs = 100
+                burooj.handsFree = true
+                burooj.checksVoice = true
+                speaker.msPerChar = 25
+                val mode = if (fallback) CallMode.Live else CallMode.Direct
+                at(0) { CallEvent.CallStarted(it, otto, mode, CallSettings(handsFree = true),
+                    listOf(otto), ownVoice = true, startedLocked = false, protectDirect = true) }
+                if (fallback) at(100) { CallEvent.LiveVoice(it, LiveVoiceEvent.Refused(LiveRefusal.Network)) }
+                ticks(untilMs = sendAt + 30_000)
+                backend.works("otto", "email", startAfterMs = 500_000, effectAfterMs = sendAt + 15_000)
+                backend.works("otto", "timer", startAfterMs = 4_000, reply = "Timer started.")
+                burooj.says(first, 1_000, 1_800)
+                burooj.says("Otto, actually, email Alex instead", 6_000, 6_800)
+                burooj.says("Otto, I checked, start fresh", 50_000, 50_800)
+                burooj.says(fresh, sendAt, sendAt + 800)
+                at(sendAt + 3_000) {
+                    CallEvent.Run(it, RunEvent.TurnStarted("otto", if (wrong) "t_2" else "t_1", "reset-turn-1"))
+                }
+            }.run(untilMs = sendAt + 30_000)
+            assertEquals(fallback, call.actions.any { it.value == CallAction.SwitchMode(CallMode.Direct) })
+            assertEquals(timeout, call.actions.any { it.value == CallAction.NoAnswer(otto, "reset-turn-1") && it.at < sendAt })
+            assertEquals(listOf(first, fresh), call.backend.received.map { it.text })
+            if (wrong) {
+                assertTrue(call.backend.stopped.isEmpty())
+                assertEquals(mapOf("email" to 1, "timer" to 1), call.backend.effects)
+                assertTrue(call.speaker.spoken.none { it.text == "Timer started." })
+            } else {
+                val identified = call.backend.received.last().at + 4_000
+                assertEquals(listOf(identified to "reset-turn-1"), call.backend.stopped)
+                assertEquals(mapOf("timer" to 1), call.backend.effects)
+                assertEquals(1, call.speaker.spoken.count { it.text == "Timer started." })
+            }
+        }
+    }
+
     private fun recover(gap: Gap, cut: Boolean = false, late: Boolean = false, question: Boolean = false) {
         val otto = CallBot("otto", "Otto")
         val first = "Otto, email Sam the report"

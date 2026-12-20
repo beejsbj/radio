@@ -241,6 +241,12 @@ class CorrectionAdmissionTest {
                 val replayAt = if (fallback) 39_300L else 24_300L
                 call.at(replayAt) { CallEvent.Run(it, event) }
                 call.at(replayAt + 50) { CallEvent.Run(it, RunEvent.TurnCompleted("otto", run, first, "success", seq = 82)) }
+                val lostOwner = event is RunEvent.TurnStarted && event.clientTurnId == "other" ||
+                    event is RunEvent.TurnCompleted && event.turnId == run && event.botId == "otto" && event.clientTurnId == "other"
+                if (lostOwner) {
+                    call.checkUnresolved(if (fallback) 15_000L else 0L, reject = false)
+                    continue
+                }
                 call.run(untilMs = 60_000)
                 assertEquals(if (fallback) 1 else 0, call.backend.received.count { it.kind == TurnKind.HandOff })
                 assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
@@ -277,7 +283,11 @@ class CorrectionAdmissionTest {
                 assertEquals(Corrections.finished(null) + " " + Corrections.askAgain(otto), report)
             }
             val rival = stop.copy(clientTurnId = "other", seq = 81)
-            assertTrue(replay(stop, rival).speaker.spoken.single { it.at > at }.text.startsWith(Corrections.finished(null)))
+            // Two clients dispute the run itself. Even an unquoted finish
+            // would prematurely release the hold on the original request.
+            val disputed = replay(stop, rival)
+            assertTrue(disputed.speaker.spoken.none { it.at > at })
+            disputed.checkUnresolved(if (fallback) 15_000L else 0L, reject = false)
             for (other in listOf(stop.copy(seq = 81), success.copy(turnId = "another"), success.copy(botId = "rose"))) {
                 val report = replay(stop, other).speaker.spoken.single { it.at > at }.text
                 assertTrue(report.startsWith(Corrections.STOPPED))
@@ -652,6 +662,64 @@ class CorrectionAdmissionTest {
             assertEquals("Done.", reply.text)
             assertEquals(1, call.speaker.spoken.count { it.text == reply.text })
             assertTrue(call.backend.stopped.isEmpty())
+        }
+    }
+
+    private enum class WaitingReply { Intact, Disputed, Withdrawn }
+
+    @Test fun aReplyQueuedBehindRoseStillNeedsItsOwnerAtPlaybackAndEnd() {
+        for (fallback in listOf(false, true)) for (end in listOf(false, true)) for (reply in WaitingReply.values()) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 4_000, effect = 90_000, reject = true, afterFallback = fallback,
+                timerStart = 90_000, timerEffect = 90_000)
+            val route = "Take the longer route along the river."
+            val words = "Timer set."
+            val id = if (reply == WaitingReply.Disputed) "third" else if (fallback) "t_3" else "t_2"
+            call.backend.answers("rose", route, afterMs = 14_000)
+            call.burooj.says("Rose, check the route", offset + 9_000, offset + 9_800)
+            call.at(offset + 24_440) { CallEvent.Run(it, RunEvent.BotMessage("otto", id, "waiting", words, true)) }
+            call.at(offset + 24_460) {
+                CallEvent.Run(it, RunEvent.TurnCompleted("otto", id, "deadline-turn-2", "success"))
+            }
+            // Rejection releases the reply at 25.15 s. Rose still has the speaker.
+            when (reply) {
+                WaitingReply.Disputed -> call.at(offset + 25_500) {
+                    CallEvent.Run(it, RunEvent.TurnStarted("otto", id, "other"))
+                }
+                WaitingReply.Withdrawn -> call.at(offset + 25_500) {
+                    CallEvent.Run(it, RunEvent.MessageDeleted("otto", "waiting"))
+                }
+                WaitingReply.Intact -> Unit
+            }
+            if (end) call.at(offset + 25_800) { CallEvent.EndRequested(it) }
+            call.run(untilMs = offset + 40_000)
+            val roseAt = call.speaker.spoken.single { it.text == route }.at
+            assertTrue(roseAt <= offset + 25_150 && roseAt + route.length * call.speaker.msPerChar > offset + 25_800)
+            val intact = reply == WaitingReply.Intact
+            val lines = call.transcript.filter { it.text == words }
+            assertEquals(if (intact) 1 else 0, lines.size)
+            val readings = call.speaker.spoken.filter { it.text == words }
+            assertEquals(if (intact && !end) 1 else 0, readings.size)
+            if (intact && !end) {
+                assertEquals("deadline-turn-2", lines.single().turnId)
+                assertTrue(readings.single().at >= roseAt + route.length * call.speaker.msPerChar)
+            }
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.botId == "otto" && it.kind == TurnKind.Voice }.map { it.text })
+        }
+    }
+
+    @Test fun aQueuedTimerCanIdentifyTheEmailTooLateToStopIt() {
+        for (fallback in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val call = deadline(start = 4_000, timerStart = 23_000, effect = 24_000, reply = "Sent to Sam.",
+                afterFallback = fallback)
+            call.run(untilMs = offset + 45_000)
+            val report = call.speaker.spoken.single { it.text.startsWith("The original run finished.") }
+            assertTrue(report.at >= call.timerStartAt())
+            assertTrue(call.backend.stopped.isEmpty())
+            assertEquals(mapOf("old" to 1, "timer" to 1), call.backend.effects)
+            assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
         }
     }
 
