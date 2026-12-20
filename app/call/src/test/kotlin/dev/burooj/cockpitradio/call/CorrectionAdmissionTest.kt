@@ -1309,6 +1309,29 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun anExpiredOfferIsReplacedBeforeTheFirstAudio() {
+        for (fallback in listOf(false, true)) for (restart in listOf(false, true)) {
+            val call = heldUntilName(correction, "Sent.", fallback = fallback)
+            call.run(untilMs = 11_000)
+            call.speaker.firstAudioMs = 2_000
+            if (restart) call.at(13_000) { CallEvent.Run(it, RunEvent.BackendRestarted("otto")) }
+            else {
+                call.at(13_000) { CallEvent.PhoneHold(it, true) }
+                call.at(14_000) { CallEvent.PhoneHold(it, false) }
+            }
+            call.burooj.says("Otto, I checked, use my correction", 25_000, 25_800)
+            call.run(untilMs = 45_000)
+            val offer = call.actions.mapNotNull { it.value as? CallAction.Speak }.single { "use my correction" in it.text }
+            assertTrue(call.events.filterIsInstance<CallEvent.Playback>().none {
+                it.utteranceId == offer.utteranceId && it.state == PlaybackState.Started
+            })
+            val reports = call.transcript.filter { it.speaker == Speaker.Bot("otto") && it.at > 11_500 }
+            assertEquals(listOf(Corrections.FINISHED + " " + Corrections.askAgain(otto)), reports.map { it.text })
+            call.checkDispatch(original)
+            assertEquals(mapOf("original" to 1), call.backend.effects)
+        }
+    }
+
     @Test fun aContradictoryFinishRetiresReuseBeforeOrAfterTheOfferPlays() {
         // Before the name, during synthesis, after playback and during the spoken confirmation.
         for (fallback in listOf(false, true)) for (at in listOf(10_000L, 12_200L, 23_500L, 24_500L)) {

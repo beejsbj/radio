@@ -81,12 +81,20 @@ class SpokenApprovals internal constructor(
     private class Line(
         val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
         val cardId: String? = null, val report: Report? = null, val end: Corrections.End? = null,
-        var quote: RunEvent.BotMessage? = null, val guidance: String = "",
+        var quote: RunEvent.BotMessage? = null, val offer: () -> Boolean = { false },
         val stop: ReplacedRun? = null,
     ) {
         // A second finish can arrive during a phone hold, even after the job left the queue.
         val stopNotice get() = text == Corrections.SIGNALLED ||
             (text == Corrections.STOPPED && stop?.rival != true && end?.disputed != true)
+
+        // The saved change can expire while this report waits for first audio.
+        private val guidance get() = when {
+            report == null -> ""
+            report.recovery -> " " + Corrections.guide(CorrectionRules.FollowUp.Reset)
+            offer() -> " I didn't send the change. " + Corrections.guide(CorrectionRules.FollowUp.Use)
+            else -> " " + Corrections.askAgain(bot)
+        }
 
         fun words(): String {
             if (stop?.rival == true) return if (report == null) Corrections.UNKNOWN
@@ -750,19 +758,14 @@ class SpokenApprovals internal constructor(
     private val reports = mutableMapOf<String, Report>()
 
     internal fun reportChange(
-        bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false,
+        bot: CallBot, outcome: String, target: String? = null, offer: () -> Boolean = { false },
         quote: RunEvent.BotMessage? = null, end: Corrections.End? = null,
     ) {
         val recovery = outcome == Corrections.RECOVERY
-        val guidance = when {
-            recovery -> Corrections.guide(CorrectionRules.FollowUp.Reset)
-            offer -> "I didn't send the change. " + Corrections.guide(CorrectionRules.FollowUp.Use)
-            else -> Corrections.askAgain(bot)
-        }
         val report = Report(target, recovery)
         reports[bot.id] = report
         lines.addLast(Line(bot, outcome, report = report, end = end,
-            quote = quote, guidance = " $guidance",
+            quote = quote, offer = offer,
             stop = target?.takeUnless { recovery }?.let { supersededClients[bot.id to it] }))
     }
 

@@ -876,13 +876,7 @@ class CallEngine(private val callId: String) {
             is CallEvent.TalkReleased -> talkReleased(event)
             is CallEvent.SpeechSegment -> segment(event)
             is CallEvent.EndOfTurn -> endOfTurn(event.at)
-            is CallEvent.Run -> {
-                val actions = run(event) + resolveOwners(event) + cards.recheckOwner(event.at, event.event.botId)
-                if (cards.withdrawStaleReading()) {
-                    playing = null
-                    actions + CallAction.StopPlayback()
-                } else actions
-            }
+            is CallEvent.Run -> run(event) + resolveOwners(event) + cards.recheckOwner(event.at, event.event.botId)
             is CallEvent.Playback -> playback(event)
             is CallEvent.EndRequested -> end(event.at, EndReason.Burooj)
             is CallEvent.PhoneHold -> phoneHold(event)
@@ -961,11 +955,17 @@ class CallEngine(private val callId: String) {
             is CallEvent.LiveVoice -> liveVoice(event)
         }
         if (!bargeIn.active && !decidingSpeech(event.at)) answeredDuringSpeech.clear()
+        // Both stream evidence and local events such as a phone hold can
+        // invalidate the instructions in a reading that hasn't started yet.
+        val withdrawn = if (!ended && cards.withdrawStaleReading()) {
+            playing = null
+            listOf(CallAction.StopPlayback())
+        } else emptyList()
         // A phone resume, a verdict or the end of speech can release a hand-off between ticks.
         // Drain after processing the event so a deletion or new run evidence takes effect first.
         val waiting = handOffCount > 0 && (readyReplies.isNotEmpty() || lostResults.isNotEmpty())
         val released = if (!ended && waiting && !holdHandOff()) nextReply(event.at) else emptyList()
-        return actions + released + whenQuiet(event.at)
+        return actions + withdrawn + released + whenQuiet(event.at)
     }
 
     /**
@@ -2446,8 +2446,8 @@ class CallEngine(private val callId: String) {
         }
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
         if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end, correction.target)
-        else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target,
-            quote = quote, end = end)
+        else cards.reportChange(correction.bot, report, correction.target, quote = quote, end = end,
+            offer = { !cards.activePrompt && proposal?.target == correction.target })
         // Its run's later words, its reply included, are never spoken.
         correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
         val timing = sentTurns[correction.target]?.timing
