@@ -348,16 +348,17 @@ class CallEngine(private val callId: String) {
         val waiting = prior != null && continuing()
         val flush = prior != null && (event.at > markDeadline && !waiting ||
             event is CallEvent.SpeechSegment || event is CallEvent.EndRequested)
-        val example = prior != null && event is CallEvent.SpeechSegment && heldSince == null &&
-            event.ownVoice == OwnVoice.Burooj && event.startedAt in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline &&
-            FeltOff.attribution(event.transcript)
-        val prefix = lastStretch?.takeIf { example && prior?.mark?.verified == true && it.startedAt == markedStretch &&
-            it.ownVoice == OwnVoice.Burooj && FeltOff.strip(it.transcript) == ("" to true) }
+        val next = (event as? CallEvent.SpeechSegment)?.takeIf { prior != null && heldSince == null &&
+            it.ownVoice != OwnVoice.SomeoneElse && it.startedAt in (markDeadline - FeltOff.SPOT_LAG_MS)..markDeadline }
+        val ambiguous = next != null && FeltOff.ambiguous(next.transcript)
+        val prefix = lastStretch?.takeIf { ambiguous && next?.ownVoice == OwnVoice.Burooj && FeltOff.attribution(next.transcript) &&
+            prior?.mark?.verified == true && it.startedAt == markedStretch && it.ownVoice == OwnVoice.Burooj &&
+            FeltOff.strip(it.transcript) == ("" to true) }
         if (flush) {
             pendingMark = null
             if (lastStretch?.startedAt == markedStretch) lastStretch = null
         }
-        if (example) {
+        if (ambiguous) {
             unclearMark = true
             quotedThrough = maxOf(quotedThrough, markDeadline)
         }
@@ -365,7 +366,7 @@ class CallEngine(private val callId: String) {
             event.copy(transcript = "${prefix.transcript} ${event.transcript}") else event
         val words = settleWords(event)
         val actions = words + waits.saw(event, rules(input))
-        if (flush) return listOfNotNull(prior.takeUnless { example || waiting && event is CallEvent.EndRequested }) + deferMark(event, actions)
+        if (flush) return listOfNotNull(prior.takeUnless { ambiguous || waiting && event is CallEvent.EndRequested }) + deferMark(event, actions)
         // Mark first so a switch invalidates its words target even if its spotter timer was pending.
         if (pendingMark != null && (ended || actions.any { it is CallAction.SwitchMode || it is CallAction.SwitchBot })) {
             pendingMark = null

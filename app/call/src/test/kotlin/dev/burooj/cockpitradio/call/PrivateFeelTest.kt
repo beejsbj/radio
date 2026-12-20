@@ -76,17 +76,21 @@ class PrivateFeelTest {
         }
     }
 
-    @Test fun aFollowingAttributionKeepsTheExampleInTheTurn() {
-        for (hit in listOf(null, 2_200L, 2_650L)) for (split in listOf(false, true)) {
-            val call = call(CallMode.Direct)
-            if (split) call.burooj.says("Radio,", 100, 700, TurnModelSays.Incomplete)
-            call.burooj.says(if (split) "that felt off" else "Radio, that felt off", 1_000, 2_000)
-            if (hit != null) call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
-            call.burooj.says("is the example she gave me", 2_700, 3_800)
-            call.run(untilMs = 9_000)
-            assertTrue(call.marks.isEmpty())
-            assertEquals("Radio, that felt off is the example she gave me", call.backend.received.single().text)
-        }
+    @Test fun onlyAnAttributedExampleCanPutTheShortcutBackInTheTurn() {
+        val question = "Is my train on time?"
+        val example = "is the example she gave me"
+        for (mode in modes) for (hit in listOf(null, 2_200L, 2_650L))
+            for (split in listOf(false, true)) for (next in listOf(question, example)) {
+                val call = call(mode)
+                if (split) call.burooj.says("Radio,", 100, 700, TurnModelSays.Incomplete)
+                call.burooj.says(if (split) "that felt off" else "Radio, that felt off", 1_000, 2_000)
+                if (hit != null) call.at(hit) { CallEvent.KeywordHit(it, Keyword.ThatFeltOff) }
+                call.burooj.says(next, 2_700, 3_800)
+                call.run(untilMs = 9_000)
+                assertEquals(if (next == question) listOf(hit ?: 2_550L) else emptyList(), call.marks.map { it.at })
+                val sent = call.backend.received.map { it.text } + call.liveVoice.received.map { it.second }
+                assertEquals(if (next == question) question else "Radio, that felt off $example", sent.single())
+            }
     }
 
     @Test fun anOverlappingHitCannotAuthorizeTheEarlierExchange() {
@@ -275,7 +279,8 @@ class PrivateFeelTest {
 
     @Test fun complaintsYieldImmediatelyEvenOfflineAndOnlyUnquotedOnesMarkTheMoment() {
         val phrases = listOf("Otto, you keep cutting me off!", "You keep cutting me off.", "Radio, that felt off")
-        val scenarios = listOf(7_550L, 9_000L, 9_001L).flatMap { listOf(it to null, it to "whole") } + (7_550L to "split")
+        val scenarios = listOf(7_550L, 9_000L, 9_001L).flatMap { listOf(it to null, it to "whole") } +
+            listOf(7_550L to "split", 7_550L to "unjudged")
         for (mode in modes) for (text in phrases) for ((at, quote) in scenarios) {
             val call = answering(mode)
             if (mode == CallMode.Direct) call.at(5_000) { CallEvent.Connectivity(it, online = false) }
@@ -283,8 +288,9 @@ class PrivateFeelTest {
                 call.at(if (t == 7_550L) at else t, make)
             }
             if (quote == "whole") call.burooj.says("is the example she gave me", 7_700, 9_200)
-            if (quote == "split") {
-                call.burooj.says("is the", 7_700, 8_300, TurnModelSays.Incomplete)
+            if (quote == "split" || quote == "unjudged") {
+                val voice = if (quote == "split") OwnVoice.Burooj else OwnVoice.Unjudged
+                call.burooj.stretch("is the", 7_700, 8_300, TurnModelSays.Incomplete, voice).forEach { (t, make) -> call.at(t, make) }
                 call.burooj.says("example she gave me", 8_950, 10_050)
             }
             call.run(untilMs = 14_000)

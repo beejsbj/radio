@@ -63,15 +63,22 @@ object FeltOff {
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
     fun quoting(text: String) = QUOTING.containsMatchIn(text)
-    private val CONTINUATION = Regex("""^(?:is|was|were|are|as|that|she|he|they|I|you|we)\b""", RegexOption.IGNORE_CASE)
-    // Even an unfinished “is the …” can be the beginning of an attribution.
-    private val FRAGMENT = Regex("""^(?:(?:is|was|were|are|as)\b|(?:that|she|he|they|I|you|we)\W*$)""", RegexOption.IGNORE_CASE)
-    fun attribution(text: String) = FRAGMENT.containsMatchIn(text.trimStart()) ||
-        CONTINUATION.containsMatchIn(text.trimStart()) && quoting(text)
+    // Only clear attribution can restore a spoken example. A fragment can only veto the mark.
+    private const val VERB = "(?:is|was|were|are|as)"
+    private const val SUBJECT = "(?:that|she|he|they|I|you|we)"
+    private const val ARTICLE = "(?:the|an?|my|your|his|her|their)"
+    private val ATTRIBUTION = Regex(
+        """^$VERB\s+(?:(?:$ARTICLE\s+)?(?:example|quote|phrase|words)|what)\s+$SUBJECT\b""", RegexOption.IGNORE_CASE,
+    )
+    private val CONTINUATION = Regex("""^(?:$VERB|$SUBJECT)\b""", RegexOption.IGNORE_CASE)
+    private val FRAGMENT = Regex("""(?:$VERB(?:\s+(?:$ARTICLE|what))?|$SUBJECT)[.,…!]*""", RegexOption.IGNORE_CASE)
+    fun attribution(text: String) = '?' !in text && ATTRIBUTION.containsMatchIn(text.trimStart()) && quoting(text)
+    fun ambiguous(text: String) = FRAGMENT.matches(text.trim()) ||
+        '?' !in text && CONTINUATION.containsMatchIn(text.trimStart()) && quoting(text)
     private fun attributed(text: String, match: MatchResult): Boolean {
         val afterOff = match.range.first + match.value.trimEnd { !it.isLetter() }.length
         val tail = text.substring(afterOff).takeWhile { it !in ".!?" }
-        return quoting(tail) || FRAGMENT.containsMatchIn(tail.trimStart())
+        return quoting(tail) || FRAGMENT.matches(tail.trim())
     }
 
     private val SPACES = Regex("""\s+""")
