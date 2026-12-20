@@ -346,7 +346,7 @@ class CallEngine(private val callId: String) {
         var parked: Boolean = false,
         /** A real completion without speech, retained only until a correction is decided. */
         var silentOutcome: String? = null,
-        var completion: RunEvent.TurnCompleted? = null,
+        var completion: Corrections.End? = null,
         /** A terminal outcome held during Talk, even if a bot message arrived first (T-226). */
         var missingResult: MissingResult? = null,
         var evidence: Evidence = Evidence.Intact,
@@ -413,13 +413,19 @@ class CallEngine(private val callId: String) {
     private fun recordOwner(key: Pair<String, String>, client: String?): Boolean {
         if (key !in runOwners) runOwners[key] = client
         if (runOwners[key] == client) return true
-        runOwners[key] = null
+        disputeRun(key)
         return false
+    }
+
+    private fun disputeRun(key: Pair<String, String>) {
+        runOwners[key] = null
+        runEnds[key]?.dispute()
     }
 
     // A finish may arrive before either its start or its client is known.
     // Keep only finish metadata, never the caller's words, through this bot's epoch.
     private val finishes = mutableMapOf<Pair<String, Long>, RunEvent.TurnCompleted>()
+    private val runEnds = mutableMapOf<Pair<String, String>, Corrections.End>()
 
     // Keep the message identity until Direct playback ends, including after transfer.
     private class DirectReport(val action: CallAction.Speak, val result: LostResult)
@@ -2164,10 +2170,10 @@ class CallEngine(private val callId: String) {
         } else null
         if (finished != null) {
             val report = if (finished.announced && finished.run.outcome == "success") Corrections.FINISHED else Corrections.report(finished.run.outcome)
-            return actions + finishCorrection(correction, report)
+            return actions + finishCorrection(correction, report, end = finished.run)
         }
         pending?.completion?.let {
-            return actions + reportCompletion(correction, it.outcome, replies[target])
+            return actions + reportCompletion(correction, it, replies[target])
         }
         runId?.let { turnId ->
             correction.turnId = turnId
@@ -2198,19 +2204,21 @@ class CallEngine(private val callId: String) {
         return emptyList()
     }
 
-    private fun reportCompletion(correction: Corrections.Pending, outcome: String, reply: CompleteReply?): List<CallAction> {
+    private fun reportCompletion(correction: Corrections.Pending, end: Corrections.End, reply: CompleteReply?): List<CallAction> {
         // A second start can dispute the run while the judge is still considering the change.
-        val quote = reply?.takeIf { outcome == "success" && correction.canQuote && !it.ambiguous }?.latest
+        val quote = reply?.takeIf { !end.disputed && end.outcome == "success" && correction.canQuote && !it.ambiguous }?.latest
             ?.takeIf { it.turnId != null && runOwners[it.botId to it.turnId] == correction.target }
-        return finishCorrection(correction, Corrections.report(outcome), quote)
+        return finishCorrection(correction, Corrections.report(end.outcome), quote, end)
     }
 
     private fun finishCorrection(
         correction: Corrections.Pending, report: String, quote: RunEvent.BotMessage? = null,
+        end: Corrections.End? = null,
     ): List<CallAction> {
         // A late result still matters, but cannot replace a newer warning or reopen old instructions.
-        if (correction.released || !correction.change) cards.tell(correction.bot, report, quote)
-        else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target, quote = quote)
+        if (correction.released || !correction.change) cards.tell(correction.bot, report, quote, end)
+        else cards.reportChange(correction.bot, report, correction.target, offer = proposal?.target == correction.target,
+            quote = quote, end = end)
         // Its run's later words, its reply included, are never spoken.
         correction.turnId?.let { earlyMessages.remove(correction.bot.id to it) }
         val timing = sentTurns[correction.target]?.timing
@@ -2661,6 +2669,7 @@ class CallEngine(private val callId: String) {
                 earlyMessages.keys.removeAll { it.first == run.botId }
                 runOwners.keys.removeAll { it.first == run.botId }
                 finishes.keys.removeAll { it.first == run.botId }
+                runEnds.keys.removeAll { it.first == run.botId }
                 val revoked = lostEvidence(run.botId, completeNewEpoch = !run.replayGap)
                 revoked + cards.restarted(event.at, run.botId) + sentTurns.filter { (client, turn) -> turn.bot.id == run.botId && !turn.parked && !awaitingCorrection(client, event.at) }
                     .flatMap { (client, turn) ->
@@ -2728,8 +2737,8 @@ class CallEngine(private val callId: String) {
         if (conflict) {
             // Neither version can establish ownership. Keep the dispute through
             // a late start or an identical replay of the first finish.
-            prior?.turnId?.let { runOwners[run.botId to it] = null }
-            runOwners[run.botId to id] = null
+            prior?.turnId?.let { disputeRun(run.botId to it) }
+            disputeRun(key)
         }
         // Direct can quote a bot's words without the destination evidence needed
         // for a marked report. A matching replay must not remove that quotation.
@@ -2737,11 +2746,10 @@ class CallEngine(private val callId: String) {
             id -> conflict || disputed || run.outcome != "success"
             else -> conflict && report.turnId == prior?.turnId
         }
-        // A later failure can contradict a parked success before it has any queued line.
-        if (run.outcome != "success") {
-            val bound = clientFor(run.botId, id)?.let(sentTurns::get)
-            if (bound?.completion?.outcome == "success") bound.evidence = Evidence.Incomplete
-        }
+        // Observe both orders before routing can discard a second end for a parked
+        // or retired turn. Direct playback on rejection still uses its original reply.
+        val end = runEnds.getOrPut(key) { Corrections.End(run.botId, id, run.outcome) }
+        if (end.outcome != run.outcome || (key in runOwners && runOwners[key] == null)) end.dispute()
         cards.withdrawQuotes(::invalidates)
         if (mode != CallMode.Live && handOffCount == 0) return emptyList()
         return revokeHandOffReadings { report ->
@@ -2782,21 +2790,23 @@ class CallEngine(private val callId: String) {
             }
             turn?.backendId = run.turnId
         }
+        val end = run.turnId?.let { runEnds.getValue(run.botId to it) }
         val early = run.turnId?.let { earlyMessages.remove(run.botId to it) }
         if (correction == null) {
             if (turn?.handOff == true) readyReplies.remove(client)
+            else turn?.completion = end
             if (early != null) replies.putIfAbsent(client, early)
             return completed(at, run, client)
         }
         // The same result settles the correction whether it beats or follows the stop response.
         // Completion can identify the job before turn.started. Release only the other jobs' cards.
-        val ready = if (correction.turnId == null) cards.replaced(at, run.botId, client, run.turnId) else emptyList()
-        return ready + reportCompletion(correction, run.outcome, replies[client] ?: early)
+        if (end == null) return emptyList()
+        val ready = if (correction.turnId == null) cards.replaced(at, run.botId, client, end.turnId) else emptyList()
+        return ready + reportCompletion(correction, end, replies[client] ?: early)
     }
 
     private fun completed(at: Long, run: RunEvent.TurnCompleted, client: String): List<CallAction> {
         val turn = sentTurns.getValue(client)
-        if (!turn.handOff && run.turnId != null) turn.completion = run
         if (turn.handOff) {
             val reply = replies[client]
             // A failed run with an ID may have left effects behind.

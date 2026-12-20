@@ -80,11 +80,15 @@ class SpokenApprovals internal constructor(
     /** A line waiting for quiet. [reading] is the card it reads out, if it is a reading; [cardId] ties it to a card. */
     private class Line(
         val bot: CallBot, val text: String, val cue: Cue? = null, val reading: Asking? = null,
-        val cardId: String? = null, val report: Report? = null, val stopNotice: Boolean = false,
+        val cardId: String? = null, val report: Report? = null, val end: Corrections.End? = null,
         var quote: RunEvent.BotMessage? = null, val guidance: String = "",
     ) {
-        // Keep the fallback and the guidance independent of any revocable quotation.
-        fun words() = (quote?.let { Corrections.finished(it.text) } ?: text) + guidance
+        // A second finish can arrive during a phone hold, even after the job left the queue.
+        val stopNotice get() = text == Corrections.SIGNALLED || (text == Corrections.STOPPED && end?.disputed != true)
+        fun words() = when {
+            end?.disputed == true -> Corrections.finished(null)
+            else -> quote?.let { Corrections.finished(it.text) } ?: text
+        } + guidance
     }
 
     /** An answer sent, waiting for the stream to say its card closed. */
@@ -565,8 +569,8 @@ class SpokenApprovals internal constructor(
     }
 
     /** Say [text] as [bot] once the call is quiet, one line at a time with the cards' own (T-313). */
-    internal fun tell(bot: CallBot, text: String, quote: RunEvent.BotMessage? = null) {
-        lines.addLast(Line(bot, text, stopNotice = text == Corrections.SIGNALLED || text == Corrections.STOPPED, quote = quote))
+    internal fun tell(bot: CallBot, text: String, quote: RunEvent.BotMessage? = null, end: Corrections.End? = null) {
+        lines.addLast(Line(bot, text, quote = quote, end = end))
     }
 
     internal fun hasQuote(matches: (RunEvent.BotMessage) -> Boolean) = lines.any { it.quote?.let(matches) == true }
@@ -584,7 +588,8 @@ class SpokenApprovals internal constructor(
     private val reports = mutableMapOf<String, Report>()
 
     internal fun reportChange(
-        bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false, quote: RunEvent.BotMessage? = null,
+        bot: CallBot, outcome: String, target: String? = null, offer: Boolean = false,
+        quote: RunEvent.BotMessage? = null, end: Corrections.End? = null,
     ) {
         val recovery = outcome == Corrections.RECOVERY
         val guidance = when {
@@ -594,7 +599,7 @@ class SpokenApprovals internal constructor(
         }
         val report = Report(target, recovery)
         reports[bot.id] = report
-        lines.addLast(Line(bot, outcome, report = report, stopNotice = outcome == Corrections.STOPPED,
+        lines.addLast(Line(bot, outcome, report = report, end = end,
             quote = quote, guidance = " $guidance"))
     }
 

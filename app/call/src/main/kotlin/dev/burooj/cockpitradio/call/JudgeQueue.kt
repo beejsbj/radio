@@ -16,7 +16,7 @@ package dev.burooj.cockpitradio.call
  */
 internal class JudgeQueue {
     /** Track only the matching playback while a correction waits for a name. Never retain the reply text. */
-    class FinishedTarget(val run: RunEvent.TurnCompleted, val utteranceId: String?) {
+    class FinishedTarget(val run: Corrections.End, val utteranceId: String?) {
         var started = false
         var announced = false
     }

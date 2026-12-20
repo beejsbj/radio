@@ -15,6 +15,14 @@ package dev.burooj.cockpitradio.call
  * the call; this class holds only what is under way.
  */
 internal class Corrections {
+    /** Shared by a parked turn and its later spoken notice. A replay cannot settle a disagreement. */
+    class End(val botId: String, val turnId: String, val outcome: String) {
+        var disputed = false
+            private set
+
+        fun dispute() { disputed = true }
+    }
+
     /** Record the target and whether new work was proposed, never a request to resend. */
     class Pending(val target: String, val bot: CallBot, val change: Boolean, val since: Long) {
         /** The target's run, once it has an id: the stop goes to it. */

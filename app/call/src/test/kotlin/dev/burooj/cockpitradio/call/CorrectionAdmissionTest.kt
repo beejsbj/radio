@@ -249,6 +249,42 @@ class CorrectionAdmissionTest {
         }
     }
 
+    @Test fun contradictoryEndsDuringAdmissionCannotConfirmAStopOrAResult() {
+        for (fallback in listOf(false, true)) {
+            val run = if (fallback) "t_2" else "t_1"
+            val at = if (fallback) 39_100L else 24_100L
+            val stop = RunEvent.TurnCompleted("otto", run, first, "cancelled", seq = 80)
+            val success = stop.copy(outcome = "success", seq = 81)
+            fun replay(initial: RunEvent.TurnCompleted, next: RunEvent.TurnCompleted, reject: Boolean = false): CallTimeline {
+                val call = deadline(start = 21_000, afterFallback = fallback, reject = reject)
+                call.at(at) { CallEvent.Run(it, RunEvent.BotMessage("otto", run, "draft", "Sent to Sam.", true)) }
+                call.at(at + 50) { CallEvent.Run(it, initial) }
+                call.at(at + 200) { CallEvent.Run(it, next) }
+                call.at(at + 250) { CallEvent.Run(it, initial) }
+                call.run(untilMs = at + 7_000)
+                assertTrue(call.backend.stopped.isEmpty())
+                assertEquals(listOf(original, timer), call.backend.received.filter { it.kind == TurnKind.Voice }.map { it.text })
+                return call
+            }
+            for ((initial, next) in listOf(stop to success, success to stop, stop.copy(outcome = "failure") to success)) {
+                val call = replay(initial, next)
+                val report = call.speaker.spoken.single { it.at > at }.text
+                assertEquals(Corrections.finished(null) + " " + Corrections.askAgain(otto), report)
+            }
+            val rival = stop.copy(clientTurnId = "other", seq = 81)
+            assertTrue(replay(stop, rival).speaker.spoken.single { it.at > at }.text.startsWith(Corrections.finished(null)))
+            for (other in listOf(stop.copy(seq = 81), success.copy(turnId = "another"), success.copy(botId = "rose"))) {
+                val report = replay(stop, other).speaker.spoken.single { it.at > at }.text
+                assertTrue(report.startsWith(Corrections.STOPPED))
+            }
+            // Rejection releases the original reply or silence once, without a correction notice.
+            assertEquals(listOf("Sent to Sam."), replay(success, stop, reject = true).speaker.spoken.filter { it.at > at }.map { it.text })
+            val silent = replay(stop, success, reject = true)
+            assertTrue(silent.speaker.spoken.none { it.at > at })
+            assertEquals(1, silent.actions.count { it.value == CallAction.NoAnswer(otto, first) })
+        }
+    }
+
     @Test fun aFinishDuringAdmissionCannotChooseBetweenDrafts() = disputedReply(24_100)
 
     @Test fun conflictingWordsAfterParkingCannotBecomeTheCorrectionReport() {

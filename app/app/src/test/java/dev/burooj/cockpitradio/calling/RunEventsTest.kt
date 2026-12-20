@@ -141,10 +141,12 @@ class RunEventsTest {
         correction(true, stopFirst = true, held = true, restart = true, gap = "rose", completeReplay = true)
     }
 
-    private enum class HeldFinish { Replay, Rival, OtherBot }
+    private enum class HeldFinish { Replay, Rival, OtherBot, Contradiction }
 
-    @Test fun onlyACompetingFinishForThisBotWithdrawsTheHeldQuote() {
+    @Test fun onlyACompetingFinishForThisBotDisputesTheHeldReport() {
         for (finish in HeldFinish.entries) correction(true, stopFirst = true, held = true, heldFinish = finish)
+        for (finish in listOf(HeldFinish.Contradiction, HeldFinish.Rival))
+            correction(true, "cancelled", stopFirst = true, held = true, heldFinish = finish)
     }
 
     private fun correction(
@@ -215,12 +217,14 @@ class RunEventsTest {
         }
         if (held) post(CallEvent.PhoneHold(6_475, true))
         else if (gap != null) reopen(6_475, gap)
-        fun finishData(client: String) =
-            """{"turn_id":"email","client_message_id":"$client","outcome":"$outcome"$evidence}"""
+        fun finishData(client: String, status: String = outcome) =
+            """{"turn_id":"email","client_message_id":"$client","outcome":"$status"$evidence}"""
         if (!lost) wire(6_500, "turn.completed", finishData(email))
         val deleted = held && gap == null && heldFinish == null
         if (held) {
             when (heldFinish) {
+                HeldFinish.Contradiction -> wire(6_525, "turn.completed",
+                    finishData(email, if (outcome == "success") "cancelled" else "success"))
                 HeldFinish.Replay -> wire(6_525, "turn.completed", finishData(email), seq = 6_500)
                 HeldFinish.Rival -> wire(6_525, "turn.completed", finishData("other"))
                 HeldFinish.OtherBot -> wire(6_525, "turn.completed", finishData("other"), bot = "rose")
@@ -238,7 +242,8 @@ class RunEventsTest {
             post(CallEvent.Tick(9_450))
         }
         val result = actions.filterIsInstance<CallAction.Speak>().single()
-        val disputed = lost || deleted || gap == "otto" || conflict || heldFinish == HeldFinish.Rival
+        val disputed = lost || deleted || gap == "otto" || conflict ||
+            heldFinish == HeldFinish.Rival || heldFinish == HeldFinish.Contradiction
         val expected = when {
             disputed -> "The original run finished. I can't tell which changes took effect."
             confirmed != true -> "I can't confirm what happened to the original job."
