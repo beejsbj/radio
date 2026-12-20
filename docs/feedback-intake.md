@@ -1,6 +1,6 @@
 # Private Feel marks (T-394)
 
-Say “Radio, that felt off” during a call to mark the moment. In an enrolled hands-free call, “Otto, you keep cutting me off” also stops the reply locally, even offline. While Otto is answering, “you keep cutting me off” works too if the caller’s voice is verified, the conversation is open and no aside is pending. In other contexts, use Otto’s name. Voice verification identifies the speaker but cannot establish who an identical sentence in the room was for. Both marks keep timing and settings only. After a call, **Felt good** is one tap. **Felt off** needs no explanation either. No choice changes later calls.
+Say “Radio, that felt off” during a call to mark the moment. In an enrolled hands-free call, “Otto, you keep cutting me off” also stops the reply locally, even offline. While Otto is answering, “you keep cutting me off” works too if the caller’s voice is verified, the conversation is open and no aside is pending. In other contexts, use Otto’s name. Voice verification identifies the speaker but cannot establish who an identical sentence in the room was for. After a quotation cue or speech that fails voice verification, leave more than two seconds of quiet before marking. Both marks keep timing and settings only. After a call, **Felt good** is one tap. **Felt off** needs no explanation either. No choice changes later calls.
 
 ## One mark at a time
 

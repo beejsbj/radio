@@ -51,8 +51,10 @@ object FeltOff {
         """(?:you keep cutting me off|you['’]re cutting me off|you are cutting me off|(?:please )?stop cutting me off)[.!]*""",
         RegexOption.IGNORE_CASE,
     )
+    // A quote cue before a marker makes the clause ambiguous regardless of punctuation.
+    // Ignore apostrophes inside words, never use one to close an earlier quote.
     private val QUOTING = Regex(
-        """(?:\b(?:said|says|say|saying|example|quote|quoted|repeat|phrase|called|heard|told me)\b[,:.\s]*|["“‘”’])$""",
+        """\b(?:said|says|say|saying|example|quote|quoted|repeat|phrase|called|heard|told me)\b|["“”‘«»]|(?<!\p{L})['’]|['’](?!\p{L})""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -60,15 +62,7 @@ object FeltOff {
     // A bare “you” needs the reply it interrupts. The call being open is insufficient.
     fun complaint(text: String, overReply: Boolean = false) =
         COMPLAINT.matches(tidy(text)) || overReply && OVER_REPLY.matches(tidy(text))
-    fun quoting(text: String): Boolean {
-        if (QUOTING.containsMatchIn(text.trimEnd()) || text.count { it == '"' } % 2 != 0 ||
-            text.lastIndexOf('“') > text.lastIndexOf('”') || text.lastIndexOf('‘') > text.lastIndexOf('’')) return true
-        // A pause can fall just after the lead-in in a quoted example.
-        val leadIn = WORD.findAll(text).toList().takeLastWhile {
-            it.value.lowercase() in LEAD_INS || it.value.equals(OWN_NAME, ignoreCase = true)
-        }.firstOrNull() ?: return false
-        return QUOTING.containsMatchIn(text.substring(0, leadIn.range.first).trimEnd())
-    }
+    fun quoting(text: String) = QUOTING.containsMatchIn(text)
 
     private val SPACES = Regex("""\s+""")
 

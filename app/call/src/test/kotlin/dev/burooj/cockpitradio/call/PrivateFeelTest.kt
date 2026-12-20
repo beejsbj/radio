@@ -293,8 +293,8 @@ class PrivateFeelTest {
 
     @Test fun aQuotedLeadInBeforeAPauseCannotMakeAMarkOrGiveConsent() {
         assertEquals("Spell “Otto”." to true, FeltOff.strip("Radio, that felt off. Spell “Otto”."))
-        assertFalse(FeltOff.strip("“One moment. Radio, that felt off.”").second)
-        assertFalse(FeltOff.strip("She said, hey Radio, that felt off").second)
+        for (lead in listOf("She said, hey", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready."))
+            assertFalse(lead, FeltOff.strip("$lead Radio, that felt off").second)
         for (mode in listOf(CallMode.Direct, CallMode.Live)) {
             val call = call(mode)
             call.burooj.says("She said, hey", 1_000, 2_000)
@@ -311,15 +311,18 @@ class PrivateFeelTest {
     }
 
     @Test fun neitherAHesitationNorAPauseInsideQuotesEndsTheExample() {
-        for (mode in listOf(CallMode.Direct, CallMode.Live)) for (hesitation in listOf(false, true)) {
+        val leads = listOf("She said", "She said…", "She said...", "“One moment.", "‘I’m ready.", "'I'm ready.")
+        for (mode in listOf(CallMode.Direct, CallMode.Live)) for (lead in leads) for (voice in listOf(OwnVoice.Unjudged, OwnVoice.Burooj)) {
             val call = answering(mode, BargeInStyle.Off)
-            call.burooj.says("She said", 6_000, 7_000)
-            if (hesitation) call.burooj.stretch("", 7_700, 8_100, voice = OwnVoice.Unjudged).forEach { (t, make) -> call.at(t, make) }
-            call.burooj.says("Radio, that felt off", 8_800, 9_800)
-            call.burooj.says("Include what we just said", 10_500, 11_500)
-            call.burooj.says("“One moment.", 15_000, 16_000)
-            call.burooj.says("Radio, that felt off.”", 16_700, 17_700)
-            call.run(untilMs = 20_000)
+            call.burooj.says(lead, 6_000, 7_000)
+            call.burooj.says("Radio, that felt off", 7_700, 8_700)
+            call.burooj.says("Include what we just said", 9_400, 10_400)
+            call.burooj.stretch(lead, 13_000, 14_000, voice = voice).forEach { (t, make) -> call.at(t, make) }
+            if (voice == OwnVoice.Burooj)
+                call.burooj.stretch("", 14_700, 15_100, voice = OwnVoice.Unjudged).forEach { (t, make) -> call.at(t, make) }
+            call.burooj.says(if (voice == OwnVoice.Unjudged) "Radio, that felt off" else "Radio, that felt off.”", 15_800, 16_800)
+            call.burooj.says("Include what we just said", 17_500, 18_500)
+            call.run(untilMs = 22_000)
             assertTrue(call.marks.isEmpty())
             assertTrue(call.actions.none { it.value is CallAction.IncludeFeedbackWords })
         }

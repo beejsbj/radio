@@ -196,6 +196,7 @@ class CallEngine(private val callId: String) {
     /** The last stretch of speech, without any marker, for a marker split across a pause (T-214). */
     private var lastStretch: CallEvent.SpeechSegment? = null
     private var quotedThrough = Long.MIN_VALUE
+    private var discardedThrough = Long.MIN_VALUE
 
     /** Speech over playback can be absent from the pending turn. Keep its boundary for consent. */
     private var consentAfter = Long.MIN_VALUE
@@ -767,6 +768,7 @@ class CallEngine(private val callId: String) {
                 spottedMarkAt = null
                 lastStretch = null
                 lastHeard = null
+                discardedThrough = maxOf(discardedThrough, consentAfter)
                 g.dropped(event.startedAt, event.endedAt)
                 return resumed + if (gateOpen) apply(event.at, handsFree.otherVoice(event.at, maxOf(event.startedAt, event.endedAt))) else emptyList()
             }
@@ -780,7 +782,8 @@ class CallEngine(private val callId: String) {
         }
         val previous = lastStretch?.takeIf { event.startedAt - it.endedAt in 0..FeltOff.SPLIT_GAP_MS }?.transcript
         val verified = gate != null && event.ownVoice == OwnVoice.Burooj
-        val standalone = !quoting && handsFree.pending().isBlank()
+        val ambiguous = quoting || event.startedAt <= discardedThrough
+        val standalone = !ambiguous && handsFree.pending().isBlank()
         val include = !quoting && FeltOff.includeWords(event.transcript)
         val interrupted = waits.replyAt(event.startedAt, "otto")
         val overOtto = gate?.open == true && !placementPending && interrupted != null
@@ -814,10 +817,10 @@ class CallEngine(private val callId: String) {
             }
             return giveRoom(event) + apply(event.at, prior)
         }
-        if (FeltOff.quoting(event.transcript)) quotedThrough = maxOf(quotedThrough, consentAfter)
+        if (ambiguous || FeltOff.quoting(event.transcript)) quotedThrough = maxOf(quotedThrough, consentAfter)
         // "Radio, that felt off" comes off the stretch before any turn rule sees it (T-214), and
         // a start of it the last stretch ended with comes off the turn's words too.
-        val suppressed = quoting || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
+        val suppressed = ambiguous || event.ownVoice == OwnVoice.SomeoneElse || event.ownVoice == OwnVoice.Unjudged
         var (text, marked) = if (suppressed) event.transcript to false else FeltOff.strip(event.transcript)
         val before = previous.takeUnless { suppressed }
         var split = 0
