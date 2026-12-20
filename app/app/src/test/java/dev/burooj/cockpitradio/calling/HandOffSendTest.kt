@@ -24,7 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -98,8 +98,10 @@ class HandOffSendTest {
     @Test fun firstDropSkipsTheOldMessageAndApproval() = firstDrop("102")
     @Test fun firstDropWithoutABaselineCannotRiskAPost() = firstDrop(null)
 
+    @Test fun unreadableFirstFrameCannotAdmitAPost() = firstDrop(null, damaged = true)
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun firstDrop(baseline: String?) = runTest {
+    private fun firstDrop(baseline: String?, damaged: Boolean = false) = runTest {
         if (baseline == "102") {
             backend.userEcho("otto", "old", "Earlier message")
             backend.approvalRequested("otto", "old", "earlier command")
@@ -110,14 +112,15 @@ class HandOffSendTest {
             server.start()
             val response = MockResponse.Builder().addHeader("X-Cockpit-Epoch", "fixture")
             if (baseline != null) response.addHeader("X-Cockpit-After", baseline)
-            server.enqueue(response.body(": cockpit contract v0\n\n").build())
-            HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" }).events("otto").single()
+            val frame = if (damaged) "id: 900\nevent: message.completed\ndata: {broken\n\n" else ""
+            server.enqueue(response.body(": cockpit contract v0\n\n$frame").build())
+            HermesBackend(server.url("/cockpit/v0").toString(), deviceKey = { "fixture" }).events("otto").toList()
         }
         val drop = CompletableDeferred<Unit>()
         val gateway = object : Backend by backend {
             override fun events(botId: String, after: StreamCursor?) =
                 if (after != null) backend.events(botId, after) else flow {
-                    emit(opening)
+                    for (event in opening) emit(event)
                     drop.await()
                 }
         }
@@ -130,6 +133,8 @@ class HandOffSendTest {
         testScheduler.runCurrent()
         report(follower.sendHandOff(sends.single()))
         if (baseline == null) {
+            if (damaged) assertEquals(ConversationEvent.Unknown(0, "otto", "unreadable"), seen.last())
+            assertNull(follower.cursor)
             assertTrue(backend.delivered.isEmpty())
             return@runTest
         }

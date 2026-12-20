@@ -139,12 +139,12 @@ class HermesBackendTest {
         assertEquals(listOf(1L, 2L), otto.drop(1).map { it.seq })
     }
 
-    @Test fun `a malformed frame is skipped and its seq still counts`() = runTest {
+    @Test fun `a malformed frame leaves the cursor at its last trusted position`() = runTest {
         stream("id: 5\nevent: message.delta\ndata: {not json\n\n" + frame(6, "status", """{"state":"idle"}"""))
 
         val events = backend.events("otto", StreamCursor("e1", 4)).toList()
 
-        assertEquals(listOf(4L, 5L, 6L), events.map { it.seq })
+        assertEquals(listOf(4L, 0L, 6L), events.map { it.seq })
         assertTrue(events[1] is ConversationEvent.Unknown)
         assertEquals(ConversationEvent.Working(6, "otto", working = false, at = "x"), events[2])
     }
