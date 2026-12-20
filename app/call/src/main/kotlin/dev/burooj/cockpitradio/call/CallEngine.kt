@@ -398,7 +398,6 @@ class CallEngine(private val callId: String) {
     private fun deferMark(event: CallEvent, actions: List<CallAction>): List<CallAction> {
         if (ended || event.at > markDeadline) return actions
         val mark = actions.filterIsInstance<CallAction.MarkFeltOff>().singleOrNull() ?: return actions
-        if (mark.mark.interruption) return actions
         pendingMark = mark
         return actions - mark + CallAction.ScheduleTick(markDeadline + 1)
     }
@@ -965,7 +964,7 @@ class CallEngine(private val callId: String) {
         if (heard.startedAt == markedStretch) return emptyList()
         markedStretch = heard.startedAt
         unclearMark = !heard.verified
-        if (!interruption) markDeadline = heard.endedAt + FeltOff.SPOT_LAG_MS
+        markDeadline = heard.endedAt + FeltOff.SPOT_LAG_MS
         return listOf(CallAction.MarkFeltOff(FeltOffMark(
             at, current.id, settings, spotted = spotted, interruption = interruption,
             saidAt = heard.saidAt, verified = heard.verified && gate?.open == true && !asides.holding && verdicts.all.isEmpty(),

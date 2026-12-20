@@ -163,7 +163,6 @@ class LiveSessionEngineTest {
         event(CallEvent.LiveVoice(5_000, heard.poll(5, TimeUnit.SECONDS)!!))
         say(6_000, "You keep cutting me off")
         val stop = actions.filterIsInstance<CallAction.StopPlayback>().single()
-        assertEquals("synthetic-live-1", actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark.turnId)
 
         // Delay the call thread after issuing the stop. The player drains A and sends B
         // before the call thread can handle A's quiet notification.
@@ -175,6 +174,7 @@ class LiveSessionEngineTest {
         reply("Second answer.")
         repeat(4) { event(CallEvent.LiveVoice(7_000L + it, heard.poll(5, TimeUnit.SECONDS)!!)) }
         event(CallEvent.Tick(16_000))
+        assertEquals("synthetic-live-1", actions.filterIsInstance<CallAction.MarkFeltOff>().single().mark.turnId)
         assertEquals(1, actions.filterIsInstance<CallAction.AppendTranscript>().count { it.line.text == "Second answer." })
         assertEquals(0, actions.filterIsInstance<CallAction.SendVoiceTurn>().size)
     }
