@@ -578,7 +578,7 @@ class CorrectionAdmissionTest {
 
     private enum class Stray {
         Unidentified, EarlierEmail, DisputedTimer, BothLocal, BothLocalReversed, Closed, ClosedEarly,
-        RejectedFinish, WithReply,
+        RejectedFinish, TimerFinish, WithReply,
     }
 
     private fun CallTimeline.strayStart(offset: Long, stray: Stray) {
@@ -597,14 +597,19 @@ class CorrectionAdmissionTest {
         }
         // The earlier email binding is disputed just after the timer leaves.
         // The other disputes are just before the correction verdict.
-        val start = offset + if (stray == Stray.ClosedEarly || stray == Stray.RejectedFinish) 23_000 else 24_000
+        val early = stray in listOf(Stray.ClosedEarly, Stray.RejectedFinish, Stray.TimerFinish)
+        val start = offset + if (early) 23_000 else 24_000
         at(if (earlier) offset + 3_000 else start) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", owner)) }
         at(if (earlier) offset + 5_100 else start + 100) { CallEvent.Run(it, RunEvent.TurnStarted("otto", "stray", rival)) }
         if (stray == Stray.WithReply) at(start + 150) {
             CallEvent.Run(it, RunEvent.BotMessage("otto", "stray", "third", "Third reply.", true))
         }
-        if (stray in listOf(Stray.Closed, Stray.ClosedEarly, Stray.RejectedFinish, Stray.WithReply)) at(start + 200) {
-            val client = first.takeIf { stray == Stray.RejectedFinish }
+        if (early || stray == Stray.Closed || stray == Stray.WithReply) at(start + 200) {
+            val client = when (stray) {
+                Stray.RejectedFinish -> first
+                Stray.TimerFinish -> timerClient
+                else -> null
+            }
             CallEvent.Run(it, RunEvent.TurnCompleted("otto", "stray", client, "success"))
         }
     }
@@ -617,9 +622,36 @@ class CorrectionAdmissionTest {
 
     @Test fun twoLocalClaimsOnASeparateRunCannotIdentifyTheTimer() {
         for (stray in listOf(Stray.BothLocal, Stray.BothLocalReversed, Stray.Closed, Stray.ClosedEarly,
-            Stray.RejectedFinish, Stray.WithReply)) {
+            Stray.RejectedFinish, Stray.TimerFinish, Stray.WithReply)) {
             checkTimerOverlap(effect = 23_000, start = 35_000, stray = stray)
             checkEarlyTimerFinish(stray)
+        }
+    }
+
+    @Test fun aThirdReplyCannotReleaseTheTimerAfterTheVerdict() {
+        for (withdraw in listOf(false, true)) checkEarlyTimerFinish(Stray.WithReply, afterVerdict = true, withdraw = withdraw)
+    }
+
+    @Test fun rejectingAnOttoCorrectionWhileTalkingToRoseReleasesOttosTimer() {
+        for (fallback in listOf(false, true)) {
+            val offset = if (fallback) 15_000L else 0L
+            val timerId = if (fallback) "t_3" else "t_2"
+            val call = deadline(start = 4_000, effect = 90_000, reject = true, afterFallback = fallback,
+                timerStart = 90_000, timerEffect = 18_500)
+            call.backend.answers("rose", "One route.")
+            call.burooj.says("Rose, check the route", offset + 9_000, offset + 9_800)
+            // The timer's explicit finish precedes the clientless one.
+            // Neither bot has another run event before the assertion.
+            call.at(offset + 24_460) {
+                CallEvent.Run(it, RunEvent.TurnCompleted("otto", timerId, "deadline-turn-2", "success"))
+            }
+            call.run(untilMs = offset + 40_000)
+            assertEquals(CallAction.SwitchBot(rose), call.actions.mapNotNull { it.value as? CallAction.SwitchBot }.last())
+            val reply = call.transcript.single { it.turnId == "deadline-turn-2" && it.speaker == Speaker.Bot("otto") }
+            assertTrue(reply.at >= offset + 25_150)
+            assertEquals("Done.", reply.text)
+            assertEquals(1, call.speaker.spoken.count { it.text == reply.text })
+            assertTrue(call.backend.stopped.isEmpty())
         }
     }
 
@@ -684,7 +716,7 @@ class CorrectionAdmissionTest {
         start?.clientTurnId == "deadline-turn-2" && start.turnId != "stray"
     }.at
 
-    private fun checkEarlyTimerFinish(stray: Stray?) {
+    private fun checkEarlyTimerFinish(stray: Stray?, afterVerdict: Boolean = false, withdraw: Boolean = false) {
         for (ambiguous in if (stray == null) listOf(true, false) else listOf(true))
         for (fallback in listOf(false, true)) for (reject in listOf(false, true)) for (extra in listOf(false, true)) {
             val offset = if (fallback) 15_000L else 0L
@@ -692,7 +724,8 @@ class CorrectionAdmissionTest {
             // The timer replies before its start. Only an undisputed
             // start can distinguish it from the email after admission.
             val call = deadline(start = 23_500, effect = 35_000, reply = "Sent to Sam.", reject = reject,
-                afterFallback = fallback, timerStart = 23_000, timerEffect = 18_500)
+                afterFallback = fallback, timerStart = 23_000, timerEffect = if (afterVerdict) 19_500 else 18_500)
+            if (withdraw) call.at(offset + 25_300) { CallEvent.Run(it, RunEvent.MessageDeleted("otto", "third")) }
             call.competingStart(offset, timerId, ambiguous)
             if (stray != null) call.strayStart(offset, stray)
             if (extra) call.at(offset + 24_000) {

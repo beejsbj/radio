@@ -1939,7 +1939,8 @@ class CallEngine(private val callId: String) {
             val done = if (head.sent != null) watchDecided(at, head, head.sent!!, answer) else decided(at, head, answer)
             askedNow += done.filter { (it as? CallAction.PlayCue)?.cue == Cue.WhoFor }
             actions += done
-            if (!ended && head.correction != null) actions += resolveReplies(at, current.id)
+            // A named correction may belong to a bot we left earlier.
+            if (!ended && head.correction != null) actions += resolveReplies(at, head.correctionBotId ?: current.id)
         }
         if (!ended) actions += askFirstHeld(at)
         return actions
