@@ -2014,7 +2014,16 @@ class CallEngine(private val callId: String) {
                 bot?.takeIf { it.id == run.botId }?.let { cards.requested(event.at, it, run) }.orEmpty()
             is RunEvent.CardClosed -> cards.closed(event.at, run.botId, run.requestId, run.answer)
             is RunEvent.AnswerNotTaken -> cards.notTaken(event.at, run.botId, run.requestId, run.locked)
-            is RunEvent.TurnCompleted -> turnCompleted(event.at, run)
+            is RunEvent.TurnCompleted -> {
+                // A marked report can outlive its SentTurn. Recheck every finish for
+                // this run before ignoring duplicates, even after transfer to Direct.
+                val revoked = if (run.turnId == null) emptyList() else revokeReadings { report ->
+                    report?.botId == run.botId && report.turnId == run.turnId &&
+                        (run.outcome != "success" || run.verifiedResultSeq != report.seq ||
+                            (run.clientTurnId != null && runOwners[run.botId to run.turnId] != run.clientTurnId))
+                }
+                revoked + turnCompleted(event.at, run)
+            }
             is RunEvent.ReplayGap -> {
                 // A lost message, replacement or deletion could reverse the apparent outcome.
                 // Keep the bot busy until its run ends. New jobs get a clean evidence window.
